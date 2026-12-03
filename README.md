@@ -1,0 +1,62 @@
+<p align="center">
+  <img src="packaging/linux/liveforge.svg" width="82" height="82" alt="">
+</p>
+
+<h1 align="center">LiveForge</h1>
+
+<p align="center"><strong>A live video production desk for cameras, scenes, graphics, audio and live streaming.</strong></p>
+
+<p align="center">
+  <a href="#make-your-first-cut">Quick start</a> ·
+  <a href="docs/operacion.md">Guía en español</a> ·
+  <a href="#next-production-milestone">Roadmap</a> ·
+  <a href="docs/validation.md">Test results</a>
+</p>
+
+![LiveForge with Preview and Program monitors and the audio mixer open. Two video inputs have active peak meters.](docs/images/audio-mixer.png)
+
+LiveForge keeps the live picture and the next shot in view. Prepare an input in **Preview**, check its scene layers and audio, then send it to **Program** with a cut, a fade or the manual T-bar. Start a recording and an RTMP stream from the same workspace.
+
+## The production desk
+
+| Workflow | Available in the development preview |
+| --- | --- |
+| **Prepare a show** | Add cameras, video files, stills, HTTPS pages and local HTML. Organize reusable inputs in the media library and change a source while preserving its scene references. |
+| **Switch and compose** | Build two reusable scenes with graphics and layers. Preview the next shot, cut or fade to it, and send Program to a fullscreen display. |
+| **Mix audio** | Adjust local video, Clip and microphone channels individually. Use pre-fader peak meters, mute a channel, or have its audio follow the picture. |
+| **Record and stream** | Run independent Program recordings, record a video-only ISO, and stream to a destination you choose. RTMP can reconnect while Program keeps recording. |
+| **Save your work** | Reopen a show with its media library, scenes, playlist and audio settings. Check for missing media or open the previous saved revision. |
+
+## Make your first cut
+
+1. Launch **LiveForge** and select **Color bars** in **Preview**. Press **Cut** to put it on Program.
+2. Open **Add input…** and choose a video, image or camera. Double-click its input card to see its settings.
+3. Open **Audio…** to set the input level. Use **Record → Record Program…** to save a local MKV and play it back.
+
+The [operator guide](docs/operacion.md) covers source changes, scene layers, web graphics, recording routes and stream recovery.
+
+## Run a development build
+
+LiveForge is a C++20 desktop application built with Qt Quick and GStreamer. Version **0.16.0** has development packages for Arch and Ubuntu 24.04 on x86-64. The Windows build workflow is configured. Check the [test results](docs/validation.md) for the environments and workflows verified so far.
+
+With CMake, Ninja, Qt 6 Quick/QuickControls2 and the GStreamer core, app and video development libraries installed:
+
+```sh
+cmake --preset release
+cmake --build --preset release
+./build/liveforge
+```
+
+Recording and streaming use GStreamer plugins from the Base, Good, Bad, Ugly and libav sets. Browser sources on Linux use Chromium and Python 3. The [operator guide](docs/operacion.md) lists the FFmpeg-assisted checks for recordings, layered scenes, audio mixing and local streaming.
+
+## Next production milestone
+
+1. Add screen and window capture and bring each camera's audio into the mixer.
+2. Run independent overlays and edit titles from the production desk.
+3. Create and rearrange scenes and edit their layers on a visual canvas.
+
+The acceptance run uses two cameras, one shared screen and three simultaneous graphics. While Program records, the operator edits a lower third, removes the scoreboard and cuts between cameras. The resulting recording must show each change and continue playing through the whole sequence.
+
+## Report a problem
+
+Open an issue with your operating system, LiveForge build number, input type and steps to reproduce it. For problems during a production, include which outputs were running and what happened to Preview, Program and the recording. Synthetic media or test bars make a report easier to share and reproduce.
