@@ -1,13 +1,22 @@
 $ErrorActionPreference = 'Stop'
 
+function Wait-ForProcess($Process, [string] $Description, [int] $Timeout) {
+    if (!$Process.WaitForExit($Timeout * 1000)) {
+        $Process.Kill($true)
+        throw "$Description did not finish within $Timeout seconds."
+    }
+    if ($Process.ExitCode -ne 0) {
+        throw "$Description failed with exit code $($Process.ExitCode)."
+    }
+}
+
 $installer = Get-ChildItem 'dist/*-setup.exe' | Select-Object -First 1
 if (!$installer) {
     throw 'Windows setup executable is missing.'
 }
-$install = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
-if ($install.ExitCode -ne 0) {
-    throw "Windows setup failed with exit code $($install.ExitCode)."
-}
+Write-Host 'Installing LiveForge'
+$install = Start-Process $installer.FullName -ArgumentList '/S' -PassThru
+Wait-ForProcess $install 'Windows setup' 120
 
 $installRoot = Join-Path $env:LOCALAPPDATA 'Programs/LiveForge'
 $binary = Join-Path $installRoot 'app/liveforge.exe'
@@ -23,11 +32,15 @@ $env:QT_QUICK_BACKEND = 'software'
 Remove-Item Env:QT_PLUGIN_PATH, Env:QML_IMPORT_PATH, Env:QML2_IMPORT_PATH, Env:GST_PLUGIN_PATH, Env:GST_PLUGIN_PATH_1_0 -ErrorAction SilentlyContinue
 
 function Invoke-LiveForge([string] $Arguments) {
+    Write-Host "Running LiveForge $Arguments"
     $process = Start-Process $binary -ArgumentList $Arguments -WorkingDirectory $work.FullName `
-        -RedirectStandardError "$work/liveforge.log" -Wait -PassThru
-    if ($process.ExitCode -ne 0) {
+        -RedirectStandardOutput "$work/liveforge-out.log" -RedirectStandardError "$work/liveforge.log" -PassThru
+    try {
+        Wait-ForProcess $process 'LiveForge' 45
+    } catch {
+        Get-Content "$work/liveforge-out.log"
         Get-Content "$work/liveforge.log"
-        throw "LiveForge exited with code $($process.ExitCode)."
+        throw
     }
 }
 
@@ -40,7 +53,13 @@ if ((Get-Item "$work/program-00000.mkv").Length -lt 10000) {
     throw 'The installed app did not produce a Program recording.'
 }
 
-$uninstall = Start-Process (Join-Path $installRoot 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
-if ($uninstall.ExitCode -ne 0 -or (Test-Path $binary)) {
+Write-Host 'Uninstalling LiveForge'
+$uninstall = Start-Process (Join-Path $installRoot 'Uninstall.exe') -ArgumentList '/S' -PassThru
+Wait-ForProcess $uninstall 'Windows uninstall' 45
+$until = (Get-Date).AddSeconds(20)
+while ((Test-Path $binary) -and (Get-Date) -lt $until) {
+    Start-Sleep -Milliseconds 200
+}
+if (Test-Path $binary) {
     throw 'Windows uninstall failed.'
 }

@@ -20,8 +20,10 @@ def receiver_command(port, target, nginx):
             "-c", "copy", "-flush_packets", "1", str(target),
         ]
     config = target.with_suffix(".conf")
+    identity = "user root root;" if os.geteuid() == 0 else ""
     config.write_text(f"""
 load_module "{nginx}";
+{identity}
 daemon off;
 master_process off;
 error_log stderr info;
