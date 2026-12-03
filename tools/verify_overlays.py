@@ -47,6 +47,14 @@ def changed_title(before, after):
     )
 
 
+def scoreboard_text_pixels(frame):
+    # The exact score glyph positions vary with the platform's default font.
+    return sum(
+        min(pixel(frame, x, y)) > 175
+        for y in range(29, 63) for x in range(488, 570)
+    )
+
+
 def verify(binary, directory):
     directory.mkdir(parents=True, exist_ok=False)
     graphic = directory / "corner.png"
@@ -65,12 +73,13 @@ def verify(binary, directory):
     assert changed_title(preview, edit) > 140
     assert changed_title(edit, hidden) < 15 and changed_title(hidden, switch) < 15
     for frame in (opening, preview, edit):
-        red, green, blue = pixel(frame, 490, 36)
-        assert min(red, green, blue) > 175, (red, green, blue)
+        red, green, blue = pixel(frame, 480, 40)
+        assert red > 195 and green > 145 and blue < 175, (red, green, blue)
+        assert scoreboard_text_pixels(frame) > 12
     for frame in (opening, preview, edit, hidden, switch, restored):
         red, green, blue = pixel(frame, 460, 253)
         assert red > 195 and green > 195 and blue < 80, (red, green, blue)
-    assert sum(abs(a - b) for a, b in zip(pixel(edit, 490, 36), pixel(hidden, 490, 36))) > 75
+    assert scoreboard_text_pixels(hidden) == 0 and pixel(hidden, 480, 40)[1] < 50
     assert max(pixel(hidden, 70, 60)) > 150 and max(pixel(switch, 70, 60)) < 12
     assert max(blackout) < 16
     assert changed_title(switch, restored) < 15
