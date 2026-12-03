@@ -77,6 +77,9 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "v$VERSION" >/dev/null 2>&1; then
+              gh release view "v$VERSION" --json assets --jq '.assets[].name' | grep -qx "LiveForge-$VERSION-windows-x64-setup.exe" && exit 0
+              (cd dist && sha256sum "LiveForge-$VERSION-windows-x64-setup.exe" > SHA256SUMS-windows)
+              gh release upload "v$VERSION" dist/*-setup.exe dist/SHA256SUMS-windows
               exit 0
           fi
           (
@@ -86,3 +89,33 @@ jobs:
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "LiveForge $VERSION" --prerelease \
               --notes $'Development preview for x86-64.\n\n- Windows 11: Run the unsigned setup executable and open LiveForge from Start.\n- Ubuntu 24.04: Open the DEB with the package installer or install it using APT.\n\nThe packages were installed and used to record Program on the build runners.' \
               dist/*-setup.exe dist/*.deb dist/SHA256SUMS
+  publish-linux:
+    needs: linux
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: liveforge-development-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.LINUX_RUN }}
+          name: liveforge-ubuntu-development
+          path: dist
+      - name: Publish the verified Ubuntu package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+              exit 0
+          fi
+          (cd dist && sha256sum "liveforge_${VERSION}_amd64.deb" > SHA256SUMS-ubuntu)
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "LiveForge $VERSION" --prerelease \
+              --notes $'Development preview for x86-64.\n\nOpen the Ubuntu 24.04 DEB with a package installer, or run `sudo apt install ./liveforge_0.16.0_amd64.deb`.\n\nThe Ubuntu package passed installation, desktop launch and a local Program recording.' \
+              dist/*.deb dist/SHA256SUMS-ubuntu

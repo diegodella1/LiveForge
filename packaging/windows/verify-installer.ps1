@@ -27,8 +27,11 @@ if (!(Test-Path (Join-Path $menu 'LiveForge.lnk'))) {
 
 $work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'liveforge-installed')
 $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
-$env:QT_QPA_PLATFORM = 'offscreen'
+$env:QT_QPA_PLATFORM = 'windows'
 $env:QT_QUICK_BACKEND = 'software'
+$env:QT_FORCE_STDERR_LOGGING = '1'
+$env:QT_DEBUG_PLUGINS = '1'
+$env:GST_DEBUG = 'GST_REGISTRY:4,GST_PLUGIN_LOADING:4'
 Remove-Item Env:QT_PLUGIN_PATH, Env:QML_IMPORT_PATH, Env:QML2_IMPORT_PATH, Env:GST_PLUGIN_PATH, Env:GST_PLUGIN_PATH_1_0 -ErrorAction SilentlyContinue
 
 function Invoke-LiveForge([string] $Arguments) {
@@ -38,12 +41,13 @@ function Invoke-LiveForge([string] $Arguments) {
     try {
         Wait-ForProcess $process 'LiveForge' 45
     } catch {
-        Get-Content "$work/liveforge-out.log"
-        Get-Content "$work/liveforge.log"
+        Get-Content "$work/liveforge-out.log" -Tail 50
+        Get-Content "$work/liveforge.log" -Tail 120
         throw
     }
 }
 
+Invoke-LiveForge '--version'
 Invoke-LiveForge '--ui-snapshot workspace.png'
 if ((Get-Item "$work/workspace.png").Length -lt 1024) {
     throw 'The installed app did not render the workspace.'

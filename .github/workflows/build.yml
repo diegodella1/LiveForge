@@ -111,7 +111,11 @@ jobs:
           version=$(sed -nE 's/^project\(LiveForge VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)
           test -n "$version"
           if gh release view "v$version" >/dev/null 2>&1; then
-            echo "Version $version is already published."
+            if ! gh release view "v$version" --json assets --jq '.assets[].name' |
+                grep -Fxq "LiveForge-$version-windows-x64-setup.exe"; then
+              (cd dist && sha256sum "LiveForge-$version-windows-x64-setup.exe" > SHA256SUMS-windows)
+              gh release upload "v$version" dist/*-setup.exe dist/SHA256SUMS-windows
+            fi
             exit 0
           fi
           (
