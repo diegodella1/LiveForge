@@ -1,0 +1,9 @@
+/build/
+/dist/
+/pkg/
+/src/
+*.user
+/.local-runtime/
+/packaging/linux/src/
+/packaging/linux/pkg/
+__pycache__/

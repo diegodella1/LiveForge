@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Measure independent audio levels and follow-video in a Program recording."""
+import argparse
+from array import array
+import math
+import os
+from pathlib import Path
+import subprocess
+
+from verify_av import run
+
+
+def tone(file, color, frequency):
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=640x360:r=30",
+        "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000",
+        "-t", "12", "-c:v", "libx264", "-c:a", "aac", str(file))
+
+
+def levels(file, second):
+    pcm = run("ffmpeg", "-v", "error", "-i", str(file), "-ss", str(second), "-t", "0.2",
+              "-vn", "-ar", "48000", "-ac", "1", "-f", "s16le", "-",
+              stdout=subprocess.PIPE).stdout
+    samples = array("h", pcm)
+    assert len(samples) == 9600, len(samples)
+    result = []
+    for frequency in (600, 1000):
+        phase = math.tau * frequency / 48000
+        sine = sum(sample * math.sin(i * phase) for i, sample in enumerate(samples))
+        cosine = sum(sample * math.cos(i * phase) for i, sample in enumerate(samples))
+        result.append(2 * math.hypot(sine, cosine) / len(samples))
+    return result
+
+
+def verify(binary, directory):
+    directory.mkdir(parents=True, exist_ok=False)
+    red, blue = directory / "red.mp4", directory / "blue.mp4"
+    tone(red, "red", 600)
+    tone(blue, "blue", 1000)
+    env = os.environ.copy()
+    env.pop("QT_QPA_PLATFORMTHEME", None)
+    env.pop("QT_STYLE_OVERRIDE", None)
+    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    run(str(binary.resolve()), "--smoke", "9", "--record", str(directory / "mix.mkv"),
+        "--audio-mix-test", str(directory / "mix.liveforge"),
+        "--bank-file", str(red), "--bank-file", str(blue), env=env, timeout=25)
+    mix = directory / "mix-00000.mkv"
+    first, second = levels(mix, 1.35)
+    red_only, muted = levels(mix, 3)
+    reduced, restored = levels(mix, 5)
+    faded, still_on = levels(mix, 7.3)
+    assert first > 500 and 0.36 < second / first < 0.65, (first, second)
+    assert red_only > first * 0.85 and muted < second * 0.05, (red_only, muted)
+    assert 0.18 < reduced / first < 0.32 and restored > second * 0.85, (reduced, restored)
+    assert faded < first * 0.05 and still_on > second * 0.85, (faded, still_on)
+    print(f"PASS independent gain, mute, meters, follow and project reload; 600/1000 Hz "
+          f"amplitudes: {first:.1f}/{second:.1f}, {red_only:.1f}/{muted:.1f}, "
+          f"{reduced:.1f}/{restored:.1f}, {faded:.1f}/{still_on:.1f}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    verify(args.binary, args.directory.resolve())

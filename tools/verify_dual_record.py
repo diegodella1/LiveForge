@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Verify two independent Program recorders and destination collision handling."""
+
+import argparse
+from array import array
+import json
+import os
+from pathlib import Path
+import subprocess
+
+from verify_av import pixel, run
+
+
+def inspect(path):
+    return json.loads(run(
+        "ffprobe", "-v", "error", "-show_entries", "stream=codec_type:format=duration",
+        "-of", "json", str(path), stdout=subprocess.PIPE,
+    ).stdout)
+
+
+def peak(path, second):
+    data = run(
+        "ffmpeg", "-v", "error", "-ss", str(second), "-i", str(path),
+        "-vn", "-t", "0.4", "-ac", "1", "-f", "s16le", "-", stdout=subprocess.PIPE,
+    ).stdout
+    return max((abs(sample) for sample in array("h", data)), default=0)
+
+
+def verify(binary, directory):
+    directory.mkdir(parents=True, exist_ok=False)
+    env = os.environ.copy()
+    env.pop("QT_QPA_PLATFORMTHEME", None)
+    env.pop("QT_STYLE_OVERRIDE", None)
+    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    run(str(binary.resolve()), "--smoke", "8", "--record", str(directory / "a.mkv"),
+        "--record-backup", str(directory / "b.mkv"), env=env, timeout=28)
+    primary, secondary = [directory / f"{name}-00000.mkv" for name in ("a", "b")]
+    for media in (primary, secondary):
+        info = inspect(media)
+        assert {stream["codec_type"] for stream in info["streams"]} == {"video", "audio"}, info
+        assert peak(media, 1) > 250, f"Missing tone in {media}"
+    assert float(inspect(primary)["format"]["duration"]) >= 6.5
+    assert 2.0 <= float(inspect(secondary)["format"]["duration"]) <= 5.0
+    assert max(pixel(primary, 6)) < 12, "Program did not keep recording after Recorder B stopped"
+    assert peak(primary, 6) > 250
+    collision = directory / "collision.mkv"
+    run(str(binary.resolve()), "--smoke", "6", "--record", str(collision),
+        "--record-backup", str(collision), env=env, timeout=26)
+    assert len(list(directory.glob("collision-*.mkv"))) == 1
+    assert float(inspect(directory / "collision-00000.mkv")["format"]["duration"]) >= 4.5
+    # Occupy the splitmux file with a directory so the real recording sink cannot open it.
+    (directory / "unwritable-00000.mkv").mkdir()
+    primary_on_failure = directory / "survivor.mkv"
+    run(str(binary.resolve()), "--smoke", "6", "--record", str(primary_on_failure),
+        "--record-backup", str(directory / "unwritable.mkv"), "--expect-backup-failure",
+        env=env, timeout=26)
+    primary_media = directory / "survivor-00000.mkv"
+    assert float(inspect(primary_media)["format"]["duration"]) >= 4.5
+    assert peak(primary_media, 4) > 250
+    clip = directory / "aux-source.mp4"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
+        "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000", "-t", "6",
+        "-c:v", "libx264", "-c:a", "aac", str(clip))
+    run(str(binary.resolve()), "--smoke", "7", "--record", str(directory / "program-only.mkv"),
+        "--record-backup", str(directory / "aux.mkv"), "--clip", str(clip), "--backup-aux",
+        env=env, timeout=27)
+    assert peak(directory / "program-only-00000.mkv", 2) < 100, "Aux clip leaked into Program"
+    assert peak(directory / "aux-00000.mkv", 2) > 250, "Aux did not contain the clip"
+    print("PASS independent recorders, sink failure recovery, and an isolated Aux 1 audio route")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    verify(args.binary, args.directory.resolve())

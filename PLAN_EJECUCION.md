@@ -1,0 +1,81 @@
+# LiveForge — Plan de ejecución
+
+El proyecto termina con una versión general instalable y aprobada en Windows 11 y Ubuntu 24.04. La cobertura se mide contra el [PRD](PRD_LiveForge.md), la matriz de capacidades y los cuatro flujos de aprobación. M0–M6 entregan incrementos ejecutables y evidencia acumulada. Las validaciones con hardware y cuentas autorizadas forman parte de la ejecución.
+
+## Secuencia y condiciones de cierre
+
+| Hito | Depende de | Entrega | Evidencia para cerrar |
+|---|---|---|---|
+| M0 · Viabilidad | Acceso a ambos SO, cámara, GPU y toolchain | Repo, builds, CI, inventario, ADRs y banco de prueba | G0/G1 en ambos SO. Medir la ruta GPU/HTML de G2 durante M0 y resolver su diseño antes de integrar M1 |
+| M1 · Vivo básico | M0 y diseño G2 validado | Preview/program, cut/fade, cámara, clip, respaldo, audio, escena, HTML transparente, proyecto guardado, grabación y RTMP | AT-001/002 y 2 h del perfil Corte M1 por SO. Medir A/V e inyectar fallos de cámara y red durante grabación y stream |
+| M2 · Composición y audio | M1 | Overlays, escenas anidadas, efectos, transiciones, buses, DSP y mix-minus | Perfil Base de 2 h, AT-003/004, audio sin duplicación y exclusión selectiva de señales en el retorno |
+| M3 · Transporte y grabación | M2 y G3 | NDI/SRT/RTSP, múltiples destinos, salidas auxiliares, fullscreen, segundo grabador e ISO | AT-005/006/009, verificar aislamiento de cada rama y ensayar el perfil Producción |
+| M4 · Invitados | M2, recepción NDI de M3 y G4 para Zoom | Entrada y retorno de invitados por las rutas previstas para Zoom, Teams y Meet | AT-007 con cuatro invitados reales, reconexión, permisos, mute, pantalla compartida y mix-minus |
+| M5 · Canal y control | M1–M3. Puede avanzar mientras se valida M4 | Rundown, horarios, fallback, macros, datos, API, control remoto, MIDI, PTZ y tally | AT-013/014 y 72 h del perfil Canal, con reinicio, clips faltantes, llegada tardía y recuperación |
+| M6 · Producto instalable | M1–M5 y resolución de dependencias de release | Funciones avanzadas, instaladores, documentación operativa y certificación | Auditoría de todos los AT y perfiles aplicables, instalación limpia AT-015, ensayo de producción y aprobación de producto |
+
+G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware pueden investigarse desde M0. Las decisiones de backend se registran como ADR. Al cerrar M0, estimar M1 y los hitos restantes por bloques según resultados, capacidad y acceso a equipos. Revisar la estimación al cerrar cada hito.
+
+## Trabajo pendiente después del prototipo en Omarchy
+
+El prototipo ya permite operar un vivo básico, grabar, emitir por RTMP, usar una escena PiP, manejar una gráfica HTML local y reproducir una playlist. Las pruebas cortas locales son evidencia de esas funciones. Los hitos M0–M6 se cierran con las pruebas del PRD en Windows 11 y Ubuntu 24.04.
+
+| Orden | Frente | Trabajo pendiente | Evidencia de cierre |
+|---|---|---|---|
+| 1 | Plataformas, reloj y recuperación | Ejecutar CI y probar instalación limpia de desarrollo por SO. Medir cámara real, reloj, codificación por GPU y latencia del compositor/HTML. Implementar reloj común, recuperación de fuentes y separación de motor e interfaz antes de ampliar el ruteo | G0–G2, 30 min con cámara y medición de deriva por SO. Captura con pérdida y reconexión. Perfil Corte M1 de 2 h, AT-001/002/006/011 |
+| 2 | Escenas, medios y UX | Generalizar la escena PiP a capas editables, presets, transiciones, key y corrección. Completar fuentes de pantalla/captura, catálogo y relink. Ampliar HTML y overlays con límites, fallo aislado y controles. Revisar flujo y teclado en ambos SO | AT-003/008/009 y §9.4 del PRD. Proyecto portátil con medios faltantes, edición segura en Preview y capas reproducibles |
+| 3 | Audio y salidas | Incorporar selección de dispositivos, buses, medidores por fuente, seguimiento, DSP y mix-minus. Completar grabación A/B, ISO con audio y referencia temporal, salidas múltiples, NDI/SRT/RTSP, reconexión y preflight de recursos | G3 y AT-004/005/006. Detener o romper una rama con las otras activas. Perfil Producción de 8 h. Verificar señales exclusivas en retornos |
+| 4 | Canal y control | Pasar de playlist a rundown con precarga, in/out, horarios, prioridades y retorno de contingencia. Persistir cursor y acciones confirmadas. Completar datos, macros, API y controles físicos | AT-012/013/014, ensayo con archivos faltantes, evento atrasado, cambio de zona y reinicio. Perfil Canal de 72 h |
+| 5 | Invitados y hardware | Validar primero las rutas autorizadas de Zoom, Teams y Meet. Completar retorno A/V, mix-minus, permisos y reconexión. Certificar salidas y dispositivos de control con la matriz de hardware | G4 y AT-007 con cuatro invitados reales. Registrar versiones y condiciones de cada proveedor |
+| 6 | Certificación y entrega | Auditar cobertura P0/P1/P2, resolver brechas por escenario, instalar y actualizar en máquinas limpias. Preparar guías, proyectos de ejemplo, licencias y reporte de los límites certificados | AT-010/015, UX §9.4 y ensayo de producción en los cuatro escenarios de aprobación |
+
+**Siguiente corte técnico.** El segundo grabador ya pasó la prueba local con audio, destinos independientes, detención y fallo de escritura aislados. El siguiente corte es medir y estabilizar la sincronía con pulsos repetidos, y ejecutar el banco de reloj, dispositivos y salidas por plataforma. Priorizar la ruta cámara → escena → grabación cuando haya acceso al hardware de referencia. La [matriz de capacidades](docs/requirements.csv) conserva los pendientes por requisito.
+
+**Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.
+
+
+## Arranque de M0 en orden de dependencia
+
+1. Inventariar repo, toolchains, máquinas y dispositivos disponibles. Documentar CPU, GPU, memoria, drivers, capturadoras, audio, almacenamiento y red. Registrar faltantes por plataforma.
+2. Crear presets CMake y CI para ambos sistemas. Implementar patrón de video con contador y pulso sincronizado de audio. Guardar el artefacto reproducible y registrar versiones y comandos.
+3. Ejecutar G0 y G1 con la misma metodología en ambos SO. Ingerir cámara y archivo, componer y grabar 30 minutos, y medir desfase A/V, deriva, cuadros tardíos y duplicados.
+4. Probar G2 con una gráfica HTML representativa, transparencia y codificación hardware. Medir las copias CPU/GPU, los tiempos por frame y la estabilidad. Fijar backend por plataforma antes de ampliar el compositor y la UI.
+5. En paralelo con las pruebas, revisar las capacidades comprometidas, asignar cada requisito a un hito y priorizar las compras, cuentas y sesiones de laboratorio según qué pruebas habilitan. Obtener del responsable de producto los proyectos y equipos representativos para la aceptación final.
+
+## Diseño de interfaz durante la ejecución
+
+- **M0.** Definir el lenguaje visual y prototipar tres recorridos: preparar un vivo, operar al aire y recuperar una salida. Revisar el prototipo con operadores mientras avanzan las pruebas del motor.
+- **M1.** Aplicar los componentes QML al vivo básico conectado al motor real. Validar visibilidad de estados, teclado, escalado y comprensión de los fallos de cámara y red.
+- **M2–M5.** Incorporar ruteo, invitados y rundown en sus hitos. Repetir los recorridos críticos al introducir controles o paneles nuevos.
+- **M6.** Ensayar instalación, primera apertura y operación en ambos SO según §9.4 del PRD. Corregir y volver a probar los bloqueos antes de aprobar el instalador.
+
+## Banco de inputs y composición por capas
+
+1. **Banco de archivos reutilizables.** Darle a cada input una identidad persistente, nombre, estado, orden visual y una ruta portable. Agregar, duplicar, renombrar, reordenar, relocalizar, reproducir, pausar y quitar archivos. Comprobar en un MKV que dos archivos independientes siguen en las capas correctas después de reordenar y reabrir el proyecto.
+2. **Dispositivos y ciclo de vida.** Extender el banco a cámara, audio, captura de pantalla y fuentes de red, con estados propios, reconexión y reemplazo de medios conservando las referencias. Separar el catálogo guardado de los decodificadores activos. Probar desconexión, cambio de dispositivo, pausa y reapertura mientras las ramas sanas siguen.
+3. **Varias escenas y capas ordenables.** Migrar la escena PiP conservando los proyectos existentes. Separar identidad de escena, identidad de capa y referencia al input. Incorporar posición, tamaño, recorte, opacidad, visibilidad y orden. Los cambios se preparan en Preview y se aplican a Program en una toma explícita. Validar composición y audio de dos escenas que comparten una fuente.
+4. **Edición visual y anidación.** Incorporar manipulación en el lienzo, teclado, alineación y guías de áreas seguras. Admitir escenas anidadas con detección de ciclos. Medir el uso de CPU/GPU, validar degradación con cargas grandes y repetir la prueba de usabilidad en Windows y Ubuntu.
+
+La matriz de capacidades conserva las pruebas de COMP-001/002/004, PRJ-003 y de cada tipo de input. La prueba inicial del banco de archivos cubre referencias y grabación en Omarchy. El ciclo de vida de dispositivos y el editor general se cierran con sus propias pruebas.
+
+## Seguimiento y cierre por requisito
+
+Usar la matriz de capacidades del PRD y agregar campos de hito y escenario de producción. Vincular cada fila al requisito, prueba, versión, backend, estado y evidencia por SO. Los requisitos transversales se verifican en el primer hito que los habilita y se vuelven a verificar en el candidato final. Registrar en el progreso qué pruebas se ejecutaron, dónde, con qué versión y qué falta. Si una integración queda bloqueada, identificar el proveedor o hardware, el impacto en la operación y la decisión necesaria para cerrar la fila.
+
+## Aprobación del producto instalable
+
+Probar el mismo candidato que se va a distribuir, en máquinas limpias y con los dispositivos certificados. Cada escenario usa medios, gráficas, atajos y dispositivos representativos. Ejecutar la lista de acciones acordada para cada flujo y verificar sus resultados. Registrar y resolver los fallos que impidan el resultado esperado.
+
+| Escenario | Resultado que debe demostrar LiveForge |
+|---|---|
+| Vivo multicámara | Preparar un proyecto, hacer cortes y fundidos, operar audio y gráficas, emitir y grabar. Ante pérdida de cámara o de un destino, se preservan las ramas sanas |
+| Entrevista remota | Asignar fuentes, operar el retorno sin eco, mostrar pantalla compartida y recuperar un invitado que se reconecta mediante las rutas documentadas por plataforma |
+| Evento con grabación ISO | Obtener program e ISO reproducibles y sincronizados, operar salidas requeridas y aislar un fallo de grabador o destino |
+| Canal lineal | Completar el perfil de 72 h con programación, overlays, reemplazo de clips faltantes y reanudación sin ejecutar acciones confirmadas dos veces |
+
+Para aprobar la versión general se requiere:
+
+- Instaladores versionados por SO. Verificar instalación, primer arranque, actualización conservando proyectos y desinstalación. Documentar dispositivos, drivers y dependencias opcionales.
+- Matriz auditada con evidencia de P0/P1/P2 por plataforma. Resolver toda brecha que afecte el alcance comprometido mediante validación técnica o decisión expresa de producto según el PRD. Ejecutar los ensayos aplicables de rendimiento y recuperación en los equipos de referencia.
+- Guías de instalación, operación y diagnóstico, proyectos de ejemplo propios y notas de migración de los flujos validados. Entregar changelog, manifest, SBOM, licencias y límites por plataforma.
+- Aprobación del responsable de producto tras operar los escenarios acordados. Un fallo que impida salir al aire, recuperar continuidad, mantener sincronía o reproducir una grabación comprometida requiere corrección y nuevo ensayo antes de distribuir.

@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Test RTMP receiver restart while Program is recorded to disk."""
+import argparse
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import socket
+import subprocess
+import time
+
+from verify_av import run
+
+
+@contextmanager
+def receiver(endpoint, target):
+    with target.with_suffix(".log").open("wb") as log, subprocess.Popen([
+        "ffmpeg", "-hide_banner", "-nostdin", "-listen", "1", "-i", endpoint,
+        "-c", "copy", "-flush_packets", "1", str(target),
+    ], stderr=log) as process:
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+
+
+def wait_media(target, sender, receiver_process):
+    deadline = time.monotonic() + 9
+    while not target.exists() or target.stat().st_size < 20_000:
+        if time.monotonic() > deadline or sender.poll() is not None or receiver_process.poll() is not None:
+            raise RuntimeError(f"RTMP receiver did not receive media in {target}")
+        time.sleep(0.1)
+
+
+def verify(binary, directory, cancel):
+    directory.mkdir(parents=True, exist_ok=False)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    endpoint = f"rtmp://127.0.0.1:{port}/live/verify"
+    original, resumed = directory / "receiver.flv", directory / "resumed.flv"
+    env = os.environ.copy()
+    env.pop("QT_QPA_PLATFORMTHEME", None)
+    env.pop("QT_STYLE_OVERRIDE", None)
+    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    sender = None
+    try:
+        with receiver(endpoint, original) as first:
+            time.sleep(0.5)
+            sender = subprocess.Popen([
+                str(binary.resolve()), "--smoke", "12", "--record", str(directory / "session.mkv"),
+                "--local-rtmp", endpoint, "--cancel-stream-retry" if cancel else "--expect-stream-recovery",
+            ], env=env)
+            wait_media(original, sender, first)
+        time.sleep(1.6)
+        with receiver(endpoint, resumed) as second:
+            if not cancel:
+                wait_media(resumed, sender, second)
+            if sender.wait(timeout=22) != 0:
+                raise RuntimeError("Sender did not complete the retry scenario while recording")
+            if cancel and (second.poll() is not None or resumed.exists()):
+                raise RuntimeError("The destination received a connection after retry cancellation")
+    finally:
+        if sender and sender.poll() is None:
+            sender.kill()
+            sender.wait()
+    recording = directory / "session-00000.mkv"
+    for media in [original, recording] + ([] if cancel else [resumed]):
+        run("ffmpeg", "-v", "error", "-xerror", "-i", str(media), "-fps_mode", "passthrough",
+            "-enc_time_base:v", "1:1000", "-f", "null", "-")
+        for track in ("v:0", "a:0"):
+            timestamps = run("ffprobe", "-v", "error", "-select_streams", track,
+                             "-show_entries", "packet=dts_time", "-of", "csv=p=0", str(media),
+                             stdout=subprocess.PIPE).stdout.splitlines()
+            times = [float(stamp) for stamp in timestamps]
+            assert len(times) >= 15 and all(a < b for a, b in zip(times, times[1:])), (media, track)
+    duration = float(run("ffprobe", "-v", "error", "-show_entries", "format=duration",
+                         "-of", "csv=p=0", str(recording), stdout=subprocess.PIPE).stdout)
+    assert duration >= 10.5, duration
+    if cancel:
+        print(f"PASS cancelled RTMP retry; Program recorded {duration:.2f} s")
+    else:
+        print(f"PASS RTMP receiver restarted ({original.stat().st_size} + {resumed.stat().st_size} bytes); "
+              f"Program recorded {duration:.2f} s")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--cancel", action="store_true")
+    args = parser.parse_args()
+    verify(args.binary, args.directory.resolve(), args.cancel)

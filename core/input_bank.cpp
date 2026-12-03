@@ -1,0 +1,802 @@
+#include "studio.h"
+#include "media_caps.h"
+
+#include <QFileInfo>
+#include <QImageReader>
+#include <QPainter>
+#include <QUuid>
+#include <algorithm>
+
+namespace {
+constexpr auto imageVideo =
+    "video/x-raw,format=BGRA,width=1920,height=1080,framerate=30/1,pixel-aspect-ratio=1/1";
+
+QString channel(const QString &token, char track)
+{
+    return QStringLiteral("lf-input-%1-%2").arg(token).arg(QChar::fromLatin1(track));
+}
+
+void closeDecoder(GstElement *&decoder)
+{
+    if (!decoder)
+        return;
+    gst_element_set_state(decoder, GST_STATE_NULL);
+    gst_object_unref(decoder);
+    decoder = nullptr;
+}
+}
+
+bool Studio::validMediaSlot(int slot)
+{
+    return slot >= firstMediaSlot && slot <= firstMediaSlot + mediaLibraryLimit && sceneIndex(slot) < 0;
+}
+
+bool Studio::isImageFile(const QString &path)
+{
+    const auto suffix = QFileInfo(path).suffix().toLower();
+    return suffix == "png" || suffix == "jpg" || suffix == "jpeg"
+        || suffix == "webp" || suffix == "bmp";
+}
+
+bool Studio::isHtmlFile(const QString &path)
+{
+    const auto suffix = QFileInfo(path).suffix().toLower();
+    return suffix == "html" || suffix == "htm";
+}
+
+bool Studio::isRemotePage(const QUrl &url)
+{
+    return url.isValid() && url.scheme() == "https" && !url.host().isEmpty()
+        && url.userInfo().isEmpty() && (url.port() == -1 || url.port() == 443);
+}
+
+bool Studio::setMediaLocation(MediaInput &input, const QUrl &url)
+{
+    const bool remote = isRemotePage(url);
+    const QFileInfo file(url.toLocalFile());
+    if (!remote && (!url.isLocalFile() || !file.isFile() || !file.isReadable())) {
+        report(tr("Choose a readable local file or a public HTTPS page."));
+        return false;
+    }
+    input.path = remote ? QString::fromUtf8(url.toEncoded()) : file.absoluteFilePath();
+    input.web = remote || isHtmlFile(input.path);
+    input.image = !input.web && isImageFile(input.path);
+    return true;
+}
+
+QUrl Studio::mediaUrl(const MediaInput &input)
+{
+    if (input.web && isRemotePage(QUrl(input.path)))
+        return QUrl(input.path);
+    return QUrl::fromLocalFile(input.path);
+}
+
+bool Studio::mediaExists(const MediaInput &input)
+{
+    if (!mediaUrl(input).isLocalFile())
+        return true;
+    const QFileInfo file(input.path);
+    return file.isFile() && file.isReadable();
+}
+
+bool Studio::sceneReferencesMedia(int slot) const
+{
+    return std::any_of(scenes_.begin(), scenes_.end(), [slot](const auto &scene) { return scene.references(slot); });
+}
+
+bool Studio::mediaInputOnAir(const MediaInput &input) const
+{
+    return sourceOnAir(input.slot) || (input.decoder && !input.hasAlpha() && !input.audio.follow
+        && !input.audio.muted && input.audio.gain > 0.0);
+}
+
+Studio::MediaInput *Studio::mediaInput(int slot) const
+{
+    const auto found = std::find_if(mediaInputs_.begin(), mediaInputs_.end(),
+                                    [slot](const auto &entry) { return entry->slot == slot; });
+    return found == mediaInputs_.end() ? nullptr : found->get();
+}
+
+QString Studio::inputName(int slot) const
+{
+    const QStringList fixed{tr("Color bars"), tr("Black"), tr("Clip"), tr("Camera A"),
+                            tr("Camera B"), tr("Scene")};
+    if (slot == sceneSlots[0])
+        return tr("Scene A");
+    if (slot == sceneSlots[1])
+        return tr("Scene B");
+    if (slot >= 0 && slot < fixed.size())
+        return fixed.at(slot);
+    const auto *input = mediaInput(slot);
+    return input ? input->name : tr("Unavailable");
+}
+
+QVariantList Studio::mediaInputs() const
+{
+    QVariantList result;
+    for (const auto &input : mediaInputs_) {
+        result.append(QVariantMap{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
+                                  {"state", input->state},
+                                  {"replacing", bool(input->replacement)}, {"path", input->path},
+                                  {"image", input->image}, {"web", input->web}, {"loaded", input->loaded},
+                                  {"available", input->bin && input->decoder}});
+    }
+    return result;
+}
+
+bool Studio::attachMediaInput(MediaInput &input)
+{
+    const auto videoChannel = channel(input.channelToken, 'v');
+    const auto audioChannel = channel(input.channelToken, 'a');
+    auto graph = QStringLiteral(
+        "intervideosrc channel=%1 timeout=18446744073709551615 ! %2 ! tee name=image allow-not-linked=true "
+        "image. ! queue name=main_out max-size-buffers=3 leaky=downstream "
+        "image. ! queue name=preview_out max-size-buffers=2 leaky=downstream "
+        "interaudiosrc channel=%3 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
+        "! %4 ! level name=input_meter interval=100000000 ! volume name=input_trim "
+        "! volume name=input_gain mute=true "
+        "! queue name=audio_out max-size-time=200000000 leaky=downstream "
+    ).arg(videoChannel, QString::fromLatin1(input.hasAlpha() ? imageVideo : LiveForgeMedia::video),
+          audioChannel, QString::fromLatin1(LiveForgeMedia::audio));
+
+    QStringList outputs{"main_out", "preview_out"};
+    QStringList targets{"mix", "preview"};
+    QStringList gates{QString{}, QString{}};
+    for (int scene = 0; scene < int(sceneSlots.size()); ++scene) {
+        for (int branch = 0; branch < sceneBranchCount; ++branch) {
+            const auto name = sceneInputName(scene, branch);
+            const auto outlet = name + "_out";
+            if (input.hasAlpha()) {
+                const auto gate = outlet + "_gate";
+                graph += QStringLiteral(
+                    "image. ! valve name=%1 drop=true drop-mode=transform-to-gap "
+                    "! queue name=%2 max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+                ).arg(gate, outlet);
+                targets.append(QStringLiteral("scene_mixer_%1").arg(scene));
+                gates.append(gate);
+            } else {
+                graph += QStringLiteral("image. ! identity name=%1 silent=true ").arg(outlet);
+                targets.append(name);
+                gates.append(QString{});
+            }
+            outputs.append(outlet);
+        }
+    }
+    outputs.append("audio_out");
+    targets.append("audio_mix");
+    gates.append(QString{});
+
+    GError *error = nullptr;
+    auto *bin = gst_parse_bin_from_description(graph.toUtf8().constData(), FALSE, &error);
+    if (error || !bin) {
+        g_clear_error(&error);
+        if (bin)
+            gst_object_unref(bin);
+        return false;
+    }
+
+    for (size_t i = 0; i < input.links.size(); ++i) {
+        auto *queue = gst_bin_get_by_name(GST_BIN(bin), outputs[qsizetype(i)].toLatin1().constData());
+        auto *source = gst_element_get_static_pad(queue, "src");
+        auto *ghost = gst_ghost_pad_new(outputs[qsizetype(i)].toLatin1().constData(), source);
+        gst_object_unref(source);
+        gst_object_unref(queue);
+        if (!ghost || !gst_element_add_pad(bin, ghost)) {
+            if (ghost)
+                gst_object_unref(ghost);
+            gst_object_unref(bin);
+            return false;
+        }
+    }
+    if (!gst_bin_add(GST_BIN(pipeline_), bin)) {
+        gst_object_unref(bin);
+        return false;
+    }
+    input.bin = bin;
+    for (size_t i = 0; i < input.links.size(); ++i) {
+        auto &link = input.links[i];
+        link.target = gst_bin_get_by_name(GST_BIN(pipeline_), targets[qsizetype(i)].toLatin1().constData());
+        auto *padTemplate = gst_element_class_get_pad_template(GST_ELEMENT_GET_CLASS(link.target), "sink_%u");
+        link.pad = gst_element_request_pad(link.target, padTemplate, nullptr, nullptr);
+        auto *source = gst_element_get_static_pad(bin, outputs[qsizetype(i)].toLatin1().constData());
+        const bool linked = link.pad && gst_pad_link(source, link.pad) == GST_PAD_LINK_OK;
+        gst_object_unref(source);
+        if (!linked) {
+            detachMediaInput(input);
+            return false;
+        }
+        if (!gates[qsizetype(i)].isEmpty()) {
+            link.gate = gst_bin_get_by_name(GST_BIN(bin), gates[qsizetype(i)].toLatin1().constData());
+            g_object_set(link.pad, "alpha", 0.0, nullptr);
+        }
+    }
+    g_object_set(input.links[0].pad, "alpha", 0.0, "zorder", guint(input.slot), nullptr);
+    input.gain = gst_bin_get_by_name(GST_BIN(bin), "input_gain");
+    input.audioTrim = gst_bin_get_by_name(GST_BIN(bin), "input_trim");
+    input.audioMeter = gst_bin_get_by_name(GST_BIN(bin), "input_meter");
+    g_object_set(input.audioTrim, "volume", input.audio.gain, "mute", input.audio.muted, nullptr);
+    if (!gst_element_sync_state_with_parent(bin)) {
+        detachMediaInput(input);
+        return false;
+    }
+    return true;
+}
+
+void Studio::openMediaInput(MediaInput &input)
+{
+    input.browser.reset();
+    closeDecoder(input.decoder);
+    input.receivedPicture.store(false, std::memory_order_relaxed);
+    input.loadError.clear();
+    if (!mediaExists(input)) {
+        input.state = tr("Missing");
+        return;
+    }
+    if (input.web) {
+        openWebInput(input);
+        return;
+    }
+    if (input.image) {
+        openImageInput(input);
+        return;
+    }
+    const auto graph = QStringLiteral(
+        "uridecodebin name=decoder caps=\"video/x-raw; audio/x-raw\" "
+        "decoder. ! queue ! video/x-raw ! videoconvert ! videoscale add-borders=true ! videorate "
+        "! %1 ! intervideosink name=picture channel=%2 "
+        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %3 "
+        "! interaudiosink channel=%4 async=false"
+    ).arg(QString::fromLatin1(LiveForgeMedia::video), channel(input.channelToken, 'v'),
+          QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'));
+
+    GError *error = nullptr;
+    input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);
+    if (error || !input.decoder) {
+        g_clear_error(&error);
+        closeDecoder(input.decoder);
+        input.state = tr("Error");
+        return;
+    }
+    auto *reader = gst_bin_get_by_name(GST_BIN(input.decoder), "decoder");
+    const auto uri = QUrl::fromLocalFile(input.path).toEncoded();
+    g_object_set(reader, "uri", uri.constData(), nullptr);
+    gst_object_unref(reader);
+    auto *picture = gst_bin_get_by_name(GST_BIN(input.decoder), "picture");
+    auto *pad = gst_element_get_static_pad(picture, "sink");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
+        +[](GstPad *sourcePad, GstPadProbeInfo *info, gpointer) {
+            if (GST_EVENT_TYPE(gst_pad_probe_info_get_event(info)) == GST_EVENT_EOS) {
+                auto *sink = gst_pad_get_parent_element(sourcePad);
+                if (sink) {
+                    gst_element_post_message(sink, gst_message_new_application(
+                        GST_OBJECT(sink), gst_structure_new_empty("liveforge-bank-ended")));
+                    gst_object_unref(sink);
+                }
+            }
+            return GST_PAD_PROBE_OK;
+        }, nullptr, nullptr);
+    gst_object_unref(pad);
+    gst_object_unref(picture);
+    watchMediaPicture(input);
+    input.state = tr("Loading");
+    if (gst_element_set_state(input.decoder, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        closeDecoder(input.decoder);
+        input.state = tr("Error");
+    }
+}
+
+void Studio::watchMediaPicture(MediaInput &input)
+{
+    auto *sink = gst_bin_get_by_name(GST_BIN(input.decoder), "picture");
+    auto *pad = gst_element_get_static_pad(sink, "sink");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
+        +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+            static_cast<std::atomic_bool *>(data)->store(true, std::memory_order_release);
+            return GST_PAD_PROBE_REMOVE;
+        }, &input.receivedPicture, nullptr);
+    gst_object_unref(pad);
+    gst_object_unref(sink);
+}
+
+void Studio::openImageInput(MediaInput &input)
+{
+    QImageReader reader(input.path);
+    reader.setAutoTransform(true);
+    const auto image = reader.read();
+    input.state = tr("Error");
+    if (image.isNull())
+        return;
+
+    QImage canvas(1920, 1080, QImage::Format_ARGB32);
+    if (canvas.isNull())
+        return;
+    canvas.fill(Qt::transparent);
+    const auto size = image.size().scaled(canvas.size(), Qt::KeepAspectRatio);
+    const QPoint center((canvas.width() - size.width()) / 2, (canvas.height() - size.height()) / 2);
+    {
+        QPainter painter(&canvas);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawImage(QRect(center, size), image);
+    }
+    const auto graph = QStringLiteral(
+        "appsrc name=still format=time caps=video/x-raw,format=BGRA,width=1920,height=1080,framerate=0/1,pixel-aspect-ratio=1/1 "
+        "! imagefreeze is-live=true ! %1 ! intervideosink name=picture channel=%2"
+    ).arg(QString::fromLatin1(imageVideo), channel(input.channelToken, 'v'));
+    GError *error = nullptr;
+    input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);
+    if (error || !input.decoder) {
+        g_clear_error(&error);
+        closeDecoder(input.decoder);
+        return;
+    }
+    auto *buffer = gst_buffer_new_allocate(nullptr, canvas.sizeInBytes(), nullptr);
+    if (!buffer) {
+        closeDecoder(input.decoder);
+        return;
+    }
+    gst_buffer_fill(buffer, 0, canvas.constBits(), canvas.sizeInBytes());
+    GST_BUFFER_PTS(buffer) = 0;
+    GST_BUFFER_DURATION(buffer) = GST_SECOND / 30;
+    auto *source = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(input.decoder), "still"));
+    gst_app_src_push_buffer(source, buffer);
+    gst_app_src_end_of_stream(source);
+    gst_object_unref(source);
+    watchMediaPicture(input);
+    if (gst_element_set_state(input.decoder, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        closeDecoder(input.decoder);
+        return;
+    }
+    input.state = tr("Loading");
+}
+
+void Studio::openWebInput(MediaInput &input)
+{
+    input.state = tr("Error");
+    if (!htmlAvailable()) {
+        input.loadError = tr("Browser sources require Chromium and Python 3 on Linux.");
+        if (input.bin)
+            report(input.loadError);
+        return;
+    }
+    const auto graph = QStringLiteral(
+        "appsrc name=web_frame format=time is-live=true do-timestamp=true max-buffers=2 leaky-type=downstream "
+        "! %1 ! intervideosink name=picture channel=%2 sync=false async=false"
+    ).arg(QString::fromLatin1(imageVideo), channel(input.channelToken, 'v'));
+    GError *error = nullptr;
+    input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);
+    if (error || !input.decoder) {
+        g_clear_error(&error);
+        closeDecoder(input.decoder);
+        return;
+    }
+    watchMediaPicture(input);
+    if (gst_element_set_state(input.decoder, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        closeDecoder(input.decoder);
+        return;
+    }
+    input.state = tr("Loading");
+    input.browser = std::make_unique<BrowserRenderer>();
+    connect(input.browser.get(), &BrowserRenderer::failed, this, [this, &input](const QString &reason) {
+        closeDecoder(input.decoder);
+        input.state = tr("Error");
+        input.loadError = reason;
+        if (input.bin) {
+            updateSceneActivity(true);
+            report(tr("Browser input %1 failed. %2").arg(input.name, reason));
+            emit mediaInputsChanged();
+        }
+    });
+    connect(input.browser.get(), &BrowserRenderer::frameReady, this, [this, &input](const QImage &image) {
+        if (!input.decoder)
+            return;
+        const auto canvas = image.scaled(1920, 1080, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                                 .convertToFormat(QImage::Format_ARGB32);
+        auto *buffer = gst_buffer_new_allocate(nullptr, canvas.sizeInBytes(), nullptr);
+        if (!buffer || canvas.isNull()) {
+            if (buffer)
+                gst_buffer_unref(buffer);
+            return;
+        }
+        gst_buffer_fill(buffer, 0, canvas.constBits(), canvas.sizeInBytes());
+        GST_BUFFER_DURATION(buffer) = GST_SECOND / 30;
+        auto *source = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(input.decoder), "web_frame"));
+        const auto status = gst_app_src_push_buffer(source, buffer);
+        gst_object_unref(source);
+        if (status == GST_FLOW_OK && input.state != tr("Ready")) {
+            input.state = tr("Ready");
+            if (input.bin)
+                emit mediaInputsChanged();
+        }
+    });
+    input.browser->start(mediaUrl(input));
+}
+
+void Studio::detachMediaInput(MediaInput &input)
+{
+    if (input.replacement) {
+        detachMediaInput(*input.replacement);
+        input.replacement.reset();
+    }
+    input.browser.reset();
+    closeDecoder(input.decoder);
+    if (!input.bin)
+        return;
+    for (auto &link : input.links) {
+        if (link.pad) {
+            if (auto *source = gst_pad_get_peer(link.pad)) {
+                gst_pad_unlink(source, link.pad);
+                gst_object_unref(source);
+            }
+            gst_element_release_request_pad(link.target, link.pad);
+            gst_object_unref(link.pad);
+        }
+        if (link.target)
+            gst_object_unref(link.target);
+        if (link.gate)
+            gst_object_unref(link.gate);
+        link = {};
+    }
+    gst_element_set_state(input.bin, GST_STATE_NULL);
+    if (input.gain)
+        gst_object_unref(input.gain);
+    if (input.audioTrim)
+        gst_object_unref(input.audioTrim);
+    if (input.audioMeter)
+        gst_object_unref(input.audioMeter);
+    gst_bin_remove(GST_BIN(pipeline_), input.bin);
+    input.gain = nullptr;
+    input.audioTrim = nullptr;
+    input.audioMeter = nullptr;
+    input.audio.peak = 0.0;
+    input.bin = nullptr;
+}
+
+void Studio::clearMediaInputs()
+{
+    for (auto &input : mediaInputs_)
+        detachMediaInput(*input);
+    mediaInputs_.clear();
+}
+
+int Studio::addMediaInput(const QUrl &url, bool load)
+{
+    if (!pipeline_)
+        return -1;
+    if (mediaInputs_.size() >= mediaLibraryLimit) {
+        report(tr("The project media library is full."));
+        return -1;
+    }
+    int slot = firstMediaSlot;
+    while (!validMediaSlot(slot) || mediaInput(slot))
+        ++slot;
+    auto input = std::make_unique<MediaInput>();
+    if (!setMediaLocation(*input, url))
+        return -1;
+    input->slot = slot;
+    input->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    input->state = tr("In library");
+    input->name = (url.isLocalFile() ? QFileInfo(input->path).completeBaseName() : url.host()).left(80);
+    if (input->name.isEmpty())
+        input->name = tr("Media %1").arg(slot - firstMediaSlot + 1);
+    mediaInputs_.push_back(std::move(input));
+    if (load) {
+        if (setMediaInputLoaded(slot, true))
+            return slot;
+        mediaInputs_.pop_back();
+        return -1;
+    }
+    emit mediaInputsChanged();
+    return slot;
+}
+
+bool Studio::setMediaInputLoaded(int slot, bool load)
+{
+    auto *input = mediaInput(slot);
+    if (!pipeline_ || !input)
+        return false;
+    if (input->loaded == load)
+        return true;
+    if (load) {
+        if (std::count_if(mediaInputs_.begin(), mediaInputs_.end(), [](const auto &entry) {
+            return entry->loaded;
+        }) >= maxLoadedMedia) {
+            report(tr("Four library sources are already loaded. Unload one first."));
+            return false;
+        }
+        if (!attachMediaInput(*input)) {
+            report(tr("Could not load the media source."));
+            return false;
+        }
+        report({});
+        openMediaInput(*input);
+        updateMediaMix(mixAmount_);
+    } else {
+        if (mediaInputOnAir(*input) || sceneReferencesMedia(slot)) {
+            report(tr("Remove the source from Program and both scenes before unloading it."));
+            return false;
+        }
+        if (preview_ == slot)
+            select(1);
+        detachMediaInput(*input);
+        input->state = mediaExists(*input) ? tr("In library") : tr("Missing");
+        report({});
+    }
+    input->loaded = load;
+    emit mediaInputsChanged();
+    return true;
+}
+
+int Studio::duplicateMediaInput(int slot)
+{
+    const auto *input = mediaInput(slot);
+    if (!input)
+        return -1;
+    const auto name = input->name.left(72) + tr(" copy");
+    const auto audio = input->audio;
+    const int duplicate = addMediaInput(mediaUrl(*input), false);
+    if (duplicate >= 0) {
+        mediaInput(duplicate)->audio = {audio.gain, audio.muted, audio.follow, 0.0};
+        renameMediaInput(duplicate, name);
+    }
+    return duplicate;
+}
+
+void Studio::relinkMediaInput(int slot, const QUrl &url)
+{
+    auto *input = mediaInput(slot);
+    const QFileInfo file(url.toLocalFile());
+    const bool remote = isRemotePage(url);
+    if (!input || !pipeline_ || (!remote && (!url.isLocalFile() || !file.isFile() || !file.isReadable())))
+        return;
+    if (input->replacement) {
+        report(tr("A replacement is already being prepared."));
+        return;
+    }
+    if (mediaInputOnAir(*input)) {
+        report(tr("Take the input off Program before relinking it."));
+        return;
+    }
+    const bool web = remote || isHtmlFile(file.filePath());
+    if (input->web != web || (!web && input->image != isImageFile(file.filePath()))) {
+        report(tr("Choose another source of the same type."));
+        return;
+    }
+    if (input->loaded && !input->bin) {
+        if (!attachMediaInput(*input)) {
+            report(tr("Could not attach the media input."));
+            return;
+        }
+        for (int index = 0; index < int(scenes_.size()); ++index) {
+            if (scenes_[index].references(slot))
+                applyScene(index);
+        }
+    }
+    input->path = remote ? QString::fromUtf8(url.toEncoded()) : file.absoluteFilePath();
+    report({});
+    if (input->loaded) {
+        openMediaInput(*input);
+        updateSceneActivity(true);
+    } else {
+        input->state = tr("In library");
+    }
+    emit mediaInputsChanged();
+}
+
+bool Studio::changeMediaSource(const QString &id, const QUrl &url)
+{
+    const auto found = std::find_if(mediaInputs_.begin(), mediaInputs_.end(),
+                                    [&id](const auto &entry) { return entry->id == id; });
+    if (!pipeline_ || found == mediaInputs_.end()) {
+        report(tr("The input is no longer in this project."));
+        return false;
+    }
+    auto &input = **found;
+    if (mediaInputOnAir(input)) {
+        report(tr("Take the input off Program before changing its source."));
+        return false;
+    }
+    if (input.replacement) {
+        report(tr("A replacement is already being prepared."));
+        return false;
+    }
+
+    auto next = std::make_unique<MediaInput>();
+    if (!setMediaLocation(*next, url))
+        return false;
+    next->slot = input.slot;
+    next->id = input.id;
+    next->name = input.name;
+    next->loaded = input.loaded;
+    next->audio = {input.audio.gain, input.audio.muted, input.audio.follow, 0.0};
+    if (!next->loaded) {
+        next->state = tr("In library");
+        *found = std::move(next);
+    } else {
+        openMediaInput(*next);
+        if (!next->decoder || next->state == tr("Error")) {
+            report(next->loadError.isEmpty() ? tr("The replacement source could not open.") : next->loadError);
+            detachMediaInput(*next);
+            return false;
+        }
+        input.replacementStarted.start();
+        input.replacement = std::move(next);
+    }
+    report({});
+    emit mediaInputsChanged();
+    return true;
+}
+
+void Studio::reloadWebInput(int slot)
+{
+    if (const auto *input = mediaInput(slot); input && input->web && input->loaded)
+        relinkMediaInput(slot, mediaUrl(*input));
+}
+
+void Studio::renameMediaInput(int slot, const QString &name)
+{
+    auto *input = mediaInput(slot);
+    const auto value = name.trimmed();
+    if (!input || value.isEmpty() || value.size() > 80 || input->name == value)
+        return;
+    input->name = value;
+    emit mediaInputsChanged();
+}
+
+void Studio::moveMediaInput(int slot, int steps)
+{
+    if (steps != -1 && steps != 1)
+        return;
+    for (size_t i = 0; i < mediaInputs_.size(); ++i) {
+        if (mediaInputs_[i]->slot != slot)
+            continue;
+        const auto target = qsizetype(i) + steps;
+        if (target >= 0 && target < qsizetype(mediaInputs_.size())) {
+            std::swap(mediaInputs_[i], mediaInputs_[target]);
+            emit mediaInputsChanged();
+        }
+        return;
+    }
+}
+
+void Studio::removeMediaInput(int slot)
+{
+    const auto found = std::find_if(mediaInputs_.begin(), mediaInputs_.end(),
+                                   [slot](const auto &input) { return input->slot == slot; });
+    if (found == mediaInputs_.end())
+        return;
+    if (mediaInputOnAir(**found) || sceneReferencesMedia(slot)) {
+        report(tr("Remove the source from Program and both scenes before deleting it."));
+        return;
+    }
+    if (preview_ == slot)
+        select(1);
+    detachMediaInput(**found);
+    mediaInputs_.erase(found);
+    report({});
+    emit mediaInputsChanged();
+}
+
+void Studio::playMediaInput(int slot, bool play)
+{
+    auto *input = mediaInput(slot);
+    if (!input || !input->bin || input->hasAlpha())
+        return;
+    if (play && (!input->decoder || input->state == tr("Ended"))) {
+        openMediaInput(*input);
+        if (!transitioning())
+            updateMediaMix(1);
+        emit mediaInputsChanged();
+    } else if (input->decoder) {
+        gst_element_set_state(input->decoder, play ? GST_STATE_PLAYING : GST_STATE_PAUSED);
+    }
+}
+
+bool Studio::pollMediaInput(MediaInput &input)
+{
+    if (!input.decoder)
+        return false;
+    auto *bus = gst_element_get_bus(input.decoder);
+    const auto previous = input.state;
+    while (auto *message = gst_bus_pop(bus)) {
+        const auto type = GST_MESSAGE_TYPE(message);
+        if (type == GST_MESSAGE_ERROR) {
+            GError *error = nullptr;
+            gst_message_parse_error(message, &error, nullptr);
+            if (error)
+                input.loadError = QString::fromUtf8(error->message);
+            g_clear_error(&error);
+            gst_message_unref(message);
+            input.state = tr("Error");
+            input.browser.reset();
+            closeDecoder(input.decoder);
+            if (input.gain)
+                g_object_set(input.gain, "mute", TRUE, nullptr);
+            break;
+        }
+        if (type == GST_MESSAGE_EOS || (type == GST_MESSAGE_APPLICATION
+            && gst_structure_has_name(gst_message_get_structure(message), "liveforge-bank-ended"))) {
+            input.state = tr("Ended");
+        } else if (!input.web && type == GST_MESSAGE_STATE_CHANGED
+                   && GST_MESSAGE_SRC(message) == GST_OBJECT(input.decoder)) {
+            GstState state;
+            GstState pending;
+            gst_message_parse_state_changed(message, nullptr, &state, &pending);
+            if (pending == GST_STATE_VOID_PENDING && state >= GST_STATE_PAUSED)
+                input.state = state == GST_STATE_PLAYING ? (input.image ? tr("Ready") : tr("Playing")) : tr("Paused");
+        }
+        gst_message_unref(message);
+    }
+    gst_object_unref(bus);
+    return previous != input.state;
+}
+
+void Studio::pollMediaInputs()
+{
+    for (auto &entry : mediaInputs_) {
+        const bool changed = pollMediaInput(*entry);
+        if (!entry->replacement) {
+            if (changed)
+                emit mediaInputsChanged();
+            continue;
+        }
+        auto &next = *entry->replacement;
+        pollMediaInput(next);
+        QString rejection;
+        if (mediaInputOnAir(*entry)) {
+            rejection = tr("The input was taken to Program before the replacement was ready.");
+        } else if (!next.decoder || next.state == tr("Error")) {
+            rejection = next.loadError.isEmpty() ? tr("The replacement source could not open.") : next.loadError;
+        } else if (!next.receivedPicture.load(std::memory_order_acquire)) {
+            if (!entry->replacementStarted.hasExpired(12000))
+                continue;
+            rejection = tr("The replacement source did not return a picture.");
+        } else {
+            const auto &audio = entry->audio;
+            next.audio = {audio.gain, audio.muted, audio.follow, 0.0};
+            if (!attachMediaInput(next))
+                rejection = tr("Could not attach the replacement source.");
+        }
+        if (!rejection.isEmpty()) {
+            detachMediaInput(next);
+            entry->replacement.reset();
+            report(rejection);
+            emit mediaInputsChanged();
+            continue;
+        }
+
+        const auto slot = entry->slot;
+        auto previous = std::move(entry);
+        entry = std::move(previous->replacement);
+        entry->name = previous->name;
+        for (int index = 0; index < int(scenes_.size()); ++index) {
+            if (scenes_[index].references(slot))
+                applyScene(index);
+        }
+        if (preview_ == slot)
+            select(slot);
+        detachMediaInput(*previous);
+        if (!transitioning())
+            updateMediaMix(1);
+        report({});
+        emit mediaInputsChanged();
+    }
+}
+
+void Studio::updateMediaMix(double amount)
+{
+    for (auto &input : mediaInputs_) {
+        if (!input->bin)
+            continue;
+        const int slot = input->slot;
+        double alpha = slot == program_ ? 1.0 : 0.0;
+        if (transitioning()) {
+            if (slot == program_ && program_ > fadeTarget_)
+                alpha = 1 - amount;
+            if (slot == fadeTarget_)
+                alpha = fadeTarget_ > program_ ? amount : 1.0;
+        }
+        const auto gain = audioFollowGain(slot, input->audio.follow, amount);
+        g_object_set(input->links[0].pad, "alpha", alpha, nullptr);
+        g_object_set(input->gain, "mute", !input->decoder || gain == 0.0, "volume", gain, nullptr);
+    }
+}

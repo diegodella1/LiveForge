@@ -1,0 +1,29 @@
+# Development checkpoint
+
+Milestone: M0 in progress, with early M1 and later workflow slices available for local testing. Product target remains PRD 1.2.
+
+- Local source build uses C++20, CMake, Qt Quick and GStreamer.
+- The Omarchy preview has live Program/Preview, cut/fade, two camera slots, local clips, PNG and local HTML graphic, T-bar and fade to black, master gain/peak, project open/save, a basic playlist, default audio input, a two-layer scene, a fullscreen Program display, independent segmented Program recordings A and B, an Aux 1 audio route for B, a video-only ISO and one RTMP output.
+- Validation lives in [validation.md](validation.md). [Requirements](requirements.csv) tracks platform readiness and tests.
+- The local host camera passed a short video probe with hardware access. Version 0.16.0 has development packages for Arch and Ubuntu 24.04. The Ubuntu package installed and launched offscreen in an isolated Noble environment. The Windows workflow and Ubuntu hardware tests remain unrun.
+- Next gate: run G0/G1 with a real camera and measured A/V on both reference platforms for 30 minutes, then compare GPU and browser paths in G2. Complete project handling, scene layout, source recovery and the other M1 requirements before accepting the profile.
+
+The next timing task is to preserve clip input PTS through the compositor and quantify startup latency under load. Use the repeated flash/beep harness before and after changing the input path. Two 70-second 0.7.0 controlled runs passed after dropping stale queued compositor frames and gating unused scene inputs. Production certification remains open.
+
+The local file bank now attaches independent inputs and preserves references through reorder, relink and project load. Next, extend the lifecycle to devices and replace the single PiP struct with scene and layer records, keeping existing projects loadable.
+
+The scene renderer now supports two extra configurable layers. Their order, persistence and on-air edit lock were tested in Program recordings. Next, create separate scene records with independent Preview and Program instances, then validate editing one while another remains on air.
+
+Scene A/B now use independent compositor instances and project records. The next functional slice is preserving physical camera assignments and testing disconnect and recovery while another source remains on Program. Dynamic scene creation and nested layers are still open.
+
+The integrated media library now separates stored assets from loaded video and image sources. The source strip and camera panel expose more operating state. Model persistent device identity next and validate hotplug without stopping Program. Shared libraries, network sources and bulk relinking remain open.
+
+Add input now separates cameras, video, images, public HTTPS and local HTML. Browser sources and the existing overlay use isolated renderers. Camera assignments persist when the backend supplies a stable identity, with retries while disconnected. Physical hotplug under active outputs, browser audio and editing, more source types and Windows/Ubuntu qualification remain open.
+
+The operating workspace now has a persistent source column and a build identifier. Projects support in-place save and one previous revision. Autosave and recovery after an abrupt shutdown remain pending.
+
+The operator workspace now uses a horizontal input bank below the monitors and groups the operations for each source in its contextual menu. Graphics and recording controls have their own menus. The workspace keeps its project title and build identifier.
+
+Created video, image and Browser inputs can now change source type in place. Loaded inputs stage a decodable picture before replacement. Scene references and the project library retain the same input identity.
+
+The audio mixer now exposes independent faders, mute and pre-fader peaks for local videos, Clip and the default microphone. Video channels can follow Program transitions or stay on independently. RTMP can retry a dropped destination while Program recording continues. Screen capture, configurable audio devices and additional audio buses remain open for the multicamera profile.

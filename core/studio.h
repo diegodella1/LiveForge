@@ -1,0 +1,405 @@
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <memory>
+#include <vector>
+
+#include <QElapsedTimer>
+#include <QImage>
+#include <QObject>
+#include <QStringList>
+#include <QTimer>
+#include <QUrl>
+#include <QUuid>
+#include <QVariantMap>
+#include <QVariantList>
+#include <gst/gst.h>
+#include "browser_renderer.h"
+#include "program_relay.h"
+
+class QJsonValue;
+
+class Studio final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(int preview READ preview NOTIFY selectionChanged)
+    Q_PROPERTY(int program READ program NOTIFY selectionChanged)
+    Q_PROPERTY(QString projectName READ projectName NOTIFY projectChanged)
+    Q_PROPERTY(bool hasProject READ hasProject NOTIFY projectChanged)
+    Q_PROPERTY(bool htmlAvailable READ htmlAvailable CONSTANT)
+    Q_PROPERTY(int fadeMilliseconds READ fadeMilliseconds NOTIFY statusChanged)
+    Q_PROPERTY(bool blackoutAudio READ blackoutAudio NOTIFY statusChanged)
+    Q_PROPERTY(bool blackedOut READ blackedOut NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList mediaInputs READ mediaInputs NOTIFY mediaInputsChanged)
+    Q_PROPERTY(QVariantList cameraInputs READ cameraInputs NOTIFY cameraInputsChanged)
+    Q_PROPERTY(QVariantList audioChannels READ audioChannels NOTIFY mediaInputsChanged)
+    Q_PROPERTY(QVariantMap audioSettings READ audioSettings NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QVariantMap audioLevels READ audioLevels NOTIFY meterChanged)
+    Q_PROPERTY(QVariantList extraLayers READ extraLayers NOTIFY sceneChanged)
+    Q_PROPERTY(QVariantMap scene READ scene NOTIFY sceneChanged)
+    Q_PROPERTY(int sceneEditorIndex READ sceneEditorIndex NOTIFY sceneChanged)
+    Q_PROPERTY(bool sceneEditable READ sceneEditable NOTIFY selectionChanged)
+    Q_PROPERTY(bool transitioning READ transitioning NOTIFY selectionChanged)
+    Q_PROPERTY(QString notice READ notice NOTIFY statusChanged)
+    Q_PROPERTY(QString backupRecordState READ backupRecordState NOTIFY statusChanged)
+    Q_PROPERTY(QString recordState READ recordState NOTIFY statusChanged)
+    Q_PROPERTY(QString microphoneState READ microphoneState NOTIFY statusChanged)
+    Q_PROPERTY(QString isoState READ isoState NOTIFY statusChanged)
+    Q_PROPERTY(QString streamState READ streamState NOTIFY statusChanged)
+    Q_PROPERTY(bool streaming READ streaming NOTIFY statusChanged)
+    Q_PROPERTY(int streamRetryCount READ streamRetryCount NOTIFY statusChanged)
+    Q_PROPERTY(QString sourceState READ sourceState NOTIFY statusChanged)
+    Q_PROPERTY(QString overlayState READ overlayState NOTIFY statusChanged)
+    Q_PROPERTY(bool auxiliaryClip READ auxiliaryClip WRITE setAuxiliaryClip NOTIFY statusChanged)
+    Q_PROPERTY(bool auxiliaryMic READ auxiliaryMic WRITE setAuxiliaryMic NOTIFY statusChanged)
+    Q_PROPERTY(qreal peak READ peak NOTIFY meterChanged)
+    Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY playlistChanged)
+    Q_PROPERTY(int playlistIndex READ playlistIndex NOTIFY playlistChanged)
+    Q_PROPERTY(bool playlistRunning READ playlistRunning NOTIFY playlistChanged)
+    Q_PROPERTY(bool playlistRepeat READ playlistRepeat WRITE setPlaylistRepeat NOTIFY playlistChanged)
+    Q_PROPERTY(bool tone READ tone NOTIFY statusChanged)
+public:
+    explicit Studio(QObject *parent = nullptr);
+    ~Studio() override;
+    bool start();
+    int preview() const { return preview_; }
+    int program() const { return program_; }
+    QString projectName() const;
+    bool hasProject() const { return !projectUrl_.isEmpty(); }
+    QVariantList mediaInputs() const;
+    QVariantList cameraInputs() const;
+    QVariantList audioChannels() const;
+    QVariantMap audioSettings() const;
+    QVariantMap audioLevels() const;
+    Q_INVOKABLE QString inputName(int slot) const;
+    QVariantMap scene() const;
+    QVariantList extraLayers() const;
+    bool sceneEditable() const;
+    int sceneEditorIndex() const { return sceneEditorIndex_; }
+    bool transitioning() const { return fade_.isValid() || manualFade_; }
+    bool htmlAvailable() const;
+    int fadeMilliseconds() const { return configuredFadeMilliseconds_; }
+    bool blackoutAudio() const { return blackoutAudio_; }
+    bool blackedOut() const { return blackedOut_; }
+    QString notice() const { return notice_; }
+    QString backupRecordState() const { return backupRecord_.state; }
+    QString recordState() const { return record_.state; }
+    QString microphoneState() const { return micState_; }
+    QString isoState() const { return iso_.state; }
+    QString streamState() const { return stream_.state; }
+    bool streaming() const { return !streamUrl_.isEmpty(); }
+    int streamRetryCount() const { return streamRetryCount_; }
+    QString sourceState() const { return sourceState_; }
+    QString overlayState() const { return overlayState_; }
+    bool auxiliaryClip() const { return auxiliaryClip_; }
+    bool auxiliaryMic() const { return auxiliaryMic_; }
+    void setAuxiliaryClip(bool enabled);
+    void setAuxiliaryMic(bool enabled);
+    qreal peak() const { return peak_; }
+    QStringList playlistNames() const;
+    int playlistIndex() const { return playlistIndex_; }
+    bool playlistRunning() const { return playlistRunning_; }
+    bool playlistRepeat() const { return playlistRepeat_; }
+    void setPlaylistRepeat(bool repeat);
+    bool tone() const { return tone_; }
+    unsigned cameraFrames(int slot = 0) const
+    {
+        return camera_[slot].frames.load(std::memory_order_relaxed);
+    }
+    bool requestCameraProbeInterruption(int slot);
+
+    Q_INVOKABLE void select(int index);
+    Q_INVOKABLE void take(int milliseconds = 0);
+    Q_INVOKABLE void moveTBar(double position);
+    Q_INVOKABLE void editScene(int index);
+    Q_INVOKABLE void configureLayer(int row, int source, int size, int x, int y, int opacity, bool visible);
+    Q_INVOKABLE void swapLayers();
+    Q_INVOKABLE void configureScene(int background, int inset, int size, int horizontal, int vertical, int opacity);
+    Q_INVOKABLE void toggleBlackout();
+    Q_INVOKABLE void configureTransitions(int milliseconds, bool fadeProgramAudio);
+    Q_INVOKABLE int addMediaInput(const QUrl &url, bool load = true);
+    Q_INVOKABLE bool acceptsWebAddress(const QUrl &url) const { return isRemotePage(url); }
+    Q_INVOKABLE void reloadWebInput(int slot);
+    Q_INVOKABLE bool setMediaInputLoaded(int slot, bool load);
+    Q_INVOKABLE int duplicateMediaInput(int slot);
+    Q_INVOKABLE void relinkMediaInput(int slot, const QUrl &url);
+    Q_INVOKABLE bool changeMediaSource(const QString &id, const QUrl &url);
+    Q_INVOKABLE void renameMediaInput(int slot, const QString &name);
+    Q_INVOKABLE void moveMediaInput(int slot, int steps);
+    Q_INVOKABLE void removeMediaInput(int slot);
+    Q_INVOKABLE void playMediaInput(int slot, bool play);
+    Q_INVOKABLE void loadClip(const QUrl &url);
+    Q_INVOKABLE void playClip(bool play);
+    Q_INVOKABLE void appendPlaylist(const QList<QUrl> &urls);
+    Q_INVOKABLE void movePlaylistClip(int from, int to);
+    Q_INVOKABLE void removePlaylistClip(int index);
+    Q_INVOKABLE void startPlaylist(int index = 0);
+    Q_INVOKABLE void stopPlaylist();
+    Q_INVOKABLE QStringList cameras();
+    Q_INVOKABLE bool loadCamera(int index, int slot = 0);
+    Q_INVOKABLE void clearCamera(int slot);
+    Q_INVOKABLE void loadOverlay(const QUrl &url);
+    Q_INVOKABLE void setOverlay(bool visible);
+    Q_INVOKABLE void setTone(bool enabled);
+    Q_INVOKABLE void setProgramDisplayActive(bool active);
+    Q_INVOKABLE void setGain(double gain);
+    Q_INVOKABLE void setMicrophone(bool enabled);
+    Q_INVOKABLE void setMicrophoneGain(double gain);
+    Q_INVOKABLE void configureInputAudio(int slot, double gain, bool muted, bool follow);
+    Q_INVOKABLE void recordTo(const QUrl &url);
+    Q_INVOKABLE void recordBackupTo(const QUrl &url, bool auxiliary = false);
+    Q_INVOKABLE void recordIsoTo(const QUrl &url, int source);
+    Q_INVOKABLE void stopIso();
+    Q_INVOKABLE void streamTo(const QString &url, bool reconnect = true);
+    Q_INVOKABLE void stopRecording();
+    Q_INVOKABLE void stopBackupRecording();
+    Q_INVOKABLE void stopStreaming();
+    Q_INVOKABLE void saveProject(const QUrl &url);
+    Q_INVOKABLE void saveCurrentProject();
+    Q_INVOKABLE void openPreviousProject();
+    Q_INVOKABLE void openProject(const QUrl &url);
+    Q_INVOKABLE QVariantList checkMediaFiles() const;
+
+signals:
+    void selectionChanged();
+    void projectChanged();
+    void sceneChanged();
+    void mediaInputsChanged();
+    void cameraInputsChanged();
+    void statusChanged();
+    void meterChanged();
+    void audioSettingsChanged();
+    void playlistChanged();
+    void monitorFrame(bool program, const QImage &frame);
+    void graphicPreview(const QImage &frame);
+    void programDisplayFrame(const QImage &frame);
+    void fatalError();
+    void outputError();
+
+private:
+    struct Scene {
+        int background = 0;
+        int inset = -1;
+        int size = 34;
+        int horizontal = 94;
+        int vertical = 92;
+        int opacity = 100;
+        bool contains(int source) const
+        {
+            return background == source || (inset == source && opacity > 0);
+        }
+    };
+
+    struct Layer {
+        int source = -1;
+        int size = 30;
+        int x = 5;
+        int y = 5;
+        int opacity = 100;
+        bool visible = true;
+    };
+
+    struct SceneEntry {
+        Scene composition;
+        std::array<Layer, 2> layers{};
+        bool active = false;
+        bool contains(int source) const;
+        bool references(int source) const;
+        Layer layerAt(int branch) const;
+    };
+
+    static constexpr std::array<int, 2> sceneSlots{5, 12};
+    static constexpr int sceneBranchCount = 4;
+    static QString sceneInputName(int scene, int branch);
+    static int sceneIndex(int slot);
+    static QVariantMap sceneValues(const Scene &scene);
+    static QVariantList layerValues(const std::array<Layer, 2> &layers);
+
+    struct InputLink {
+        GstElement *target = nullptr;
+        GstPad *pad = nullptr;
+        GstElement *gate = nullptr;
+    };
+
+    struct InputAudio {
+        double gain = 1.0;
+        bool muted = false;
+        bool follow = true;
+        double peak = 0.0;
+    };
+
+    static constexpr int microphoneAudioSlot = -1;
+    static QVariantMap audioValues(const InputAudio &settings);
+    static bool readAudioValues(const QJsonValue &value, InputAudio &settings);
+    InputAudio *inputAudio(int slot);
+    void applyInputAudio(int slot);
+    double audioFollowGain(int slot, bool follow, double amount) const;
+    void updateLevel(GstMessage *message, const GstStructure *data);
+
+    struct MediaInput {
+        int slot = -1;
+        QString id;
+        QString name;
+        QString path;
+        QString state;
+        QString loadError;
+        const QString channelToken = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        std::atomic_bool receivedPicture{false};
+        bool image = false;
+        bool web = false;
+        bool hasAlpha() const { return image || web; }
+        bool loaded = false;
+        GstElement *bin = nullptr;
+        GstElement *decoder = nullptr;
+        GstElement *gain = nullptr;
+        GstElement *audioTrim = nullptr;
+        GstElement *audioMeter = nullptr;
+        InputAudio audio;
+        std::unique_ptr<BrowserRenderer> browser;
+        std::unique_ptr<MediaInput> replacement;
+        QElapsedTimer replacementStarted;
+        // Program, Preview, the scene branches, then Program audio.
+        std::array<InputLink, 3 + sceneSlots.size() * sceneBranchCount> links{};
+    };
+
+    static constexpr int firstMediaSlot = 8;
+    static constexpr int maxLoadedMedia = 4;
+    static constexpr int mediaLibraryLimit = 64;
+    static bool validMediaSlot(int slot);
+    static bool isImageFile(const QString &path);
+    static bool isHtmlFile(const QString &path);
+    static bool isRemotePage(const QUrl &url);
+    bool setMediaLocation(MediaInput &input, const QUrl &url);
+    static QUrl mediaUrl(const MediaInput &input);
+    static bool mediaExists(const MediaInput &input);
+    bool sceneReferencesMedia(int slot) const;
+    bool mediaInputOnAir(const MediaInput &input) const;
+    MediaInput *mediaInput(int slot) const;
+    bool attachMediaInput(MediaInput &input);
+    void detachMediaInput(MediaInput &input);
+    void openMediaInput(MediaInput &input);
+    void openImageInput(MediaInput &input);
+    void openWebInput(MediaInput &input);
+    static void watchMediaPicture(MediaInput &input);
+    bool pollMediaInput(MediaInput &input);
+    void pollMediaInputs();
+    void clearMediaInputs();
+    void updateMediaMix(double amount);
+
+    struct Output {
+        GstElement *pipeline = nullptr;
+        QString state;
+        QElapsedTimer closing;
+        QString location;
+        QString channel;
+    };
+
+    void tick();
+    void updateMix(double amount);
+    void setAuxiliaryRoute(const char *elementName, bool enabled);
+    void report(const QString &notice);
+    void recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel = {},
+                       bool auxiliary = false);
+    void startOutput(Output &output, bool recording, const QString &destination,
+                     const QString &isoChannel = {}, bool auxiliary = false);
+    void pollRecording(Output &output);
+    void pollStream();
+    void streamFailed();
+    void pollClip();
+    void pollCamera(int slot);
+    bool checkCameraEdit(int slot);
+    bool connectCamera(GstDevice *device, int slot, const QString &key);
+    void retryCameraConnections(bool immediately = false);
+    void pollMicrophone();
+    void pullFrame(const char *name, bool program, bool fullResolution = false);
+    void finishTake();
+    void applyScene(int index);
+    void updateSceneActivity(bool refresh = false);
+    bool usesSource(int input, int source) const;
+    bool sourceOnAir(int source) const;
+    void openClip(const QUrl &url);
+    void advancePlaylist();
+    void finishPlaylistClip(bool success);
+    void takePlaylistSource(int index);
+    bool pushGraphic(const QImage &image);
+    void startBrowser(const QString &path);
+    void stopBrowser();
+    void browserFailed(const QString &reason);
+    void stopOutput(Output &output);
+    void releaseOutput(Output &output);
+    int programRoute(const Output &output) const;
+    bool joinSource(GstElement *&source, const QString &description,
+                    const QUrl &url, GstDevice *device, int cameraSlot = 0);
+
+    QTimer timer_;
+    ProgramRelay relay_;
+    std::array<SceneEntry, sceneSlots.size()> scenes_{};
+    int sceneEditorIndex_ = 0;
+    std::vector<std::unique_ptr<MediaInput>> mediaInputs_;
+    QElapsedTimer fade_;
+    double mixAmount_ = 1.0;
+    QElapsedTimer blackoutFade_;
+    double blackoutStart_ = 0;
+    double blackoutAmount_ = 0;
+    bool blackedOut_ = false;
+    bool blackoutAudio_ = true;
+    int configuredFadeMilliseconds_ = 350;
+    bool manualFade_ = false;
+    int fadeDuration_ = 0;
+    int fadeTarget_ = 0;
+    int preview_ = 0;
+    int program_ = 1;
+    bool tone_ = false;
+    bool displayActive_ = false;
+    bool auxiliaryClip_ = false;
+    bool auxiliaryMic_ = false;
+    qreal peak_ = 0;
+    QString notice_;
+    QUrl projectUrl_;
+    QString sourceState_ = QStringLiteral("No clip");
+    QString overlayState_ = QStringLiteral("No graphic");
+    QString clipPath_;
+    QString overlayPath_;
+    bool overlayLoaded_ = false;
+    BrowserRenderer browser_;
+    GstElement *pipeline_ = nullptr;
+    GstElement *clip_ = nullptr;
+    GstElement *mic_ = nullptr;
+    QElapsedTimer micStarting_;
+    QString micState_ = QStringLiteral("Idle");
+    InputAudio clipAudio_;
+    InputAudio microphoneAudio_{1.0, false, false, 0.0};
+    std::atomic_uint micBuffers_{0};
+    QElapsedTimer playlistStarting_;
+    QStringList playlist_;
+    int playlistIndex_ = -1;
+    int playlistFailures_ = 0;
+    int playlistSkipped_ = 0;
+    bool playlistRunning_ = false;
+    bool playlistRepeat_ = false;
+    struct CameraInput {
+        GstElement *pipeline = nullptr;
+        QString name;
+        QString key;
+        QString issue;
+        QElapsedTimer opening;
+        QElapsedTimer sinceFrame;
+        unsigned observedFrames = 0;
+        std::atomic_uint frames{0};
+    };
+    std::array<CameraInput, 2> camera_{};
+    QElapsedTimer lastCameraScan_;
+    Output record_{nullptr, QStringLiteral("Idle"), {}, {}, {}};
+    Output backupRecord_{nullptr, QStringLiteral("Idle"), {}, {}, {}};
+    Output iso_{nullptr, QStringLiteral("Idle"), {}, {}, {}};
+    Output stream_{nullptr, QStringLiteral("Idle"), {}, {}, {}};
+    QString streamUrl_;
+    bool streamReconnect_ = true;
+    int streamRetryCount_ = 0;
+    QTimer streamRetry_;
+    QElapsedTimer streamProgress_;
+    QElapsedTimer streamStatsCheck_;
+    QElapsedTimer streamStable_;
+    quint64 streamBytes_ = 0;
+    QList<GstDevice *> devices_;
+};

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<title>Gráfica de prueba de LiveForge</title>
+<style>
+  body { margin: 0; background: transparent; font: 18px system-ui, sans-serif; }
+  aside {
+    position: absolute;
+    left: 6%;
+    bottom: 8%;
+    background: #17191f;
+    color: white;
+    padding: 12px 22px;
+    border-radius: 9px;
+    border-left: 3px solid #a6e8ca;
+  }
+  time { display: block; color: #c8d5cc; font-variant-numeric: tabular-nums; }
+</style>
+<aside>
+  <strong>LiveForge</strong>
+  <time></time>
+</aside>
+<script>
+  const clock = document.querySelector("time");
+  function update() {
+    clock.textContent = new Date().toLocaleTimeString();
+  }
+  update();
+  setInterval(update, 1000);
+</script>
+</html>

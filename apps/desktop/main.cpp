@@ -1,0 +1,864 @@
+#include "core/studio.h"
+
+#include <QCommandLineParser>
+#include <QEventLoop>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickPaintedItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QPainter>
+#include <QFileInfo>
+#include <cstdio>
+
+class VideoMonitor : public QQuickPaintedItem {
+    Q_OBJECT
+    Q_PROPERTY(bool program MEMBER program_)
+    Q_PROPERTY(bool fullResolution MEMBER fullResolution_)
+public:
+    explicit VideoMonitor(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent) {}
+
+    void componentComplete() override
+    {
+        QQuickPaintedItem::componentComplete();
+        auto *studio = qobject_cast<Studio *>(qmlContext(this)->contextProperty("studio").value<QObject *>());
+        if (studio) {
+            if (fullResolution_) {
+                connect(studio, &Studio::programDisplayFrame, this, [this](const QImage &image) {
+                    image_ = image;
+                    update();
+                });
+            } else {
+                connect(studio, &Studio::monitorFrame, this, [this](bool program, const QImage &image) {
+                    if (program == program_) {
+                        image_ = image;
+                        update();
+                    }
+                });
+            }
+            if (!program_) {
+                connect(studio, &Studio::graphicPreview, this, [this](const QImage &image) {
+                    graphic_ = image;
+                    update();
+                });
+            }
+        }
+    }
+
+    void paint(QPainter *painter) override
+    {
+        painter->fillRect(boundingRect(), QColor("#101216"));
+        if (!image_.isNull()) {
+            const auto size = QSizeF(image_.size()).scaled(boundingRect().size(), Qt::KeepAspectRatio);
+            const QRectF area((width() - size.width()) / 2, (height() - size.height()) / 2,
+                              size.width(), size.height());
+            painter->setRenderHint(QPainter::SmoothPixmapTransform);
+            painter->drawImage(area, image_);
+            if (!graphic_.isNull())
+                painter->drawImage(area, graphic_);
+        }
+    }
+
+private:
+    bool program_ = false;
+    bool fullResolution_ = false;
+    QImage image_;
+    QImage graphic_;
+};
+
+static bool probeSourceChanges(Studio &studio, const QStringList &files, const QString &project,
+                               const QString &recording)
+{
+    if (files.size() != 4 || recording.isEmpty())
+        return false;
+    const auto waitFor = [](const auto &condition, int timeout) {
+        QEventLoop loop;
+        QTimer check;
+        check.setInterval(25);
+        QObject::connect(&check, &QTimer::timeout, &loop, [&] {
+            if (condition())
+                loop.quit();
+        });
+        QTimer::singleShot(timeout, &loop, &QEventLoop::quit);
+        if (!condition()) {
+            check.start();
+            loop.exec();
+        }
+        return condition();
+    };
+    const auto local = [](const QString &path) { return QUrl::fromLocalFile(path); };
+    const int slot = studio.addMediaInput(local(files[0]));
+    if (slot < 0)
+        return false;
+    const auto input = [&] { return studio.mediaInputs().constFirst().toMap(); };
+    const auto id = input().value("id").toString();
+    studio.renameMediaInput(slot, QStringLiteral("Changing source"));
+    studio.editScene(0);
+    studio.configureScene(1, -1, 40, 0, 0, 100);
+    studio.configureLayer(0, slot, 100, 0, 0, 100, true);
+    studio.editScene(1);
+    studio.configureScene(1, slot, 40, 80, 60, 100);
+    const auto finished = [&] { return !input().value("replacing").toBool(); };
+    const auto matches = [&](int index, bool image, bool web) {
+        const auto current = input();
+        return current.value("name").toString() == "Changing source"
+            && current.value("id").toString() == id && current.value("slot").toInt() == slot
+            && current.value("path").toString() == files[index] && current.value("loaded").toBool()
+            && current.value("image").toBool() == image && current.value("web").toBool() == web;
+    };
+    const auto replace = [&](int index, bool image, bool web) {
+        return studio.changeMediaSource(id, local(files[index]))
+            && waitFor(finished, 13500) && matches(index, image, web);
+    };
+
+    studio.select(slot);
+    studio.take();
+    if (studio.changeMediaSource(id, local(files[1])) || !matches(0, false, false))
+        return false;
+    studio.select(1);
+    studio.take();
+
+    studio.changeMediaSource(id, local(files[3]));
+    if (!waitFor(finished, 4000) || !matches(0, false, false))
+        return false;
+    if (!studio.changeMediaSource(id, local(files[1])))
+        return false;
+    studio.editScene(1);
+    studio.take();
+    if (!waitFor(finished, 1000) || !matches(0, false, false))
+        return false;
+    studio.select(1);
+    studio.take();
+
+    if (!replace(1, true, false))
+        return false;
+    studio.editScene(0);
+    waitFor([] { return false; }, 300);
+    studio.take();
+    studio.recordTo(local(recording));
+    waitFor([] { return false; }, 1350);
+    studio.select(1);
+    studio.take();
+
+    if (!replace(2, false, true))
+        return false;
+    studio.editScene(0);
+    waitFor([] { return false; }, 300);
+    studio.take();
+    waitFor([] { return false; }, 1700);
+    studio.stopRecording();
+    if (!waitFor([&] { return studio.recordState() == "Idle"; }, 9000))
+        return false;
+    studio.saveProject(local(project));
+    studio.openProject(local(project));
+    if (!matches(2, false, true))
+        return false;
+    studio.editScene(1);
+    if (studio.scene().value("inset").toInt() != slot)
+        return false;
+    studio.editScene(0);
+    if (studio.extraLayers().constFirst().toMap().value("source").toInt() != slot
+        || !replace(0, false, false) || studio.duplicateMediaInput(slot) < 0)
+        return false;
+    const auto stored = studio.mediaInputs().constLast().toMap();
+    if (!studio.changeMediaSource(stored.value("id").toString(), local(files[1])))
+        return false;
+    const auto changedStored = studio.mediaInputs().constLast().toMap();
+    return changedStored.value("id") == stored.value("id")
+        && changedStored.value("image").toBool() && !changedStored.value("loaded").toBool();
+}
+
+int main(int argc, char **argv)
+{
+    // The app owns its command line. Do not forward destination URLs to GStreamer.
+    gst_init(nullptr, nullptr);
+    QGuiApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("LiveForge"));
+    app.setApplicationVersion(QStringLiteral(LIVEFORGE_VERSION));
+    app.setDesktopFileName(QStringLiteral("liveforge"));
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("LiveForge live production"));
+    parser.addHelpOption();
+    parser.addVersionOption();
+    const QCommandLineOption smoke("smoke", "Record a test output for the given number of seconds.", "seconds");
+    const QCommandLineOption recording("record", "Recording base path for the development smoke test.", "path");
+    const QCommandLineOption stream("local-rtmp", "Optional loopback RTMP receiver for the smoke test.", "url");
+    const QCommandLineOption clip("clip", "Optional local video for the smoke test.", "path");
+    const QCommandLineOption disconnect("expect-stream-loss", "Require loopback receiver failure during the smoke test.");
+    const QCommandLineOption recoverStream("expect-stream-recovery", "Require a loopback reconnect while recording continues.");
+    const QCommandLineOption cancelRetry("cancel-stream-retry", "Cancel the first RTMP retry while recording continues.");
+    const QCommandLineOption audioMixTest("audio-mix-test", "Verify input faders, mute and follow-video in a recording.", "project");
+    const QCommandLineOption showAudioMixer("show-audio-mixer", "Open Audio mixer for desktop inspection.");
+    const QCommandLineOption overlay("overlay", "Optional PNG or local HTML graphic for the smoke test.", "path");
+    const QCommandLineOption snapshot("ui-snapshot", "Capture the desktop after the monitors start.", "path");
+    const QCommandLineOption projectHistory("project-history", "Verify in-place save and recovery of the preceding revision.", "new project path");
+    const QCommandLineOption cameraProbe("camera-probe", "Count camera frames without storing them.", "device name");
+    const QCommandLineOption cameraLifecycle("camera-lifecycle", "Exercise assignment and safe removal during a camera probe.");
+    const QCommandLineOption cameraProject("camera-project", "Save and restore a physical camera during its probe.", "path");
+    const QCommandLineOption cameraRecovery("camera-recovery", "Simulate a capture interruption and verify automatic recovery.");
+    const QCommandLineOption missingCameraProject("missing-camera-project", "Verify an unavailable camera in a saved project.", "path");
+    const QCommandLineOption manual("manual-switcher", "Exercise the T-bar and fade to black during a smoke test.");
+    const QCommandLineOption cameraSlot("camera-slot", "Camera probe slot, A or B.", "slot", "A");
+    const QCommandLineOption playlistClip("playlist-clip", "Append a file or missing path to the development playlist.", "path");
+    const QCommandLineOption repeatPlaylist("playlist-repeat", "Loop the development playlist.");
+    const QCommandLineOption playlistProject("playlist-project", "Apply playlist project round trip in the smoke test.", "path");
+    const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
+    const QCommandLineOption micProbe("mic-probe", "Verify default audio input without storing or streaming samples.");
+    const QCommandLineOption sceneTest("scene-test", "Verify a configured scene and write its project.", "path");
+    const QCommandLineOption displaySnapshot("display-snapshot", "Capture the fullscreen Program window.", "path");
+    const QCommandLineOption backupRecord("record-backup", "Record a second copy of Program during the smoke test.", "path");
+    const QCommandLineOption backupFailure("expect-backup-failure", "Require Recorder B failure without interrupting Recorder A.");
+    const QCommandLineOption backupAux("backup-aux", "Route a test clip to Recorder B through Aux 1.");
+    const QCommandLineOption keepBlackoutAudio("keep-blackout-audio", "Keep Program audio live during the fade-to-black test.");
+    const QCommandLineOption bankTest("bank-test", "Verify two independent inputs and project persistence.", "project");
+    const QCommandLineOption bankFile("bank-file", "Input-bank fixture used by the smoke test.", "path");
+    const QCommandLineOption layerTest("layer-test", "Exercise extra layer order during the input-bank smoke test.");
+    const QCommandLineOption showLayers("show-layers", "Open the layers editor for desktop UI inspection.");
+    const QCommandLineOption showLibrary("show-library", "Open the media library for desktop UI inspection.");
+    const QCommandLineOption showInputMenu("show-add-input", "Open Add input for desktop UI inspection.");
+    const QCommandLineOption showInputActions("show-input-actions", "Open the scene settings menu for desktop UI inspection.");
+    const QCommandLineOption showSourceChange("show-source-change", "Open Change source from a library fixture.", "path");
+    const QCommandLineOption sourceChangeTest("source-change-test", "Verify replacement across input kinds and save the project.", "project path");
+    const QCommandLineOption libraryTest("library-test", "Verify media library operations and save a project.", "project");
+    const QCommandLineOption libraryImage("library-image", "Local still image for library verification.", "path");
+    const QCommandLineOption browserSource("browser-source", "Browser input used during a recording smoke test.", "file or HTTPS URL");
+    const QCommandLineOption browserProject("browser-project", "Save and reopen the browser input project.", "path");
+    const QCommandLineOption dualSceneTest("dual-scene-test", "Edit a second scene while the first is on air.");
+    parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, micProbe, iso, smoke, recording, stream, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
+                       manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
+                       audioMixTest, showAudioMixer});
+    parser.process(app);
+
+    Studio studio;
+    if (!studio.start())
+        qWarning().noquote() << studio.notice();
+    if (parser.isSet(sourceChangeTest)) {
+        const bool passed = probeSourceChanges(studio, parser.values(bankFile),
+                                               parser.value(sourceChangeTest), parser.value(recording));
+        std::fprintf(stderr, "Source change and project references: %s (%s)\n",
+                     passed ? "PASS" : "FAIL", qPrintable(studio.notice()));
+        return passed ? 0 : 23;
+    }
+    if (parser.isSet(projectHistory)) {
+        const auto path = parser.value(projectHistory);
+        if (!studio.notice().isEmpty() || QFileInfo::exists(path) || QFileInfo::exists(path + ".previous"))
+            return 22;
+        const auto project = QUrl::fromLocalFile(path);
+        studio.saveProject(project);
+        if (!studio.hasProject() || studio.projectName() != QFileInfo(path).completeBaseName())
+            return 22;
+        studio.configureTransitions(825, false);
+        studio.saveCurrentProject();
+        studio.saveCurrentProject();
+        studio.openPreviousProject();
+        if (studio.fadeMilliseconds() != 350 || !studio.blackoutAudio() || studio.program() != 1)
+            return 22;
+        studio.openProject(project);
+        if (studio.fadeMilliseconds() != 825 || studio.blackoutAudio() || studio.program() != 1)
+            return 22;
+        std::fprintf(stderr, "Save, unchanged save, previous revision and current project: PASS\n");
+        return 0;
+    }
+    if (parser.isSet(missingCameraProject)) {
+        studio.openProject(QUrl::fromLocalFile(parser.value(missingCameraProject)));
+        QTimer::singleShot(3000, &app, [&] {
+            const bool correct = studio.preview() == 3 && studio.program() == 1 && studio.cameraFrames() == 0
+                && studio.cameraInputs()[0].toMap().value("state").toString() == "Reconnecting";
+            std::fprintf(stderr, "Missing camera retains its slot: %s\n", correct ? "PASS" : "FAIL");
+            app.exit(correct ? 0 : 10);
+        });
+        return app.exec();
+    }
+    if (parser.isSet(cameraProbe)) {
+        const auto cameras = studio.cameras();
+        qsizetype index = 0;
+        while (index < cameras.size() && !cameras[index].contains(parser.value(cameraProbe), Qt::CaseInsensitive))
+            ++index;
+        if (index == cameras.size() || !studio.notice().isEmpty())
+            return 9;
+        const auto requested = parser.value(cameraSlot).toUpper();
+        if (requested != "A" && requested != "B")
+            return 9;
+        const int slot = requested == "B" ? 1 : 0;
+        if (!studio.loadCamera(int(index), slot))
+            return 10;
+        if (parser.isSet(cameraProject)) {
+            studio.select(3 + slot);
+            const auto path = QUrl::fromLocalFile(parser.value(cameraProject));
+            studio.saveProject(path);
+            studio.clearCamera(slot);
+            studio.openProject(path);
+            if (studio.preview() != 3 + slot || studio.program() != 1
+                || studio.cameraInputs()[slot].toMap().value("name").toString().isEmpty()) {
+                return 10;
+            }
+        }
+        studio.select(3 + slot);
+        studio.take();
+        if (parser.isSet(cameraRecovery)) {
+            QTimer::singleShot(2200, &app, [&, slot] {
+                if (studio.cameraFrames(slot) < 20 || !studio.requestCameraProbeInterruption(slot))
+                    app.exit(10);
+            });
+            QTimer::singleShot(3000, &app, [&, slot] {
+                if (studio.cameraInputs()[slot].toMap().value("state").toString() != "Reconnecting"
+                    || studio.program() != 3 + slot) {
+                    app.exit(10);
+                }
+            });
+        }
+        QTimer::singleShot(parser.isSet(cameraRecovery) ? 8400 : 4000, &app, [&, slot] {
+            const auto frames = studio.cameraFrames(slot);
+            std::fprintf(stderr, "Camera video frames received: %u\n", frames);
+            bool passed = frames >= 30 && studio.notice().isEmpty();
+            if (passed && parser.isSet(cameraLifecycle)) {
+                studio.clearCamera(slot);
+                const bool stayedOnAir = !studio.notice().isEmpty() && studio.cameraFrames(slot) >= frames;
+                studio.select(1);
+                studio.take();
+                studio.clearCamera(slot);
+                passed = stayedOnAir && studio.cameraFrames(slot) == 0 && studio.notice().isEmpty()
+                    && studio.cameraInputs()[slot].toMap().value("name").toString().isEmpty();
+                std::fprintf(stderr, "Camera on-air guard and safe removal: %s\n", passed ? "PASS" : "FAIL");
+            }
+            app.exit(passed ? 0 : 10);
+        });
+        return app.exec();
+    }
+    if (parser.isSet(micProbe)) {
+        studio.setMicrophone(true);
+        QTimer::singleShot(4000, &app, [&] {
+            const bool received = studio.microphoneState() == "Live";
+            studio.setMicrophone(false);
+            std::fprintf(stderr, "Default audio samples received: %s\n", received ? "yes" : "no");
+            app.exit(received ? 0 : 12);
+        });
+        return app.exec();
+    }
+    if (parser.isSet(smoke)) {
+        bool valid = false;
+        const int seconds = parser.value(smoke).toInt(&valid);
+        if (!valid || seconds < 4 || seconds > 7200 || !parser.isSet(recording)
+            || !studio.notice().isEmpty())
+            return 2;
+        const auto receiver = QUrl(parser.value(stream));
+        if (parser.isSet(stream) && (receiver.scheme() != "rtmp"
+            || (receiver.host() != "127.0.0.1" && receiver.host() != "::1")))
+            return 2;
+
+        QObject::connect(&studio, &Studio::fatalError, &app, [&] {
+            qCritical().noquote() << studio.notice();
+            app.exit(3);
+        });
+        const bool expectStreamLoss = parser.isSet(disconnect);
+        const bool expectStreamRecovery = parser.isSet(recoverStream);
+        const bool expectRetryCancellation = parser.isSet(cancelRetry);
+        const int streamScenarios = expectStreamLoss + expectStreamRecovery + expectRetryCancellation;
+        if ((streamScenarios && !parser.isSet(stream)) || streamScenarios > 1)
+            return 2;
+        const bool expectBackupFailure = parser.isSet(backupFailure);
+        if (expectBackupFailure && !parser.isSet(backupRecord))
+            return 2;
+        bool backupFailed = false;
+        bool streamSent = false;
+        bool streamLost = false;
+        bool streamReconnecting = false;
+        bool streamRecovered = false;
+        bool streamRetryCancelled = false;
+        QObject::connect(&studio, &Studio::outputError, &app, [&] {
+            if (expectBackupFailure && studio.backupRecordState() == "Error"
+                && (studio.recordState() == "Recording" || studio.recordState() == "Starting")) {
+                backupFailed = true;
+                return;
+            }
+            if (expectStreamLoss && streamSent && studio.streamState() == "Error"
+                && studio.recordState() == "Recording") {
+                streamLost = true;
+                return;
+            }
+            qCritical().noquote() << studio.notice();
+            app.exit(4);
+        });
+        bool finalizing = false;
+        QObject::connect(&studio, &Studio::statusChanged, &app, [&] {
+            if (!streamReconnecting && streamSent && studio.streamState() == "Reconnecting"
+                && studio.recordState() == "Recording") {
+                streamReconnecting = true;
+                if (expectRetryCancellation && studio.streamRetryCount() == 1) {
+                    QTimer::singleShot(0, &app, [&] {
+                        studio.stopStreaming();
+                        streamRetryCancelled = !studio.streaming() && studio.streamState() == "Idle";
+                    });
+                }
+            }
+            if (streamReconnecting && studio.streamState() == "Sending" && studio.recordState() == "Recording")
+                streamRecovered = true;
+            streamSent = streamSent || studio.streamState() == "Sending";
+            if (finalizing && studio.recordState() == "Idle")
+                app.exit((parser.isSet(stream) && !streamSent) || (expectStreamLoss && !streamLost)
+                    || (expectStreamRecovery && !streamRecovered)
+                    || (expectRetryCancellation && (!streamRetryCancelled || studio.streaming()))
+                    || (expectBackupFailure && !backupFailed) ? 6 : 0);
+        });
+        const auto playlist = parser.values(playlistClip);
+        const bool isoTest = parser.isSet(iso);
+        const bool bankScenario = parser.isSet(bankTest);
+        const bool libraryScenario = parser.isSet(libraryTest);
+        const bool browserScenario = parser.isSet(browserSource);
+        const bool audioScenario = parser.isSet(audioMixTest);
+        const bool dualScene = parser.isSet(dualSceneTest);
+        if (dualScene && !bankScenario)
+            return 2;
+        if (audioScenario) {
+            const auto files = parser.values(bankFile);
+            if (files.size() != 2 || !playlist.isEmpty() || bankScenario || browserScenario)
+                return 2;
+            const int first = studio.addMediaInput(QUrl::fromLocalFile(files[0]));
+            const int second = studio.addMediaInput(QUrl::fromLocalFile(files[1]));
+            if (first < 0 || second < 0)
+                return 24;
+            studio.configureInputAudio(second, 0.5, false, false);
+            const auto project = QUrl::fromLocalFile(parser.value(audioMixTest));
+            studio.saveProject(project);
+            studio.openProject(project);
+            const auto settings = studio.audioSettings().value(QString::number(second)).toMap();
+            if (settings.value("gain").toDouble() != 0.5 || settings.value("follow").toBool())
+                return 24;
+            studio.select(first);
+            QTimer::singleShot(1900, &app, [&, first, second] {
+                const auto levels = studio.audioLevels();
+                if (levels.value(QString::number(first)).toDouble() < 0.2
+                    || levels.value(QString::number(second)).toDouble() < 0.2) {
+                    app.exit(24);
+                }
+            });
+            QTimer::singleShot(2400, &app, [&, second] {
+                studio.configureInputAudio(second, 0.5, true, false);
+            });
+            QTimer::singleShot(4300, &app, [&, first, second] {
+                studio.configureInputAudio(first, 0.25, false, true);
+                studio.configureInputAudio(second, 0.5, false, false);
+            });
+            QTimer::singleShot(6500, &app, [&] {
+                studio.select(1);
+                studio.take();
+            });
+        }
+        if (browserScenario) {
+            const auto address = parser.value(browserSource);
+            const auto page = address.startsWith("https://") ? QUrl(address) : QUrl::fromLocalFile(address);
+            const int slot = studio.addMediaInput(page);
+            if (slot < 0 || !studio.htmlAvailable())
+                return 20;
+            studio.editScene(0);
+            studio.configureScene(0, -1, 40, 90, 90, 100);
+            studio.configureLayer(0, slot, 100, 0, 0, 100, true);
+            if (parser.isSet(browserProject)) {
+                const auto path = QUrl::fromLocalFile(parser.value(browserProject));
+                studio.saveProject(path);
+                studio.openProject(path);
+                if (studio.extraLayers().constFirst().toMap().value("source").toInt() != slot)
+                    return 20;
+            }
+            studio.select(0);
+            QTimer::singleShot(1500, &app, [&] { studio.editScene(0); });
+            QTimer::singleShot(4200, &app, [&, slot] {
+                const auto entry = studio.mediaInputs().constFirst().toMap();
+                if (entry.value("slot").toInt() != slot || entry.value("state").toString() != "Ready"
+                    || studio.preview() != 5 || studio.program() != 0) {
+                    std::fprintf(stderr, "Browser source status: %s — %s\n",
+                        qPrintable(entry.value("state").toString()), qPrintable(studio.notice()));
+                    app.exit(20);
+                    return;
+                }
+                studio.take();
+            });
+        }
+        int imageSlot = -1;
+        if (libraryScenario) {
+            const auto fail = [&studio](const char *step) {
+                qWarning().noquote() << "Media library check failed at" << step << studio.notice();
+                return 19;
+            };
+            const auto images = parser.values(libraryImage);
+            if (images.size() != 2 || !parser.isSet(clip) || bankScenario || !playlist.isEmpty())
+                return 2;
+            const int background = studio.addMediaInput(QUrl::fromLocalFile(parser.value(clip)));
+            imageSlot = studio.addMediaInput(QUrl::fromLocalFile(images[0]), false);
+            if (background < 0 || imageSlot < 0)
+                return fail("import");
+            for (int index = 0; index < 5; ++index) {
+                if (studio.duplicateMediaInput(imageSlot) < 0)
+                    return fail("duplicate");
+            }
+            const int temporary = studio.mediaInputs().constLast().toMap().value("slot").toInt();
+            if (!studio.setMediaInputLoaded(temporary, true) || !studio.setMediaInputLoaded(temporary, false))
+                return fail("load/unload");
+            studio.removeMediaInput(temporary);
+            studio.renameMediaInput(imageSlot, QStringLiteral("Studio graphic"));
+            studio.relinkMediaInput(imageSlot, QUrl::fromLocalFile(images[1]));
+            studio.moveMediaInput(imageSlot, -1);
+            if (!studio.setMediaInputLoaded(imageSlot, true))
+                return fail("image load");
+            const auto before = studio.mediaInputs();
+            if (before.size() != 6 || before.constFirst().toMap().value("slot").toInt() != imageSlot)
+                return fail("catalogue order");
+            const auto expected = before.constFirst().toMap();
+            studio.editScene(0);
+            studio.configureScene(background, -1, 40, 90, 90, 100);
+            studio.configureLayer(0, imageSlot, 100, 0, 0, 100, true);
+            const auto project = QUrl::fromLocalFile(parser.value(libraryTest));
+            studio.saveProject(project);
+            studio.openProject(project);
+            const auto after = studio.mediaInputs();
+            if (after.size() != before.size() || after.constFirst().toMap().value("id") != expected.value("id")
+                || !after.constFirst().toMap().value("available").toBool()
+                || studio.extraLayers().constFirst().toMap().value("source").toInt() != imageSlot
+                || studio.setMediaInputLoaded(imageSlot, false)) {
+                return fail("reopen or protected unload");
+            }
+            studio.removeMediaInput(imageSlot);
+            if (studio.mediaInputs().size() != after.size())
+                return fail("protected removal");
+            studio.select(background);
+            QTimer::singleShot(4600, &app, [&, original = images[0], relinked = images[1]] {
+                if (studio.program() != 5) {
+                    app.exit(19);
+                    return;
+                }
+                studio.relinkMediaInput(imageSlot, QUrl::fromLocalFile(original));
+                if (studio.mediaInputs().constFirst().toMap().value("path").toString() != relinked)
+                    app.exit(19);
+            });
+        }
+        int secondBackground = -1;
+        int secondInset = -1;
+        if (bankScenario) {
+            const auto paths = parser.values(bankFile);
+            if (paths.size() != 2 || !playlist.isEmpty())
+                return 2;
+            const int background = studio.addMediaInput(QUrl::fromLocalFile(paths[0]));
+            const int inset = studio.addMediaInput(QUrl::fromLocalFile(paths[1]));
+            if (background < 0 || inset < 0 || background == inset)
+                return 16;
+            const int duplicate = studio.duplicateMediaInput(inset);
+            if (duplicate < 0 || duplicate == inset)
+                return 16;
+            studio.relinkMediaInput(duplicate, QUrl::fromLocalFile(paths[0]));
+            const auto relinked = studio.checkMediaFiles();
+            if (relinked.size() != 3 || relinked[2].toMap().value("path").toString() != paths[0])
+                return 16;
+            studio.removeMediaInput(duplicate);
+            studio.renameMediaInput(background, QStringLiteral("Background source"));
+            studio.configureScene(background, inset, 40, 90, 90, 100);
+            if (parser.isSet(layerTest)) {
+                studio.configureLayer(0, inset, 30, 15, 15, 100, true);
+                studio.configureLayer(1, background, 30, 15, 15, 100, true);
+                studio.swapLayers();
+            }
+            const auto layers = studio.extraLayers();
+            QVariantMap preparedSecondScene;
+            if (dualScene) {
+                studio.editScene(1);
+                studio.configureScene(1, background, 30, 10, 10, 50);
+                preparedSecondScene = studio.scene();
+                studio.editScene(0);
+            }
+            studio.moveMediaInput(inset, -1);
+            studio.removeMediaInput(background);
+            const auto before = studio.mediaInputs();
+            if (before.size() != 2 || before[0].toMap().value("slot").toInt() != inset)
+                return 16;
+            const auto path = QUrl::fromLocalFile(parser.value(bankTest));
+            const auto scene = studio.scene();
+            studio.saveProject(path);
+            studio.openProject(path);
+            const auto restored = studio.mediaInputs();
+            secondBackground = inset;
+            secondInset = background;
+            if (restored.size() != 2 || studio.scene() != scene || studio.extraLayers() != layers)
+                return 16;
+            if (dualScene) {
+                studio.editScene(1);
+                if (studio.scene() != preparedSecondScene)
+                    return 18;
+                studio.editScene(0);
+                studio.select(0);
+            }
+            for (qsizetype i = 0; i < restored.size(); ++i) {
+                if (restored[i].toMap().value("id") != before[i].toMap().value("id"))
+                    return 16;
+            }
+        }
+        if (parser.isSet(sceneTest)) {
+            studio.configureScene(1, 2, 40, 90, 90, 75);
+            const auto path = QUrl::fromLocalFile(parser.value(sceneTest));
+            const auto expected = studio.scene();
+            studio.saveProject(path);
+            studio.configureScene(0, -1, 60, 0, 0, 100);
+            studio.openProject(path);
+            if (studio.scene() != expected)
+                return 13;
+        }
+        if (parser.isSet(backupAux) && !parser.isSet(backupRecord))
+            return 2;
+        if ((isoTest || parser.isSet(sceneTest) || parser.isSet(backupAux)) && (!parser.isSet(clip) || !playlist.isEmpty()))
+            return 2;
+        QTimer::singleShot(150, &app, [&] {
+            studio.setTone(playlist.isEmpty() && !parser.isSet(clip) && !bankScenario && !libraryScenario && !audioScenario);
+            if (playlist.isEmpty())
+                studio.take();
+            studio.recordTo(QUrl::fromLocalFile(parser.value(recording)));
+            if (parser.isSet(stream))
+                studio.streamTo(parser.value(stream), !expectStreamLoss);
+        });
+        if (!playlist.isEmpty()) {
+            QTimer::singleShot(100, &app, [&] {
+                QList<QUrl> entries;
+                for (const auto &path : playlist)
+                    entries.append(QUrl::fromLocalFile(path));
+                studio.appendPlaylist(entries);
+                studio.setPlaylistRepeat(parser.isSet(repeatPlaylist));
+                if (parser.isSet(playlistProject)) {
+                    const auto project = QUrl::fromLocalFile(parser.value(playlistProject));
+                    studio.saveProject(project);
+                    while (!studio.playlistNames().isEmpty())
+                        studio.removePlaylistClip(0);
+                    studio.openProject(project);
+                    const auto media = studio.checkMediaFiles();
+                    if (studio.playlistNames().size() != entries.size() || media.size() != entries.size()) {
+                        app.exit(11);
+                        return;
+                    }
+                    for (qsizetype index = 0; index < media.size(); ++index) {
+                        const auto expected = QFileInfo(entries[index].toLocalFile()).isFile();
+                        if (media[index].toMap().value("ready").toBool() != expected) {
+                            app.exit(11);
+                            return;
+                        }
+                    }
+                }
+                studio.startPlaylist();
+            });
+        } else if (!browserScenario && !audioScenario) {
+            QTimer::singleShot(1200, &app, [&] {
+                if (parser.isSet(clip) && !libraryScenario)
+                    studio.loadClip(QUrl::fromLocalFile(parser.value(clip)));
+                if (parser.isSet(sceneTest)) {
+                    studio.configureScene(1, 2, 40, 90, 90, 75);
+                    studio.select(5);
+                } else if (bankScenario || libraryScenario) {
+                    studio.select(5);
+                } else {
+                    studio.select(parser.isSet(clip) && !isoTest && !parser.isSet(backupAux) ? 2 : 1);
+                }
+                if (isoTest)
+                    studio.recordIsoTo(QUrl::fromLocalFile(parser.value(iso)), 2);
+            });
+            if (isoTest)
+                QTimer::singleShot(4300, &app, [&] { studio.stopIso(); });
+            if (parser.isSet(manual)) {
+                studio.configureTransitions(studio.fadeMilliseconds(), !parser.isSet(keepBlackoutAudio));
+                QTimer::singleShot(2200, &app, [&] { studio.moveTBar(0.5); });
+                QTimer::singleShot(4000, &app, [&] { studio.moveTBar(0); });
+                QTimer::singleShot(5000, &app, [&] { studio.toggleBlackout(); });
+                QTimer::singleShot(7000, &app, [&] { studio.toggleBlackout(); });
+            } else {
+                QTimer::singleShot((parser.isSet(sceneTest) || bankScenario || libraryScenario) ? 3000 : 2200, &app, [&] {
+                    if (parser.isSet(sceneTest) && studio.program() != 0) {
+                        app.exit(13);
+                        return;
+                    }
+                    studio.take(350);
+                });
+            }
+        }
+        if (bankScenario) {
+            if (parser.isSet(layerTest)) {
+                QTimer::singleShot(4400, &app, [&] {
+                    studio.configureLayer(1, -1, 30, 15, 15, 0, false);
+                });
+            }
+            if (dualScene) {
+                QTimer::singleShot(4200, &app, [&] {
+                    if (studio.program() != 5) {
+                        app.exit(18);
+                        return;
+                    }
+                    studio.editScene(1);
+                    studio.configureScene(secondBackground, secondInset, 40, 90, 90, 100);
+                    if (!studio.sceneEditable() || studio.preview() != 12 || studio.program() != 5) {
+                        app.exit(18);
+                        return;
+                    }
+                    studio.saveProject(QUrl::fromLocalFile(parser.value(bankTest)));
+                });
+            }
+            QTimer::singleShot(6000, &app, [&] {
+                if (!dualScene)
+                    studio.select(studio.scene().value("inset").toInt());
+                studio.take();
+            });
+            if (dualScene) {
+                QTimer::singleShot(6550, &app, [&] {
+                    if (studio.program() != 12 || studio.sceneEditable()) {
+                        app.exit(18);
+                        return;
+                    }
+                    studio.configureScene(1, -1, 40, 90, 90, 100);
+                });
+            }
+        }
+        if (parser.isSet(sceneTest)) {
+            QTimer::singleShot(4000, &app, [&] {
+                if (studio.program() != 5 || studio.sceneEditable()) {
+                    app.exit(13);
+                    return;
+                }
+                studio.configureScene(0, -1, 60, 0, 0, 100);
+                studio.saveProject(QUrl::fromLocalFile(parser.value(sceneTest)));
+            });
+        }
+        bool graphicTaken = false;
+        if (parser.isSet(overlay)) {
+            const auto takeGraphic = [&] {
+                if (!graphicTaken && studio.overlayState() == "Graphic ready") {
+                    graphicTaken = true;
+                    studio.setOverlay(true);
+                }
+            };
+            QTimer::singleShot(300, &app, [&] {
+                studio.loadOverlay(QUrl::fromLocalFile(parser.value(overlay)));
+            });
+            QTimer::singleShot(3200, &app, [&, takeGraphic] {
+                QObject::connect(&studio, &Studio::statusChanged, &app, takeGraphic);
+                takeGraphic();
+            });
+            QTimer::singleShot((seconds - 2) * 1000, &app, [&] {
+                if (!graphicTaken) {
+                    std::fprintf(stderr, "%s: %s\n", qPrintable(studio.overlayState()), qPrintable(studio.notice()));
+                    app.exit(7);
+                }
+            });
+        }
+        if (parser.isSet(backupRecord)) {
+            QTimer::singleShot(700, &app, [&] {
+                if (parser.isSet(backupAux))
+                    studio.setAuxiliaryClip(true);
+                studio.recordBackupTo(QUrl::fromLocalFile(parser.value(backupRecord)), parser.isSet(backupAux));
+            });
+            QTimer::singleShot(4400, &app, [&] { studio.stopBackupRecording(); });
+        }
+        QTimer::singleShot(seconds * 1000, &app, [&] {
+            finalizing = true;
+            studio.stopRecording();
+        });
+        QTimer::singleShot((seconds + 12) * 1000, &app, [&] {
+            qCritical() << "Output did not finalize.";
+            app.exit(5);
+        });
+        return app.exec();
+    }
+
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
+    qmlRegisterType<VideoMonitor>("LiveForge", 1, 0, "VideoMonitor");
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("studio"), &studio);
+    engine.rootContext()->setContextProperty(QStringLiteral("liveforgeVersion"), app.applicationVersion());
+    engine.load(QUrl(QStringLiteral("qrc:/apps/desktop/Main.qml")));
+    if (engine.rootObjects().isEmpty())
+        return 1;
+    if (parser.isSet(showAudioMixer)) {
+        for (const auto &file : parser.values(bankFile)) {
+            if (studio.addMediaInput(QUrl::fromLocalFile(file)) < 0)
+                return 24;
+        }
+        auto *mixer = engine.rootObjects().constFirst()->findChild<QObject *>(QStringLiteral("liveforgeAudioMixer"));
+        if (!mixer || !QMetaObject::invokeMethod(mixer, "open"))
+            return 24;
+    }
+    if (parser.isSet(showSourceChange)) {
+        auto *root = engine.rootObjects().constFirst();
+        const int slot = studio.addMediaInput(QUrl::fromLocalFile(parser.value(showSourceChange)));
+        auto *settings = root->findChild<QObject *>(QStringLiteral("liveforgeInputSettingsButton"));
+        auto *menu = root->findChild<QObject *>(QStringLiteral("liveforgeInputActions"));
+        auto *dialog = root->findChild<QObject *>(QStringLiteral("liveforgeChangeSource"));
+        QQuickItem *action = nullptr;
+        studio.select(slot);
+        if (slot < 0 || !settings || !menu || !dialog
+            || !QMetaObject::invokeMethod(settings, "clicked")
+            || !QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, action), Q_ARG(int, 0))
+            || !action || !QMetaObject::invokeMethod(menu, "close")
+            || !QMetaObject::invokeMethod(action, "triggered") || !dialog->property("visible").toBool())
+            return 23;
+    }
+    if (parser.isSet(showInputMenu)) {
+        auto *menu = engine.rootObjects().constFirst()->findChild<QObject *>(QStringLiteral("liveforgeAddInputMenu"));
+        if (!menu || !QMetaObject::invokeMethod(menu, "open"))
+            return 21;
+    }
+    if (parser.isSet(showInputActions)) {
+        auto *root = engine.rootObjects().constFirst();
+        auto *settings = root->findChild<QObject *>(QStringLiteral("liveforgeInputSettingsButton"));
+        auto *menu = root->findChild<QObject *>(QStringLiteral("liveforgeInputActions"));
+        studio.editScene(0);
+        if (!settings || !menu || !QMetaObject::invokeMethod(settings, "clicked")
+            || menu->property("count").toInt() != 2 || !menu->property("visible").toBool()) {
+            return 21;
+        }
+    }
+    if (parser.isSet(showLibrary)) {
+        auto *root = engine.rootObjects().constFirst();
+        root->setProperty("showLibrary", true);
+        int slot = -1;
+        for (const auto &path : parser.values(libraryImage))
+            slot = studio.addMediaInput(QUrl::fromLocalFile(path), false);
+        if (slot >= 0) {
+            auto *button = root->findChild<QObject *>(QStringLiteral("liveforgeMediaPreview"));
+            if (!QMetaObject::invokeMethod(root, "chooseMedia", Q_ARG(int, slot))
+                || !button || !QMetaObject::invokeMethod(button, "clicked") || studio.preview() != slot) {
+                return 19;
+            }
+        }
+    }
+    if (parser.isSet(showLayers)) {
+        auto *root = engine.rootObjects().constFirst();
+        auto *dialog = root->findChild<QObject *>(QStringLiteral("liveforgeLayersDialog"));
+        auto *settings = root->findChild<QObject *>(QStringLiteral("liveforgeInputSettingsButton"));
+        auto *menu = root->findChild<QObject *>(QStringLiteral("liveforgeInputActions"));
+        studio.editScene(1);
+        studio.configureLayer(0, 0, 35, 10, 10, 85, true);
+        QQuickItem *layersAction = nullptr;
+        if (!dialog || !settings || !menu || !QMetaObject::invokeMethod(settings, "clicked")
+            || !QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, layersAction), Q_ARG(int, 1))
+            || !layersAction || layersAction->property("text").toString() != "Layers…"
+            || !QMetaObject::invokeMethod(menu, "close")
+            || !QMetaObject::invokeMethod(layersAction, "triggered") || !dialog->property("visible").toBool()) {
+            return 17;
+        }
+    }
+    if (parser.isSet(snapshot)) {
+        QTimer::singleShot(1000, &app, [&] {
+            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+            app.exit(window && window->grabWindow().save(parser.value(snapshot)) ? 0 : 8);
+        });
+    }
+    if (parser.isSet(displaySnapshot)) {
+        auto *root = engine.rootObjects().constFirst();
+        auto *display = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeProgramDisplay"));
+        studio.take();
+        studio.select(1);
+        if (!display || !QMetaObject::invokeMethod(root, "openProgramDisplay", Q_ARG(int, 0)))
+            return 14;
+        QTimer::singleShot(1250, &app, [&app, &parser, displaySnapshot, display] {
+            app.exit(display->visibility() == QWindow::FullScreen
+                && display->grabWindow().save(parser.value(displaySnapshot)) ? 0 : 15);
+        });
+    }
+    return app.exec();
+}
+
+#include "main.moc"

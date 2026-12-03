@@ -1,0 +1,21 @@
+pkgname=liveforge
+pkgver=0.16.0
+pkgrel=1
+pkgdesc='LiveForge live production development preview'
+arch=('x86_64')
+license=('custom')
+depends=('qt6-base' 'qt6-declarative' 'gstreamer' 'gst-plugins-base' 'gst-plugins-good'
+         'gst-plugins-bad' 'gst-plugins-ugly' 'gst-libav')
+optdepends=('chromium: local HTML graphics' 'python: isolated HTML renderer'
+            'qt6-imageformats: WebP images in the media library')
+makedepends=('cmake' 'gcc' 'pkgconf')
+options=('!debug' '!strip')
+
+build() {
+    cmake -S "$startdir/../.." -B "$srcdir/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build "$srcdir/build" --parallel 4
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

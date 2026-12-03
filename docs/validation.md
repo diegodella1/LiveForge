@@ -1,0 +1,143 @@
+# Development validation
+
+## Initial development baseline
+
+Local host: Omarchy 4.5, x86-64, Intel i7-5500U, 15 GiB RAM, GCC 16.2, CMake 4.4, Qt 6.12 and GStreamer 1.28.8. The sandbox hid device nodes. The Wayland and Chicony USB camera trials ran with approved access on the host. Missing runtime plugins and CMake were extracted from signed Arch packages for local development.
+
+| Activity | Local result | Scope |
+|---|---|---|
+| Compile desktop and launch Qt Quick | Passed | Omarchy, software-rendered 1440×880 snapshot inspected, plus a launch in the real Wayland session |
+| Record Program at 1080p30 | Passed | H.264 + stereo AAC 48 kHz. Verified actual test tone, unchanged Program after Preview selection and fade to black |
+| Decode clip and composite PNG | Passed | Sample MP4 with audio and PNG with transparent and opaque regions validated from the recorded output |
+| RTMP reception and branch isolation | Passed | Real FFmpeg receiver on 127.0.0.1. FLV received and decoded. Receiver disconnected and independent MKV finalized at approximately 12 s |
+| Segment rollover | Passed | 67 s packaged software run produced sequential MKV segments spanning 66.56 s |
+| Physical camera | Passed | Chicony USB V4L2 device selected in LiveForge. The four-second probe required at least 30 received frames. Video was neither stored nor transmitted |
+| Short file A/V alignment | Passed | After reducing inter-pipeline audio buffers, two repeated flash/beep probes measured audio delays of +1.0 and +1.7 ms. The original software settings produced a delay above 150 ms |
+| Arch package | Build and local staged payload | A system-wide install on a clean machine remains pending |
+| Windows and Ubuntu 24.04 builds | Not run | Build workflows are prepared. No Windows host or clean Ubuntu system was used |
+| Long-term A/V drift, GPU and profile tests | Not run | Reference hardware certification, GPU interop and the two-hour and longer profiles remain pending |
+
+The RTMP loopback decode produced timestamp warnings on the test host. This short run demonstrates reception and recording isolation. It leaves stream timing and frame continuity open for the reference hardware. The local camera result covers video reception. Camera audio, hotplug and recovery remain pending.
+
+## Remaining scope
+
+The development build covers a small portion of P0. Complete source lifecycle and project handling, layered scenes, HTML/browser isolation, the audio bus architecture, transport and ISO, remote guests, channel automation and advanced controls remain in the [parity matrix](requirements.csv). The software media path shares the desktop process. G2 and the production process architecture follow [ADR 0001](adr/0001-software-baseline.md).
+
+## 0.2.0 incremental validation
+
+- A local HTML graphic with a sibling JavaScript file changed colors over time in the 1080p30 MKV output. Black remained visible through the page's transparent area. A separate PNG and clip-audio regression also passed during development.
+- Terminating the active HTML worker hid the graphic. Program kept recording and the MKV finished with over nine seconds of output.
+- The Chicony V4L2 camera produced frames when assigned to A and again when assigned to B. Two physical cameras running at the same time remain untested.
+- A scripted T-bar held a half-fade and cancelled back to the original picture. Fade to black concealed Program and the restoration brought the original picture back. Audio follows the blackout fade in this build.
+- The browser path is limited to local HTML on Linux. The complete production scenarios, full M1 acceptance, hardware timing and Windows/Ubuntu certification remain open. See [ADR 0002](adr/0002-local-html.md) and [the matrix](requirements.csv).
+
+## 0.3.0 incremental validation
+
+- Playlist playback completed a project save/open round trip with relative media paths. The resulting Program MKV contained a silent clip, skipped missing and corrupt material, and played the next clip with audio. A separate run confirmed cycling between valid clips. A list with only invalid material settled on black while the recorder continued.
+- The ISO probe captured a clip independently of Program. The video-only ISO ended after approximately three seconds. The separate Program MKV continued for approximately eight seconds and retained its audio track.
+- The default PulseAudio-compatible source accepted capture and returned PCM buffers in a four-second Omarchy probe. No microphone audio was recorded or transmitted during the probe. Windows capture remains untested.
+- Playlist playback uses black between clip decoders. Frame-accurate in/out, hard starts, clock-based automation, transitions per item and uninterrupted channel playout are pending. ISO presently records one source's video at a time. Isolated audio, simultaneous ISOs and shared timecode are pending.
+
+## 0.4.0 incremental validation
+
+- A two-layer Program recording retained the original source before Take and then showed the scene with the configured inset position, size and opacity. The scene configuration survived a project save/open round trip. A change attempted while the scene was on Program was rejected.
+- Program display uses a separate 1920×1080 frame tap and a selectable fullscreen window. The compositor is software-based. One Program display is supported in this build. Simultaneous external displays and hotplug behavior still need physical testing.
+- The media check reports file presence and readability from the project, including each playlist item. Its scope is path availability; media format, codecs and corruption are still detected when each file opens.
+- Scene support currently covers one background and one inset. Arbitrary layers, free crop, rotation, custom canvas and nested scenes remain open.
+
+## 0.5.0 incremental validation
+
+- The packaged executable produced a pair of independent Program MKVs with H.264 and AAC. Both contained the test tone. Recorder A kept writing both tracks after Recorder B finished.
+- Attempting to reuse the same recording destination left Recorder A intact. In a separate run, a directory occupied Recorder B's segment filename and triggered a real write error. Recorder A continued and finalized a playable MKV with audio.
+- The automated Ubuntu workflow includes the new dual-recording and scene checks. The current results are from Omarchy. The combined AT-005 profile with multiple streams and ISO, and validation on the two reference operating systems, remain open.
+- The expanded synchronization harness pairs repeated flashes and beeps and writes a JSON report. The packaged executable's 28-second run measured four offsets between −27.7 and −17.7 ms. An earlier development run during compilation showed more than 400 ms of offset on one pulse. Production timing under load and long-term drift remain open.
+
+## 0.6.0 incremental validation
+
+- Program outputs now receive audio and video with timestamps preserved from the mixer, using a shared origin per destination instead of separate output clocks. The input and video-only ISO bridges are unchanged.
+- Recorder B can use an independent Aux 1 mix with explicit clip and microphone routes. The fixture's 750 Hz clip was audible in Recorder B and absent from Recorder A. Fade to black can mute Program audio or keep it live. Both policies were verified in recorded output.
+- A short output-clock trial measured four flash/beep offsets from −12.2 to −11.5 ms. A subsequent 70-second run with one competing low-priority CPU worker produced two MKV segments and measured eight pulses. Its initial offsets included +500.3 and +167.0 ms, followed by six near −32 ms. The loaded profile did not pass. The common output timestamps do not resolve startup variation in the input/compositor path.
+
+## 0.7.0 incremental validation
+
+- The live compositor discards the oldest queued frames when its input is overloaded. A scene outside Preview or Program receives timing gaps instead of picture buffers, so its inactive branches do less processing.
+- Two 70-second runs used the repeated flash/beep fixture while one low-priority CPU worker ran concurrently. Each produced two segments and detected all eight pulses. The development build measured −13.5 to −12.9 ms. The exact packaged executable measured −35.5 to −34.1 ms. Both met the ±40 ms limit in this specific fixture.
+- The packaged executable passed the PiP/Preview lock and ISO isolation regression tests. Hardware input, longer profiles, performance at higher loads and the Windows/Ubuntu baselines remain to be certified.
+
+## 0.8.0 incremental validation
+
+- Up to four additional local video inputs attach at runtime with their own decoders, status and transport. The input bank supports duplicate, rename, reorder, remove, playback and relink. It saves media paths relative to the project and stable input IDs referenced by the scene and Preview.
+- The automated input-bank test duplicates a source, relinks and removes the duplicate, reorders the remaining two, and reopens the project. The recorded PiP contains the expected background, inset and audio. A direct Take of a bank source appears independently in the same recording.
+- The bank currently covers local video. Device and network inputs keep their previous controls and lifecycle. The editor still uses one background and one inset. General layers, multiple scenes, nested scenes, lazy decoder loading at catalogue scale and cross-platform certification remain pending.
+
+## 0.9.0 incremental validation
+
+- A single scene can use a background, the original PiP inset and two additional layers. Each additional layer exposes input, size, placement, opacity and visibility. The two additional layers can exchange order.
+- The recorded test uses two independent local video inputs, swaps overlapping layers and saves and reopens the project. It checks the top layer's pixel color, the base and PiP regions, and that a change requested while Program was live did not alter the picture. The dynamic source's audio and direct Take also passed.
+- Old projects retain the original PiP configuration and use empty additional layers. The editor still handles one scene at a time. Multiple scenes, arbitrary layer counts, cropping and nested scenes remain pending.
+- Disabled additional layers now forward sticky events without queuing picture or gap buffers. The 28-second synthetic clock check then paired all four events at −15.6 ms. The earlier build lost one flash in that check. Sustained load and hardware certification remain pending.
+
+## 0.10.0 incremental validation
+
+- Scene A and Scene B have independent compositors and project settings, and use the same input bank. Each scene supports a background, inset and two extra layers. Their input paths and identities remain shared.
+- The recording test saves and reopens both scenes, then takes A to Program, edits B in Preview, and verifies that the recorded picture still matches A. It takes B to Program and checks the reversed background and inset colors. It also exercises the Program edit lock on B.
+- The compositor feeds each scene selector directly and queues frames after selection. Inactive scenes send timing gaps on their outputs so the Program mixer keeps advancing after a scene is switched off. The regression checks the video packet count and duration independently from the audio.
+- The packaged executable passed two consecutive A/B trials with 293 and 303 video packets in the 10-second recordings. The single-scene PiP regression also passed on that executable.
+- The 28-second synthetic sync test on the packaged executable matched four flash/beep events. Audio led video by 26.2 ms in each pair, within the 40 ms tolerance for this fixture.
+- Pending: dynamic scene creation, more than four layers per scene, nested scenes, physical-device recovery and the Windows/Ubuntu and sustained profiles.
+
+### Additional scene and capture checks
+
+| Area | Test |
+|---|---|
+| Layers | Test reordering without losing transforms, retaining settings for hidden layers, and reusable layouts. Document maximum nesting depth and test rejection of self-reference and cycles. |
+| Layer editing | Test pointer and keyboard editing, crop on four edges, rotation, proportional resize, and alignment. Include portrait sources and a project reopened at another output resolution. |
+| Camera | Exercise reported resolution, frame rate and pixel formats, plus audio-device association. Test reopen with a missing camera, disconnect while live and reconnect without interrupting healthy outputs. |
+| Statistics | Detect input frame loss, rendering loss and output stalls separately. For recordings, measure each track and check A/V offset across several events. |
+| Recording recovery and portable projects | Verify completed segments survive an abrupt exit and gauge recovery of the active segment. Reopen a portable project on a clean system and check how missing media is reported. |
+
+## 0.11.0 incremental validation
+
+- The operator workspace keeps Preview, Program, transitions and outputs visible while browsing the project library. Loaded cameras, scenes and file sources appear in the source strip, and the active recorder and stream actions change appearance while running.
+- Project files keep up to 64 library entries and load up to four library sources at once. The smoke test imports, duplicates, renames, reorders, relinks, loads, unloads, removes and reopens six entries. It checks that changes to paths keep stable IDs and that a source referenced by either scene remains protected.
+- The Program recording checks two pixels on opposite sides of a transparent PNG layered over a red clip. It verifies Preview isolation and that a relink attempted on air leaves the recorded image intact.
+- The final package executable passed the library test and the legacy PiP test. It also passed two consecutive A/B recordings with 285 and 290 video packets. The software x264 preset is now `ultrafast` to lower CPU use after earlier timing failures on this host. Encoder quality and sustained load still need a reference profile.
+- The camera assignment panel shows the selected device and its state. Assigning, replacing or disconnecting a slot is guarded while it is on Program or being recorded in ISO. Persistent device identity, automatic reconnection and capture mode selection remain open.
+- The local Chicony camera passed the manual assignment and removal probe in each slot in separate four-second runs. The probe refused removal while the slot was on Program and accepted it after a cut to black. The probe counted frames without saving or streaming camera video.
+- The 12-second synthetic sync run on the final package matched three flash/beep events with audio leading video by 15.8 ms. The longer reruns were interrupted before finalizing their reports. The sustained profiles and Windows/Ubuntu installation tests remain open.
+
+## 0.12.0 incremental validation
+
+- Add input groups Camera, Video files, Images, Web page and Local HTML. The source bank, Preview, Program and output controls remain in the main workspace. The app uses its own QML palette and controls.
+- The packaged app saved and reopened a local Browser input, showed a transparent layer on Program, and kept writing a usable MKV after the worker was terminated. A separate run saved and recorded the public HTTPS test page at example.com. The browser proxy rejected loopback, private and link-local addresses in the local checks.
+- The Chicony V4L2 camera was saved and restored through its persistent device link. A synthetic EOS issued to the real capture pipeline exercised disconnect and retry. The same slot remained on Program and resumed frames. A modified project with an unavailable identity retained the slot in Reconnecting. The camera probes neither recorded nor transmitted camera frames.
+- Pending: physical hotplug under simultaneous recordings and streaming, supported capture modes and embedded audio, browser audio and interaction, browser resource profiles, and the Windows and Ubuntu baselines.
+
+## 0.13.0 incremental validation
+
+- The operating workspace puts sources and scenes in a persistent left column. The header identifies the running version and active project and gives Add input a permanent location. The library can be opened while the source column, monitors, transitions and output actions stay available.
+- The project history probe saves a project, changes transition settings, saves in place twice, reopens the previous revision, then reopens the current file. The unchanged save preserves the previous revision. A per-file lock serializes saves from separate app instances. The existing atomic save now keeps one preceding revision. Automatic crash recovery remains open.
+
+## 0.14.0 operator workspace
+
+- The default workspace has Preview and Program above the transition controls, a horizontal input bank and a production footer. An input click prepares Preview. Right-click, double-click and Input settings expose settings for that source.
+- Source configuration, tools, graphics and recording use separate menus. The UI inspection probe opens the Scene A menu and follows the Scene B Layers action through the same input menu an operator uses. Recorder A, Recorder B and ISO retain independent start and stop actions in Record.
+- The packaged executable passed a recorded manual transition, cancellation, fade to black and Program restoration with the mute-audio policy. A separate run verified independent Program and backup recordings with audio.
+
+## 0.15.0 source replacement
+
+- Change source accepts video, still images, local HTML and public HTTPS for created library inputs. It keeps the input UUID, slot, name, load status and all scene references. A loaded replacement prepares a picture in its own decoder before attaching to the mixer. Saved projects retain the committed source until that step succeeds.
+- The source replacement probe uses a loaded video, a still and a local HTML page. It verifies the same identity in both scenes, warns when a source is on air or is taken to air during preparation, rejects a broken video and saves and reopens the Browser input. The recorded output is checked for both the still and the web layer. The probe also replaces an unloaded library entry without loading it.
+- The packaged executable passed this replacement probe and the A/B scene regression with independent Preview editing, project reopen and a recorded Program switch.
+
+## 0.16.0 input audio and RTMP recovery
+
+- The packaged Arch executable recorded two known tones. Analysis of the encoded AAC verified gain, independent mute, and a channel remaining audible after the other channel's video left Program. The test also verified pre-fader peak readings and reloaded settings from a saved project.
+- FFmpeg received two playable FLV files on loopback across a receiver restart. The packaged application went from Sending to Reconnecting and back to Sending while Recorder A remained active. Both tracks had increasing packet decode timestamps. Recorder A produced 11.48 seconds of playable media in the final Arch run.
+- A separate run cancelled the first retry and left a restarted receiver listening without accepting a new connection. Recorder A produced 11.39 seconds of playable media in the final Arch run. The retry delay grows across five attempts with jitter. RTMPS, long outages and sustained production load remain open.
+- The software-rendered desktop screenshot shows the Audio mixer with two loaded video inputs and active peak meters.
+- The final Arch executable also passed the source change regression. Changing a video to an image and then to local HTML preserved input identity and references in both scenes, and the new pictures appeared in the recording.
+- The Ubuntu 24.04.5 x86-64 package was built with Qt 6.4 and GStreamer 1.24.2, installed with APT in an isolated Noble environment and launched offscreen. The installed executable matched the build payload. A second Noble environment installed the package and its declared runtime dependencies without a compiler or CMake, opened the mixer and recorded 5.4 seconds of decodable 1080p H.264 with AAC audio.
+- A startup probe on Ubuntu found that Program could start with delayed audio. The live mixers now produce output while inactive pads warm up. One repeat with the test tone showed the audio track starting 7 ms after video. The runtime-only environment measured a 143 ms difference on a separate cold start. Startup timing still needs a reference profile.
+- The installed Ubuntu application recovered after a local Nginx RTMP receiver restarted. FFmpeg decoded both received files and the Program recording. The separate FFmpeg receiver passed with normal logging. The system GStreamer 1.24.2 plugin emits an AMF assertion with that receiver and aborts when GLib critical warnings are made fatal. The Nginx receiver passed with fatal critical warnings enabled.
+- The Ubuntu UI snapshot verified that the Follow video label fits at the default font size. Hardware capture, the native desktop session, clean machine upgrade and sustained load remain open. Windows compilation and installation also remain open.

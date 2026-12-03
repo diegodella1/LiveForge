@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LiveForge
+Comment=Live video production
+Exec=liveforge
+Icon=liveforge
+Terminal=false
+Categories=AudioVideo;Video;

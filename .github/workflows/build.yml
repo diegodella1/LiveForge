@@ -1,0 +1,49 @@
+name: Development builds
+on: [push, pull_request]
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y file ninja-build qt6-base-dev qt6-declarative-dev \
+            qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
+            qml6-module-qtquick-controls qml6-module-qtquick-templates \
+            qml6-module-qtquick-dialogs qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg
+      - run: cmake --preset release && cmake --build --preset release
+      - run: |
+          python3 tools/verify_av.py build/liveforge
+          python3 tools/verify_dual_record.py build/liveforge build/dual-record
+          python3 tools/verify_scene.py build/liveforge build/scene-check
+          python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
+          python3 tools/verify_media_library.py build/liveforge build/media-library-check
+          python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
+          python3 tools/verify_rtmp.py build/liveforge build/rtmp-disabled-check
+          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-reconnect-check
+          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-cancel-check --cancel
+      - run: cpack --config build/CPackConfig.cmake -B dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liveforge-ubuntu-development
+          path: dist/*.deb
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-declarative
+            mingw-w64-ucrt-x86_64-gstreamer
+            mingw-w64-ucrt-x86_64-gst-plugins-base
+      - run: cmake --preset release && cmake --build --preset release
