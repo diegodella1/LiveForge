@@ -1,0 +1,88 @@
+name: Verify existing preview installers
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-preview.yml]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  LINUX_RUN: '47194659948'
+  WINDOWS_RUN: '47196222382'
+  VERSION: '0.16.0'
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.WINDOWS_RUN }}
+          name: windows-installer
+          path: dist
+      - shell: pwsh
+        run: ./packaging/windows/verify-installer.ps1
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.LINUX_RUN }}
+          name: liveforge-ubuntu-development
+          path: dist
+      - name: Check the compiled package on Ubuntu
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 install -y --no-install-recommends ./dist/*.deb ffmpeg
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --ui-snapshot workspace.png
+          test -s workspace.png
+          python3 tools/verify_av.py /usr/bin/liveforge --directory ubuntu-installed
+  publish:
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: liveforge-development-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.WINDOWS_RUN }}
+          name: windows-installer
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.LINUX_RUN }}
+          name: liveforge-ubuntu-development
+          path: dist
+      - name: Publish both verified installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+              exit 0
+          fi
+          (
+              cd dist
+              sha256sum "LiveForge-$VERSION-windows-x64-setup.exe" "liveforge_${VERSION}_amd64.deb" > SHA256SUMS
+          )
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "LiveForge $VERSION" --prerelease \
+              --notes $'Development preview for x86-64.\n\n- Windows 11: Run the unsigned setup executable and open LiveForge from Start.\n- Ubuntu 24.04: Open the DEB with the package installer or install it using APT.\n\nThe packages were installed and used to record Program on the build runners.' \
+              dist/*-setup.exe dist/*.deb dist/SHA256SUMS
