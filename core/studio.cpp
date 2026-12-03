@@ -9,6 +9,7 @@
 #include <QLockFile>
 #include <QRandomGenerator>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QUuid>
 #include <QDebug>
 #include <algorithm>
@@ -28,8 +29,7 @@ constexpr int frameWidth = 1920;
 constexpr int frameHeight = 1080;
 constexpr int overlayPad = sourceCount;
 constexpr int blackoutPad = overlayPad + 1;
-constexpr int secondSceneMixPad = blackoutPad + 1;
-constexpr int secondScenePreviewPad = sceneSource + 1;
+constexpr int sceneMixPad(int index) { return index == 0 ? sceneSource : blackoutPad + index; }
 constexpr int firstCamera = 3;
 constexpr int clipSource = 2;
 constexpr int blackSource = 1;
@@ -100,6 +100,8 @@ bool writeProjectFile(const QString &path, const QByteArray &data)
 
 Studio::Studio(QObject *parent) : QObject(parent)
 {
+    scenes_[0] = defaultScene(0);
+    scenes_[1] = defaultScene(1);
     timer_.setInterval(16);
     connect(&timer_, &QTimer::timeout, this, &Studio::tick);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::audioSettingsChanged);
@@ -229,7 +231,7 @@ bool Studio::start()
             "! videoconvert ! %2 ! tee name=%3 "
             "%3. ! queue max-size-buffers=3 leaky=downstream ! mix.sink_%4 "
             "%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%5 "
-        ).arg(mixer, video, output, QString::number(scene == 0 ? sceneSource : secondSceneMixPad),
+        ).arg(mixer, video, output, QString::number(sceneMixPad(scene)),
               QString::number(sceneSource + scene));
     }
     for (const auto &branch : {QStringLiteral("program"), QStringLiteral("preview_video")}) {
@@ -266,10 +268,12 @@ bool Studio::start()
         g_object_set(pad, "zorder", zorder, "alpha", 0.0, nullptr);
         gst_object_unref(pad);
     }
-    const auto secondPadName = QByteArray("sink_") + QByteArray::number(secondSceneMixPad);
-    auto *secondScene = gst_element_get_static_pad(compositor, secondPadName.constData());
-    g_object_set(secondScene, "zorder", guint(sceneSlots[1]), "alpha", 0.0, nullptr);
-    gst_object_unref(secondScene);
+    for (int index = 1; index < int(sceneSlots.size()); ++index) {
+        const auto name = QByteArray("sink_") + QByteArray::number(sceneMixPad(index));
+        auto *pad = gst_element_get_static_pad(compositor, name.constData());
+        g_object_set(pad, "zorder", guint(sceneSlots[index]), "alpha", 0.0, nullptr);
+        gst_object_unref(pad);
+    }
     gst_object_unref(compositor);
     for (int index = 0; index < int(sceneSlots.size()); ++index)
         applyScene(index);
@@ -293,7 +297,10 @@ void Studio::select(int index)
 {
     if (!pipeline_ || index < 0)
         return;
-    if (index >= sourceCount && sceneIndex(index) < 0) {
+    const int scene = sceneIndex(index);
+    if (scene >= 0 && scenes_[scene].id.isEmpty())
+        return;
+    if (index >= sourceCount && scene < 0) {
         const auto *input = mediaInput(index);
         if (!input || !input->bin)
             return;
@@ -301,7 +308,7 @@ void Studio::select(int index)
         g_object_set(link.target, "active-pad", link.pad, nullptr);
     } else {
         auto *selector = element(pipeline_, "preview");
-        auto name = QByteArray("sink_") + QByteArray::number(index == sceneSlots[1] ? secondScenePreviewPad : index);
+        auto name = QByteArray("sink_") + QByteArray::number(scene < 0 ? index : sceneSource + scene);
         auto *pad = gst_element_get_static_pad(selector, name.constData());
         g_object_set(selector, "active-pad", pad, nullptr);
         gst_object_unref(pad);
@@ -388,7 +395,7 @@ void Studio::updateMix(double amount)
     mixAmount_ = amount;
     updateSceneActivity();
     auto *compositor = element(pipeline_, "mix");
-    for (const int index : {0, 1, 2, 3, 4, sceneSlots[0], sceneSlots[1]}) {
+    const auto updatePad = [&](int index, int pad) {
         double alpha = index == program_ ? 1 : 0;
         if (transitioning()) {
             if (index == program_ && program_ > fadeTarget_)
@@ -396,8 +403,12 @@ void Studio::updateMix(double amount)
             if (index == fadeTarget_)
                 alpha = fadeTarget_ > program_ ? amount : 1;
         }
-        setPadAlpha(compositor, index == sceneSlots[1] ? secondSceneMixPad : index, alpha);
-    }
+        setPadAlpha(compositor, pad, alpha);
+    };
+    for (int slot = 0; slot < sceneSource; ++slot)
+        updatePad(slot, slot);
+    for (const int scene : sceneOrder_)
+        updatePad(sceneSlots[scene], sceneMixPad(scene));
     gst_object_unref(compositor);
     auto *volume = element(pipeline_, "clip_volume");
     const auto clipGain = audioFollowGain(clipSource, clipAudio_.follow, amount);
@@ -423,6 +434,96 @@ int Studio::sceneIndex(int slot)
 {
     const auto found = std::find(sceneSlots.begin(), sceneSlots.end(), slot);
     return found == sceneSlots.end() ? -1 : int(found - sceneSlots.begin());
+}
+
+Studio::SceneEntry Studio::defaultScene(int index)
+{
+    SceneEntry entry;
+    entry.id = index == 0 ? QStringLiteral("9471accb-e88a-41d7-986e-f5da14d00674")
+                          : QStringLiteral("099dc10d-1762-49db-9ea0-cf9f7ddfdafc");
+    entry.name = index == 0 ? tr("Scene A") : tr("Scene B");
+    return entry;
+}
+
+QVariantList Studio::sceneCatalog() const
+{
+    QVariantList catalog;
+    for (const int index : sceneOrder_) {
+        const auto &entry = scenes_[index];
+        catalog.append(QVariantMap{{"id", entry.id}, {"name", entry.name}, {"slot", sceneSlots[index]},
+                                   {"index", index}, {"isScene", true}});
+    }
+    return catalog;
+}
+
+int Studio::createScene(int copySlot)
+{
+    if (!pipeline_)
+        return -1;
+    const int original = sceneIndex(copySlot);
+    if (copySlot != -1 && (original < 0 || scenes_[original].id.isEmpty()))
+        return -1;
+    const auto available = std::find_if(scenes_.begin(), scenes_.end(), [](const SceneEntry &entry) {
+        return entry.id.isEmpty();
+    });
+    if (available == scenes_.end()) {
+        report(tr("This project has reached its scene limit."));
+        return -1;
+    }
+    const int index = int(available - scenes_.begin());
+    if (original >= 0) {
+        *available = scenes_[original];
+        const auto suffix = tr(" copy");
+        available->name = available->name.left(sceneNameLimit - suffix.size()) + suffix;
+    } else {
+        available->name = tr("Scene %1").arg(index + 1);
+    }
+    available->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    available->active = false;
+    sceneOrder_.append(index);
+    applyScene(index);
+    emit sceneCatalogChanged();
+    editScene(index);
+    return sceneSlots[index];
+}
+
+void Studio::renameScene(int slot, const QString &name)
+{
+    const int index = sceneIndex(slot);
+    const auto title = name.trimmed();
+    if (index < 0 || scenes_[index].id.isEmpty() || title.isEmpty() || title.size() > sceneNameLimit)
+        return;
+    scenes_[index].name = title;
+    emit sceneCatalogChanged();
+}
+
+void Studio::moveScene(int slot, int steps)
+{
+    const auto row = sceneOrder_.indexOf(sceneIndex(slot));
+    if (row < 0 || (steps != -1 && steps != 1) || row + steps < 0 || row + steps >= sceneOrder_.size())
+        return;
+    sceneOrder_.move(row, row + steps);
+    emit sceneCatalogChanged();
+}
+
+void Studio::removeScene(int slot)
+{
+    const int index = sceneIndex(slot);
+    if (index < 0 || scenes_[index].id.isEmpty() || sceneOrder_.size() == 1 || !pipeline_)
+        return;
+    if (sourceOnAir(slot) || transitioning()) {
+        report(tr("Take the scene off Program before removing it."));
+        return;
+    }
+    if (preview_ == slot)
+        select(blackSource);
+    scenes_[index] = {};
+    sceneOrder_.removeOne(index);
+    applyScene(index);
+    if (sceneEditorIndex_ == index)
+        sceneEditorIndex_ = sceneOrder_.front();
+    emit sceneCatalogChanged();
+    emit sceneChanged();
 }
 
 QString Studio::sceneInputName(int scene, int branch)
@@ -486,7 +587,7 @@ bool Studio::sceneEditable() const
 
 void Studio::editScene(int index)
 {
-    if (index < 0 || index >= int(scenes_.size()))
+    if (index < 0 || index >= int(scenes_.size()) || scenes_[index].id.isEmpty())
         return;
     sceneEditorIndex_ = index;
     select(sceneSlots[index]);
@@ -557,7 +658,7 @@ void Studio::updateSceneActivity(bool refresh)
     for (int index = 0; index < int(scenes_.size()); ++index) {
         auto &entry = scenes_[index];
         const auto slot = sceneSlots[index];
-        const bool active = preview_ == slot || sourceOnAir(slot);
+        const bool active = !entry.id.isEmpty() && (preview_ == slot || sourceOnAir(slot));
         if (!refresh && active == entry.active)
             continue;
         entry.active = active;
@@ -605,6 +706,14 @@ void Studio::applyScene(int index)
     const auto &entry = scenes_[index];
     const auto mixer = QByteArray("scene_mixer_") + QByteArray::number(index);
     auto *compositor = element(pipeline_, mixer.constData());
+    // Empty slots must not generate forced-live 1080p frames.
+    if (entry.id.isEmpty() && !gst_element_is_locked_state(compositor)) {
+        gst_element_set_locked_state(compositor, true);
+        gst_element_set_state(compositor, GST_STATE_NULL);
+    } else if (!entry.id.isEmpty() && gst_element_is_locked_state(compositor)) {
+        gst_element_set_locked_state(compositor, false);
+        gst_element_sync_state_with_parent(compositor);
+    }
     const auto place = [](GstPad *pad, const Layer &layer, int branch, bool visible) {
         const int width = (frameWidth * layer.size / 100) & ~1;
         const int height = (frameHeight * layer.size / 100) & ~1;
@@ -1560,7 +1669,7 @@ void Studio::setOverlay(bool visible)
 QString Studio::projectName() const
 {
     if (!hasProject())
-        return tr("Untitled project");
+        return recoveredProject_ ? tr("Recovered project") : tr("Untitled project");
     const QFileInfo file(projectUrl_.toLocalFile());
     if (file.suffix() == "previous")
         return tr("%1 · Previous revision").arg(QFileInfo(file.completeBaseName()).completeBaseName());
@@ -1585,13 +1694,92 @@ void Studio::openPreviousProject()
     openProject(QUrl::fromLocalFile(path));
 }
 
-void Studio::saveProject(const QUrl &url)
+void Studio::enableProjectRecovery()
 {
-    if (!url.isLocalFile())
+    if (!pipeline_ || recoveryLock_)
         return;
-    const auto projectFolder = QFileInfo(url.toLocalFile()).dir();
-    const auto relative = [&projectFolder](const QString &path) {
-        return path.isEmpty() ? path : projectFolder.relativeFilePath(path);
+    savedProject_ = serializeProject();
+    trackProjectChanges_ = true;
+    const auto location = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const auto folder = QDir(location).filePath(QStringLiteral("recovery"));
+    if (location.isEmpty() || !QDir().mkpath(folder)) {
+        report(tr("The project recovery folder is unavailable."));
+        return;
+    }
+    recoveryPath_ = QDir(folder).filePath(QStringLiteral("project.lfproject"));
+    auto lock = std::make_unique<QLockFile>(recoveryPath_ + ".lock");
+    lock->setStaleLockTime(0);
+    if (!lock->tryLock(0)) {
+        report(tr("Automatic project recovery is unavailable in this window."));
+        return;
+    }
+    recoveryLock_ = std::move(lock);
+    recoveryPending_ = QFileInfo::exists(recoveryPath_);
+    connect(&recoveryTimer_, &QTimer::timeout, this, &Studio::autosaveProject);
+    recoveryTimer_.start(5000);
+    emit recoveryChanged();
+}
+
+bool Studio::projectHasChanges() const
+{
+    return trackProjectChanges_ && serializeProject() != savedProject_;
+}
+
+void Studio::autosaveProject()
+{
+    if (!recoveryLock_ || recoveryPending_)
+        return;
+    const auto data = serializeProject();
+    if (data == savedProject_ && lastDraft_.isEmpty())
+        return;
+    if (data != savedProject_ && data == lastDraft_)
+        return;
+    const bool saved = data == savedProject_
+        ? QFile::remove(recoveryPath_) || !QFileInfo::exists(recoveryPath_)
+        : data.size() <= projectSizeLimit && writeProjectFile(recoveryPath_, data);
+    if (!saved) {
+        if (!recoveryFailed_)
+            report(tr("The project recovery copy could not be updated. Save the project manually."));
+        recoveryFailed_ = true;
+        return;
+    }
+    recoveryFailed_ = false;
+    lastDraft_ = data == savedProject_ ? QByteArray{} : data;
+}
+
+void Studio::resetProjectBaseline()
+{
+    if (!trackProjectChanges_)
+        return;
+    savedProject_ = serializeProject();
+    autosaveProject();
+}
+
+void Studio::restoreProjectDraft()
+{
+    if (!recoveryPending_ || !readProject(QUrl::fromLocalFile(recoveryPath_), true))
+        return;
+    lastDraft_ = serializeProject();
+    recoveryPending_ = false;
+    emit recoveryChanged();
+}
+
+void Studio::discardProjectDraft()
+{
+    if (!recoveryPending_)
+        return;
+    if (!QFile::remove(recoveryPath_) && QFileInfo::exists(recoveryPath_)) {
+        report(tr("The recovery copy could not be discarded."));
+        return;
+    }
+    recoveryPending_ = false;
+    emit recoveryChanged();
+}
+
+QByteArray Studio::serializeProject(const QDir *projectFolder) const
+{
+    const auto relative = [projectFolder](const QString &path) {
+        return !projectFolder || path.isEmpty() ? path : projectFolder->relativeFilePath(path);
     };
     QJsonArray playlist;
     for (const auto &path : playlist_)
@@ -1626,6 +1814,15 @@ void Studio::saveProject(const QUrl &url)
         return QJsonObject{{"scene", settings}, {"extraLayers", layers}};
     };
     const auto first = serializeScene(scenes_[0]);
+    QJsonArray sceneCollection;
+    for (const int index : sceneOrder_) {
+        auto item = serializeScene(scenes_[index]);
+        item.insert("id", scenes_[index].id);
+        item.insert("name", scenes_[index].name);
+        item.insert("slot", sceneSlots[index]);
+        sceneCollection.append(item);
+    }
+    const int previewScene = sceneIndex(preview_);
     QJsonArray cameraAssignments;
     for (const auto &camera : camera_) {
         if (camera.key.isEmpty())
@@ -1645,6 +1842,7 @@ void Studio::saveProject(const QUrl &url)
                         {"inputs", inputs},
                         {"overlays", saveOverlayChannels()},
                         {"scene", first.value("scene")},
+                        {"scenes", sceneCollection},
                         {"secondScene", serializeScene(scenes_[1])},
                         {"auxiliaryClip", auxiliaryClip_},
                         {"auxiliaryMic", auxiliaryMic_},
@@ -1652,12 +1850,22 @@ void Studio::saveProject(const QUrl &url)
                         {"blackoutAudio", blackoutAudio_},
                         {"playlist", playlist},
                         {"playlistRepeat", playlistRepeat_},
-                        {"preview", preview_},
+                        {"preview", previewScene > 1 ? blackSource : preview_},
                         {"clip", relative(clipPath_)},
                         {"graphic", relative(overlayPath_)}};
     if (const auto *input = mediaInput(preview_))
         project.insert("previewInputId", input->id);
-    const auto data = QJsonDocument(project).toJson();
+    if (previewScene >= 0)
+        project.insert("previewSceneId", scenes_[previewScene].id);
+    return QJsonDocument(project).toJson();
+}
+
+void Studio::saveProject(const QUrl &url)
+{
+    if (!url.isLocalFile())
+        return;
+    const auto projectFolder = QFileInfo(url.toLocalFile()).dir();
+    const auto data = serializeProject(&projectFolder);
     const auto path = url.toLocalFile();
     QLockFile lock(path + ".lock");
     if (!lock.tryLock(0)) {
@@ -1693,36 +1901,44 @@ void Studio::saveProject(const QUrl &url)
         return;
     }
     projectUrl_ = url;
+    recoveredProject_ = false;
     emit projectChanged();
     report({});
+    resetProjectBaseline();
 }
 
 void Studio::openProject(const QUrl &url)
 {
+    if (readProject(url, false))
+        resetProjectBaseline();
+}
+
+bool Studio::readProject(const QUrl &url, bool recover)
+{
     if (!pipeline_ || !url.isLocalFile())
-        return;
+        return false;
     if (record_.pipeline || backupRecord_.pipeline || iso_.pipeline || streaming() || transitioning()) {
         report(tr("Stop active outputs and transitions before opening a project."));
-        return;
+        return false;
     }
     QFile file(url.toLocalFile());
     if (!file.open(QIODevice::ReadOnly) || file.size() > projectSizeLimit) {
         report(tr("The project could not be opened."));
-        return;
+        return false;
     }
     const auto project = QJsonDocument::fromJson(file.readAll()).object();
     int selection = project.value("preview").toInt(-1);
     if (project.value("schemaVersion").toInt() != 1 || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
-        return;
+        return false;
     }
     const auto assignmentsField = project.value("cameraAssignments");
     const auto assignments = assignmentsField.toArray();
     if (!assignmentsField.isUndefined()) {
         if (!assignmentsField.isArray() || assignments.size() != qsizetype(camera_.size())) {
             report(tr("Invalid camera assignments."));
-            return;
+            return false;
         }
         QStringList identifiers;
         for (const auto &assignment : assignments) {
@@ -1734,7 +1950,7 @@ void Studio::openProject(const QUrl &url)
             if (key.isEmpty() || key.size() > 1024 || name.isEmpty() || name.size() > 256
                 || identifiers.contains(key)) {
                 report(tr("Invalid camera assignment."));
-                return;
+                return false;
             }
             identifiers.append(key);
         }
@@ -1751,14 +1967,14 @@ void Studio::openProject(const QUrl &url)
         || !readAudioValues(mixerSettings.value("cameraA"), restoredCameraAudio[0])
         || !readAudioValues(mixerSettings.value("cameraB"), restoredCameraAudio[1])) {
         report(tr("Invalid project audio settings."));
-        return;
+        return false;
     }
     restoredMicrophone.follow = false;
     const auto inputsValue = project.value("inputs");
     const auto inputs = inputsValue.toArray();
     if ((!inputsValue.isUndefined() && !inputsValue.isArray()) || inputs.size() > mediaLibraryLimit) {
         report(tr("Invalid project media library."));
-        return;
+        return false;
     }
     std::vector<std::unique_ptr<MediaInput>> restoredInputs;
     int loadedMedia = 0;
@@ -1781,7 +1997,7 @@ void Studio::openProject(const QUrl &url)
                 return input->slot == slot || QUuid(input->id) == QUuid(id);
             })) {
             report(tr("Invalid input bank entry."));
-            return;
+            return false;
         }
         auto input = std::make_unique<MediaInput>();
         input->slot = slot;
@@ -1789,7 +2005,7 @@ void Studio::openProject(const QUrl &url)
         input->name = name;
         if (!readAudioValues(item.value("audio"), input->audio)) {
             report(tr("Invalid audio settings for input %1.").arg(name));
-            return;
+            return false;
         }
         input->web = kind.toString() == "web";
         input->screen = screen;
@@ -1800,7 +2016,7 @@ void Studio::openProject(const QUrl &url)
         input->loaded = loaded.toBool(true);
         if (input->loaded && ++loadedMedia > maxLoadedMedia) {
             report(tr("The project has too many loaded media sources."));
-            return;
+            return false;
         }
         restoredInputs.push_back(std::move(input));
     }
@@ -1822,21 +2038,17 @@ void Studio::openProject(const QUrl &url)
         return -2;
     };
     selection = resolveSource(project.value("previewInputId"), selection);
-    if (selection < 0 || (selection >= sourceCount && sceneIndex(selection) < 0 && !restoredSource(selection))) {
-        report(tr("Invalid project preview source."));
-        return;
-    }
     const auto playlistValue = project.value("playlist");
     const auto playlist = playlistValue.toArray();
     if ((!playlistValue.isUndefined() && !playlistValue.isArray()) || playlist.size() > playlistLimit) {
         report(tr("Invalid project playlist."));
-        return;
+        return false;
     }
     QStringList restoredPlaylist;
     for (const auto &entry : playlist) {
         if (!entry.isString() || entry.toString().isEmpty()) {
             report(tr("Invalid project playlist entry."));
-            return;
+            return false;
         }
         restoredPlaylist.append(projectFolder.absoluteFilePath(entry.toString()));
     }
@@ -1880,16 +2092,60 @@ void Studio::openProject(const QUrl &url)
         }
         return true;
     };
-    const auto second = project.value("secondScene");
-    if (!parseScene(project, restored[0]) || (!second.isUndefined()
-        && (!second.isObject() || !parseScene(second.toObject(), restored[1])))) {
-        report(tr("Invalid scene configuration."));
-        return;
+    QList<int> restoredOrder;
+    const auto collection = project.value("scenes");
+    const auto sceneRecords = collection.toArray();
+    if (collection.isUndefined()) {
+        restored[0] = defaultScene(0);
+        restored[1] = defaultScene(1);
+        const auto second = project.value("secondScene");
+        if (!parseScene(project, restored[0]) || (!second.isUndefined()
+            && (!second.isObject() || !parseScene(second.toObject(), restored[1])))) {
+            report(tr("Invalid scene configuration."));
+            return false;
+        }
+        restoredOrder = {0, 1};
+    } else {
+        if (sceneRecords.isEmpty() || sceneRecords.size() > sceneLimit()) {
+            report(tr("Invalid scene collection."));
+            return false;
+        }
+        QList<QUuid> sceneIds;
+        for (const auto &record : sceneRecords) {
+            const auto item = record.toObject();
+            const int index = sceneIndex(item.value("slot").toInt(-1));
+            const QUuid id(item.value("id").toString());
+            const auto name = item.value("name").toString().trimmed();
+            if (index < 0 || restoredOrder.contains(index) || id.isNull() || sceneIds.contains(id)
+                || name.isEmpty() || name.size() > sceneNameLimit || !parseScene(item, restored[index])) {
+                report(tr("Invalid scene configuration."));
+                return false;
+            }
+            restored[index].id = id.toString(QUuid::WithoutBraces);
+            restored[index].name = name;
+            restoredOrder.append(index);
+            sceneIds.append(id);
+        }
+    }
+    const auto previewSceneId = project.value("previewSceneId");
+    if (!previewSceneId.isUndefined()) {
+        const QUuid id(previewSceneId.toString());
+        const auto chosen = std::find_if(restoredOrder.begin(), restoredOrder.end(), [&](int index) {
+            return QUuid(restored[index].id) == id;
+        });
+        selection = chosen == restoredOrder.end() || !project.value("previewInputId").isUndefined()
+            ? -1 : sceneSlots[*chosen];
+    }
+    const int previewScene = sceneIndex(selection);
+    if (selection < 0 || (previewScene >= 0 && !restoredOrder.contains(previewScene))
+        || (selection >= sourceCount && previewScene < 0 && !restoredSource(selection))) {
+        report(tr("Invalid project preview source."));
+        return false;
     }
     OverlayCues restoredOverlays{};
     if (!readOverlayChannels(project.value("overlays"), restoredOverlays, restoredInputs)) {
         report(tr("Invalid overlay configuration."));
-        return;
+        return false;
     }
     resetOverlayChannels({});
     stopPlaylist();
@@ -1958,10 +2214,12 @@ void Studio::openProject(const QUrl &url)
     emit mediaInputsChanged();
     resetOverlayChannels(restoredOverlays);
     scenes_ = restored;
-    sceneEditorIndex_ = std::max(0, sceneIndex(selection));
+    sceneOrder_ = restoredOrder;
+    sceneEditorIndex_ = previewScene >= 0 ? previewScene : sceneOrder_.front();
     for (int index = 0; index < int(scenes_.size()); ++index)
         applyScene(index);
     updateMediaMix(1);
+    emit sceneCatalogChanged();
     emit sceneChanged();
     setOverlay(false);
     stopBrowser();
@@ -1986,7 +2244,8 @@ void Studio::openProject(const QUrl &url)
         overlayState_ = tr("Graphic missing");
     if (!mediaInput(selection) || mediaInput(selection)->bin)
         select(selection);
-    projectUrl_ = url;
+    projectUrl_ = recover ? QUrl{} : url;
+    recoveredProject_ = recover;
     emit projectChanged();
     if (sourceState_ == tr("Clip missing") || overlayState_ == tr("Graphic missing")
         || std::any_of(mediaInputs_.begin(), mediaInputs_.end(), [this](const auto &input) {
@@ -1994,6 +2253,7 @@ void Studio::openProject(const QUrl &url)
         }))
         report(tr("Project opened with missing media."));
     emit statusChanged();
+    return true;
 }
 
 QVariantList Studio::checkMediaFiles() const

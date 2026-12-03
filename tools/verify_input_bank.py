@@ -56,18 +56,23 @@ def verify(binary, directory, layers=False, dual_scene=False):
     direct = sample(frame(recording, 7), 40, 40)
     assert direct[2] > 175 and max(direct[:2]) < 35, ("direct Take", direct)
     if dual_scene:
-        second = document["secondScene"]["scene"]
-        assert second["backgroundInputId"] == document["inputs"][0]["id"]
-        assert second["insetInputId"] == document["inputs"][1]["id"]
+        catalog = document["scenes"]
+        assert [entry["name"] for entry in catalog] == ["Scene A", "Interview", "Scene B"]
+        assert len({entry["id"] for entry in catalog}) == 3
+        assert document["previewSceneId"] == catalog[1]["id"]
+        interview = catalog[1]["scene"]
+        assert interview["backgroundInputId"] == document["inputs"][0]["id"]
+        assert interview["insetInputId"] == document["inputs"][1]["id"]
+        assert document["secondScene"]["scene"]["background"] == 1
         after_take = frame(recording, 7)
         next_inset = sample(after_take, 250, 130)
-        assert next_inset[0] > 175 and max(next_inset[1:]) < 35, ("Scene B inset", next_inset)
+        assert next_inset[0] > 175 and max(next_inset[1:]) < 35, ("duplicated scene inset", next_inset)
     if layers:
         assert document["extraLayers"][1]["inputId"] == document["inputs"][0]["id"]
         top = sample(picture, 65, 40)
         assert top[2] > 175 and max(top[:2]) < 35, ("extra layer order", top)
     if dual_scene:
-        print("PASS two scenes, isolated Preview edits, save/reopen, and a verified Program switch")
+        print("PASS scene duplication, rename, order, save/reopen, and a verified Program switch")
     else:
         print("PASS dynamic input bank, saved scene references, independent recorded audio, and direct Take")
 

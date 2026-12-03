@@ -33,13 +33,12 @@ ApplicationWindow {
     readonly property color green: "#a6e8ca"
     readonly property color red: "#ffafa6"
     readonly property var sceneInputs: ["Color bars", "Black", "Clip", "Camera A", "Camera B"]
-    readonly property var names: sceneInputs.concat(["Scene A"])
-    readonly property var switcherSources: names.map((name, slot) => ({
+    readonly property var switcherSources: sceneInputs.map((name, slot) => ({
             name, slot,
             state: slot === 2 ? studio.sourceState :
                    slot === 3 || slot === 4 ? studio.cameraInputs[slot - 3].state : ""
         }))
-        .concat([{ name: "Scene B", slot: 12 }], studio.mediaInputs.filter(input => input.loaded))
+        .concat(studio.sceneCatalog, studio.mediaInputs.filter(input => input.loaded))
     function openCameras(slot: int) {
         cameraSlot.currentIndex = slot
         deviceList.model = studio.cameras()
@@ -62,16 +61,32 @@ ApplicationWindow {
     property bool manualControls: false
 
     function inputActions(slot: int): var {
-        if (slot === 5 || slot === 12) {
+        const row = studio.sceneCatalog.findIndex(scene => scene.slot === slot)
+        if (row >= 0) {
+            const scene = studio.sceneCatalog[row]
             const canEdit = !studio.transitioning && studio.program !== slot
             return [
                 { label: "Edit scene…", enabled: canEdit, run: () => {
-                    studio.editScene(slot === 12 ? 1 : 0)
+                    studio.editScene(scene.index)
                     sceneDialog.open()
                 }},
                 { label: "Layers…", enabled: canEdit, run: () => {
-                    studio.editScene(slot === 12 ? 1 : 0)
+                    studio.editScene(scene.index)
                     layersDialog.open()
+                }},
+                { label: "Rename scene…", enabled: true, run: () => {
+                    sceneNameDialog.slot = slot
+                    sceneName.text = scene.name
+                    sceneNameDialog.open()
+                }},
+                { label: "Duplicate scene", enabled: studio.sceneCatalog.length < studio.sceneLimit,
+                  run: () => studio.createScene(slot) },
+                { label: "Move left", enabled: row > 0, run: () => studio.moveScene(slot, -1) },
+                { label: "Move right", enabled: row + 1 < studio.sceneCatalog.length,
+                  run: () => studio.moveScene(slot, 1) },
+                { label: "Remove scene…", enabled: canEdit && studio.sceneCatalog.length > 1, run: () => {
+                    removeSceneDialog.slot = slot
+                    removeSceneDialog.open()
                 }}
             ]
         }
@@ -127,11 +142,9 @@ ApplicationWindow {
     readonly property var layerSources: sceneInputs.map((name, slot) => ({ name, slot }))
         .concat(studio.mediaInputs.filter(input => input.loaded))
     function inputLabel(slot: int): string {
-        if (slot < names.length)
-            return names[slot]
-        if (slot === 12)
-            return "Scene B"
-        const item = studio.mediaInputs.find(input => input.slot === slot)
+        if (slot >= 0 && slot < sceneInputs.length)
+            return sceneInputs[slot]
+        const item = studio.sceneCatalog.concat(studio.mediaInputs).find(input => input.slot === slot)
         return item ? item.name : "Unavailable"
     }
     property bool closing: false
@@ -167,6 +180,20 @@ ApplicationWindow {
             studio.saveCurrentProject()
         else
             saveProjectDialog.open()
+    }
+
+    function replaceProject(action) {
+        if (studio.projectHasChanges()) {
+            replaceProjectDialog.action = action
+            replaceProjectDialog.open()
+        } else {
+            action()
+        }
+    }
+
+    Component.onCompleted: {
+        if (studio.recoveryAvailable)
+            recoveryDialog.open()
     }
 
     function openProgramDisplay(index: int) {
@@ -344,8 +371,8 @@ ApplicationWindow {
         onClicked: {
             if (!canPreview)
                 return
-            if (input.slot === 5 || input.slot === 12)
-                studio.editScene(input.slot === 12 ? 1 : 0)
+            if (input.isScene)
+                studio.editScene(input.index)
             else
                 studio.select(input.slot)
         }
@@ -468,7 +495,12 @@ ApplicationWindow {
                     InputChoice {
                         text: "Open previous revision"
                         enabled: studio.hasProject
-                        onTriggered: studio.openPreviousProject()
+                        onTriggered: window.replaceProject(() => studio.openPreviousProject())
+                    }
+                    InputChoice {
+                        text: "Recover unsaved project…"
+                        visible: studio.recoveryAvailable
+                        onTriggered: recoveryDialog.open()
                     }
                     MenuSeparator {}
                     InputChoice {
@@ -1033,12 +1065,17 @@ ApplicationWindow {
                         border.color: window.edge
                     }
                     InputChoice {
+                        text: "Scene"
+                        enabled: studio.sceneCatalog.length < studio.sceneLimit
+                        onTriggered: studio.createScene(-1)
+                    }
+                    InputChoice {
                         text: "Camera…"
                         onTriggered: window.openCameras(studio.preview === 4 ? 1 : 0)
                     }
                     InputChoice {
                         text: "Screen or window…"
-                        visible: Qt.platform.os === "linux"
+                        visible: Qt.platform.os === "linux" || Qt.platform.os === "windows"
                         enabled: studio.screenCaptureAvailable
                         onTriggered: screenShareDialog.open()
                     }
@@ -1229,7 +1266,10 @@ ApplicationWindow {
         id: openProjectDialog
         title: "Open a LiveForge project"
         nameFilters: ["LiveForge project (*.lfproject)"]
-        onAccepted: studio.openProject(selectedFile)
+        onAccepted: {
+            const url = selectedFile
+            window.replaceProject(() => studio.openProject(url))
+        }
     }
     FileDialog {
         id: saveProjectDialog
@@ -1562,7 +1602,7 @@ ApplicationWindow {
     SceneInspector {
         id: sceneDialog
         parent: monitorRow
-        title: studio.sceneEditorIndex === 0 ? "Edit Scene A" : "Edit Scene B"
+        title: "Edit " + window.inputLabel(studio.sceneEditorSlot)
         onVisibleChanged: if (visible) layersDialog.close()
 
         function apply() {
@@ -1578,7 +1618,7 @@ ApplicationWindow {
 
             LayerPosition {
                 Layout.columnSpan: 2
-                visible: studio.scene.inset >= 0 && studio.preview === (studio.sceneEditorIndex === 0 ? 5 : 12)
+                visible: studio.scene.inset >= 0 && studio.preview === studio.sceneEditorSlot
                 sizePercent: studio.scene.size
                 maximumSize: 65
                 horizontal: studio.scene.horizontal
@@ -1659,7 +1699,7 @@ ApplicationWindow {
         id: layersDialog
         objectName: "liveforgeLayersDialog"
         parent: monitorRow
-        title: studio.sceneEditorIndex === 0 ? "Scene A layers" : "Scene B layers"
+        title: window.inputLabel(studio.sceneEditorSlot) + " layers"
         onVisibleChanged: if (visible) sceneDialog.close()
         property int editedLayer: 0
         readonly property var settings: studio.extraLayers[editedLayer]
@@ -1685,7 +1725,7 @@ ApplicationWindow {
             }
             LayerPosition {
                 visible: layersDialog.settings.source >= 0 && layersDialog.settings.visible
-                         && studio.preview === (studio.sceneEditorIndex === 0 ? 5 : 12)
+                         && studio.preview === studio.sceneEditorSlot
                 sizePercent: layersDialog.settings.size
                 maximumSize: 100
                 horizontal: layersDialog.settings.x
@@ -1735,6 +1775,44 @@ ApplicationWindow {
         title: "Add videos to the playlist"
         fileMode: FileDialog.OpenFiles
         onAccepted: studio.appendPlaylist(selectedFiles)
+    }
+    Dialog {
+        id: sceneNameDialog
+        property int slot: -1
+        anchors.centerIn: parent
+        width: 360
+        title: "Rename scene"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: {
+            sceneName.forceActiveFocus()
+            sceneName.selectAll()
+        }
+        onAccepted: studio.renameScene(slot, sceneName.text)
+        contentItem: EditorField {
+            id: sceneName
+            maximumLength: 80
+            Accessible.name: "Scene name"
+            onAccepted: if (text.trim().length > 0) sceneNameDialog.accept()
+        }
+        Binding {
+            target: sceneNameDialog.standardButton(Dialog.Ok)
+            property: "enabled"
+            value: sceneName.text.trim().length > 0
+        }
+    }
+    Dialog {
+        id: removeSceneDialog
+        property int slot: -1
+        anchors.centerIn: parent
+        width: 360
+        title: "Remove scene?"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: studio.removeScene(slot)
+        contentItem: Label {
+            text: 'Remove “' + window.inputLabel(removeSceneDialog.slot) + '” from this project?'
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+        }
     }
     Dialog {
         id: playlistDialog
@@ -2136,6 +2214,57 @@ ApplicationWindow {
                         if (!studio.assignCameraAudio(cameraSlot.currentIndex, currentIndex))
                             camerasDialog.selectCurrentAudio()
                     }
+                }
+            }
+        }
+    }
+    Dialog {
+        id: replaceProjectDialog
+        property var action
+        anchors.centerIn: parent
+        width: 400
+        modal: true
+        title: "Replace unsaved project?"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: {
+            const replace = action
+            action = undefined
+            replace()
+        }
+        onRejected: action = undefined
+        Label {
+            width: parent.width
+            text: "Opening another project discards changes to this one. Choose Cancel to go back and save it."
+            wrapMode: Text.Wrap
+        }
+    }
+    Dialog {
+        id: recoveryDialog
+        anchors.centerIn: parent
+        width: 420
+        modal: true
+        title: "Recover unsaved project?"
+        contentItem: Label {
+            text: "LiveForge saved a recovery copy. Restore it as a separate project with Program in black and outputs stopped."
+            wrapMode: Text.Wrap
+        }
+        footer: DialogButtonBox {
+            Button {
+                text: "Discard copy"
+                onClicked: {
+                    studio.discardProjectDraft()
+                    recoveryDialog.close()
+                }
+            }
+            Button {
+                text: "Later"
+                onClicked: recoveryDialog.close()
+            }
+            Button {
+                text: "Restore"
+                onClicked: {
+                    recoveryDialog.close()
+                    window.replaceProject(() => studio.restoreProjectDraft())
                 }
             }
         }

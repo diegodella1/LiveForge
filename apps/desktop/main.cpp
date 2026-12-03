@@ -339,7 +339,7 @@ int main(int argc, char **argv)
     const QCommandLineOption libraryImage("library-image", "Local still image for library verification.", "path");
     const QCommandLineOption browserSource("browser-source", "Browser input used during a recording smoke test.", "file or HTTPS URL");
     const QCommandLineOption browserProject("browser-project", "Save and reopen the browser input project.", "path");
-    const QCommandLineOption dualSceneTest("dual-scene-test", "Edit a second scene while the first is on air.");
+    const QCommandLineOption dualSceneTest("dual-scene-test", "Duplicate and edit a scene while the original is on air.");
     parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, micProbe, screenProbe, iso, smoke, recording, stream, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe});
@@ -708,6 +708,7 @@ int main(int argc, char **argv)
         }
         int secondBackground = -1;
         int secondInset = -1;
+        int duplicateSceneSlot = -1;
         if (bankScenario) {
             const auto paths = parser.values(bankFile);
             if (paths.size() != 2 || !playlist.isEmpty())
@@ -733,10 +734,20 @@ int main(int argc, char **argv)
             }
             const auto layers = studio.extraLayers();
             QVariantMap preparedSecondScene;
+            QVariantList preparedSceneCatalog;
             if (dualScene) {
                 studio.editScene(1);
                 studio.configureScene(1, background, 30, 10, 10, 50);
                 preparedSecondScene = studio.scene();
+                duplicateSceneSlot = studio.createScene(studio.preview());
+                if (duplicateSceneSlot < 0 || studio.scene() != preparedSecondScene)
+                    return 18;
+                studio.renameScene(duplicateSceneSlot, QStringLiteral("Interview"));
+                studio.moveScene(duplicateSceneSlot, -1);
+                preparedSceneCatalog = studio.sceneCatalog();
+                if (preparedSceneCatalog.size() != 3
+                    || preparedSceneCatalog[1].toMap().value("slot").toInt() != duplicateSceneSlot)
+                    return 18;
                 studio.editScene(0);
             }
             studio.moveMediaInput(inset, -1);
@@ -746,16 +757,23 @@ int main(int argc, char **argv)
                 return 16;
             const auto path = QUrl::fromLocalFile(parser.value(bankTest));
             const auto scene = studio.scene();
+            if (dualScene)
+                studio.select(duplicateSceneSlot);
             studio.saveProject(path);
             studio.openProject(path);
             const auto restored = studio.mediaInputs();
             secondBackground = inset;
             secondInset = background;
+            if (dualScene) {
+                if (studio.preview() != duplicateSceneSlot || studio.scene() != preparedSecondScene)
+                    return 18;
+                studio.editScene(0);
+            }
             if (restored.size() != 2 || studio.scene() != scene || studio.extraLayers() != layers)
                 return 16;
             if (dualScene) {
                 studio.editScene(1);
-                if (studio.scene() != preparedSecondScene)
+                if (studio.scene() != preparedSecondScene || studio.sceneCatalog() != preparedSceneCatalog)
                     return 18;
                 studio.editScene(0);
                 studio.select(0);
@@ -860,9 +878,10 @@ int main(int argc, char **argv)
                         app.exit(18);
                         return;
                     }
-                    studio.editScene(1);
+                    const auto copy = studio.sceneCatalog().at(1).toMap();
+                    studio.editScene(copy.value("index").toInt());
                     studio.configureScene(secondBackground, secondInset, 40, 90, 90, 100);
-                    if (!studio.sceneEditable() || studio.preview() != 12 || studio.program() != 5) {
+                    if (!studio.sceneEditable() || studio.preview() != duplicateSceneSlot || studio.program() != 5) {
                         app.exit(18);
                         return;
                     }
@@ -876,7 +895,9 @@ int main(int argc, char **argv)
             });
             if (dualScene) {
                 QTimer::singleShot(6550, &app, [&] {
-                    if (studio.program() != 12 || studio.sceneEditable()) {
+                    studio.removeScene(duplicateSceneSlot);
+                    if (studio.program() != duplicateSceneSlot || studio.sceneEditable()
+                        || studio.sceneCatalog().size() != 3) {
                         app.exit(18);
                         return;
                     }
@@ -935,6 +956,10 @@ int main(int argc, char **argv)
         return app.exec();
     }
 
+    if (parser.optionNames().isEmpty()) {
+        studio.enableProjectRecovery();
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, &studio, &Studio::autosaveProject);
+    }
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     qmlRegisterType<VideoMonitor>("LiveForge", 1, 0, "VideoMonitor");
     QQmlApplicationEngine engine;
@@ -999,7 +1024,7 @@ int main(int argc, char **argv)
         auto *menu = root->findChild<QObject *>(QStringLiteral("liveforgeInputActions"));
         studio.editScene(0);
         if (!settings || !menu || !QMetaObject::invokeMethod(settings, "clicked")
-            || menu->property("count").toInt() != 2 || !menu->property("visible").toBool()) {
+            || menu->property("count").toInt() != 7 || !menu->property("visible").toBool()) {
             return 21;
         }
     }

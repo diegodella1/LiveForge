@@ -22,6 +22,8 @@
 #endif
 
 class QJsonValue;
+class QDir;
+class QLockFile;
 
 class Studio final : public QObject {
     Q_OBJECT
@@ -29,6 +31,7 @@ class Studio final : public QObject {
     Q_PROPERTY(int program READ program NOTIFY selectionChanged)
     Q_PROPERTY(QString projectName READ projectName NOTIFY projectChanged)
     Q_PROPERTY(bool hasProject READ hasProject NOTIFY projectChanged)
+    Q_PROPERTY(bool recoveryAvailable READ recoveryAvailable NOTIFY recoveryChanged)
     Q_PROPERTY(bool htmlAvailable READ htmlAvailable CONSTANT)
     Q_PROPERTY(bool screenCaptureAvailable READ screenCaptureAvailable CONSTANT)
     Q_PROPERTY(int fadeMilliseconds READ fadeMilliseconds NOTIFY statusChanged)
@@ -42,6 +45,9 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList extraLayers READ extraLayers NOTIFY sceneChanged)
     Q_PROPERTY(QVariantMap scene READ scene NOTIFY sceneChanged)
     Q_PROPERTY(int sceneEditorIndex READ sceneEditorIndex NOTIFY sceneChanged)
+    Q_PROPERTY(int sceneEditorSlot READ sceneEditorSlot NOTIFY sceneChanged)
+    Q_PROPERTY(QVariantList sceneCatalog READ sceneCatalog NOTIFY sceneCatalogChanged)
+    Q_PROPERTY(int sceneLimit READ sceneLimit CONSTANT)
     Q_PROPERTY(bool sceneEditable READ sceneEditable NOTIFY selectionChanged)
     Q_PROPERTY(bool transitioning READ transitioning NOTIFY selectionChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY statusChanged)
@@ -71,6 +77,9 @@ public:
     int program() const { return program_; }
     QString projectName() const;
     bool hasProject() const { return !projectUrl_.isEmpty(); }
+    bool recoveryAvailable() const { return recoveryPending_; }
+    void enableProjectRecovery();
+    void autosaveProject();
     QVariantList mediaInputs() const;
     QVariantList cameraInputs() const;
     QVariantList audioChannels() const;
@@ -81,6 +90,9 @@ public:
     QVariantList extraLayers() const;
     bool sceneEditable() const;
     int sceneEditorIndex() const { return sceneEditorIndex_; }
+    int sceneEditorSlot() const { return sceneSlots[sceneEditorIndex_]; }
+    int sceneLimit() const { return int(sceneSlots.size()); }
+    QVariantList sceneCatalog() const;
     bool transitioning() const { return fade_.isValid() || manualFade_; }
     bool htmlAvailable() const;
     int fadeMilliseconds() const { return configuredFadeMilliseconds_; }
@@ -118,6 +130,10 @@ public:
     Q_INVOKABLE void take(int milliseconds = 0);
     Q_INVOKABLE void moveTBar(double position);
     Q_INVOKABLE void editScene(int index);
+    Q_INVOKABLE int createScene(int copySlot = -1);
+    Q_INVOKABLE void renameScene(int slot, const QString &name);
+    Q_INVOKABLE void moveScene(int slot, int steps);
+    Q_INVOKABLE void removeScene(int slot);
     Q_INVOKABLE void configureLayer(int row, int source, int size, int x, int y, int opacity, bool visible);
     Q_INVOKABLE void swapLayers();
     Q_INVOKABLE void configureScene(int background, int inset, int size, int horizontal, int vertical, int opacity);
@@ -179,12 +195,17 @@ public:
     Q_INVOKABLE void saveCurrentProject();
     Q_INVOKABLE void openPreviousProject();
     Q_INVOKABLE void openProject(const QUrl &url);
+    Q_INVOKABLE void restoreProjectDraft();
+    Q_INVOKABLE void discardProjectDraft();
+    Q_INVOKABLE bool projectHasChanges() const;
     Q_INVOKABLE QVariantList checkMediaFiles() const;
 
 signals:
     void selectionChanged();
     void projectChanged();
+    void recoveryChanged();
     void sceneChanged();
+    void sceneCatalogChanged();
     void mediaInputsChanged();
     void desktopTargetRequested(const QString &inputId, const QVariantList &targets);
     void cameraInputsChanged();
@@ -227,14 +248,19 @@ private:
     struct SceneEntry {
         Scene composition;
         std::array<Layer, 2> layers{};
+        QString id;
+        QString name;
         bool active = false;
         bool contains(int source) const;
         bool references(int source) const;
         Layer layerAt(int branch) const;
     };
 
-    static constexpr std::array<int, 2> sceneSlots{5, 12};
+    // Keep legacy A/B slots. Additional slots sit above the media library range.
+    static constexpr std::array<int, 6> sceneSlots{5, 12, 73, 74, 75, 76};
     static constexpr int sceneBranchCount = 4;
+    static constexpr int sceneNameLimit = 80;
+    static SceneEntry defaultScene(int index);
     static QString sceneInputName(int scene, int branch);
     static int sceneIndex(int slot);
     static QVariantMap sceneValues(const Scene &scene);
@@ -369,6 +395,9 @@ private:
     };
 
     void tick();
+    QByteArray serializeProject(const QDir *projectFolder = nullptr) const;
+    bool readProject(const QUrl &url, bool recover);
+    void resetProjectBaseline();
     void updateMix(double amount);
     void setAuxiliaryRoute(const char *elementName, bool enabled);
     void report(const QString &notice);
@@ -411,6 +440,7 @@ private:
     QTimer timer_;
     ProgramRelay relay_;
     std::array<SceneEntry, sceneSlots.size()> scenes_{};
+    QList<int> sceneOrder_{0, 1};
     int sceneEditorIndex_ = 0;
     std::vector<std::unique_ptr<MediaInput>> mediaInputs_;
     QElapsedTimer fade_;
@@ -433,6 +463,15 @@ private:
     qreal peak_ = 0;
     QString notice_;
     QUrl projectUrl_;
+    QByteArray savedProject_;
+    QByteArray lastDraft_;
+    QString recoveryPath_;
+    std::unique_ptr<QLockFile> recoveryLock_;
+    QTimer recoveryTimer_;
+    bool recoveryPending_ = false;
+    bool recoveryFailed_ = false;
+    bool recoveredProject_ = false;
+    bool trackProjectChanges_ = false;
     QString sourceState_ = QStringLiteral("No clip");
     QString overlayState_ = QStringLiteral("No graphic");
     QString clipPath_;

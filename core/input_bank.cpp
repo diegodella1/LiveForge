@@ -159,12 +159,10 @@ Studio::MediaInput *Studio::mediaInput(int slot) const
 
 QString Studio::inputName(int slot) const
 {
-    const QStringList fixed{tr("Color bars"), tr("Black"), tr("Clip"), tr("Camera A"),
-                            tr("Camera B"), tr("Scene")};
-    if (slot == sceneSlots[0])
-        return tr("Scene A");
-    if (slot == sceneSlots[1])
-        return tr("Scene B");
+    const QStringList fixed{tr("Color bars"), tr("Black"), tr("Clip"), tr("Camera A"), tr("Camera B")};
+    const int scene = sceneIndex(slot);
+    if (scene >= 0 && !scenes_[scene].id.isEmpty())
+        return scenes_[scene].name;
     if (slot >= 0 && slot < fixed.size())
         return fixed.at(slot);
     const auto *input = mediaInput(slot);
