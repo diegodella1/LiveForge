@@ -47,6 +47,7 @@ ApplicationWindow {
         camerasDialog.open()
     }
     property bool showLibrary: false
+    onShowLibraryChanged: if (showLibrary) sceneInspector.close()
     property string selectedMediaId: ""
     readonly property int selectedMediaRow: studio.mediaInputs.findIndex(input => input.id === selectedMediaId)
     readonly property var selectedMedia: selectedMediaRow < 0 ? null : studio.mediaInputs[selectedMediaRow]
@@ -59,6 +60,15 @@ ApplicationWindow {
         }
     }
     property bool manualControls: false
+    readonly property bool canTake: !studio.playlistRunning && !studio.transitioning
+                                    && studio.preview !== studio.program
+    readonly property int previewSceneIndex: studio.sceneCatalog.findIndex(scene => scene.slot === studio.preview)
+
+    function openSceneInspector(index: int) {
+        studio.editScene(index)
+        showLibrary = false
+        sceneInspector.open()
+    }
 
     function inputActions(slot: int): var {
         const row = studio.sceneCatalog.findIndex(scene => scene.slot === slot)
@@ -66,14 +76,7 @@ ApplicationWindow {
             const scene = studio.sceneCatalog[row]
             const canEdit = !studio.transitioning && studio.program !== slot
             return [
-                { label: "Edit scene…", enabled: canEdit, run: () => {
-                    studio.editScene(scene.index)
-                    sceneDialog.open()
-                }},
-                { label: "Layers…", enabled: canEdit, run: () => {
-                    studio.editScene(scene.index)
-                    layersDialog.open()
-                }},
+                { label: "Edit scene…", enabled: canEdit, run: () => window.openSceneInspector(scene.index) },
                 { label: "Rename scene…", enabled: true, run: () => {
                     sceneNameDialog.slot = slot
                     sceneName.text = scene.name
@@ -131,7 +134,7 @@ ApplicationWindow {
         if (window.inputActions(slot).length === 0)
             return
         inputMenu.slot = slot
-        inputMenu.popup(anchor, 0, anchor.height + 4)
+        inputMenu.popup(anchor, Math.min(0, anchor.width - inputMenu.width), -inputMenu.implicitHeight - 6)
     }
 
     function openSourceEditor(id: string) {
@@ -309,8 +312,9 @@ ApplicationWindow {
             }
             Label {
                 Layout.fillWidth: true
-                visible: !studio.sceneEditable
-                text: "Take the scene off Program to edit it."
+                visible: !studio.sceneEditable || studio.preview !== studio.sceneEditorSlot
+                text: !studio.sceneEditable ? "Scene editing is locked while on air or in transition."
+                      : "Select this scene in Preview to edit it."
                 wrapMode: Text.Wrap
                 color: window.dim
             }
@@ -321,12 +325,31 @@ ApplicationWindow {
                 clip: true
                 contentWidth: availableWidth
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: contentHeight > availableHeight
+                                           ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
                 ColumnLayout {
                     id: fieldLayout
                     width: inspectorScroll.availableWidth
                     enabled: studio.sceneEditable
                 }
             }
+        }
+    }
+
+    component LayerTab: TabButton {
+        id: tab
+        implicitHeight: 32
+        contentItem: Label {
+            text: tab.text
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            color: tab.checked ? window.green : window.dim
+            font.weight: tab.checked ? Font.DemiBold : Font.Normal
+        }
+        background: Rectangle {
+            radius: 5
+            color: tab.checked ? "#243b2e" : tab.hovered ? "#303b32" : window.surface
+            border.color: tab.activeFocus ? window.green : window.edge
         }
     }
 
@@ -365,9 +388,9 @@ ApplicationWindow {
         readonly property bool inPreview: input.slot === studio.preview
         readonly property bool canPreview: input.loaded === undefined || input.available || onProgram || inPreview
         implicitWidth: 115
-        implicitHeight: 62
+        implicitHeight: 68
         padding: 9
-        Accessible.name: sourceStatus.text ? sourceName.text + ", " + sourceStatus.text : sourceName.text
+        Accessible.name: [sourceName.text, sourceStatus.text, sourceHealth.text].filter(text => text).join(", ")
         onClicked: {
             if (!canPreview)
                 return
@@ -394,6 +417,7 @@ ApplicationWindow {
                 id: sourceName
                 width: parent.width
                 text: tile.input.name
+                textFormat: Text.PlainText
                 color: tile.canPreview ? window.ink : window.dim
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
@@ -402,9 +426,18 @@ ApplicationWindow {
                 id: sourceStatus
                 width: parent.width
                 text: tile.onProgram && tile.inPreview ? "Program + Preview" :
-                      tile.onProgram ? "Program" : tile.input.replacing ? "Preparing replacement" :
-                      tile.inPreview ? "Preview" : tile.input.state || ""
+                      tile.onProgram ? "Program" : tile.inPreview ? "Preview" : ""
+                visible: text.length > 0
                 color: tile.onProgram ? window.red : tile.inPreview ? window.green : window.dim
+                font.pixelSize: 11
+                elide: Text.ElideRight
+            }
+            Label {
+                id: sourceHealth
+                width: parent.width
+                text: tile.input.replacing ? "Preparing replacement" : tile.input.state || ""
+                visible: text.length > 0
+                color: /missing|error|unavailable|reconnecting/i.test(text) ? window.red : window.dim
                 font.pixelSize: 11
                 elide: Text.ElideRight
             }
@@ -427,6 +460,7 @@ ApplicationWindow {
             spacing: 10
             RowLayout {
                 Layout.fillWidth: true
+                Layout.preferredHeight: 34
                 Label {
                     text: card.program ? "PROGRAM" : "PREVIEW"
                     font.letterSpacing: 1.25
@@ -441,15 +475,63 @@ ApplicationWindow {
                     text: card.program && studio.blackedOut ? "Fade to black" :
                           card.program && studio.transitioning ? "Transitioning" :
                           window.inputLabel(card.program ? studio.program : studio.preview)
+                    textFormat: Text.PlainText
                     color: window.ink
                     font.weight: Font.DemiBold
                     font.pixelSize: 16
+                }
+                ActionButton {
+                    compact: true
+                    visible: !card.program && window.previewSceneIndex >= 0 && !sceneInspector.visible
+                    enabled: !studio.transitioning && studio.preview !== studio.program
+                    text: "Edit scene"
+                    onClicked: window.openSceneInspector(studio.sceneCatalog[window.previewSceneIndex].index)
                 }
             }
             VideoMonitor {
                 Layout.fillHeight: true
                 Layout.fillWidth: true
                 program: card.program
+                Loader {
+                    anchors.fill: parent
+                    active: !card.program && sceneInspector.visible && studio.sceneEditable
+                            && studio.preview === studio.sceneEditorSlot
+                    sourceComponent: Item {
+                        Item {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width, parent.height * 16 / 9)
+                            height: width * 9 / 16
+                            enabled: studio.sceneEditable
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: parent.width * 0.9
+                                height: parent.height * 0.9
+                                color: "transparent"
+                                border.color: "#aaffffff"
+                                visible: sceneInspector.selectedLayer > 0
+                            }
+                            Repeater {
+                                model: 3
+                                delegate: LayerOutline {
+                                    required property int index
+                                    readonly property int layerNumber: index + 1
+                                    readonly property var settings: sceneInspector.layerSettings[layerNumber]
+                                    objectName: "liveforgePreviewLayer" + layerNumber
+                                    anchors.fill: parent
+                                    selected: sceneInspector.selectedLayer === layerNumber
+                                    enabled: parent.enabled && visible
+                                    visible: settings.source >= 0 && settings.visible
+                                    sizePercent: settings.size
+                                    maximumSize: layerNumber === 1 ? 65 : 100
+                                    horizontal: settings.x
+                                    vertical: settings.y
+                                    onChosen: sceneInspector.selectedLayer = layerNumber
+                                    onTransformed: (size, x, y) => sceneInspector.updateLayer(layerNumber, {size, x, y})
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -558,16 +640,18 @@ ApplicationWindow {
             ActionButton {
                 text: "Cut"
                 accent: true
-                enabled: !studio.playlistRunning && !studio.transitioning && studio.preview !== studio.program
+                enabled: window.canTake
                 onClicked: studio.take()
+                ToolTip.visible: hovered
+                ToolTip.text: "Cut to Preview · Ctrl+Enter"
             }
             ActionButton {
                 text: "Fade"
                 Accessible.description: studio.fadeMilliseconds + " milliseconds"
-                enabled: !studio.playlistRunning && !studio.transitioning && studio.preview !== studio.program
+                enabled: window.canTake
                 onClicked: studio.take(studio.fadeMilliseconds)
                 ToolTip.visible: hovered
-                ToolTip.text: studio.fadeMilliseconds + " ms"
+                ToolTip.text: studio.fadeMilliseconds + " ms · Ctrl+Shift+Enter"
             }
             ActionButton {
                 compact: true
@@ -644,6 +728,7 @@ ApplicationWindow {
             }
 
             function open() {
+                sceneInspector.close()
                 visible = true
                 window.showLibrary = false
                 loadChannel()
@@ -791,7 +876,7 @@ ApplicationWindow {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 126
+            Layout.preferredHeight: 132
             visible: !window.showLibrary
             color: window.surface
             border.color: window.edge
@@ -828,6 +913,9 @@ ApplicationWindow {
                     clip: true
                     spacing: 7
                     model: window.switcherSources
+                    currentIndex: window.switcherSources.findIndex(input => input.slot === studio.preview)
+                    keyNavigationEnabled: false
+                    onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
                     ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
                     delegate: SourceTile {
                         required property var modelData
@@ -1260,8 +1348,8 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Save]; onActivated: window.saveProject() }
     Shortcut { sequences: [StandardKey.SaveAs]; onActivated: saveProjectDialog.open() }
     Shortcut { sequences: [StandardKey.Open]; onActivated: openProjectDialog.open() }
-    Shortcut { sequence: "Ctrl+Return"; onActivated: studio.take() }
-    Shortcut { sequence: "Ctrl+Shift+Return"; onActivated: studio.take(studio.fadeMilliseconds) }
+    Shortcut { sequence: "Ctrl+Return"; enabled: window.canTake; onActivated: studio.take() }
+    Shortcut { sequence: "Ctrl+Shift+Return"; enabled: window.canTake; onActivated: studio.take(studio.fadeMilliseconds) }
     FileDialog {
         id: openProjectDialog
         title: "Open a LiveForge project"
@@ -1323,6 +1411,7 @@ ApplicationWindow {
             Label { text: "File availability" }
             ListView {
                 id: mediaCheck
+                model: []
                 Layout.fillWidth: true
                 Layout.preferredHeight: 260
                 clip: true
@@ -1351,7 +1440,22 @@ ApplicationWindow {
                     visible: mediaCheck.count === 0
                 }
             }
-            ActionButton { text: "Check again"; onClicked: mediaCheck.model = studio.checkMediaFiles() }
+            RowLayout {
+                ActionButton { text: "Check again"; onClicked: mediaCheck.model = studio.checkMediaFiles() }
+                ActionButton {
+                    text: "Relink from folder…"
+                    enabled: mediaCheck.model.some(item => !item.ready)
+                    onClicked: relinkFolder.open()
+                }
+            }
+        }
+    }
+    FolderDialog {
+        id: relinkFolder
+        title: "Locate missing project media"
+        onAccepted: {
+            studio.relinkMissingFiles(selectedFolder)
+            mediaCheck.model = studio.checkMediaFiles()
         }
     }
     FileDialog {
@@ -1486,31 +1590,16 @@ ApplicationWindow {
             Accessible.name: "HTTPS address"
         }
     }
-    component LayerPosition: Rectangle {
+    component LayerOutline: Item {
         id: canvas
         required property int sizePercent
         required property int maximumSize
         required property int horizontal
         required property int vertical
         signal transformed(int size, int horizontal, int vertical)
-        Layout.fillWidth: true
-        Layout.maximumWidth: Math.min(180, Math.max(100, window.height - 560)) * 16 / 9
-        Layout.preferredHeight: width * 9 / 16
-        color: window.surface
-        border.color: window.edge
+        required property bool selected
+        signal chosen()
         clip: true
-
-        VideoMonitor {
-            anchors.fill: parent
-            program: false
-        }
-        Rectangle {
-            anchors.centerIn: parent
-            width: canvas.width * 0.9
-            height: canvas.height * 0.9
-            color: "transparent"
-            border.color: "#c0ffffff"
-        }
 
         Rectangle {
             id: outline
@@ -1521,9 +1610,9 @@ ApplicationWindow {
             y: drag.active ? Math.max(0, Math.min(canvas.height - height, drag.startY + drag.translation.y))
                            : (canvas.height - height) * canvas.vertical / 100
             color: "transparent"
-            border.color: outline.activeFocus ? window.green : "white"
-            border.width: outline.activeFocus ? 2 : 1
-            activeFocusOnTab: true
+            border.color: canvas.selected ? window.green : "#aaffffff"
+            border.width: canvas.selected ? 2 : 1
+            activeFocusOnTab: canvas.selected
             Accessible.role: Accessible.Pane
             Accessible.name: "Selected layer on Preview"
             Accessible.description: "Use the arrow keys to move the layer. Use plus or minus to resize."
@@ -1546,9 +1635,15 @@ ApplicationWindow {
                 canvas.transformed(Math.max(10, Math.min(canvas.maximumSize, size)),
                                    Math.max(0, Math.min(100, x)), Math.max(0, Math.min(100, y)))
             }
+            TapHandler {
+                onTapped: {
+                    canvas.chosen()
+                    outline.forceActiveFocus()
+                }
+            }
             DragHandler {
                 id: drag
-                enabled: !resize.active
+                enabled: canvas.selected && !resize.active
                 target: null
                 property real startX
                 property real startY
@@ -1575,15 +1670,20 @@ ApplicationWindow {
                 anchors.bottom: parent.bottom
                 width: Math.min(14, parent.width / 2)
                 height: width
+                visible: canvas.selected
                 color: window.green
                 DragHandler {
                     id: resize
                     target: null
                     property int startSize
+                    property real startX
+                    property real startY
                     onActiveChanged: {
                         if (active) {
                             outline.forceActiveFocus()
                             startSize = canvas.sizePercent
+                            startX = outline.x
+                            startY = outline.y
                         }
                     }
                     onTranslationChanged: {
@@ -1591,8 +1691,15 @@ ApplicationWindow {
                             return
                         const size = Math.round(startSize + 100 * translation.x / canvas.width)
                         const boundedSize = Math.max(10, Math.min(canvas.maximumSize, size))
-                        if (boundedSize !== canvas.sizePercent)
-                            canvas.transformed(boundedSize, canvas.horizontal, canvas.vertical)
+                        if (boundedSize !== canvas.sizePercent) {
+                            const availableX = canvas.width * (1 - boundedSize / 100)
+                            const availableY = canvas.height * (1 - boundedSize / 100)
+                            const horizontal = availableX > 0 ? Math.round(100 * Math.min(1, startX / availableX))
+                                                              : canvas.horizontal
+                            const vertical = availableY > 0 ? Math.round(100 * Math.min(1, startY / availableY))
+                                                            : canvas.vertical
+                            canvas.transformed(boundedSize, horizontal, vertical)
+                        }
                     }
                 }
             }
@@ -1600,173 +1707,139 @@ ApplicationWindow {
     }
 
     SceneInspector {
-        id: sceneDialog
+        id: sceneInspector
+        objectName: "liveforgeSceneInspector"
         parent: monitorRow
-        title: "Edit " + window.inputLabel(studio.sceneEditorSlot)
-        onVisibleChanged: if (visible) layersDialog.close()
+        title: window.inputLabel(studio.sceneEditorSlot)
+        property int selectedLayer: 1
+        readonly property var layerSettings: [
+            { source: studio.scene.background },
+            { source: studio.scene.inset, size: studio.scene.size, x: studio.scene.horizontal,
+              y: studio.scene.vertical, opacity: studio.scene.opacity, visible: true },
+            ...studio.extraLayers
+        ]
+        readonly property var settings: layerSettings[selectedLayer]
+        readonly property var sourceChoices: selectedLayer === 0 ? window.layerSources
+                                            : [{ name: "None", slot: -1 }].concat(window.layerSources)
+        readonly property bool canTransform: selectedLayer > 0 && settings.source >= 0
 
-        function apply() {
-            studio.configureScene(sceneBackground.currentValue, sceneInset.currentValue,
-                                  sceneSize.value, sceneX.value, sceneY.value, sceneOpacity.value)
+        function updateLayer(index, changes) {
+            if (!studio.sceneEditable || studio.preview !== studio.sceneEditorSlot)
+                return
+            const layer = Object.assign({}, layerSettings[index], changes)
+            if (index === 0) {
+                const inset = layerSettings[1]
+                studio.configureScene(layer.source, inset.source, inset.size, inset.x, inset.y, inset.opacity)
+            } else if (index === 1) {
+                studio.configureScene(studio.scene.background, layer.source, layer.size, layer.x, layer.y, layer.opacity)
+            } else {
+                studio.configureLayer(index - 2, layer.source, layer.size, layer.x, layer.y, layer.opacity, layer.visible)
+            }
         }
 
-        GridLayout {
+        TabBar {
             Layout.fillWidth: true
-            columns: 2
-            rowSpacing: 10
-            columnSpacing: 16
-
-            LayerPosition {
-                Layout.columnSpan: 2
-                visible: studio.scene.inset >= 0 && studio.preview === studio.sceneEditorSlot
-                sizePercent: studio.scene.size
-                maximumSize: 65
-                horizontal: studio.scene.horizontal
-                vertical: studio.scene.vertical
-                onTransformed: (size, x, y) => studio.configureScene(studio.scene.background, studio.scene.inset,
-                                                                     size, x, y, studio.scene.opacity)
+            currentIndex: sceneInspector.selectedLayer
+            onCurrentIndexChanged: {
+                if (currentIndex >= 0)
+                    sceneInspector.selectedLayer = currentIndex
             }
-
-            Label { text: "Background" }
-            ComboBox {
-                id: sceneBackground
-                Layout.fillWidth: true
-                model: window.layerSources
-                textRole: "name"
-                valueRole: "slot"
-                currentIndex: window.layerSources.findIndex(input => input.slot === studio.scene.background)
-                Accessible.name: "Scene background"
-                onActivated: sceneDialog.apply()
-            }
-            Label { text: "Inset" }
-            ComboBox {
-                id: sceneInset
-                Layout.fillWidth: true
-                model: [{ name: "None", slot: -1 }].concat(window.layerSources)
-                textRole: "name"
-                valueRole: "slot"
-                currentIndex: sceneInset.model.findIndex(input => input.slot === studio.scene.inset)
-                Accessible.name: "Picture-in-picture source"
-                onActivated: sceneDialog.apply()
-            }
-            Label { text: "Size (%)" }
-            SpinBox {
-                id: sceneSize
-                Layout.fillWidth: true
-                from: 10
-                to: 65
-                value: studio.scene.size
-                enabled: sceneInset.currentIndex > 0
-                Accessible.name: "Inset size"
-                onValueModified: sceneDialog.apply()
-            }
-            Label { text: "Horizontal (%)" }
-            SpinBox {
-                id: sceneX
-                Layout.fillWidth: true
-                from: 0
-                to: 100
-                value: studio.scene.horizontal
-                enabled: sceneInset.currentIndex > 0
-                Accessible.name: "Inset horizontal position"
-                onValueModified: sceneDialog.apply()
-            }
-            Label { text: "Vertical (%)" }
-            SpinBox {
-                id: sceneY
-                Layout.fillWidth: true
-                from: 0
-                to: 100
-                value: studio.scene.vertical
-                enabled: sceneInset.currentIndex > 0
-                Accessible.name: "Inset vertical position"
-                onValueModified: sceneDialog.apply()
-            }
-            Label { text: "Opacity (%)" }
-            SpinBox {
-                id: sceneOpacity
-                Layout.fillWidth: true
-                from: 0
-                to: 100
-                value: studio.scene.opacity
-                enabled: sceneInset.currentIndex > 0
-                Accessible.name: "Inset opacity"
-                onValueModified: sceneDialog.apply()
-            }
+            LayerTab { text: "Base"; Accessible.name: "Background layer" }
+            LayerTab { text: "PiP"; Accessible.name: "Picture-in-picture layer" }
+            LayerTab { text: "Layer 3" }
+            LayerTab { text: "Layer 4"; Accessible.name: "Layer 4, top" }
         }
-    }
-    SceneInspector {
-        id: layersDialog
-        objectName: "liveforgeLayersDialog"
-        parent: monitorRow
-        title: window.inputLabel(studio.sceneEditorSlot) + " layers"
-        onVisibleChanged: if (visible) sceneDialog.close()
-        property int editedLayer: 0
-        readonly property var settings: studio.extraLayers[editedLayer]
-        readonly property var sourceChoices: [{ name: "None", slot: -1 }].concat(window.layerSources)
-
-        function apply() {
-            studio.configureLayer(editedLayer, layerSource.currentValue, extraSize.value,
-                                  extraX.value, extraY.value, extraOpacity.value, extraShown.checked)
-        }
-
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 12
-            TabBar {
+            enabled: studio.preview === studio.sceneEditorSlot
+            spacing: 6
+            RowLayout {
                 Layout.fillWidth: true
-                currentIndex: layersDialog.editedLayer
-                onCurrentIndexChanged: {
-                    if (currentIndex >= 0)
-                        layersDialog.editedLayer = currentIndex
+                ComboBox {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    implicitHeight: 34
+                    model: sceneInspector.sourceChoices
+                    textRole: "name"
+                    valueRole: "slot"
+                    currentIndex: sceneInspector.sourceChoices.findIndex(input => input.slot === sceneInspector.settings.source)
+                    Accessible.name: "Layer source"
+                    onActivated: sceneInspector.updateLayer(sceneInspector.selectedLayer, {source: currentValue})
                 }
-                TabButton { text: "Layer 3" }
-                TabButton { text: "Layer 4 · Top" }
-            }
-            LayerPosition {
-                visible: layersDialog.settings.source >= 0 && layersDialog.settings.visible
-                         && studio.preview === studio.sceneEditorSlot
-                sizePercent: layersDialog.settings.size
-                maximumSize: 100
-                horizontal: layersDialog.settings.x
-                vertical: layersDialog.settings.y
-                onTransformed: (size, x, y) => {
-                    const layer = layersDialog.settings
-                    studio.configureLayer(layersDialog.editedLayer, layer.source, size,
-                                          x, y, layer.opacity, layer.visible)
+                CheckBox {
+                    visible: sceneInspector.selectedLayer >= 2
+                    text: "Visible"
+                    checked: sceneInspector.settings.visible === true
+                    onToggled: sceneInspector.updateLayer(sceneInspector.selectedLayer, {visible: checked})
+                }
+                ActionButton {
+                    visible: sceneInspector.selectedLayer >= 2
+                    compact: true
+                    text: "Swap"
+                    Accessible.name: "Swap the two additional layers"
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Swap layers 3 and 4"
+                    onClicked: {
+                        studio.swapLayers()
+                        sceneInspector.selectedLayer = 5 - sceneInspector.selectedLayer
+                    }
                 }
             }
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
-                Label { text: "Source" }
-                ComboBox {
-                    id: layerSource
-                    Layout.fillWidth: true
-                    model: layersDialog.sourceChoices
-                    textRole: "name"
-                    valueRole: "slot"
-                    currentIndex: layersDialog.sourceChoices.findIndex(input => input.slot === layersDialog.settings.source)
-                    onActivated: layersDialog.apply()
+                visible: sceneInspector.canTransform
+                Repeater {
+                    model: [
+                        { label: "Horizontal (%)", key: "x", minimum: 0 },
+                        { label: "Vertical (%)", key: "y", minimum: 0 },
+                        { label: "Size (%)", key: "size", minimum: 10 },
+                        { label: "Opacity (%)", key: "opacity", minimum: 0 }
+                    ]
+                    delegate: ColumnLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Label { text: modelData.label; color: window.dim }
+                        SpinBox {
+                            Layout.fillWidth: true
+                            implicitHeight: 34
+                            from: modelData.minimum
+                            to: modelData.key === "size" && sceneInspector.selectedLayer === 1 ? 65 : 100
+                            value: sceneInspector.settings[modelData.key] ?? 0
+                            editable: true
+                            Accessible.name: modelData.label
+                            onValueModified: sceneInspector.updateLayer(sceneInspector.selectedLayer, {[modelData.key]: value})
+                        }
+                    }
                 }
-                Label { text: "Size (%)" }
-                SpinBox { id: extraSize; from: 10; to: 100; value: layersDialog.settings.size; onValueModified: layersDialog.apply() }
-                Label { text: "Horizontal (%)" }
-                SpinBox { id: extraX; from: 0; to: 100; value: layersDialog.settings.x; onValueModified: layersDialog.apply() }
-                Label { text: "Vertical (%)" }
-                SpinBox { id: extraY; from: 0; to: 100; value: layersDialog.settings.y; onValueModified: layersDialog.apply() }
-                Label { text: "Opacity (%)" }
-                SpinBox { id: extraOpacity; from: 0; to: 100; value: layersDialog.settings.opacity; onValueModified: layersDialog.apply() }
             }
             RowLayout {
-                CheckBox {
-                    id: extraShown
-                    text: "Visible"
-                    checked: layersDialog.settings.visible
-                    onToggled: layersDialog.apply()
+                Layout.fillWidth: true
+                visible: sceneInspector.canTransform
+                ComboBox {
+                    Layout.fillWidth: true
+                    implicitHeight: 34
+                    objectName: "liveforgeHorizontalAlignment"
+                    model: ["Horizontal align", "Left", "Center", "Right"]
+                    Accessible.name: "Horizontal layer alignment"
+                    onActivated: index => {
+                        if (index > 0)
+                            sceneInspector.updateLayer(sceneInspector.selectedLayer, {x: (index - 1) * 50})
+                        currentIndex = 0
+                    }
                 }
-                Item { Layout.fillWidth: true }
-                ActionButton { text: "Swap layer order"; onClicked: studio.swapLayers() }
+                ComboBox {
+                    Layout.fillWidth: true
+                    implicitHeight: 34
+                    model: ["Vertical align", "Top", "Center", "Bottom"]
+                    Accessible.name: "Vertical layer alignment"
+                    onActivated: index => {
+                        if (index > 0)
+                            sceneInspector.updateLayer(sceneInspector.selectedLayer, {y: (index - 1) * 50})
+                        currentIndex = 0
+                    }
+                }
             }
         }
     }

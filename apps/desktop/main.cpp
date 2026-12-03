@@ -1024,7 +1024,7 @@ int main(int argc, char **argv)
         auto *menu = root->findChild<QObject *>(QStringLiteral("liveforgeInputActions"));
         studio.editScene(0);
         if (!settings || !menu || !QMetaObject::invokeMethod(settings, "clicked")
-            || menu->property("count").toInt() != 7 || !menu->property("visible").toBool()) {
+            || menu->property("count").toInt() != 6 || !menu->property("visible").toBool()) {
             return 21;
         }
     }
@@ -1044,19 +1044,40 @@ int main(int argc, char **argv)
     }
     if (parser.isSet(showLayers)) {
         auto *root = engine.rootObjects().constFirst();
-        auto *dialog = root->findChild<QObject *>(QStringLiteral("liveforgeLayersDialog"));
+        auto *inspector = root->findChild<QObject *>(QStringLiteral("liveforgeSceneInspector"));
         auto *settings = root->findChild<QObject *>(QStringLiteral("liveforgeInputSettingsButton"));
         auto *menu = root->findChild<QObject *>(QStringLiteral("liveforgeInputActions"));
         studio.editScene(1);
         studio.configureLayer(0, 0, 35, 10, 10, 85, true);
-        QQuickItem *layersAction = nullptr;
-        if (!dialog || !settings || !menu || !QMetaObject::invokeMethod(settings, "clicked")
-            || !QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, layersAction), Q_ARG(int, 1))
-            || !layersAction || layersAction->property("text").toString() != "Layers…"
+        QQuickItem *editAction = nullptr;
+        if (!inspector || !settings || !menu || !QMetaObject::invokeMethod(settings, "clicked")
+            || !QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, editAction), Q_ARG(int, 0))
+            || !editAction || editAction->property("text").toString() != "Edit scene…"
             || !QMetaObject::invokeMethod(menu, "close")
-            || !QMetaObject::invokeMethod(layersAction, "triggered") || !dialog->property("visible").toBool()) {
+            || !QMetaObject::invokeMethod(editAction, "triggered") || !inspector->property("visible").toBool()
+            || !inspector->setProperty("selectedLayer", 2)) {
+            qWarning("The scene inspector could not be opened through Input settings.");
             return 17;
         }
+        const auto onPreview = [](const auto &self, QQuickItem *item) -> bool {
+            if (item->objectName() == QStringLiteral("liveforgePreviewLayer2"))
+                return item->isVisible() && item->property("selected").toBool();
+            const auto children = item->childItems();
+            return std::any_of(children.begin(), children.end(), [&](auto *child) { return self(self, child); });
+        };
+        auto *window = qobject_cast<QQuickWindow *>(root);
+        if (!window || !waitFor([&] { return onPreview(onPreview, window->contentItem()); }, 1000)) {
+            qWarning("The selected layer did not appear on Preview.");
+            return 17;
+        }
+        auto *alignment = inspector->findChild<QObject *>(QStringLiteral("liveforgeHorizontalAlignment"));
+        if (!alignment || !QMetaObject::invokeMethod(alignment, "activated", Q_ARG(int, 2))
+            || studio.extraLayers().constFirst().toMap().value("x").toInt() != 50
+            || studio.program() != 1) {
+            qWarning("The inspector did not center the Preview layer.");
+            return 17;
+        }
+        studio.configureLayer(0, 0, 35, 10, 10, 85, true);
     }
     if (parser.isSet(snapshot)) {
         QTimer::singleShot(1000, &app, [&] {

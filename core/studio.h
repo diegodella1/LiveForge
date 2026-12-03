@@ -199,6 +199,7 @@ public:
     Q_INVOKABLE void discardProjectDraft();
     Q_INVOKABLE bool projectHasChanges() const;
     Q_INVOKABLE QVariantList checkMediaFiles() const;
+    Q_INVOKABLE void relinkMissingFiles(const QUrl &folder);
 
 signals:
     void selectionChanged();

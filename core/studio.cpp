@@ -3,6 +3,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -2276,6 +2277,77 @@ QVariantList Studio::checkMediaFiles() const
     for (qsizetype index = 0; index < playlist_.size(); ++index)
         inspect(tr("Playlist %1").arg(index + 1), playlist_.at(index));
     return items;
+}
+
+void Studio::relinkMissingFiles(const QUrl &folder)
+{
+    if (!pipeline_ || !folder.isLocalFile() || !QFileInfo(folder.toLocalFile()).isDir()) {
+        report(tr("Choose an existing folder for the missing media."));
+        return;
+    }
+    const QDir directory(folder.toLocalFile());
+    QHash<QString, QString> missingByName;
+    QHash<QString, QString> replacements;
+    const auto fileKey = [](const QString &name) {
+#if defined(Q_OS_WIN)
+        return name.toCaseFolded();
+#else
+        return name;
+#endif
+    };
+    for (const auto &entry : checkMediaFiles()) {
+        const auto item = entry.toMap();
+        if (item.value("ready").toBool())
+            continue;
+        const auto path = QDir::cleanPath(item.value("path").toString());
+        const auto name = item.value("name").toString();
+        const auto key = fileKey(name);
+        if (missingByName.contains(key) && missingByName.value(key) != path) {
+            // A filename shared by different original paths needs a manual choice.
+            replacements.remove(missingByName.value(key));
+            missingByName[key].clear();
+            continue;
+        }
+        missingByName.insert(key, path);
+        const QFileInfo candidate(directory.filePath(name));
+        if (candidate.isFile() && candidate.isReadable())
+            replacements.insert(path, candidate.absoluteFilePath());
+    }
+    const auto replacementFor = [&replacements](const QString &path) {
+        return path.isEmpty() ? QString{} : replacements.value(QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
+    };
+    int changed = 0;
+    for (const auto &input : mediaInputs_) {
+        if (input->screen || !mediaUrl(*input).isLocalFile())
+            continue;
+        const auto replacement = replacementFor(input->path);
+        if (replacement.isEmpty())
+            continue;
+        relinkMediaInput(input->slot, QUrl::fromLocalFile(replacement));
+        changed += input->path == replacement;
+    }
+    if (const auto replacement = replacementFor(clipPath_); !replacement.isEmpty()) {
+        loadClip(QUrl::fromLocalFile(replacement));
+        changed += clipPath_ == replacement;
+    }
+    if (const auto replacement = replacementFor(overlayPath_); !replacement.isEmpty()) {
+        loadOverlay(QUrl::fromLocalFile(replacement));
+        changed += overlayPath_ == replacement;
+    }
+    if (!playlistRunning_) {
+        int updatedClips = 0;
+        for (auto &path : playlist_) {
+            if (const auto replacement = replacementFor(path); !replacement.isEmpty()) {
+                path = replacement;
+                ++updatedClips;
+            }
+        }
+        if (updatedClips)
+            emit playlistChanged();
+        changed += updatedClips;
+    }
+    report(changed ? tr("Relinked %n missing media reference(s).", nullptr, changed)
+                   : tr("No missing references could be relinked from this folder."));
 }
 
 void Studio::recordTo(const QUrl &url)

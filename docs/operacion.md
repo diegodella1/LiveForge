@@ -13,9 +13,9 @@ Abrí LiveForge desde el menú de aplicaciones, o iniciá el ejecutable compilad
 7. **Tools → Playlist…** permite armar, ordenar y repetir una lista de videos. **Play on Program** toma el control de Program. Si un archivo falla, la lista avanza. El fondo es negro mientras abre cada clip, cuando la lista termina o al usar **Stop to black**.
 8. **Record → Record source (ISO)…** guarda el video del clip o de una cámara por separado. Podés detenerla y seguir grabando Program. La ISO de esta versión es video sin audio.
 9. **Audio…** abre el mezclador. Los videos cargados, **Clip** y el micrófono tienen fader, silencio y medidor previo al fader. En los videos, **Follow video** hace que el nivel acompañe el pase a Program. Desactivalo para seguir escuchando esa fuente mientras mostrás otra. El micrófono usa la entrada predeterminada del sistema. Conectalo desde el mezclador cuando quieras incorporarlo.
-10. Elegí una escena en **Inputs** para llevarla a Preview. **Add input… → Scene** crea una escena. Desde los ajustes de su tarjeta podés renombrarla, duplicarla, moverla o quitarla. Usá **Edit scene…** para el fondo y el recuadro y **Layers…** para las dos capas adicionales. El proyecto admite hasta seis escenas y conserva sus fuentes al reordenarlas.
+10. Elegí una escena en **Inputs** para llevarla a Preview. **Add input… → Scene** crea una escena. Desde los ajustes de su tarjeta podés renombrarla, duplicarla, moverla o quitarla. **Edit scene** abre el inspector para el fondo, el PiP y las capas adicionales. El proyecto admite hasta seis escenas y conserva sus fuentes al reordenarlas.
 11. **Tools → Program display…** abre una salida de Program de pantalla completa en el monitor elegido. Cerrala con **Esc** o desde la ventana principal.
-12. **Project → Check media files…** muestra qué archivos referenciados faltan o no se pueden leer. Los códecs se comprueban al cargar el medio.
+12. **Project → Check media files…** muestra qué archivos referenciados faltan o no se pueden leer. **Relink from folder…** busca esos nombres en la carpeta elegida y conserva las referencias de escena y playlist. Si dos rutas originales faltantes comparten el mismo nombre, podés relocalizarlas individualmente. Los códecs se comprueban al cargar el medio.
 
 ### Fuentes y biblioteca
 
@@ -38,7 +38,7 @@ LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos.
 
 ### Edición de escenas en Preview
 
-- Desde los ajustes de la escena, abrí **Edit scene…** para el PiP o **Layers…** para las capas adicionales. El inspector se acopla junto a Preview y Program. Con una fuente asignada a la capa, arrastrá el contorno para moverla o su esquina inferior derecha para ajustar el tamaño.
+- Abrí **Edit scene** desde el monitor Preview o desde los ajustes de la escena. Elegí **Base**, **PiP**, **Layer 3** o **Layer 4** en el inspector, o hacé clic en una capa visible de Preview. Arrastrá el contorno sobre la imagen para mover la capa o su esquina inferior derecha para ajustar el tamaño. **Horizontal align** y **Vertical align** permiten centrarla o ajustarla a un borde.
 - Con foco en el contorno, las flechas mueven la capa y **+** y **−** ajustan el tamaño. **Shift** aumenta el paso. El inspector se bloquea si la escena pasa a Program. En la franja inferior podés ver qué grabadores están activos y si la transmisión está enviando, reconectando o en error.
 
 ### Captura en la compilación de desarrollo
