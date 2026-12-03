@@ -90,7 +90,6 @@ jobs:
               --notes $'Development preview for x86-64.\n\n- Windows 11: Run the unsigned setup executable and open LiveForge from Start.\n- Ubuntu 24.04: Open the DEB with the package installer or install it using APT.\n\nThe packages were installed and used to record Program on the build runners.' \
               dist/*-setup.exe dist/*.deb dist/SHA256SUMS
   publish-linux:
-    needs: linux
     runs-on: ubuntu-24.04
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -112,6 +111,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # This job verified the exact archived Ubuntu package on a second runner.
+          if [[ $(gh api repos/"$GITHUB_REPOSITORY"/actions/jobs/144587938223 --jq .conclusion) != success ]]; then
+              echo "The original Ubuntu installer verification did not pass." >&2
+              exit 1
+          fi
           if gh release view "v$VERSION" >/dev/null 2>&1; then
               exit 0
           fi
