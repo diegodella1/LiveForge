@@ -7,7 +7,8 @@
 <p align="center"><strong>A live video production desk for cameras, scenes, graphics, audio and live streaming.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/diegodella1/LiveForge/releases">Downloads</a> ·
+  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.16.0/LiveForge-0.16.0-windows-x64-setup.exe">Download for Windows</a> ·
+  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.16.0/liveforge_0.16.0_amd64.deb">Download for Ubuntu</a> ·
   <a href="#make-your-first-cut">Quick start</a> ·
   <a href="docs/operacion.md">Guía en español</a> ·
   <a href="#next-production-milestone">Roadmap</a> ·
