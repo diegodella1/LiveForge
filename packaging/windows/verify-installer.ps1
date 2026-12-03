@@ -20,6 +20,10 @@ Wait-ForProcess $install 'Windows setup' 120
 
 $installRoot = Join-Path $env:LOCALAPPDATA 'Programs/LiveForge'
 $binary = Join-Path $installRoot 'app/liveforge.exe'
+$controls = Join-Path $installRoot 'app/qml/QtQuick/Controls/qtquickcontrols2plugin.dll'
+if (!(Test-Path $controls)) {
+    throw 'The Qt Quick Controls plugin is missing from the installed application.'
+}
 $menu = [Environment]::GetFolderPath('Programs')
 if (!(Test-Path (Join-Path $menu 'LiveForge.lnk'))) {
     throw 'The LiveForge Start menu shortcut was not installed.'
@@ -31,6 +35,7 @@ $env:QT_QPA_PLATFORM = 'windows'
 $env:QT_QUICK_BACKEND = 'software'
 $env:QT_FORCE_STDERR_LOGGING = '1'
 $env:QT_DEBUG_PLUGINS = '1'
+$env:QML_IMPORT_TRACE = '1'
 $env:GST_DEBUG = 'GST_REGISTRY:4,GST_PLUGIN_LOADING:4'
 Remove-Item Env:QT_PLUGIN_PATH, Env:QML_IMPORT_PATH, Env:QML2_IMPORT_PATH, Env:GST_PLUGIN_PATH, Env:GST_PLUGIN_PATH_1_0 -ErrorAction SilentlyContinue
 

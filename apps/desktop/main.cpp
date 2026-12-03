@@ -777,6 +777,10 @@ int main(int argc, char **argv)
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     qmlRegisterType<VideoMonitor>("LiveForge", 1, 0, "VideoMonitor");
     QQmlApplicationEngine engine;
+#if defined(Q_OS_WIN)
+    if (executableFolder.exists("qml"))
+        engine.addImportPath(executableFolder.filePath("qml"));
+#endif
     engine.rootContext()->setContextProperty(QStringLiteral("studio"), &studio);
     engine.rootContext()->setContextProperty(QStringLiteral("liveforgeVersion"), app.applicationVersion());
     engine.load(QUrl(QStringLiteral("qrc:/apps/desktop/Main.qml")));

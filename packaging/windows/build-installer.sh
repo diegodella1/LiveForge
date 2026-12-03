@@ -18,6 +18,13 @@ trap 'rm -rf -- "$stage"' EXIT
 cp build/liveforge.exe "$stage/"
 echo "Deploying Qt runtime and QML modules"
 windeployqt --release --no-translations --qmldir apps/desktop "$stage/liveforge.exe"
+test -f "$stage/qml/QtQuick/Controls/qtquickcontrols2plugin.dll"
+cat > "$stage/qt.conf" <<'EOF'
+[Paths]
+Prefix = .
+Plugins = .
+QmlImports = qml
+EOF
 
 plugins=(
     coreelements app audioconvert audiomixer audioparsers audioresample audiotestsrc
@@ -40,21 +47,24 @@ while IFS= read -r -d '' file; do
     queue+=("$file")
 done < <(find "$stage" -type f \( -iname '*.dll' -o -iname '*.exe' \) -print0)
 
-for (( index=0; index<${#queue[@]}; index++ )); do
-    file=${queue[index]}
-    basename=${file##*/}
-    case "${file#"$stage/"}" in
-        gstreamer-1.0/*) installed="$MINGW_PREFIX/lib/gstreamer-1.0/$basename" ;;
-        gio-modules/*) installed="$MINGW_PREFIX/lib/gio/modules/$basename" ;;
-        gst-plugin-scanner.exe) installed="$MINGW_PREFIX/libexec/gstreamer-1.0/$basename" ;;
-        qml/*) installed="$MINGW_PREFIX/share/qt6/${file#"$stage/"}" ;;
-        */*) installed="$MINGW_PREFIX/share/qt6/plugins/${file#"$stage/"}" ;;
-        *) installed="$MINGW_PREFIX/bin/$basename" ;;
-    esac
-    if [[ -f "$installed" ]]; then
-        installed_files+=("$installed")
-    fi
-    imports=$(objdump -p "$file" | awk '/DLL Name:/ {print $3}')
+for (( index=0; index<${#queue[@]}; )); do
+    batch=("${queue[@]:index:32}")
+    index=$((index + ${#batch[@]}))
+    for file in "${batch[@]}"; do
+        basename=${file##*/}
+        case "${file#"$stage/"}" in
+            gstreamer-1.0/*) installed="$MINGW_PREFIX/lib/gstreamer-1.0/$basename" ;;
+            gio-modules/*) installed="$MINGW_PREFIX/lib/gio/modules/$basename" ;;
+            gst-plugin-scanner.exe) installed="$MINGW_PREFIX/libexec/gstreamer-1.0/$basename" ;;
+            qml/*) installed="$MINGW_PREFIX/share/qt6/${file#"$stage/"}" ;;
+            */*) installed="$MINGW_PREFIX/share/qt6/plugins/${file#"$stage/"}" ;;
+            *) installed="$MINGW_PREFIX/bin/$basename" ;;
+        esac
+        if [[ -f "$installed" ]]; then
+            installed_files+=("$installed")
+        fi
+    done
+    imports=$(objdump -p "${batch[@]}" | awk '/DLL Name:/ {print $3}' | sort -u)
     for dll in $imports; do
         key=${dll,,}
         if [[ ${examined[$key]+present} ]]; then
