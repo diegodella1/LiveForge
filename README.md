@@ -7,8 +7,8 @@
 <p align="center"><strong>A live video production desk for cameras, scenes, graphics, audio and live streaming.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.16.0/LiveForge-0.16.0-windows-x64-setup.exe">Download for Windows</a> ·
-  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.16.0/liveforge_0.16.0_amd64.deb">Download for Ubuntu</a> ·
+  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.20.0/LiveForge-0.20.0-windows-x64-setup.exe">Download for Windows</a> ·
+  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.20.0/liveforge_0.20.0_amd64.deb">Download for Ubuntu</a> ·
   <a href="#make-your-first-cut">Quick start</a> ·
   <a href="docs/operacion.md">Guía en español</a> ·
   <a href="#next-production-milestone">Roadmap</a> ·
@@ -40,7 +40,7 @@ The [operator guide](docs/operacion.md) covers source changes, scene layers, web
 
 ## Run a development build
 
-Open [GitHub Releases](https://github.com/diegodella1/LiveForge/releases) for the compiled development installers. On Windows 11 x86-64, run the setup executable and open LiveForge from Start. On Ubuntu 24.04 x86-64, open the DEB with your package installer or use `sudo apt install ./liveforge_0.16.0_amd64.deb`.
+Open [GitHub Releases](https://github.com/diegodella1/LiveForge/releases) for the compiled development installers. On Windows 11 x86-64, run the setup executable and open LiveForge from Start. On Ubuntu 24.04 x86-64, open the DEB with your package installer or use `sudo apt install ./liveforge_0.20.0_amd64.deb`.
 
 LiveForge is a C++20 desktop application built with Qt Quick and GStreamer. Check the [test results](docs/validation.md) for the environments and workflows verified so far.
 
