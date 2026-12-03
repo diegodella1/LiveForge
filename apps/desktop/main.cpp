@@ -315,6 +315,7 @@ int main(int argc, char **argv)
     const QCommandLineOption repeatPlaylist("playlist-repeat", "Loop the development playlist.");
     const QCommandLineOption playlistProject("playlist-project", "Apply playlist project round trip in the smoke test.", "path");
     const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
+    const QCommandLineOption isoAudio("iso-audio", "Include source audio in the isolated recording.");
     const QCommandLineOption micProbe("mic-probe", "Verify default audio input without storing or streaming samples.");
     const QCommandLineOption screenProbe("screen-probe", "Verify screen capture, stopping it and restoring a project.",
                                          "project path");
@@ -342,7 +343,7 @@ int main(int argc, char **argv)
     const QCommandLineOption dualSceneTest("dual-scene-test", "Duplicate and edit a scene while the original is on air.");
     parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, micProbe, screenProbe, iso, smoke, recording, stream, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
-                       audioMixTest, showAudioMixer, cameraAudioProbe});
+                       audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio});
     parser.process(app);
 
     Studio studio;
@@ -577,6 +578,7 @@ int main(int argc, char **argv)
         });
         const auto playlist = parser.values(playlistClip);
         const bool isoTest = parser.isSet(iso);
+        const bool isoWithAudio = parser.isSet(isoAudio);
         const bool bankScenario = parser.isSet(bankTest);
         const bool libraryScenario = parser.isSet(libraryTest);
         const bool browserScenario = parser.isSet(browserSource);
@@ -797,6 +799,8 @@ int main(int argc, char **argv)
             return 2;
         if ((isoTest || parser.isSet(sceneTest) || parser.isSet(backupAux)) && (!parser.isSet(clip) || !playlist.isEmpty()))
             return 2;
+        if (isoWithAudio && !isoTest)
+            return 2;
         QTimer::singleShot(150, &app, [&] {
             studio.setTone(playlist.isEmpty() && !parser.isSet(clip) && !bankScenario && !libraryScenario && !audioScenario);
             if (playlist.isEmpty())
@@ -843,13 +847,19 @@ int main(int argc, char **argv)
                 } else if (bankScenario || libraryScenario) {
                     studio.select(5);
                 } else {
-                    studio.select(parser.isSet(clip) && !isoTest && !parser.isSet(backupAux) ? 2 : 1);
+                    studio.select(parser.isSet(clip) && (!isoTest || isoWithAudio) && !parser.isSet(backupAux) ? 2 : 1);
                 }
                 if (isoTest)
-                    studio.recordIsoTo(QUrl::fromLocalFile(parser.value(iso)), 2);
+                    studio.recordIsoTo(QUrl::fromLocalFile(parser.value(iso)), 2, isoWithAudio);
             });
             if (isoTest)
                 QTimer::singleShot(4300, &app, [&] { studio.stopIso(); });
+            if (isoWithAudio) {
+                QTimer::singleShot(5400, &app, [&] {
+                    studio.select(1);
+                    studio.take();
+                });
+            }
             if (parser.isSet(manual)) {
                 studio.configureTransitions(studio.fadeMilliseconds(), !parser.isSet(keepBlackoutAudio));
                 QTimer::singleShot(2200, &app, [&] { studio.moveTBar(0.5); });

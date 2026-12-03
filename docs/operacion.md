@@ -11,11 +11,13 @@ Abrí LiveForge desde el menú de aplicaciones, o iniciá el ejecutable compilad
 5. **Record → Record Program…** y **Record backup…** graban Program con audio en archivos MKV separados. Elegí un nombre distinto para cada uno. Podés empezar y detener cada grabación por separado en el mismo menú. El grabador de respaldo permite elegir **Program mix** o **Aux 1**. Aux 1 puede recibir el clip aunque esté en Preview y el micrófono cuando lo habilitás. El fader y el fundido a negro de Program no cambian Aux 1.
 6. **Stream…** inicia un destino RTMP/RTMPS explícito. **Reconnect automatically** está activado al abrir el diálogo. Si se corta la conexión, LiveForge reintenta hasta cinco veces con esperas crecientes. Usá **Cancel retry** para detener los intentos. La grabación se controla por separado. Para ensayar, usá un receptor local.
 7. **Tools → Playlist…** permite armar, ordenar y repetir una lista de videos. **Play on Program** toma el control de Program. Si un archivo falla, la lista avanza. El fondo es negro mientras abre cada clip, cuando la lista termina o al usar **Stop to black**.
-8. **Record → Record source (ISO)…** guarda el video del clip o de una cámara por separado. Podés detenerla y seguir grabando Program. La ISO de esta versión es video sin audio.
+8. **Record → Record source (ISO)…** guarda el clip o una cámara por separado. En la compilación de desarrollo, activá **Include source audio** para agregar el audio directo del clip o el dispositivo de audio asignado a la cámara. Se puede grabar una ISO a la vez y detenerla mientras Program sigue grabando.
 9. **Audio…** abre el mezclador. Los videos cargados, **Clip** y el micrófono tienen fader, silencio y medidor previo al fader. En los videos, **Follow video** hace que el nivel acompañe el pase a Program. Desactivalo para seguir escuchando esa fuente mientras mostrás otra. El micrófono usa la entrada predeterminada del sistema. Conectalo desde el mezclador cuando quieras incorporarlo.
 10. Elegí una escena en **Inputs** para llevarla a Preview. **Add input… → Scene** crea una escena. Desde los ajustes de su tarjeta podés renombrarla, duplicarla, moverla o quitarla. **Edit scene** abre el inspector para el fondo, el PiP y las capas adicionales. El proyecto admite hasta seis escenas y conserva sus fuentes al reordenarlas.
 11. **Tools → Program display…** abre una salida de Program de pantalla completa en el monitor elegido. Cerrala con **Esc** o desde la ventana principal.
 12. **Project → Check media files…** muestra qué archivos referenciados faltan o no se pueden leer. **Relink from folder…** busca esos nombres en la carpeta elegida y conserva las referencias de escena y playlist. Si dos rutas originales faltantes comparten el mismo nombre, podés relocalizarlas individualmente. Los códecs se comprueban al cargar el medio.
+
+En la compilación de desarrollo, **Record → Check storage…** calcula cuánto tiempo podrías grabar en la carpeta elegida. Indicá cuántos grabadores van a compartir ese disco. La estimación usa los bitrates configurados de video y audio. El consumo efectivo depende de la escena y de cuánto ocupen otros procesos durante la grabación.
 
 ### Fuentes y biblioteca
 
@@ -39,6 +41,7 @@ LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos.
 ### Edición de escenas en Preview
 
 - Abrí **Edit scene** desde el monitor Preview o desde los ajustes de la escena. Elegí **Base**, **PiP**, **Layer 3** o **Layer 4** en el inspector, o hacé clic en una capa visible de Preview. Arrastrá el contorno sobre la imagen para mover la capa o su esquina inferior derecha para ajustar el tamaño. **Horizontal align** y **Vertical align** permiten centrarla o ajustarla a un borde.
+- **Crop and rotate** cambia los controles a recorte y giros de 90°. Arrastrá los tiradores de los bordes en Preview o ajustá el porcentaje de cada lado. La imagen conserva su proporción dentro del recuadro. **Reset transform** restablece el recorte y la rotación de esa capa.
 - Con foco en el contorno, las flechas mueven la capa y **+** y **−** ajustan el tamaño. **Shift** aumenta el paso. El inspector se bloquea si la escena pasa a Program. En la franja inferior podés ver qué grabadores están activos y si la transmisión está enviando, reconectando o en error.
 
 ### Captura en la compilación de desarrollo
@@ -53,7 +56,7 @@ Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.18.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.21.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.
@@ -64,7 +67,7 @@ Descargá el paquete x86-64 o compilalo con CMake y generalo con CPack desde la 
 
 ```sh
 cpack --config build/CPackConfig.cmake -B dist
-sudo apt install ./dist/liveforge_0.16.0_amd64.deb
+sudo apt install ./dist/liveforge_0.21.0_amd64.deb
 ```
 
 Si ya tenés el paquete, usá el segundo comando desde su carpeta y ajustá la ruta. APT instala las dependencias de Qt y GStreamer. Para abrir páginas como entradas, instalá Chromium y Python 3.

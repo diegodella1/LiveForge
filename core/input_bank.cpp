@@ -209,6 +209,8 @@ bool Studio::attachMediaInput(MediaInput &input)
                 const auto gate = outlet + "_gate";
                 graph += QStringLiteral(
                     "image. ! valve name=%1 drop=true drop-mode=transform-to-gap "
+                    "! videocrop name=%2_crop ! videoflip name=%2_rotate "
+                    "! videoscale ! video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1 "
                     "! queue name=%2 max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
                 ).arg(gate, outlet);
                 targets.append(QStringLiteral("scene_mixer_%1").arg(scene));
@@ -487,6 +489,8 @@ void Studio::detachMediaInput(MediaInput &input)
 #endif
     if (!input.bin)
         return;
+    // Stop the producers before disconnecting their live video and audio pads.
+    gst_element_set_state(input.bin, GST_STATE_NULL);
     for (auto &link : input.links) {
         if (link.pad) {
             if (auto *source = gst_pad_get_peer(link.pad)) {
@@ -502,7 +506,6 @@ void Studio::detachMediaInput(MediaInput &input)
             gst_object_unref(link.gate);
         link = {};
     }
-    gst_element_set_state(input.bin, GST_STATE_NULL);
     if (input.gain)
         gst_object_unref(input.gain);
     if (input.audioTrim)

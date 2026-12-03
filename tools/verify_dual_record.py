@@ -13,7 +13,7 @@ from verify_av import pixel, run
 
 def inspect(path):
     return json.loads(run(
-        "ffprobe", "-v", "error", "-show_entries", "stream=codec_type:format=duration",
+        "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time:format=duration",
         "-of", "json", str(path), stdout=subprocess.PIPE,
     ).stdout)
 
@@ -37,7 +37,9 @@ def verify(binary, directory):
     primary, secondary = [directory / f"{name}-00000.mkv" for name in ("a", "b")]
     for media in (primary, secondary):
         info = inspect(media)
-        assert {stream["codec_type"] for stream in info["streams"]} == {"video", "audio"}, info
+        tracks = {stream["codec_type"]: float(stream["start_time"]) for stream in info["streams"]}
+        assert tracks.keys() == {"video", "audio"}, info
+        assert abs(tracks["video"] - tracks["audio"]) < 0.25, f"Startup audio delay in {media}: {tracks}"
         assert peak(media, 1) > 250, f"Missing tone in {media}"
     assert float(inspect(primary)["format"]["duration"]) >= 6.5
     assert 2.0 <= float(inspect(secondary)["format"]["duration"]) <= 5.0

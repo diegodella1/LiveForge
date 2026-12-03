@@ -30,7 +30,7 @@ plugins=(
     coreelements app audioconvert audiomixer audioparsers audioresample audiotestsrc
     autodetect avi compositor d3d11 flv flac imagefreeze inter isomp4 jpeg level libav
     matroska mediafoundation multifile playback png rawparse rtmp2 typefindfunctions
-    videoconvertscale videoparsersbad videorate videotestsrc volume wasapi2 wavparse x264
+    videoconvertscale videocrop videofilter videoparsersbad videorate videotestsrc volume wasapi2 wavparse x264
 )
 mkdir -p "$stage/gstreamer-1.0" "$stage/gio-modules"
 for plugin in "${plugins[@]}"; do

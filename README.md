@@ -27,7 +27,7 @@ LiveForge keeps the live picture and the next shot in view. Prepare an input in 
 | **Switch and compose** | Build up to six scenes. Select, move, resize and align layers directly on Preview, then cut or fade to Program. |
 | **Put graphics on air** | Use eight independent overlay channels. Preview a lower third, scoreboard, corner label or visual input. Apply a title correction on air or remove a single graphic. |
 | **Mix audio** | Adjust local video, Clip, camera and microphone channels individually. Use pre-fader peak meters, mute a channel, or have its audio follow the picture. |
-| **Record and stream** | Run independent Program recordings, record a video-only ISO, and stream to a destination you choose. RTMP can reconnect while Program keeps recording. |
+| **Record and stream** | Run independent Program recordings, record a single ISO with optional source audio, and stream to a destination you choose. Check disk space and estimated recording time before a show. |
 | **Save your work** | Reopen a show with its media library, scenes, overlay cues, playlist and audio settings. Relink moved files from a folder or restore an autosaved copy after an interrupted session. |
 
 ## Make your first cut
@@ -56,7 +56,7 @@ Recording and streaming use GStreamer plugins from the Base, Good, Bad, Ugly and
 
 ## Next production milestone
 
-Add crop and rotation in the layer inspector, stabilize dual recording at startup and verify native screen and window capture on Windows 11 and Ubuntu 24.04.
+Verify crop and rotation in the layer inspector, dual recording at startup and native screen and window capture on Windows 11 and Ubuntu 24.04.
 
 The acceptance run uses two cameras, one shared screen and three simultaneous graphics. While Program records, the operator edits a lower third, removes the scoreboard and cuts between cameras. The resulting recording must show each change and continue playing through the whole sequence.
 

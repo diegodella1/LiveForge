@@ -43,6 +43,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantMap audioSettings READ audioSettings NOTIFY audioSettingsChanged)
     Q_PROPERTY(QVariantMap audioLevels READ audioLevels NOTIFY meterChanged)
     Q_PROPERTY(QVariantList extraLayers READ extraLayers NOTIFY sceneChanged)
+    Q_PROPERTY(QVariantList layerTransforms READ layerTransforms NOTIFY sceneChanged)
     Q_PROPERTY(QVariantMap scene READ scene NOTIFY sceneChanged)
     Q_PROPERTY(int sceneEditorIndex READ sceneEditorIndex NOTIFY sceneChanged)
     Q_PROPERTY(int sceneEditorSlot READ sceneEditorSlot NOTIFY sceneChanged)
@@ -88,6 +89,7 @@ public:
     Q_INVOKABLE QString inputName(int slot) const;
     QVariantMap scene() const;
     QVariantList extraLayers() const;
+    QVariantList layerTransforms() const;
     bool sceneEditable() const;
     int sceneEditorIndex() const { return sceneEditorIndex_; }
     int sceneEditorSlot() const { return sceneSlots[sceneEditorIndex_]; }
@@ -135,6 +137,7 @@ public:
     Q_INVOKABLE void moveScene(int slot, int steps);
     Q_INVOKABLE void removeScene(int slot);
     Q_INVOKABLE void configureLayer(int row, int source, int size, int x, int y, int opacity, bool visible);
+    Q_INVOKABLE void transformLayer(int layer, int left, int top, int right, int bottom, int rotation);
     Q_INVOKABLE void swapLayers();
     Q_INVOKABLE void configureScene(int background, int inset, int size, int horizontal, int vertical, int opacity);
     Q_INVOKABLE void toggleBlackout();
@@ -185,7 +188,7 @@ public:
     Q_INVOKABLE void configureInputAudio(int slot, double gain, bool muted, bool follow);
     Q_INVOKABLE void recordTo(const QUrl &url);
     Q_INVOKABLE void recordBackupTo(const QUrl &url, bool auxiliary = false);
-    Q_INVOKABLE void recordIsoTo(const QUrl &url, int source);
+    Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false);
     Q_INVOKABLE void stopIso();
     Q_INVOKABLE void streamTo(const QString &url, bool reconnect = true);
     Q_INVOKABLE void stopRecording();
@@ -200,6 +203,7 @@ public:
     Q_INVOKABLE bool projectHasChanges() const;
     Q_INVOKABLE QVariantList checkMediaFiles() const;
     Q_INVOKABLE void relinkMissingFiles(const QUrl &folder);
+    Q_INVOKABLE QVariantMap recordingStorage(const QUrl &folder, int recordings) const;
 
 signals:
     void selectionChanged();
@@ -246,9 +250,22 @@ private:
         bool visible = true;
     };
 
+    static constexpr int sceneBranchCount = 4;
+    struct LayerTransform {
+        int left = 0;
+        int top = 0;
+        int right = 0;
+        int bottom = 0;
+        int rotation = 0;
+        bool valid() const;
+        QVariantMap values() const;
+        bool operator==(const LayerTransform &) const = default;
+    };
+
     struct SceneEntry {
         Scene composition;
         std::array<Layer, 2> layers{};
+        std::array<LayerTransform, sceneBranchCount> transforms{};
         QString id;
         QString name;
         bool active = false;
@@ -259,7 +276,6 @@ private:
 
     // Keep legacy A/B slots. Additional slots sit above the media library range.
     static constexpr std::array<int, 6> sceneSlots{5, 12, 73, 74, 75, 76};
-    static constexpr int sceneBranchCount = 4;
     static constexpr int sceneNameLimit = 80;
     static SceneEntry defaultScene(int index);
     static QString sceneInputName(int scene, int branch);
@@ -393,6 +409,7 @@ private:
         QElapsedTimer closing;
         QString location;
         QString channel;
+        QElapsedTimer opening;
     };
 
     void tick();
@@ -403,9 +420,9 @@ private:
     void setAuxiliaryRoute(const char *elementName, bool enabled);
     void report(const QString &notice);
     void recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel = {},
-                       bool auxiliary = false);
+                       bool auxiliary = false, const QString &isoAudioChannel = {});
     void startOutput(Output &output, bool recording, const QString &destination,
-                     const QString &isoChannel = {}, bool auxiliary = false);
+                     const QString &isoChannel = {}, bool auxiliary = false, const QString &isoAudioChannel = {});
     void pollRecording(Output &output);
     void pollStream();
     void streamFailed();

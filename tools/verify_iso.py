@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that an isolated video survives Program cuts and stops independently."""
+"""Check isolated recordings with and without source audio."""
 import argparse
 import json
 import os
@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 from verify_av import pixel, run
+from verify_dual_record import peak
 
 
 def inspect(path):
@@ -20,26 +21,36 @@ def verify(binary, directory):
     directory.mkdir(parents=True, exist_ok=False)
     clip = directory / "clip.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
-        "-c:v", "libx264", "-t", "6", str(clip))
+        "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000",
+        "-c:v", "libx264", "-c:a", "aac", "-t", "6", str(clip))
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-    run(str(binary.resolve()), "--smoke", "8", "--record", str(directory / "program.mkv"),
-        "--clip", str(clip), "--iso", str(directory / "isolated.mkv"), env=env, timeout=28)
-    program = directory / "program-00000.mkv"
-    isolated = directory / "isolated-00000.mkv"
-    main = inspect(program)
-    iso = inspect(isolated)
-    assert float(main["format"]["duration"]) >= 6.5, main
-    assert 2 <= float(iso["format"]["duration"]) <= 4.5, iso
-    assert {entry["codec_type"] for entry in main["streams"]} == {"video", "audio"}, main
-    assert [entry["codec_type"] for entry in iso["streams"]] == ["video"], iso
-    red, green, blue = pixel(isolated, 2)
-    assert red > 190 and blue > 190 and green < 30, (red, green, blue)
-    late = pixel(program, 6)
-    assert len(late) == 3 and max(late) < 12, late
-    print("PASS independent ISO video and Program recording")
+    for mode, options in (("video", []), ("audio", ["--iso-audio"])):
+        run(str(binary.resolve()), "--smoke", "8", "--record", str(directory / f"program-{mode}.mkv"),
+            "--clip", str(clip), "--iso", str(directory / f"isolated-{mode}.mkv"),
+            *options, env=env, timeout=28)
+        program = directory / f"program-{mode}-00000.mkv"
+        isolated = directory / f"isolated-{mode}-00000.mkv"
+        main = inspect(program)
+        iso = inspect(isolated)
+        assert float(main["format"]["duration"]) >= 6.5, main
+        assert 2 <= float(iso["format"]["duration"]) <= 4.5, iso
+        assert {entry["codec_type"] for entry in main["streams"]} == {"video", "audio"}, main
+        expected_tracks = {"video", "audio"} if options else {"video"}
+        assert {entry["codec_type"] for entry in iso["streams"]} == expected_tracks, iso
+        red, green, blue = pixel(isolated, 2)
+        assert red > 190 and blue > 190 and green < 30, (red, green, blue)
+        late = pixel(program, 6)
+        assert len(late) == 3 and max(late) < 12, late
+        if options:
+            assert peak(isolated, 1) > 250, "Source tone was absent from the ISO"
+            assert peak(program, 0.5) < 100, "ISO source leaked into Program before the take"
+            assert peak(program, 3) > 250, "Source tone was absent while the clip was on Program"
+            assert peak(program, 4.7) > 250, "Program audio stopped with the ISO"
+            assert peak(program, 6) < 100, "Source tone stayed on Program after cutting to black"
+    print("PASS independent ISO recordings with and without source audio")
 
 
 if __name__ == "__main__":

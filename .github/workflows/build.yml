@@ -25,6 +25,7 @@ jobs:
       - run: |
           python3 tools/verify_av.py build/liveforge
           python3 tools/verify_dual_record.py build/liveforge build/dual-record
+          python3 tools/verify_iso.py build/liveforge build/iso-check
           python3 tools/verify_scene.py build/liveforge build/scene-check
           python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
           python3 tools/verify_media_library.py build/liveforge build/media-library-check

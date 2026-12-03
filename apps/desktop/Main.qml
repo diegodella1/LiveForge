@@ -281,6 +281,8 @@ ApplicationWindow {
         id: inspector
         required property string title
         default property alias fields: fieldLayout.data
+        property bool cropping: false
+        property bool cropAvailable: false
         Layout.preferredWidth: Math.min(425, window.width * 0.36)
         Layout.fillHeight: true
         visible: false
@@ -303,6 +305,14 @@ ApplicationWindow {
                     text: inspector.title
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
+                }
+                ActionButton {
+                    objectName: "liveforgeCropMode"
+                    compact: true
+                    text: inspector.cropping ? "Position" : "Crop and rotate"
+                    enabled: inspector.cropAvailable && studio.sceneEditable
+                             && studio.preview === studio.sceneEditorSlot
+                    onClicked: inspector.cropping = !inspector.cropping
                 }
                 ActionButton {
                     compact: true
@@ -511,22 +521,26 @@ ApplicationWindow {
                                 visible: sceneInspector.selectedLayer > 0
                             }
                             Repeater {
-                                model: 3
+                                model: 4
                                 delegate: LayerOutline {
                                     required property int index
-                                    readonly property int layerNumber: index + 1
+                                    readonly property int layerNumber: index
                                     readonly property var settings: sceneInspector.layerSettings[layerNumber]
                                     objectName: "liveforgePreviewLayer" + layerNumber
                                     anchors.fill: parent
                                     selected: sceneInspector.selectedLayer === layerNumber
                                     enabled: parent.enabled && visible
                                     visible: settings.source >= 0 && settings.visible
+                                             && (layerNumber > 0 || (selected && sceneInspector.cropping))
+                                    cropping: sceneInspector.cropping
+                                    transformSettings: studio.layerTransforms[layerNumber]
                                     sizePercent: settings.size
                                     maximumSize: layerNumber === 1 ? 65 : 100
                                     horizontal: settings.x
                                     vertical: settings.y
                                     onChosen: sceneInspector.selectedLayer = layerNumber
                                     onTransformed: (size, x, y) => sceneInspector.updateLayer(layerNumber, {size, x, y})
+                                    onCropped: (edge, value) => sceneInspector.updateTransform(layerNumber, {[edge]: value})
                                 }
                             }
                         }
@@ -1253,6 +1267,7 @@ ApplicationWindow {
                         enabled: studio.isoState !== "Finalizing"
                         onTriggered: window.isoRecording ? studio.stopIso() : isoSourceDialog.open()
                     }
+                    InputChoice { text: "Check storage…"; onTriggered: recordingStorageDialog.open() }
                 }
             }
             ActionButton {
@@ -1598,6 +1613,9 @@ ApplicationWindow {
         required property int vertical
         signal transformed(int size, int horizontal, int vertical)
         required property bool selected
+        required property bool cropping
+        required property var transformSettings
+        signal cropped(string edge, int value)
         signal chosen()
         clip: true
 
@@ -1617,6 +1635,8 @@ ApplicationWindow {
             Accessible.name: "Selected layer on Preview"
             Accessible.description: "Use the arrow keys to move the layer. Use plus or minus to resize."
             Keys.onPressed: event => {
+                if (canvas.cropping)
+                    return
                 let x = canvas.horizontal
                 let y = canvas.vertical
                 let size = canvas.sizePercent
@@ -1643,7 +1663,7 @@ ApplicationWindow {
             }
             DragHandler {
                 id: drag
-                enabled: canvas.selected && !resize.active
+                enabled: canvas.selected && !canvas.cropping && !resize.active
                 target: null
                 property real startX
                 property real startY
@@ -1670,7 +1690,7 @@ ApplicationWindow {
                 anchors.bottom: parent.bottom
                 width: Math.min(14, parent.width / 2)
                 height: width
-                visible: canvas.selected
+                visible: canvas.selected && !canvas.cropping
                 color: window.green
                 DragHandler {
                     id: resize
@@ -1703,6 +1723,38 @@ ApplicationWindow {
                     }
                 }
             }
+            Repeater {
+                model: canvas.selected && canvas.cropping ? 4 : 0
+                delegate: Rectangle {
+                    id: handle
+                    required property int index
+                    readonly property bool horizontal: index % 2 === 0
+                    readonly property string edge: ["left", "top", "right", "bottom"]
+                        [(index + 4 - canvas.transformSettings.rotation) % 4]
+                    x: index === 0 ? 0 : index === 2 ? outline.width - width : (outline.width - width) / 2
+                    y: index === 1 ? 0 : index === 3 ? outline.height - height : (outline.height - height) / 2
+                    width: horizontal ? 8 : Math.min(24, outline.width / 2)
+                    height: horizontal ? Math.min(24, outline.height / 2) : 8
+                    radius: 2
+                    color: window.green
+                    DragHandler {
+                        target: null
+                        xAxis.enabled: handle.horizontal
+                        yAxis.enabled: !handle.horizontal
+                        property int initialCrop
+                        onActiveChanged: if (active) initialCrop = canvas.transformSettings[handle.edge]
+                        onTranslationChanged: {
+                            if (!active)
+                                return
+                            const distance = handle.horizontal ? translation.x : translation.y
+                            const span = handle.horizontal ? outline.width : outline.height
+                            const direction = handle.index < 2 ? 1 : -1
+                            const next = Math.round(initialCrop + direction * 100 * distance / Math.max(1, span))
+                            canvas.cropped(handle.edge, Math.max(0, Math.min(45, next)))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1712,8 +1764,9 @@ ApplicationWindow {
         parent: monitorRow
         title: window.inputLabel(studio.sceneEditorSlot)
         property int selectedLayer: 1
+        cropAvailable: settings.source >= 0
         readonly property var layerSettings: [
-            { source: studio.scene.background },
+            { source: studio.scene.background, size: 100, x: 0, y: 0, visible: true },
             { source: studio.scene.inset, size: studio.scene.size, x: studio.scene.horizontal,
               y: studio.scene.vertical, opacity: studio.scene.opacity, visible: true },
             ...studio.extraLayers
@@ -1722,6 +1775,14 @@ ApplicationWindow {
         readonly property var sourceChoices: selectedLayer === 0 ? window.layerSources
                                             : [{ name: "None", slot: -1 }].concat(window.layerSources)
         readonly property bool canTransform: selectedLayer > 0 && settings.source >= 0
+        readonly property var transformSettings: studio.layerTransforms[selectedLayer]
+
+        function updateTransform(index, changes) {
+            if (!studio.sceneEditable || studio.preview !== studio.sceneEditorSlot)
+                return
+            const transform = Object.assign({}, studio.layerTransforms[index], changes)
+            studio.transformLayer(index, transform.left, transform.top, transform.right, transform.bottom, transform.rotation)
+        }
 
         function updateLayer(index, changes) {
             if (!studio.sceneEditable || studio.preview !== studio.sceneEditorSlot)
@@ -1788,7 +1849,7 @@ ApplicationWindow {
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
-                visible: sceneInspector.canTransform
+                visible: sceneInspector.canTransform && !sceneInspector.cropping
                 Repeater {
                     model: [
                         { label: "Horizontal (%)", key: "x", minimum: 0 },
@@ -1816,7 +1877,7 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
-                visible: sceneInspector.canTransform
+                visible: sceneInspector.canTransform && !sceneInspector.cropping
                 ComboBox {
                     Layout.fillWidth: true
                     implicitHeight: 34
@@ -1839,6 +1900,43 @@ ApplicationWindow {
                             sceneInspector.updateLayer(sceneInspector.selectedLayer, {y: (index - 1) * 50})
                         currentIndex = 0
                     }
+                }
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                visible: sceneInspector.cropping && sceneInspector.settings.source >= 0
+                Repeater {
+                    model: [{ name: "Crop left (%)", key: "left" }, { name: "Crop top (%)", key: "top" },
+                            { name: "Crop right (%)", key: "right" }, { name: "Crop bottom (%)", key: "bottom" }]
+                    delegate: ColumnLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Label { text: modelData.name; color: window.dim }
+                        SpinBox {
+                            Layout.fillWidth: true
+                            implicitHeight: 34
+                            to: 45
+                            editable: true
+                            value: sceneInspector.transformSettings[modelData.key]
+                            Accessible.name: modelData.name
+                            onValueModified: sceneInspector.updateTransform(sceneInspector.selectedLayer, {[modelData.key]: value})
+                        }
+                    }
+                }
+                ComboBox {
+                    Layout.fillWidth: true
+                    model: ["0°", "90° clockwise", "180°", "90° counterclockwise"]
+                    currentIndex: sceneInspector.transformSettings.rotation
+                    Accessible.name: "Layer rotation"
+                    onActivated: sceneInspector.updateTransform(sceneInspector.selectedLayer, {rotation: currentIndex})
+                }
+                ActionButton {
+                    compact: true
+                    text: "Reset transform"
+                    onClicked: sceneInspector.updateTransform(sceneInspector.selectedLayer,
+                                                               {left: 0, top: 0, right: 0, bottom: 0, rotation: 0})
                 }
             }
         }
@@ -2129,20 +2227,74 @@ ApplicationWindow {
         onAccepted: studio.recordBackupTo(selectedFile, backupAudio.currentIndex === 1)
     }
     Dialog {
+        id: recordingStorageDialog
+        anchors.centerIn: parent
+        width: 420
+        title: "Recording storage"
+        standardButtons: Dialog.Close
+        property url folder
+        property var storageInfo: ({})
+
+        function refresh() {
+            if (folder.toString().length)
+                storageInfo = studio.recordingStorage(folder, estimatedRecorders.value)
+        }
+        onOpened: refresh()
+        contentItem: ColumnLayout {
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "Simultaneous recordings"; Layout.fillWidth: true }
+                SpinBox {
+                    id: estimatedRecorders
+                    from: 1
+                    to: 3
+                    Accessible.name: "Number of simultaneous recordings"
+                    onValueModified: recordingStorageDialog.refresh()
+                }
+            }
+            ActionButton { text: "Choose folder…"; onClicked: storageFolderPicker.open() }
+            Label {
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: recordingStorageDialog.storageInfo.folder || recordingStorageDialog.storageInfo.error || ""
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: recordingStorageDialog.storageInfo.available !== undefined
+                text: "%1 free · about %2 per hour\nEstimated recording time %3 h %4 min"
+                    .arg(recordingStorageDialog.storageInfo.available || "").arg(recordingStorageDialog.storageInfo.perHour || "")
+                    .arg(recordingStorageDialog.storageInfo.hours || "").arg(recordingStorageDialog.storageInfo.minutes || "")
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+    FolderDialog {
+        id: storageFolderPicker
+        title: "Choose the recording folder"
+        onAccepted: {
+            recordingStorageDialog.folder = selectedFolder
+            recordingStorageDialog.refresh()
+        }
+    }
+    Dialog {
         id: isoSourceDialog
         anchors.centerIn: parent
         width: 400
-        title: "Record an isolated video"
+        title: "Record an isolated source"
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAccepted: isoFileDialog.open()
-        ColumnLayout {
-            anchors.fill: parent
-            Label { text: "Choose the source to record without audio." }
+        contentItem: ColumnLayout {
             ComboBox {
                 id: isoSource
                 Layout.fillWidth: true
                 model: ["Clip", "Camera A", "Camera B"]
                 Accessible.name: "ISO source"
+            }
+            CheckBox {
+                id: isoAudio
+                text: "Include source audio"
             }
         }
     }
@@ -2152,7 +2304,7 @@ ApplicationWindow {
         fileMode: FileDialog.SaveFile
         defaultSuffix: "mkv"
         nameFilters: ["Matroska video (*.mkv)"]
-        onAccepted: studio.recordIsoTo(selectedFile, 2 + isoSource.currentIndex)
+        onAccepted: studio.recordIsoTo(selectedFile, 2 + isoSource.currentIndex, isoAudio.checked)
     }
     Dialog {
         id: streamDialog

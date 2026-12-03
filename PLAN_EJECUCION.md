@@ -18,6 +18,15 @@ El próximo candidato reúne el editor de escenas, el estado de las salidas y la
 
 Cada entrega se cierra con resultados enlazados a los IDs de [la matriz](docs/requirements.csv) y registrados en [validación](docs/validation.md). Un instalador de desarrollo puede publicarse tras los smoke tests de ambos paquetes. La aceptación de producción requiere además los recorridos del PRD con hardware real. Para la entrega 2 se necesitan dos cámaras, una sesión gráfica de Windows 11 y otra de Ubuntu 24.04. Para las entregas 4–6 se necesitan destinos de laboratorio, dispositivos de referencia y cuentas autorizadas.
 
+### Referencias de operación
+
+| Recorrido | Referencia | Criterio para LiveForge |
+|---|---|---|
+| Preparar el primer vivo | SMIX documenta el recorrido desde preparar las fuentes hasta salir al aire. [Guía de primera producción](https://smix.live/ajuda-primeira-producao) | En M1 y M6, ensayar con un proyecto de ejemplo, chequeo de fuentes y una mesa compacta. |
+| Preparar y supervisar grabaciones | SMIX documenta grabaciones por cámara y destinos simultáneos. MultiCorder de vMix 29 permite elegir varias fuentes, audio de entrada o bus y carpeta por fuente. [SMIX](https://smix.live/en/help) · [vMix MultiCorder](https://www.vmix.com/help29/MultiCorder.html) | En M3, mostrar fuente, bus, carpeta y estado de cada grabador. Ensayar varias ISO con Program y verificar la continuidad cuando falla una rama. |
+| Escucha, retornos y control | vMix 29 ofrece escucha AFL/PFL y hasta ocho buses. SMIX documenta el retorno de invitados y tally en teléfonos. [Mezclador de vMix](https://www.vmix.com/help29/Mixer.html) · [SMIX](https://smix.live/en/help) | En M2–M5, verificar escucha previa independiente, exclusión del invitado en su propio retorno y estado de tally en el control remoto. |
+| Salidas | vMix 29 documenta asignaciones independientes de video y overlays para pantalla, multiview, NDI y SRT según la edición. [Salidas de vMix](https://www.vmix.com/help29/SettingsOutputs.html) | En M3, verificar asignación y recuperación de cada destino del PRD con Program activo. |
+
 ## Secuencia y condiciones de cierre
 
 | Hito | Depende de | Entrega | Evidencia para cerrar |
@@ -45,7 +54,7 @@ El prototipo ya permite operar un vivo básico, grabar, emitir por RTMP, usar un
 | 5 | Invitados y hardware | Validar primero las rutas autorizadas de Zoom, Teams y Meet. Completar retorno A/V, mix-minus, permisos y reconexión. Certificar salidas y dispositivos de control con la matriz de hardware | G4 y AT-007 con cuatro invitados reales. Registrar versiones y condiciones de cada proveedor |
 | 6 | Certificación y entrega | Auditar cobertura P0/P1/P2, resolver brechas por escenario, instalar y actualizar en máquinas limpias. Preparar guías, proyectos de ejemplo, licencias y reporte de los límites certificados | AT-010/015, UX §9.4 y ensayo de producción en los cuatro escenarios de aprobación |
 
-**Siguiente corte técnico.** El segundo grabador ya pasó la prueba local con audio, destinos independientes, detención y fallo de escritura aislados. El siguiente corte es medir y estabilizar la sincronía con pulsos repetidos, y ejecutar el banco de reloj, dispositivos y salidas por plataforma. Priorizar la ruta cámara → escena → grabación cuando haya acceso al hardware de referencia. La [matriz de capacidades](docs/requirements.csv) conserva los pendientes por requisito.
+**Siguiente corte técnico.** Las pruebas cortas de grabación A/B en Ubuntu 24.04 verificaron arranque con audio, detención y fallo de escritura aislados. La ISO de clip se probó con audio compartido con Program. Quedan la medición de sincronía con pulsos repetidos, la prueba con cámaras reales y la preparación de varias ISO en el mismo proyecto. La [matriz de capacidades](docs/requirements.csv) conserva los pendientes por requisito.
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.
 
