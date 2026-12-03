@@ -7,6 +7,7 @@
 <p align="center"><strong>A live video production desk for cameras, scenes, graphics, audio and live streaming.</strong></p>
 
 <p align="center">
+  <a href="https://github.com/diegodella1/LiveForge/releases">Downloads</a> ·
   <a href="#make-your-first-cut">Quick start</a> ·
   <a href="docs/operacion.md">Guía en español</a> ·
   <a href="#next-production-milestone">Roadmap</a> ·
@@ -37,7 +38,9 @@ The [operator guide](docs/operacion.md) covers source changes, scene layers, web
 
 ## Run a development build
 
-LiveForge is a C++20 desktop application built with Qt Quick and GStreamer. Version **0.16.0** has development packages for Arch and Ubuntu 24.04 on x86-64. The Windows build workflow is configured. Check the [test results](docs/validation.md) for the environments and workflows verified so far.
+Open [GitHub Releases](https://github.com/diegodella1/LiveForge/releases) for the compiled development installers. On Windows 11 x86-64, run the setup executable and open LiveForge from Start. On Ubuntu 24.04 x86-64, open the DEB with your package installer or use `sudo apt install ./liveforge_0.16.0_amd64.deb`.
+
+LiveForge is a C++20 desktop application built with Qt Quick and GStreamer. Check the [test results](docs/validation.md) for the environments and workflows verified so far.
 
 With CMake, Ninja, Qt 6 Quick/QuickControls2 and the GStreamer core, app and video development libraries installed:
 

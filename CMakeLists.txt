@@ -12,6 +12,9 @@ qt_add_resources(liveforge interface PREFIX "/" FILES apps/desktop/Main.qml work
 target_compile_definitions(liveforge PRIVATE LIVEFORGE_VERSION="${PROJECT_VERSION}")
 target_include_directories(liveforge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(liveforge PRIVATE Qt6::Quick Qt6::QuickControls2 PkgConfig::GST)
+if(WIN32)
+    set_target_properties(liveforge PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 install(TARGETS liveforge RUNTIME DESTINATION bin)
 
 if(UNIX AND NOT APPLE)

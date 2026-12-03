@@ -1,5 +1,7 @@
-name: Development builds
+name: Build and verify installers
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   ubuntu:
     runs-on: ubuntu-24.04
@@ -13,7 +15,7 @@ jobs:
             qml6-module-qtquick-dialogs qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg nginx libnginx-mod-rtmp
       - run: cmake --preset release && cmake --build --preset release
       - run: |
           python3 tools/verify_av.py build/liveforge
@@ -23,13 +25,19 @@ jobs:
           python3 tools/verify_media_library.py build/liveforge build/media-library-check
           python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
           python3 tools/verify_rtmp.py build/liveforge build/rtmp-disabled-check
-          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-reconnect-check
-          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-cancel-check --cancel
+          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-reconnect-check --nginx-module /usr/lib/nginx/modules/ngx_rtmp_module.so
+          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-cancel-check --cancel --nginx-module /usr/lib/nginx/modules/ngx_rtmp_module.so
       - run: cpack --config build/CPackConfig.cmake -B dist
+      - name: Install and launch the Ubuntu package
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --ui-snapshot build/installed.png
+          test -s build/installed.png
       - uses: actions/upload-artifact@v4
         with:
-          name: liveforge-ubuntu-development
+          name: ubuntu-installer
           path: dist/*.deb
+          if-no-files-found: error
   windows:
     runs-on: windows-2025
     defaults:
@@ -46,4 +54,63 @@ jobs:
             mingw-w64-ucrt-x86_64-qt6-declarative
             mingw-w64-ucrt-x86_64-gstreamer
             mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good
+            mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-plugins-ugly
+            mingw-w64-ucrt-x86_64-gst-libav
+            mingw-w64-ucrt-x86_64-glib-networking
+            mingw-w64-ucrt-x86_64-ca-certificates
+            mingw-w64-ucrt-x86_64-nsis
       - run: cmake --preset release && cmake --build --preset release
+      - run: bash packaging/windows/build-installer.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/*-setup.exe
+          if-no-files-found: error
+  verify-windows-installer:
+    needs: windows
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: dist
+      - name: Install, launch and record on a fresh runner
+        shell: pwsh
+        run: ./packaging/windows/verify-installer.ps1
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [ubuntu, verify-windows-installer]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: liveforge-development-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: '*-installer'
+          merge-multiple: true
+      - name: Publish the verified development installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^project\(LiveForge VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)
+          test -n "$version"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "Version $version is already published."
+            exit 0
+          fi
+          (
+            cd dist
+            sha256sum "LiveForge-$version-windows-x64-setup.exe" "liveforge_${version}_amd64.deb" > SHA256SUMS
+          )
+          gh release create "v$version" --target "$GITHUB_SHA" --title "LiveForge $version" --prerelease \
+            --notes $'Development preview for x86-64.\n\n- Windows 11: Run the setup executable, then open LiveForge from Start. The installer is unsigned.\n- Ubuntu 24.04: Open the DEB in a package installer, or install it using APT.\n\nThe Windows package launch and Program recording were exercised on the build runner. Camera devices, long sessions and native Windows 11 production testing remain open.' \
+            dist/*-setup.exe dist/*.deb dist/SHA256SUMS

@@ -1,6 +1,7 @@
 #include "core/studio.h"
 
 #include <QCommandLineParser>
+#include <QDir>
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -172,9 +173,19 @@ static bool probeSourceChanges(Studio &studio, const QStringList &files, const Q
 
 int main(int argc, char **argv)
 {
+    QGuiApplication app(argc, argv);
+#if defined(Q_OS_WIN)
+    const QDir executableFolder(QCoreApplication::applicationDirPath());
+    if (executableFolder.exists("gstreamer-1.0")) {
+        qputenv("GST_PLUGIN_SYSTEM_PATH_1_0", executableFolder.filePath("gstreamer-1.0").toUtf8());
+        qputenv("GST_PLUGIN_SCANNER", executableFolder.filePath("gst-plugin-scanner.exe").toUtf8());
+        qputenv("GIO_EXTRA_MODULES", executableFolder.filePath("gio-modules").toUtf8());
+        if (!qEnvironmentVariableIsSet("SSL_CERT_FILE"))
+            qputenv("SSL_CERT_FILE", executableFolder.filePath("ca-bundle.crt").toUtf8());
+    }
+#endif
     // The app owns its command line. Do not forward destination URLs to GStreamer.
     gst_init(nullptr, nullptr);
-    QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("LiveForge"));
     app.setApplicationVersion(QStringLiteral(LIVEFORGE_VERSION));
     app.setDesktopFileName(QStringLiteral("liveforge"));

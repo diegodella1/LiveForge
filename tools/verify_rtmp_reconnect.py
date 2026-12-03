@@ -11,12 +11,39 @@ import time
 from verify_av import run
 
 
+def receiver_command(port, target, nginx):
+    if not nginx:
+        return [
+            "ffmpeg", "-hide_banner", "-nostdin", "-listen", "1",
+            "-i", f"rtmp://127.0.0.1:{port}/live/{target.stem}",
+            "-c", "copy", "-flush_packets", "1", str(target),
+        ]
+    config = target.with_suffix(".conf")
+    config.write_text(f"""
+load_module "{nginx}";
+daemon off;
+master_process off;
+error_log stderr info;
+pid "{target.with_suffix('.pid')}";
+events {{ worker_connections 32; }}
+rtmp {{
+    server {{
+        listen 127.0.0.1:{port};
+        application live {{
+            live on;
+            record all;
+            record_path "{target.parent}";
+        }}
+    }}
+}}
+""")
+    return ["nginx", "-c", str(config), "-p", str(target.parent)]
+
+
 @contextmanager
-def receiver(endpoint, target):
-    with target.with_suffix(".log").open("wb") as log, subprocess.Popen([
-        "ffmpeg", "-hide_banner", "-nostdin", "-listen", "1", "-i", endpoint,
-        "-c", "copy", "-flush_packets", "1", str(target),
-    ], stderr=log) as process:
+def receiver(port, target, nginx):
+    command = receiver_command(port, target, nginx)
+    with target.with_suffix(".log").open("wb") as log, subprocess.Popen(command, stderr=log) as process:
         try:
             yield process
         finally:
@@ -36,28 +63,33 @@ def wait_media(target, sender, receiver_process):
         time.sleep(0.1)
 
 
-def verify(binary, directory, cancel):
+def verify(binary, directory, cancel, nginx=None):
     directory.mkdir(parents=True, exist_ok=False)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     endpoint = f"rtmp://127.0.0.1:{port}/live/verify"
-    original, resumed = directory / "receiver.flv", directory / "resumed.flv"
+    original, resumed = directory / "initial" / "verify.flv", directory / "restarted" / "verify.flv"
+    original.parent.mkdir()
+    resumed.parent.mkdir()
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     sender = None
     try:
-        with receiver(endpoint, original) as first:
+        with receiver(port, original, nginx) as first:
             time.sleep(0.5)
             sender = subprocess.Popen([
                 str(binary.resolve()), "--smoke", "12", "--record", str(directory / "session.mkv"),
                 "--local-rtmp", endpoint, "--cancel-stream-retry" if cancel else "--expect-stream-recovery",
             ], env=env)
             wait_media(original, sender, first)
+            if nginx:
+                # The first keyframe can reach the byte threshold before both tracks are established.
+                time.sleep(1.2)
         time.sleep(1.6)
-        with receiver(endpoint, resumed) as second:
+        with receiver(port, resumed, nginx) as second:
             if not cancel:
                 wait_media(resumed, sender, second)
             if sender.wait(timeout=22) != 0:
@@ -93,5 +125,6 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--cancel", action="store_true")
+    parser.add_argument("--nginx-module", type=Path, help="Use an installed Nginx RTMP module as the receiver.")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve(), args.cancel)
+    verify(args.binary, args.directory.resolve(), args.cancel, args.nginx_module)

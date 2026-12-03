@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+cd "$root"
+: "${MINGW_PREFIX:?Use the MSYS2 UCRT64 shell}"
+if [[ ${MSYSTEM:-} != UCRT64 ]]; then
+    echo "Use the MSYS2 UCRT64 shell." >&2
+    exit 1
+fi
+
+version=$(sed -nE 's/^project\(LiveForge VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)
+test -n "$version"
+mkdir -p dist
+stage=$(mktemp -d "$root/build/windows-package.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+
+cp build/liveforge.exe "$stage/"
+windeployqt --release --no-translations --qmldir apps/desktop "$stage/liveforge.exe"
+
+plugins=(
+    coreelements app audioconvert audiomixer audioparsers audioresample audiotestsrc
+    autodetect avi compositor flv flac imagefreeze inter isomp4 jpeg level libav
+    matroska mediafoundation multifile playback png rawparse rtmp2 typefindfunctions
+    videoconvertscale videoparsersbad videorate videotestsrc volume wasapi2 wavparse x264
+)
+mkdir -p "$stage/gstreamer-1.0" "$stage/gio-modules"
+for plugin in "${plugins[@]}"; do
+    cp "$MINGW_PREFIX/lib/gstreamer-1.0/libgst$plugin.dll" "$stage/gstreamer-1.0/"
+done
+cp "$MINGW_PREFIX/libexec/gstreamer-1.0/gst-plugin-scanner.exe" "$stage/"
+cp "$MINGW_PREFIX/lib/gio/modules/libgioopenssl.dll" "$stage/gio-modules/"
+cp -L "$MINGW_PREFIX/etc/ssl/certs/ca-bundle.crt" "$stage/ca-bundle.crt"
+
+declare -A packages=()
+declare -A examined=()
+queue=()
+while IFS= read -r -d '' file; do
+    queue+=("$file")
+done < <(find "$stage" -type f \( -iname '*.dll' -o -iname '*.exe' \) -print0)
+
+for (( index=0; index<${#queue[@]}; index++ )); do
+    file=${queue[index]}
+    basename=${file##*/}
+    case "${file#"$stage/"}" in
+        gstreamer-1.0/*) installed="$MINGW_PREFIX/lib/gstreamer-1.0/$basename" ;;
+        gio-modules/*) installed="$MINGW_PREFIX/lib/gio/modules/$basename" ;;
+        gst-plugin-scanner.exe) installed="$MINGW_PREFIX/libexec/gstreamer-1.0/$basename" ;;
+        qml/*) installed="$MINGW_PREFIX/share/qt6/${file#"$stage/"}" ;;
+        */*) installed="$MINGW_PREFIX/share/qt6/plugins/${file#"$stage/"}" ;;
+        *) installed="$MINGW_PREFIX/bin/$basename" ;;
+    esac
+    if [[ -f "$installed" ]]; then
+        owner=$(pacman -Qoq "$installed")
+        packages[$owner]=1
+    fi
+    imports=$(objdump -p "$file" | awk '/DLL Name:/ {print $3}')
+    for dll in $imports; do
+        key=${dll,,}
+        if [[ ${examined[$key]+present} ]]; then
+            continue
+        fi
+        examined[$key]=1
+        if [[ -f "$MINGW_PREFIX/bin/$dll" && ! -f "$stage/$dll" ]]; then
+            cp "$MINGW_PREFIX/bin/$dll" "$stage/$dll"
+            queue+=("$stage/$dll")
+        fi
+    done
+done
+
+packages[mingw-w64-ucrt-x86_64-ca-certificates]=1
+mkdir -p "$stage/third-party"
+for package in "${!packages[@]}"; do
+    pacman -Q "$package"
+    while IFS= read -r file; do
+        if [[ $file == */share/licenses/* && -f "$file" ]]; then
+            install -Dm644 "$file" "$stage/third-party/$package/${file##*/}"
+        fi
+    done < <(pacman -Qlq "$package")
+done | sort > "$stage/third-party/MSYS2-packages.txt"
+
+output="$root/dist/LiveForge-$version-windows-x64-setup.exe"
+MSYS2_ARG_CONV_EXCL='-D' makensis \
+    "-DAPP_VERSION=$version" "-DSTAGE_DIR=$(cygpath -w "$stage")" \
+    "-DOUTPUT_FILE=$(cygpath -w "$output")" packaging/windows/installer.nsi
+test -s "$output"
