@@ -44,6 +44,10 @@ public:
                     graphic_ = image;
                     update();
                 });
+                connect(studio, &Studio::channelOverlayPreview, this, [this](const QImage &image) {
+                    channelOverlay_ = image;
+                    update();
+                });
             }
         }
     }
@@ -59,6 +63,8 @@ public:
             painter->drawImage(area, image_);
             if (!graphic_.isNull())
                 painter->drawImage(area, graphic_);
+            if (!channelOverlay_.isNull())
+                painter->drawImage(area, channelOverlay_);
         }
     }
 
@@ -67,28 +73,118 @@ private:
     bool fullResolution_ = false;
     QImage image_;
     QImage graphic_;
+    QImage channelOverlay_;
 };
+
+static bool waitFor(const auto &condition, int timeout)
+{
+    QEventLoop loop;
+    QTimer check;
+    check.setInterval(25);
+    QObject::connect(&check, &QTimer::timeout, &loop, [&] {
+        if (condition())
+            loop.quit();
+    });
+    QTimer::singleShot(timeout, &loop, &QEventLoop::quit);
+    if (!condition()) {
+        check.start();
+        loop.exec();
+    }
+    return condition();
+}
+
+static bool probeOverlays(Studio &studio, const QString &image, const QString &project,
+                          const QString &recording)
+{
+    if (image.isEmpty() || recording.isEmpty())
+        return false;
+    const auto local = [](const QString &path) { return QUrl::fromLocalFile(path); };
+    const auto channel = [&studio](int index) { return studio.overlayChannels()[index].toMap(); };
+    const auto live = [&channel](int index) { return channel(index).value("live").toBool(); };
+    const auto pause = [](int milliseconds) {
+        QEventLoop loop;
+        QTimer::singleShot(milliseconds, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    studio.select(0);
+    studio.take();
+    studio.setTone(true);
+    const int input = studio.addMediaInput(local(image));
+    if (input < 0
+        || !studio.prepareTitle(0, 0, QStringLiteral("Alex Moreno"), QStringLiteral("Studio host"))
+        || !studio.prepareTitle(1, 1, QStringLiteral("2 : 1"), QStringLiteral("Second half"))
+        || !studio.prepareOverlayInput(2, input, 2)
+        || !waitFor([&] { return studio.mediaInputs()[0].toMap().value("state").toString() == "Ready"; }, 4000))
+        return false;
+
+    QImage preview;
+    QObject previewReceiver;
+    QObject::connect(&studio, &Studio::channelOverlayPreview, &previewReceiver, [&preview](const QImage &frame) {
+        preview = frame;
+    });
+    studio.previewOverlay(2);
+    if (!waitFor([&] { return !preview.isNull(); }, 2500)
+        || preview.pixelColor(460, 253).alpha() < 200 || preview.pixelColor(535, 292).alpha() > 30)
+        return false;
+    studio.clearOverlayPreview();
+    for (int slot = 0; slot < 3; ++slot)
+        studio.takeOverlayChannel(slot);
+    if (!waitFor([&] { return live(0) && live(1) && live(2); }, 3500))
+        return false;
+    studio.removeMediaInput(input);
+    if (studio.mediaInputs().size() != 1)
+        return false;
+    studio.recordTo(local(recording));
+    if (!waitFor([&] { return studio.recordState() == "Recording"; }, 3000))
+        return false;
+    pause(1400);
+    if (!studio.prepareTitle(0, 0, QStringLiteral("Morgan Woods"), QStringLiteral("Interview guest")))
+        return false;
+    studio.previewOverlay(0);
+    if (preview.isNull() || channel(0).value("liveName") != "Alex Moreno")
+        return false;
+    pause(1400);
+    studio.takeOverlayChannel(0);
+    if (!waitFor([&] { return channel(0).value("liveName") == "Morgan Woods"; }, 2800)
+        || !live(1) || !live(2))
+        return false;
+    pause(1400);
+    studio.hideOverlayChannel(1);
+    if (!live(0) || live(1) || !live(2))
+        return false;
+    pause(1400);
+    studio.select(1);
+    studio.take();
+    if (studio.program() != 1 || studio.recordState() != "Recording")
+        return false;
+    pause(1300);
+    studio.toggleBlackout();
+    pause(1000);
+    studio.toggleBlackout();
+    pause(1700);
+    studio.stopRecording();
+    if (!waitFor([&] { return studio.recordState() == "Idle"; }, 9000))
+        return false;
+    studio.hideOverlayChannel(2);
+    studio.removeMediaInput(input);
+    if (studio.mediaInputs().size() != 1)
+        return false;
+    studio.saveProject(local(project));
+    studio.openProject(local(project));
+    if (!studio.notice().isEmpty() || live(0) || live(1) || live(2)
+        || channel(0).value("headline") != "Morgan Woods" || channel(1).value("headline") != "2 : 1"
+        || channel(2).value("source").toInt() != input)
+        return false;
+    studio.clearOverlayChannel(2);
+    studio.removeMediaInput(input);
+    return studio.mediaInputs().isEmpty();
+}
 
 static bool probeSourceChanges(Studio &studio, const QStringList &files, const QString &project,
                                const QString &recording)
 {
     if (files.size() != 4 || recording.isEmpty())
         return false;
-    const auto waitFor = [](const auto &condition, int timeout) {
-        QEventLoop loop;
-        QTimer check;
-        check.setInterval(25);
-        QObject::connect(&check, &QTimer::timeout, &loop, [&] {
-            if (condition())
-                loop.quit();
-        });
-        QTimer::singleShot(timeout, &loop, &QEventLoop::quit);
-        if (!condition()) {
-            check.start();
-            loop.exec();
-        }
-        return condition();
-    };
     const auto local = [](const QString &path) { return QUrl::fromLocalFile(path); };
     const int slot = studio.addMediaInput(local(files[0]));
     if (slot < 0)
@@ -207,6 +303,8 @@ int main(int argc, char **argv)
     const QCommandLineOption snapshot("ui-snapshot", "Capture the desktop after the monitors start.", "path");
     const QCommandLineOption projectHistory("project-history", "Verify in-place save and recovery of the preceding revision.", "new project path");
     const QCommandLineOption cameraProbe("camera-probe", "Count camera frames without storing them.", "device name");
+    const QCommandLineOption cameraAudioProbe("camera-audio-probe",
+        "Count samples from a named camera audio device without storing them.", "device name");
     const QCommandLineOption cameraLifecycle("camera-lifecycle", "Exercise assignment and safe removal during a camera probe.");
     const QCommandLineOption cameraProject("camera-project", "Save and restore a physical camera during its probe.", "path");
     const QCommandLineOption cameraRecovery("camera-recovery", "Simulate a capture interruption and verify automatic recovery.");
@@ -218,6 +316,8 @@ int main(int argc, char **argv)
     const QCommandLineOption playlistProject("playlist-project", "Apply playlist project round trip in the smoke test.", "path");
     const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
     const QCommandLineOption micProbe("mic-probe", "Verify default audio input without storing or streaming samples.");
+    const QCommandLineOption screenProbe("screen-probe", "Verify screen capture, stopping it and restoring a project.",
+                                         "project path");
     const QCommandLineOption sceneTest("scene-test", "Verify a configured scene and write its project.", "path");
     const QCommandLineOption displaySnapshot("display-snapshot", "Capture the fullscreen Program window.", "path");
     const QCommandLineOption backupRecord("record-backup", "Record a second copy of Program during the smoke test.", "path");
@@ -228,6 +328,8 @@ int main(int argc, char **argv)
     const QCommandLineOption bankFile("bank-file", "Input-bank fixture used by the smoke test.", "path");
     const QCommandLineOption layerTest("layer-test", "Exercise extra layer order during the input-bank smoke test.");
     const QCommandLineOption showLayers("show-layers", "Open the layers editor for desktop UI inspection.");
+    const QCommandLineOption showOverlays("show-overlays", "Open the overlays editor for desktop UI inspection.");
+    const QCommandLineOption overlayTest("overlay-test", "Exercise independent overlays and restore a project.", "path");
     const QCommandLineOption showLibrary("show-library", "Open the media library for desktop UI inspection.");
     const QCommandLineOption showInputMenu("show-add-input", "Open Add input for desktop UI inspection.");
     const QCommandLineOption showInputActions("show-input-actions", "Open the scene settings menu for desktop UI inspection.");
@@ -238,14 +340,61 @@ int main(int argc, char **argv)
     const QCommandLineOption browserSource("browser-source", "Browser input used during a recording smoke test.", "file or HTTPS URL");
     const QCommandLineOption browserProject("browser-project", "Save and reopen the browser input project.", "path");
     const QCommandLineOption dualSceneTest("dual-scene-test", "Edit a second scene while the first is on air.");
-    parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, micProbe, iso, smoke, recording, stream, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
+    parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, micProbe, screenProbe, iso, smoke, recording, stream, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
-                       audioMixTest, showAudioMixer});
+                       audioMixTest, showAudioMixer, cameraAudioProbe});
     parser.process(app);
 
     Studio studio;
     if (!studio.start())
         qWarning().noquote() << studio.notice();
+    if (parser.isSet(overlayTest)) {
+        const bool passed = probeOverlays(studio, parser.value(bankFile), parser.value(overlayTest),
+                                          parser.value(recording));
+        std::fprintf(stderr, "Independent overlays and project round trip: %s (%s)\n",
+                     passed ? "PASS" : "FAIL", qPrintable(studio.notice()));
+        return passed ? 0 : 26;
+    }
+    if (parser.isSet(screenProbe)) {
+        if (!parser.isSet(recording))
+            return 2;
+        const auto project = QUrl::fromLocalFile(parser.value(screenProbe));
+        const int slot = studio.addScreenInput(false);
+        if (slot < 0)
+            return 25;
+        bool recordingStarted = false;
+        QObject::connect(&studio, &Studio::mediaInputsChanged, &app, [&] {
+            if (recordingStarted || studio.mediaInputs().isEmpty()
+                || studio.mediaInputs().constFirst().toMap().value("state") != "Sharing screen")
+                return;
+            recordingStarted = true;
+            studio.select(slot);
+            studio.take();
+            studio.recordTo(QUrl::fromLocalFile(parser.value(recording)));
+            QTimer::singleShot(1600, &app, [&] {
+                studio.stopScreenInput(slot);
+                if (studio.program() != slot || studio.recordState() != "Recording")
+                    app.exit(25);
+            });
+            QTimer::singleShot(3500, &app, [&] { studio.stopRecording(); });
+        });
+        QObject::connect(&studio, &Studio::statusChanged, &app, [&] {
+            if (!recordingStarted || studio.recordState() != "Idle")
+                return;
+            recordingStarted = false;
+            studio.saveProject(project);
+            studio.openProject(project);
+            const auto entry = studio.mediaInputs().value(0).toMap();
+            app.exit(entry.value("screen").toBool() && entry.value("slot").toInt() == slot
+                     && entry.value("state") == "Choose screen" && studio.preview() == slot
+                     && studio.program() == 1 ? 0 : 25);
+        });
+        QTimer::singleShot(35000, &app, [&] {
+            qWarning().noquote() << studio.notice();
+            app.exit(25);
+        });
+        return app.exec();
+    }
     if (parser.isSet(sourceChangeTest)) {
         const bool passed = probeSourceChanges(studio, parser.values(bankFile),
                                                parser.value(sourceChangeTest), parser.value(recording));
@@ -307,6 +456,12 @@ int main(int argc, char **argv)
                 return 10;
             }
         }
+        if (parser.isSet(cameraAudioProbe)) {
+            const auto devices = studio.cameraAudioDevices();
+            const qsizetype pick = devices.indexOf(parser.value(cameraAudioProbe), 1);
+            if (pick < 0 || !studio.assignCameraAudio(slot, int(pick)))
+                return 26;
+        }
         studio.select(3 + slot);
         studio.take();
         if (parser.isSet(cameraRecovery)) {
@@ -325,6 +480,12 @@ int main(int argc, char **argv)
             const auto frames = studio.cameraFrames(slot);
             std::fprintf(stderr, "Camera video frames received: %u\n", frames);
             bool passed = frames >= 30 && studio.notice().isEmpty();
+            if (parser.isSet(cameraAudioProbe)) {
+                const auto buffers = studio.cameraAudioBuffers(slot);
+                std::fprintf(stderr, "Camera audio buffers received: %u\n", buffers);
+                passed = passed && buffers >= 30;
+                studio.assignCameraAudio(slot, 0);
+            }
             if (passed && parser.isSet(cameraLifecycle)) {
                 studio.clearCamera(slot);
                 const bool stayedOnAir = !studio.notice().isEmpty() && studio.cameraFrames(slot) >= frames;
@@ -786,6 +947,23 @@ int main(int argc, char **argv)
     engine.load(QUrl(QStringLiteral("qrc:/apps/desktop/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
+    if (parser.isSet(showOverlays)) {
+        auto *root = engine.rootObjects().constFirst();
+        auto *desk = root->findChild<QObject *>(QStringLiteral("liveforgeOverlayDesk"));
+        auto *button = root->findChild<QObject *>(QStringLiteral("liveforgeGraphicsButton"));
+        auto *menu = root->findChild<QObject *>(QStringLiteral("liveforgeGraphicsMenu"));
+        QQuickItem *channelsAction = nullptr;
+        studio.prepareTitle(0, 0, QStringLiteral("Alex Moreno"), QStringLiteral("Studio host"));
+        studio.takeOverlayChannel(0);
+        studio.prepareTitle(1, 1, QStringLiteral("2 : 1"), QStringLiteral("Second half"));
+        studio.takeOverlayChannel(1);
+        if (!desk || !button || !menu || !QMetaObject::invokeMethod(button, "clicked")
+            || !QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, channelsAction), Q_ARG(int, 0))
+            || !channelsAction || !QMetaObject::invokeMethod(menu, "close")
+            || !QMetaObject::invokeMethod(channelsAction, "triggered") || !desk->property("visible").toBool())
+            return 26;
+        QTimer::singleShot(350, &app, [&studio] { studio.previewOverlay(0); });
+    }
     if (parser.isSet(showAudioMixer)) {
         for (const auto &file : parser.values(bankFile)) {
             if (studio.addMediaInput(QUrl::fromLocalFile(file)) < 0)

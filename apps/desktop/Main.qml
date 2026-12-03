@@ -43,6 +43,8 @@ ApplicationWindow {
     function openCameras(slot: int) {
         cameraSlot.currentIndex = slot
         deviceList.model = studio.cameras()
+        cameraSoundList.model = studio.cameraAudioDevices()
+        camerasDialog.selectCurrentAudio()
         camerasDialog.open()
     }
     property bool showLibrary: false
@@ -89,6 +91,12 @@ ApplicationWindow {
         const input = studio.mediaInputs.find(entry => entry.slot === slot)
         if (!input)
             return []
+        if (input.screen) {
+            const sharing = input.available || input.state === "Selecting screen"
+            return [{ label: sharing ? "Stop sharing" : "Choose screen or window…",
+                      enabled: sharing || studio.screenCaptureAvailable,
+                      run: () => sharing ? studio.stopScreenInput(slot) : studio.shareScreenInput(slot) }]
+        }
         const actions = [
             { label: "Change source…", enabled: !input.replacing, run: () => window.openSourceEditor(input.id) },
             { label: "Manage in library…", enabled: true, run: () => {
@@ -133,6 +141,12 @@ ApplicationWindow {
     readonly property bool programRecording: studio.recordState !== "Idle" && studio.recordState !== "Error"
     readonly property bool backupRecording: studio.backupRecordState !== "Idle" && studio.backupRecordState !== "Error"
     readonly property bool isoRecording: studio.isoState !== "Idle" && studio.isoState !== "Error"
+    readonly property var outputStates: [
+        { name: "REC A", state: studio.recordState },
+        { name: "REC B", state: studio.backupRecordState },
+        { name: "ISO", state: studio.isoState },
+        { name: "Stream", state: studio.streamState }
+    ]
 
     onClosing: function(close) {
         if (!closing && (programRecording || backupRecording || isoRecording || studio.streaming)) {
@@ -169,6 +183,12 @@ ApplicationWindow {
         function onStatusChanged() {
             if (window.closing && !window.programRecording && !window.backupRecording && !window.isoRecording)
                 Qt.callLater(window.close)
+        }
+        function onDesktopTargetRequested(inputId, targets) {
+            desktopPicker.inputId = inputId
+            desktopTarget.model = targets
+            desktopTarget.currentIndex = -1
+            desktopPicker.open()
         }
     }
 
@@ -223,6 +243,62 @@ ApplicationWindow {
                 height: parent.height
                 radius: 3
                 color: meter.value > 0.97 ? window.red : window.green
+            }
+        }
+    }
+
+    component SceneInspector: Pane {
+        id: inspector
+        required property string title
+        default property alias fields: fieldLayout.data
+        Layout.preferredWidth: Math.min(425, window.width * 0.36)
+        Layout.fillHeight: true
+        visible: false
+        padding: 10
+
+        function open() { visible = true }
+        function close() { visible = false }
+
+        background: Rectangle {
+            radius: 12
+            color: window.surface
+            border.color: window.edge
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    text: inspector.title
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                ActionButton {
+                    compact: true
+                    text: "Close"
+                    onClicked: inspector.close()
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !studio.sceneEditable
+                text: "Take the scene off Program to edit it."
+                wrapMode: Text.Wrap
+                color: window.dim
+            }
+            ScrollView {
+                id: inspectorScroll
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ColumnLayout {
+                    id: fieldLayout
+                    width: inspectorScroll.availableWidth
+                    enabled: studio.sceneEditable
+                }
             }
         }
     }
@@ -436,6 +512,7 @@ ApplicationWindow {
         }
 
         RowLayout {
+            id: monitorRow
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 12
@@ -505,6 +582,178 @@ ApplicationWindow {
                       studio.microphoneState === "Starting" ? "Audio · Starting" : "Audio…"
                 accent: studio.microphoneState === "Live"
                 onClicked: micDialog.open()
+            }
+        }
+
+        Pane {
+            id: overlayDesk
+            objectName: "liveforgeOverlayDesk"
+            Layout.fillWidth: true
+            visible: false
+            padding: 10
+            background: Rectangle {
+                radius: 10
+                color: window.surface
+                border.color: window.edge
+            }
+            property int slot: 0
+            readonly property var channel: studio.overlayChannels[slot]
+            readonly property var inputs: [
+                { name: "Clip", slot: 2 }, { name: "Camera A", slot: 3 }, { name: "Camera B", slot: 4 }
+            ].concat(studio.mediaInputs)
+
+            function loadChannel() {
+                studio.clearOverlayPreview()
+                overlayKind.currentIndex = channel.source < 0 ? 0 : 1
+                overlayLayout.currentIndex = channel.layout
+                overlayName.text = channel.headline
+                overlayDetail.text = channel.detail
+                overlaySource.currentIndex = inputs.findIndex(input => input.slot === channel.source)
+            }
+
+            function open() {
+                visible = true
+                window.showLibrary = false
+                loadChannel()
+            }
+
+            function prepare(): bool {
+                return overlayKind.currentIndex === 0
+                    ? studio.prepareTitle(slot, overlayLayout.currentIndex, overlayName.text, overlayDetail.text)
+                    : studio.prepareOverlayInput(slot, overlaySource.currentValue, overlayLayout.currentIndex)
+            }
+
+            onVisibleChanged: if (!visible) studio.clearOverlayPreview()
+
+            contentItem: ColumnLayout {
+                spacing: 8
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Label {
+                        text: "Overlays"
+                        Layout.rightMargin: 8
+                        font.weight: Font.DemiBold
+                    }
+                    Repeater {
+                        model: studio.overlayChannels.length
+                        delegate: ActionButton {
+                            required property int index
+                            readonly property var channel: studio.overlayChannels[index]
+                            Layout.preferredWidth: 34
+                            compact: true
+                            text: index + 1
+                            live: channel.live
+                            accent: overlayDesk.slot === index
+                            Accessible.name: "Overlay " + (index + 1)
+                                + (channel.name ? " " + channel.name : "") + (live ? ", on air" : "")
+                            ToolTip.visible: hovered && channel.ready
+                            ToolTip.text: channel.live ? channel.liveName : channel.name
+                            onClicked: {
+                                if (overlayDesk.slot !== index) {
+                                    overlayDesk.slot = index
+                                    overlayDesk.loadChannel()
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        elide: Text.ElideRight
+                        color: overlayDesk.channel.live ? window.red : window.dim
+                        text: overlayDesk.channel.pending ? "Waiting for picture…"
+                            : overlayDesk.channel.live ? "On air · " + overlayDesk.channel.liveName
+                            : overlayDesk.channel.ready ? "Ready · " + overlayDesk.channel.name : ""
+                    }
+                    ActionButton {
+                        compact: true
+                        text: "Close"
+                        Accessible.name: "Close overlay controls"
+                        onClicked: overlayDesk.visible = false
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    ComboBox {
+                        id: overlayKind
+                        Layout.preferredWidth: 95
+                        Accessible.name: "Overlay type"
+                        model: ["Title", "Input"]
+                        onActivated: {
+                            overlayLayout.currentIndex = 0
+                            studio.clearOverlayPreview()
+                        }
+                    }
+                    ComboBox {
+                        id: overlayLayout
+                        Layout.preferredWidth: 134
+                        Accessible.name: "Overlay layout"
+                        model: overlayKind.currentIndex === 0
+                            ? ["Lower third", "Scoreboard", "Corner label"]
+                            : ["Full frame", "Top right", "Bottom right"]
+                    }
+                    EditorField {
+                        id: overlayName
+                        Layout.fillWidth: true
+                        placeholderText: "Title text"
+                        Accessible.name: placeholderText
+                        maximumLength: 80
+                        visible: overlayKind.currentIndex === 0
+                    }
+                    EditorField {
+                        id: overlayDetail
+                        Layout.fillWidth: true
+                        placeholderText: "Second line"
+                        Accessible.name: placeholderText
+                        maximumLength: 130
+                        visible: overlayKind.currentIndex === 0
+                    }
+                    ComboBox {
+                        id: overlaySource
+                        Layout.fillWidth: true
+                        model: overlayDesk.inputs
+                        textRole: "name"
+                        valueRole: "slot"
+                        Accessible.name: "Overlay input"
+                        displayText: currentIndex < 0 ? "Choose input" : currentText
+                        visible: overlayKind.currentIndex === 1
+                    }
+                    ActionButton {
+                        compact: true
+                        text: "Preview"
+                        enabled: overlayTake.canPrepare
+                        onClicked: { if (overlayDesk.prepare()) studio.previewOverlay(overlayDesk.slot) }
+                    }
+                    ActionButton {
+                        id: overlayTake
+                        compact: true
+                        readonly property bool canPrepare: overlayKind.currentIndex === 0
+                            ? overlayName.text.trim().length > 0 : overlaySource.currentIndex >= 0
+                        text: overlayDesk.channel.live ? "Apply on air" : "Take"
+                        accent: true
+                        enabled: canPrepare && !overlayDesk.channel.pending
+                        onClicked: { if (overlayDesk.prepare()) studio.takeOverlayChannel(overlayDesk.slot) }
+                    }
+                    ActionButton {
+                        compact: true
+                        text: overlayDesk.channel.live ? "Remove from air" : "Cancel take"
+                        visible: overlayDesk.channel.live || overlayDesk.channel.pending
+                        onClicked: studio.hideOverlayChannel(overlayDesk.slot)
+                    }
+                    ActionButton {
+                        compact: true
+                        text: "Clear channel"
+                        visible: overlayDesk.channel.ready && !overlayDesk.channel.live && !overlayDesk.channel.pending
+                        onClicked: {
+                            studio.clearOverlayChannel(overlayDesk.slot)
+                            overlayDesk.loadChannel()
+                        }
+                    }
+                }
             }
         }
 
@@ -675,7 +924,8 @@ ApplicationWindow {
                         Label {
                             Layout.fillWidth: true
                             visible: window.selectedMedia !== null
-                            text: window.selectedMedia ? (window.selectedMedia.web ? "Browser" :
+                            text: window.selectedMedia && window.selectedMedia.screen ? window.selectedMedia.state :
+                                  window.selectedMedia ? (window.selectedMedia.web ? "Browser" :
                                   window.selectedMedia.image ? "Image" : "Video") + "  ·  " + window.selectedMedia.path : ""
                             color: window.dim
                             elide: Text.ElideMiddle
@@ -689,13 +939,19 @@ ApplicationWindow {
                             ActionButton {
                                 objectName: "liveforgeMediaPreview"
                                 compact: true
-                                text: window.selectedMedia && window.selectedMedia.loaded ? "Send to Preview" : "Load to Preview"
+                                text: window.selectedMedia && window.selectedMedia.screen && !window.selectedMedia.available
+                                      ? "Choose screen…" :
+                                      window.selectedMedia && window.selectedMedia.loaded ? "Send to Preview" : "Load to Preview"
                                 accent: true
-                                enabled: window.selectedMedia !== null && (window.selectedMedia.loaded ?
+                                enabled: window.selectedMedia !== null && (window.selectedMedia.screen && !window.selectedMedia.available
+                                         ? studio.screenCaptureAvailable && window.selectedMedia.state !== "Selecting screen" :
+                                         window.selectedMedia.loaded ?
                                          window.selectedMedia.available : window.selectedMedia.state !== "Missing" && window.loadedMediaCount < 4)
                                 onClicked: {
                                     const slot = window.selectedMedia.slot
-                                    if (studio.setMediaInputLoaded(slot, true) && window.selectedMedia.available)
+                                    if (window.selectedMedia.screen && !window.selectedMedia.available)
+                                        studio.shareScreenInput(slot)
+                                    else if (studio.setMediaInputLoaded(slot, true) && window.selectedMedia.available)
                                         studio.select(slot)
                                 }
                             }
@@ -703,7 +959,7 @@ ApplicationWindow {
                                 compact: true
                                 text: window.selectedMedia && window.selectedMedia.state === "Playing" ? "Pause" : "Play"
                                 visible: window.selectedMedia !== null && window.selectedMedia.loaded &&
-                                         !window.selectedMedia.image && !window.selectedMedia.web
+                                         !window.selectedMedia.image && !window.selectedMedia.web && !window.selectedMedia.screen
                                 enabled: window.selectedMedia !== null && window.selectedMedia.available
                                 onClicked: studio.playMediaInput(window.selectedMedia.slot, window.selectedMedia.state !== "Playing")
                             }
@@ -726,6 +982,7 @@ ApplicationWindow {
                                     }
                                     MenuItem {
                                         text: "Duplicate entry"
+                                        enabled: window.selectedMedia !== null && !window.selectedMedia.screen
                                         onTriggered: window.chooseMedia(studio.duplicateMediaInput(window.selectedMedia.slot))
                                     }
                                     MenuItem {
@@ -780,6 +1037,12 @@ ApplicationWindow {
                         onTriggered: window.openCameras(studio.preview === 4 ? 1 : 0)
                     }
                     InputChoice {
+                        text: "Screen or window…"
+                        visible: Qt.platform.os === "linux"
+                        enabled: studio.screenCaptureAvailable
+                        onTriggered: screenShareDialog.open()
+                    }
+                    InputChoice {
                         text: "Video files…"
                         onTriggered: { inputBankFiles.kind = "Video"; inputBankFiles.open() }
                     }
@@ -808,18 +1071,26 @@ ApplicationWindow {
                 compact: true
                 text: "Library"
                 accent: window.showLibrary
-                onClicked: window.showLibrary = !window.showLibrary
+                onClicked: {
+                    window.showLibrary = !window.showLibrary
+                    if (window.showLibrary)
+                        overlayDesk.visible = false
+                }
             }
             Item { Layout.fillWidth: true }
             ActionButton {
                 compact: true
-                text: studio.overlayState === "Graphic on air" ? "Graphics · Live" :
-                      studio.overlayState === "Graphic ready" ? "Graphics · Ready" : "Graphics"
-                live: studio.overlayState === "Graphic on air"
+                objectName: "liveforgeGraphicsButton"
+                readonly property int liveCount: studio.overlayChannels.filter(channel => channel.live).length
+                    + (studio.overlayState === "Graphic on air" ? 1 : 0)
+                text: liveCount ? "Graphics · " + liveCount + " live" : "Graphics"
+                live: liveCount > 0
                 onClicked: graphicsMenu.open()
                 DeskMenu {
                     id: graphicsMenu
+                    objectName: "liveforgeGraphicsMenu"
                     y: -height - 6
+                    InputChoice { text: "Overlay channels…"; onTriggered: overlayDesk.open() }
                     InputChoice { text: "Open graphic…"; onTriggered: pngDialog.open() }
                     InputChoice {
                         text: studio.overlayState === "Graphic on air" ? "Hide graphic" : "Take graphic"
@@ -868,14 +1139,27 @@ ApplicationWindow {
                 onClicked: live ? studio.stopStreaming() : streamDialog.open()
             }
         }
-        Label {
-            readonly property var failures: [["Recorder A", studio.recordState], ["Recorder B", studio.backupRecordState],
-                                              ["ISO", studio.isoState], ["Stream", studio.streamState]]
-                .filter(output => output[1] === "Error").map(output => output[0])
+        RowLayout {
+            objectName: "liveforgeOutputStatus"
             Layout.fillWidth: true
-            visible: studio.notice.length > 0 || failures.length > 0
-            text: studio.notice || "Output error · " + failures.join(", ")
-            color: window.red
+            spacing: 14
+            Repeater {
+                model: window.outputStates
+                delegate: Label {
+                    required property var modelData
+                    text: modelData.name + " · " + modelData.state
+                    color: modelData.state === "Error" ? window.red :
+                           modelData.state === "Recording" || modelData.state === "Sending" ? window.green : window.dim
+                    font.pixelSize: 12
+                }
+            }
+            Item { Layout.fillWidth: true }
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: studio.notice.length > 0
+            text: studio.notice
+            color: window.ink
             wrapMode: Text.Wrap
         }
     }
@@ -1162,24 +1446,146 @@ ApplicationWindow {
             Accessible.name: "HTTPS address"
         }
     }
-    Dialog {
+    component LayerPosition: Rectangle {
+        id: canvas
+        required property int sizePercent
+        required property int maximumSize
+        required property int horizontal
+        required property int vertical
+        signal transformed(int size, int horizontal, int vertical)
+        Layout.fillWidth: true
+        Layout.maximumWidth: Math.min(180, Math.max(100, window.height - 560)) * 16 / 9
+        Layout.preferredHeight: width * 9 / 16
+        color: window.surface
+        border.color: window.edge
+        clip: true
+
+        VideoMonitor {
+            anchors.fill: parent
+            program: false
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            width: canvas.width * 0.9
+            height: canvas.height * 0.9
+            color: "transparent"
+            border.color: "#c0ffffff"
+        }
+
+        Rectangle {
+            id: outline
+            width: canvas.width * canvas.sizePercent / 100
+            height: canvas.height * canvas.sizePercent / 100
+            x: drag.active ? Math.max(0, Math.min(canvas.width - width, drag.startX + drag.translation.x))
+                           : (canvas.width - width) * canvas.horizontal / 100
+            y: drag.active ? Math.max(0, Math.min(canvas.height - height, drag.startY + drag.translation.y))
+                           : (canvas.height - height) * canvas.vertical / 100
+            color: "transparent"
+            border.color: outline.activeFocus ? window.green : "white"
+            border.width: outline.activeFocus ? 2 : 1
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Pane
+            Accessible.name: "Selected layer on Preview"
+            Accessible.description: "Use the arrow keys to move the layer. Use plus or minus to resize."
+            Keys.onPressed: event => {
+                let x = canvas.horizontal
+                let y = canvas.vertical
+                let size = canvas.sizePercent
+                const step = event.modifiers & Qt.ShiftModifier ? 5 : 1
+                switch (event.key) {
+                case Qt.Key_Left: x -= step; break
+                case Qt.Key_Right: x += step; break
+                case Qt.Key_Up: y -= step; break
+                case Qt.Key_Down: y += step; break
+                case Qt.Key_Plus:
+                case Qt.Key_Equal: size += step; break
+                case Qt.Key_Minus: size -= step; break
+                default: return
+                }
+                event.accepted = true
+                canvas.transformed(Math.max(10, Math.min(canvas.maximumSize, size)),
+                                   Math.max(0, Math.min(100, x)), Math.max(0, Math.min(100, y)))
+            }
+            DragHandler {
+                id: drag
+                enabled: !resize.active
+                target: null
+                property real startX
+                property real startY
+                onActiveChanged: {
+                    if (active) {
+                        outline.forceActiveFocus()
+                        startX = (canvas.width - outline.width) * canvas.horizontal / 100
+                        startY = (canvas.height - outline.height) * canvas.vertical / 100
+                    }
+                }
+                onTranslationChanged: {
+                    if (!active)
+                        return
+                    const availableX = canvas.width - outline.width
+                    const availableY = canvas.height - outline.height
+                    const horizontal = availableX > 0 ? Math.round(100 * outline.x / availableX) : canvas.horizontal
+                    const vertical = availableY > 0 ? Math.round(100 * outline.y / availableY) : canvas.vertical
+                    if (horizontal !== canvas.horizontal || vertical !== canvas.vertical)
+                        canvas.transformed(canvas.sizePercent, horizontal, vertical)
+                }
+            }
+            Rectangle {
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                width: Math.min(14, parent.width / 2)
+                height: width
+                color: window.green
+                DragHandler {
+                    id: resize
+                    target: null
+                    property int startSize
+                    onActiveChanged: {
+                        if (active) {
+                            outline.forceActiveFocus()
+                            startSize = canvas.sizePercent
+                        }
+                    }
+                    onTranslationChanged: {
+                        if (!active)
+                            return
+                        const size = Math.round(startSize + 100 * translation.x / canvas.width)
+                        const boundedSize = Math.max(10, Math.min(canvas.maximumSize, size))
+                        if (boundedSize !== canvas.sizePercent)
+                            canvas.transformed(boundedSize, canvas.horizontal, canvas.vertical)
+                    }
+                }
+            }
+        }
+    }
+
+    SceneInspector {
         id: sceneDialog
-        anchors.centerIn: parent
-        width: 390
+        parent: monitorRow
         title: studio.sceneEditorIndex === 0 ? "Edit Scene A" : "Edit Scene B"
-        modal: false
-        standardButtons: Dialog.Close
+        onVisibleChanged: if (visible) layersDialog.close()
 
         function apply() {
             studio.configureScene(sceneBackground.currentValue, sceneInset.currentValue,
                                   sceneSize.value, sceneX.value, sceneY.value, sceneOpacity.value)
         }
 
-        contentItem: GridLayout {
+        GridLayout {
+            Layout.fillWidth: true
             columns: 2
             rowSpacing: 10
             columnSpacing: 16
-            enabled: studio.sceneEditable
+
+            LayerPosition {
+                Layout.columnSpan: 2
+                visible: studio.scene.inset >= 0 && studio.preview === (studio.sceneEditorIndex === 0 ? 5 : 12)
+                sizePercent: studio.scene.size
+                maximumSize: 65
+                horizontal: studio.scene.horizontal
+                vertical: studio.scene.vertical
+                onTransformed: (size, x, y) => studio.configureScene(studio.scene.background, studio.scene.inset,
+                                                                     size, x, y, studio.scene.opacity)
+            }
 
             Label { text: "Background" }
             ComboBox {
@@ -1249,15 +1655,12 @@ ApplicationWindow {
             }
         }
     }
-    Dialog {
+    SceneInspector {
         id: layersDialog
         objectName: "liveforgeLayersDialog"
-        x: Math.max(0, parent.width - width - 20)
-        y: 84
-        width: 425
+        parent: monitorRow
         title: studio.sceneEditorIndex === 0 ? "Scene A layers" : "Scene B layers"
-        modal: false
-        standardButtons: Dialog.Close
+        onVisibleChanged: if (visible) sceneDialog.close()
         property int editedLayer: 0
         readonly property var settings: studio.extraLayers[editedLayer]
         readonly property var sourceChoices: [{ name: "None", slot: -1 }].concat(window.layerSources)
@@ -1267,8 +1670,8 @@ ApplicationWindow {
                                   extraX.value, extraY.value, extraOpacity.value, extraShown.checked)
         }
 
-        contentItem: ColumnLayout {
-            enabled: studio.sceneEditable
+        ColumnLayout {
+            Layout.fillWidth: true
             spacing: 12
             TabBar {
                 Layout.fillWidth: true
@@ -1279,6 +1682,19 @@ ApplicationWindow {
                 }
                 TabButton { text: "Layer 3" }
                 TabButton { text: "Layer 4 · Top" }
+            }
+            LayerPosition {
+                visible: layersDialog.settings.source >= 0 && layersDialog.settings.visible
+                         && studio.preview === (studio.sceneEditorIndex === 0 ? 5 : 12)
+                sizePercent: layersDialog.settings.size
+                maximumSize: 100
+                horizontal: layersDialog.settings.x
+                vertical: layersDialog.settings.y
+                onTransformed: (size, x, y) => {
+                    const layer = layersDialog.settings
+                    studio.configureLayer(layersDialog.editedLayer, layer.source, size,
+                                          x, y, layer.opacity, layer.visible)
+                }
             }
             GridLayout {
                 Layout.fillWidth: true
@@ -1611,12 +2027,50 @@ ApplicationWindow {
         }
     }
     Dialog {
+        id: screenShareDialog
+        anchors.centerIn: parent
+        width: 375
+        title: "Share a screen or window"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: studio.addScreenInput(showScreenCursor.checked)
+        contentItem: CheckBox {
+            id: showScreenCursor
+            text: "Show pointer"
+            checked: true
+        }
+    }
+    Dialog {
+        id: desktopPicker
+        property string inputId
+        anchors.centerIn: parent
+        width: 460
+        title: "Choose a screen or window"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: desktopTarget.forceActiveFocus()
+        onAccepted: studio.shareDesktopTarget(inputId, desktopTarget.currentValue)
+        Binding {
+            target: desktopPicker.standardButton(Dialog.Ok)
+            property: "enabled"
+            value: desktopTarget.currentIndex >= 0
+        }
+        contentItem: ComboBox {
+            id: desktopTarget
+            textRole: "name"
+            valueRole: "id"
+            displayText: currentIndex < 0 ? "Select a display or window" : currentText
+            Accessible.name: "Screen capture target"
+        }
+    }
+    Dialog {
         id: camerasDialog
         anchors.centerIn: parent
         width: 475
         title: "Camera assignments"
         standardButtons: Dialog.Close
         readonly property var camera: studio.cameraInputs[Math.max(0, cameraSlot.currentIndex)]
+        function selectCurrentAudio() {
+            cameraSoundList.currentIndex = Math.max(0, cameraSoundList.find(camera.audioName))
+        }
         contentItem: ColumnLayout {
             spacing: 8
             ComboBox {
@@ -1624,6 +2078,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 model: ["Camera A", "Camera B"]
                 Accessible.name: "Camera slot"
+                onActivated: camerasDialog.selectCurrentAudio()
             }
             Label {
                 Layout.fillWidth: true
@@ -1643,7 +2098,11 @@ ApplicationWindow {
                 ActionButton {
                     compact: true
                     text: "Refresh"
-                    onClicked: deviceList.model = studio.cameras()
+                    onClicked: {
+                        deviceList.model = studio.cameras()
+                        cameraSoundList.model = studio.cameraAudioDevices()
+                        camerasDialog.selectCurrentAudio()
+                    }
                 }
                 ActionButton {
                     compact: true
@@ -1660,8 +2119,22 @@ ApplicationWindow {
                     onClicked: {
                         if (studio.loadCamera(deviceList.currentIndex, cameraSlot.currentIndex)) {
                             studio.select(3 + cameraSlot.currentIndex)
-                            camerasDialog.close()
+                            camerasDialog.selectCurrentAudio()
                         }
+                    }
+                }
+            }
+            Label { text: "Camera audio"; color: window.dim }
+            RowLayout {
+                Layout.fillWidth: true
+                ComboBox {
+                    id: cameraSoundList
+                    Layout.fillWidth: true
+                    enabled: camerasDialog.camera.state === "Ready" || camerasDialog.camera.state === "Connecting"
+                    Accessible.name: "Camera audio device"
+                    onActivated: {
+                        if (!studio.assignCameraAudio(cameraSlot.currentIndex, currentIndex))
+                            camerasDialog.selectCurrentAudio()
                     }
                 }
             }

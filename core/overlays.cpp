@@ -1,0 +1,459 @@
+#include "studio.h"
+
+#include <QFontMetrics>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QPainter>
+#include <algorithm>
+#include <gst/app/gstappsink.h>
+#include <gst/app/gstappsrc.h>
+#include <gst/video/video.h>
+
+namespace {
+constexpr int pictureWidth = 1920;
+constexpr int pictureHeight = 1080;
+constexpr int channelOrder = 110;
+
+QRect overlayArea(bool title, int layout)
+{
+    if (title) {
+        constexpr QRect areas[] = {{88, 844, 960, 146}, {1424, 76, 408, 122}, {88, 76, 468, 110}};
+        return areas[layout];
+    }
+    constexpr QRect areas[] = {{0, 0, pictureWidth, pictureHeight}, {1312, 76, 520, 292}, {1312, 712, 520, 292}};
+    return areas[layout];
+}
+
+QImage titlePicture(int layout, const QString &headline, const QString &detail, const QSize &size)
+{
+    QImage image(size, QImage::Format_ARGB32);
+    if (image.isNull())
+        return {};
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(14, 22, 23, 246));
+    painter.drawRoundedRect(image.rect(), 16, 16);
+    painter.setBrush(layout == 1 ? QColor("#f7c472") : QColor("#8fe3bd"));
+    painter.drawRoundedRect(QRect(12, 14, 8, size.height() - 28), 4, 4);
+    QFont font;
+    font.setPixelSize(layout == 0 ? 58 : 43);
+    font.setWeight(QFont::DemiBold);
+    painter.setFont(font);
+    const bool compact = detail.isEmpty();
+    const QRect primary(42, compact ? 0 : 8, size.width() - 68, compact ? size.height() : size.height() * 55 / 100);
+    painter.setPen(QColor("#f6faf7"));
+    painter.drawText(primary, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine,
+                     QFontMetrics(font).elidedText(headline, Qt::ElideRight, primary.width()));
+    if (!compact) {
+        font.setWeight(QFont::Normal);
+        font.setPixelSize(layout == 0 ? 32 : 26);
+        painter.setFont(font);
+        const int top = primary.bottom() - 6;
+        const QRect secondary(42, top, size.width() - 68, size.height() - top - 12);
+        painter.setPen(QColor("#bfcec9"));
+        painter.drawText(secondary, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine,
+                         QFontMetrics(font).elidedText(detail, Qt::ElideRight, secondary.width()));
+    }
+    return image;
+}
+
+QImage previewCanvas(const QImage &picture, const QRect &area)
+{
+    QImage canvas(640, 360, QImage::Format_ARGB32);
+    canvas.fill(Qt::transparent);
+    QPainter painter(&canvas);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.scale(1.0 / 3, 1.0 / 3);
+    painter.drawImage(area, picture);
+    return canvas;
+}
+}
+
+bool Studio::overlaySlot(int slot) const
+{
+    return slot >= 0 && slot < overlayCount;
+}
+
+QString Studio::overlayInputChannel(int slot) const
+{
+    if (slot == 2)
+        return QStringLiteral("lf-clip-v");
+    if (slot == 3 || slot == 4)
+        return QStringLiteral("lf-camera-%1").arg(slot - 3);
+    if (const auto *input = mediaInput(slot))
+        return QStringLiteral("lf-input-%1-v").arg(input->channelToken);
+    return {};
+}
+
+bool Studio::overlayInputReady(int slot) const
+{
+    if (slot == 2)
+        return clip_ && (sourceState_ == tr("Clip playing") || sourceState_ == tr("Clip paused"));
+    if (slot == 3 || slot == 4)
+        return camera_[slot - 3].pipeline && !camera_[slot - 3].opening.isValid();
+    const auto *input = mediaInput(slot);
+    return input && input->bin && input->decoder && input->receivedPicture.load(std::memory_order_acquire);
+}
+
+bool Studio::overlayInputLive(int source) const
+{
+    return std::any_of(overlays_.begin(), overlays_.end(), [source](const OverlayChannel &channel) {
+        return (channel.live && channel.live->cue.source == source)
+            || (channel.pending && channel.pending->cue.source == source);
+    });
+}
+
+bool Studio::overlayReferences(int source) const
+{
+    return std::any_of(overlays_.begin(), overlays_.end(), [source](const OverlayChannel &channel) {
+        return channel.cue.source == source;
+    });
+}
+
+QVariantList Studio::overlayChannels() const
+{
+    QVariantList list;
+    for (const auto &channel : overlays_) {
+        const auto &cue = channel.cue;
+        const auto same = [&cue](const OverlayCue &current) {
+            return cue.source == current.source && cue.layout == current.layout
+                && cue.headline == current.headline && cue.detail == current.detail;
+        };
+        list.append(QVariantMap{
+            {"source", cue.source}, {"layout", cue.layout}, {"headline", cue.headline}, {"detail", cue.detail},
+            {"ready", !cue.empty()}, {"live", bool(channel.live)}, {"pending", bool(channel.pending)},
+            {"edited", channel.live && !same(channel.live->cue)},
+            {"name", cue.source >= 0 ? inputName(cue.source) : cue.headline},
+            {"liveName", !channel.live ? QString{} : channel.live->cue.source >= 0
+                ? inputName(channel.live->cue.source) : channel.live->cue.headline},
+        });
+    }
+    return list;
+}
+
+bool Studio::prepareTitle(int slot, int layout, const QString &headline, const QString &detail)
+{
+    const auto first = headline.simplified();
+    const auto second = detail.simplified();
+    if (!overlaySlot(slot) || layout < 0 || layout > 2 || first.isEmpty() || first.size() > 80 || second.size() > 130) {
+        report(tr("Enter a title of up to 80 characters and a second line of up to 130."));
+        return false;
+    }
+    overlays_[slot].cue = {-1, layout, first, second};
+    emit overlayChannelsChanged();
+    return true;
+}
+
+bool Studio::prepareOverlayInput(int slot, int source, int layout)
+{
+    if (!overlaySlot(slot) || layout < 0 || layout > 2 || overlayInputChannel(source).isEmpty()) {
+        report(tr("Choose a video, camera or loaded library input for the overlay."));
+        return false;
+    }
+    overlays_[slot].cue = {source, layout, {}, {}};
+    emit overlayChannelsChanged();
+    return true;
+}
+
+std::unique_ptr<Studio::OverlayFeed> Studio::openOverlayFeed(int slot, const OverlayCue &cue, bool preview)
+{
+    const bool title = cue.source < 0;
+    if (!pipeline_ || cue.empty() || (!title && !overlayInputReady(cue.source)))
+        return {};
+    const auto area = overlayArea(title, cue.layout);
+    const auto caps = QStringLiteral("video/x-raw,format=BGRA,width=%1,height=%2,framerate=30/1,"
+                                    "pixel-aspect-ratio=1/1,interlace-mode=progressive")
+        .arg(preview ? area.width() / 3 : area.width()).arg(preview ? area.height() / 3 : area.height());
+    const auto input = title
+        ? QStringLiteral("appsrc name=title is-live=true format=time max-buffers=1 leaky-type=downstream "
+                         "! imagefreeze is-live=true ")
+        : QStringLiteral("intervideosrc channel=%1 timeout=18446744073709551615 "
+                         "! videoconvert ! videoscale add-borders=true ").arg(overlayInputChannel(cue.source));
+    const auto output = preview
+        ? QStringLiteral("! appsink name=overlay_preview sync=false async=false max-buffers=1 drop=true")
+        : QStringLiteral("! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream");
+
+    GError *error = nullptr;
+    auto *bin = gst_parse_bin_from_description((input + "! " + caps + output).toUtf8().constData(), !preview, &error);
+    if (error || !bin) {
+        g_clear_error(&error);
+        if (bin)
+            gst_object_unref(bin);
+        return {};
+    }
+    if (!gst_bin_add(GST_BIN(pipeline_), bin)) {
+        gst_object_unref(bin);
+        return {};
+    }
+    auto feed = std::make_unique<OverlayFeed>();
+    feed->cue = cue;
+    feed->bin = bin;
+    if (preview) {
+        feed->previewSink = gst_bin_get_by_name(GST_BIN(bin), "overlay_preview");
+    } else {
+        auto *mix = gst_bin_get_by_name(GST_BIN(pipeline_), "mix");
+        feed->pad = gst_element_request_pad_simple(mix, "sink_%u");
+        gst_object_unref(mix);
+        auto *outputPad = gst_element_get_static_pad(bin, "src");
+        const bool linked = feed->pad && gst_pad_link(outputPad, feed->pad) == GST_PAD_LINK_OK;
+        if (linked) {
+            g_object_set(feed->pad, "alpha", 0.0, "zorder", guint(channelOrder + slot),
+                         "xpos", area.x(), "ypos", area.y(), nullptr);
+            gst_pad_add_probe(outputPad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+                static_cast<std::atomic_bool *>(data)->store(true, std::memory_order_release);
+                return GST_PAD_PROBE_REMOVE;
+            }, &feed->picture, nullptr);
+        }
+        gst_object_unref(outputPad);
+        if (!linked) {
+            closeOverlayFeed(feed);
+            return {};
+        }
+    }
+    if (title) {
+        auto *source = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(bin), "title"));
+        const auto picture = titlePicture(cue.layout, cue.headline, cue.detail, area.size());
+        auto *buffer = picture.isNull() ? nullptr : gst_buffer_new_allocate(nullptr, picture.sizeInBytes(), nullptr);
+        if (!buffer) {
+            gst_object_unref(source);
+            closeOverlayFeed(feed);
+            return {};
+        }
+        gst_buffer_fill(buffer, 0, picture.constBits(), picture.sizeInBytes());
+        GST_BUFFER_PTS(buffer) = 0;
+        GST_BUFFER_DURATION(buffer) = GST_SECOND / 30;
+        auto *rawCaps = gst_caps_from_string(caps.toLatin1().constData());
+        gst_app_src_set_caps(source, rawCaps);
+        gst_caps_unref(rawCaps);
+        gst_app_src_push_buffer(source, buffer);
+        gst_app_src_end_of_stream(source);
+        gst_object_unref(source);
+    }
+    if (!gst_element_sync_state_with_parent(bin)) {
+        closeOverlayFeed(feed);
+        return {};
+    }
+    feed->opening.start();
+    return feed;
+}
+
+void Studio::closeOverlayFeed(std::unique_ptr<OverlayFeed> &feed)
+{
+    if (!feed)
+        return;
+    if (feed->pad)
+        g_object_set(feed->pad, "alpha", 0.0, nullptr);
+    gst_element_set_state(feed->bin, GST_STATE_NULL);
+    if (feed->pad) {
+        auto *mix = gst_pad_get_parent_element(feed->pad);
+        auto *peer = gst_pad_get_peer(feed->pad);
+        if (peer) {
+            gst_pad_unlink(peer, feed->pad);
+            gst_object_unref(peer);
+        }
+        gst_element_release_request_pad(mix, feed->pad);
+        gst_object_unref(mix);
+        gst_object_unref(feed->pad);
+    }
+    if (feed->previewSink)
+        gst_object_unref(feed->previewSink);
+    gst_bin_remove(GST_BIN(pipeline_), feed->bin);
+    feed.reset();
+}
+
+void Studio::takeOverlayChannel(int slot)
+{
+    if (!overlaySlot(slot))
+        return;
+    auto &channel = overlays_[slot];
+    auto pending = openOverlayFeed(slot, channel.cue, false);
+    if (!pending) {
+        report(tr("Prepare an available source or title before taking this overlay."));
+        return;
+    }
+    closeOverlayFeed(channel.pending);
+    channel.pending = std::move(pending);
+    if (overlayPreviewSlot_ == slot)
+        clearOverlayPreview();
+    report({});
+    emit overlayChannelsChanged();
+}
+
+void Studio::hideOverlayChannel(int slot)
+{
+    if (!overlaySlot(slot))
+        return;
+    closeOverlayFeed(overlays_[slot].pending);
+    closeOverlayFeed(overlays_[slot].live);
+    emit overlayChannelsChanged();
+}
+
+void Studio::clearOverlayChannel(int slot)
+{
+    if (!overlaySlot(slot) || overlays_[slot].live || overlays_[slot].pending)
+        return;
+    if (overlayPreviewSlot_ == slot)
+        clearOverlayPreview();
+    overlays_[slot].cue = {};
+    emit overlayChannelsChanged();
+}
+
+void Studio::clearOverlayPreview()
+{
+    closeOverlayFeed(overlayPreview_);
+    overlayPreviewSlot_ = -1;
+    emit channelOverlayPreview({});
+}
+
+void Studio::previewOverlay(int slot)
+{
+    clearOverlayPreview();
+    if (!overlaySlot(slot))
+        return;
+    const auto &cue = overlays_[slot].cue;
+    if (cue.empty())
+        return;
+    if (cue.source < 0) {
+        const auto area = overlayArea(true, cue.layout);
+        emit channelOverlayPreview(previewCanvas(titlePicture(cue.layout, cue.headline, cue.detail, area.size()), area));
+    } else {
+        overlayPreview_ = openOverlayFeed(slot, cue, true);
+        if (!overlayPreview_) {
+            report(tr("The overlay source is unavailable."));
+            return;
+        }
+    }
+    overlayPreviewSlot_ = slot;
+}
+
+void Studio::pollOverlayChannels()
+{
+    bool changed = false;
+    for (auto &channel : overlays_) {
+        if (channel.live && channel.live->cue.source >= 0 && !overlayInputReady(channel.live->cue.source)) {
+            closeOverlayFeed(channel.live);
+            changed = true;
+        }
+        if (!channel.pending)
+            continue;
+        if ((channel.pending->cue.source >= 0 && !overlayInputReady(channel.pending->cue.source))
+            || channel.pending->opening.hasExpired(2300)) {
+            closeOverlayFeed(channel.pending);
+            report(tr("The overlay source did not return a picture."));
+            changed = true;
+        } else if (channel.pending->picture.load(std::memory_order_acquire)) {
+            g_object_set(channel.pending->pad, "alpha", 1.0, nullptr);
+            closeOverlayFeed(channel.live);
+            channel.live = std::move(channel.pending);
+            changed = true;
+        }
+    }
+    if (changed)
+        emit overlayChannelsChanged();
+    if (!overlayPreview_)
+        return;
+    if (!overlayInputReady(overlayPreview_->cue.source)
+        || (overlayPreview_->opening.isValid() && overlayPreview_->opening.hasExpired(2300))) {
+        clearOverlayPreview();
+        return;
+    }
+    auto *sample = gst_app_sink_try_pull_sample(GST_APP_SINK(overlayPreview_->previewSink), 0);
+    if (!sample)
+        return;
+    GstVideoInfo info;
+    GstVideoFrame frame;
+    if (gst_video_info_from_caps(&info, gst_sample_get_caps(sample))
+        && gst_video_frame_map(&frame, &info, gst_sample_get_buffer(sample), GST_MAP_READ)) {
+        const QImage image(static_cast<const uchar *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0)),
+                           GST_VIDEO_FRAME_WIDTH(&frame), GST_VIDEO_FRAME_HEIGHT(&frame),
+                           GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0), QImage::Format_ARGB32);
+        overlayPreview_->opening.invalidate();
+        emit channelOverlayPreview(previewCanvas(image, overlayArea(false, overlayPreview_->cue.layout)));
+        gst_video_frame_unmap(&frame);
+    }
+    gst_sample_unref(sample);
+}
+
+bool Studio::handleOverlayError(GstMessage *message)
+{
+    auto *source = GST_MESSAGE_SRC(message);
+    const auto belongs = [source](const auto &feed) {
+        return feed && (source == GST_OBJECT(feed->bin) || gst_object_has_as_ancestor(source, GST_OBJECT(feed->bin)));
+    };
+    if (belongs(overlayPreview_)) {
+        clearOverlayPreview();
+        report(tr("The overlay preview could not continue."));
+        return true;
+    }
+    for (auto &channel : overlays_) {
+        for (auto *feed : {&channel.pending, &channel.live}) {
+            if (belongs(*feed)) {
+                closeOverlayFeed(*feed);
+                emit overlayChannelsChanged();
+                report(tr("An overlay source could not continue."));
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void Studio::resetOverlayChannels(const OverlayCues &cues)
+{
+    clearOverlayPreview();
+    for (int slot = 0; slot < overlayCount; ++slot) {
+        auto &channel = overlays_[slot];
+        closeOverlayFeed(channel.pending);
+        closeOverlayFeed(channel.live);
+        channel.cue = cues[slot];
+    }
+    emit overlayChannelsChanged();
+}
+
+QJsonValue Studio::saveOverlayChannels() const
+{
+    QJsonArray records;
+    for (const auto &channel : overlays_) {
+        const auto &cue = channel.cue;
+        QJsonObject record{{"source", cue.source}, {"layout", cue.layout},
+                           {"headline", cue.headline}, {"detail", cue.detail}};
+        if (const auto *input = mediaInput(cue.source))
+            record.insert("inputId", input->id);
+        records.append(record);
+    }
+    return records;
+}
+
+bool Studio::readOverlayChannels(const QJsonValue &value, OverlayCues &cues,
+                                const std::vector<std::unique_ptr<MediaInput>> &inputs)
+{
+    if (value.isUndefined())
+        return true;
+    const auto records = value.toArray();
+    if (!value.isArray() || records.size() > overlayCount)
+        return false;
+    for (int slot = 0; slot < records.size(); ++slot) {
+        const auto record = records[slot].toObject();
+        auto &cue = cues[slot];
+        cue = {record.value("source").toInt(-2), record.value("layout").toInt(-1),
+               record.value("headline").toString(), record.value("detail").toString()};
+        if (cue.layout < 0 || cue.layout > 2 || cue.headline.size() > 80 || cue.detail.size() > 130
+            || !record.value("headline").isString() || !record.value("detail").isString())
+            return false;
+        const auto id = record.value("inputId");
+        if (id.isUndefined()) {
+            if (cue.source != -1 && cue.source != 2 && cue.source != 3 && cue.source != 4)
+                return false;
+        } else {
+            const auto found = std::find_if(inputs.begin(), inputs.end(), [&id](const auto &input) {
+                return input->id == id.toString();
+            });
+            if (found == inputs.end())
+                return false;
+            cue.source = (*found)->slot;
+        }
+    }
+    return true;
+}

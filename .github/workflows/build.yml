@@ -29,6 +29,7 @@ jobs:
           python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
           python3 tools/verify_media_library.py build/liveforge build/media-library-check
           python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
+          python3 tools/verify_overlays.py build/liveforge build/overlay-check
       - run: cpack --config build/CPackConfig.cmake -B dist
       - name: Install and launch the Ubuntu package
         run: |

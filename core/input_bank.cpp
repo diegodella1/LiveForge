@@ -5,7 +5,14 @@
 #include <QImageReader>
 #include <QPainter>
 #include <QUuid>
+#if defined(Q_OS_LINUX)
+#include <QDBusConnection>
+#elif defined(Q_OS_WIN)
+#include <qt_windows.h>
+#include <dwmapi.h>
+#endif
 #include <algorithm>
+#include <iterator>
 
 namespace {
 constexpr auto imageVideo =
@@ -24,6 +31,57 @@ void closeDecoder(GstElement *&decoder)
     gst_object_unref(decoder);
     decoder = nullptr;
 }
+
+#if defined(Q_OS_WIN)
+QString windowTargetId(HWND window)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    return QStringLiteral("window:%1:%2").arg(reinterpret_cast<quintptr>(window)).arg(pid);
+}
+
+BOOL CALLBACK addDesktopWindow(HWND window, LPARAM list)
+{
+    if (!IsWindowVisible(window) || IsIconic(window) || GetWindow(window, GW_OWNER)
+        || (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW))
+        return TRUE;
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
+        return TRUE;
+    wchar_t title[512];
+    const int length = GetWindowTextW(window, title, int(std::size(title)));
+    if (length > 0) {
+        auto &targets = *reinterpret_cast<QVariantList *>(list);
+        targets.append(QVariantMap{{"id", windowTargetId(window)},
+                                   {"name", QObject::tr("Window · %1").arg(QString::fromWCharArray(title, length))}});
+    }
+    return TRUE;
+}
+
+BOOL CALLBACK addDesktopMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM list)
+{
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(monitor, &info)) {
+        auto &targets = *reinterpret_cast<QVariantList *>(list);
+        const auto &area = info.rcMonitor;
+        targets.append(QVariantMap{
+            {"id", QStringLiteral("monitor:%1").arg(reinterpret_cast<quintptr>(monitor))},
+            {"name", QObject::tr("Display %1 · %2 × %3%4").arg(targets.size() + 1)
+                         .arg(area.right - area.left).arg(area.bottom - area.top)
+                         .arg(info.dwFlags & MONITORINFOF_PRIMARY ? QObject::tr(" · Primary") : QString{})}});
+    }
+    return TRUE;
+}
+
+QVariantList desktopTargets()
+{
+    QVariantList targets;
+    EnumDisplayMonitors(nullptr, nullptr, addDesktopMonitor, reinterpret_cast<LPARAM>(&targets));
+    EnumWindows(addDesktopWindow, reinterpret_cast<LPARAM>(&targets));
+    return targets;
+}
+#endif
 }
 
 bool Studio::validMediaSlot(int slot)
@@ -73,6 +131,8 @@ QUrl Studio::mediaUrl(const MediaInput &input)
 
 bool Studio::mediaExists(const MediaInput &input)
 {
+    if (input.screen)
+        return true;
     if (!mediaUrl(input).isLocalFile())
         return true;
     const QFileInfo file(input.path);
@@ -86,7 +146,7 @@ bool Studio::sceneReferencesMedia(int slot) const
 
 bool Studio::mediaInputOnAir(const MediaInput &input) const
 {
-    return sourceOnAir(input.slot) || (input.decoder && !input.hasAlpha() && !input.audio.follow
+    return sourceOnAir(input.slot) || (input.decoder && input.hasAudio() && !input.audio.follow
         && !input.audio.muted && input.audio.gain > 0.0);
 }
 
@@ -118,7 +178,8 @@ QVariantList Studio::mediaInputs() const
         result.append(QVariantMap{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
                                   {"state", input->state},
                                   {"replacing", bool(input->replacement)}, {"path", input->path},
-                                  {"image", input->image}, {"web", input->web}, {"loaded", input->loaded},
+                                  {"image", input->image}, {"web", input->web}, {"screen", input->screen},
+                                  {"loaded", input->loaded},
                                   {"available", input->bin && input->decoder}});
     }
     return result;
@@ -228,6 +289,10 @@ void Studio::openMediaInput(MediaInput &input)
     closeDecoder(input.decoder);
     input.receivedPicture.store(false, std::memory_order_relaxed);
     input.loadError.clear();
+    if (input.screen) {
+        input.state = tr("Choose screen");
+        return;
+    }
     if (!mediaExists(input)) {
         input.state = tr("Missing");
         return;
@@ -419,6 +484,9 @@ void Studio::detachMediaInput(MediaInput &input)
     }
     input.browser.reset();
     closeDecoder(input.decoder);
+#if defined(Q_OS_LINUX)
+    input.portal.reset();
+#endif
     if (!input.bin)
         return;
     for (auto &link : input.links) {
@@ -449,6 +517,182 @@ void Studio::detachMediaInput(MediaInput &input)
     input.audioMeter = nullptr;
     input.audio.peak = 0.0;
     input.bin = nullptr;
+}
+
+bool Studio::screenCaptureAvailable() const
+{
+#if defined(Q_OS_LINUX)
+    if (!QDBusConnection::sessionBus().isConnected())
+        return false;
+    const char *factory = "pipewiresrc";
+#elif defined(Q_OS_WIN)
+    const char *factory = "d3d11screencapturesrc";
+#else
+    const char *factory = nullptr;
+#endif
+    auto *capture = factory ? gst_element_factory_find(factory) : nullptr;
+    if (!capture)
+        return false;
+    gst_object_unref(capture);
+    return true;
+}
+
+int Studio::addScreenInput(bool cursor)
+{
+    if (!pipeline_ || !screenCaptureAvailable()) {
+        report(tr("The screen capture backend is unavailable."));
+        return -1;
+    }
+    if (mediaInputs_.size() >= mediaLibraryLimit) {
+        report(tr("The project media library is full."));
+        return -1;
+    }
+    int slot = firstMediaSlot;
+    while (!validMediaSlot(slot) || mediaInput(slot))
+        ++slot;
+    auto input = std::make_unique<MediaInput>();
+    input->slot = slot;
+    input->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    input->name = tr("Screen share");
+    input->screen = true;
+    input->screenCursor = cursor;
+    mediaInputs_.push_back(std::move(input));
+    if (!setMediaInputLoaded(slot, true)) {
+        mediaInputs_.pop_back();
+        return -1;
+    }
+    shareScreenInput(slot);
+    return slot;
+}
+
+void Studio::shareScreenInput(int slot)
+{
+    auto *input = mediaInput(slot);
+    if (!input || !input->screen || input->decoder || input->state == tr("Selecting screen"))
+        return;
+    if (!screenCaptureAvailable()) {
+        report(tr("The screen capture backend is unavailable."));
+        return;
+    }
+    if (!input->loaded && !setMediaInputLoaded(slot, true))
+        return;
+#if defined(Q_OS_LINUX)
+    input->portal = std::make_unique<ScreenPortal>();
+    auto *portal = input->portal.get();
+    connect(portal, &ScreenPortal::stopped, this, [this, input](const QString &reason) {
+        stopScreenInput(*input);
+        input->loadError = reason;
+        report(reason);
+        emit mediaInputsChanged();
+    });
+    connect(portal, &ScreenPortal::ready, this, [this, input](int fd, uint node, const QString &serial) {
+        if (!openScreenDecoder(*input, QStringLiteral("pipewiresrc name=capture keepalive-time=100 provide-clock=false")))
+            return;
+        auto *capture = gst_bin_get_by_name(GST_BIN(input->decoder), "capture");
+        g_object_set(capture, "fd", fd, nullptr);
+        if (!serial.isEmpty() && g_object_class_find_property(G_OBJECT_GET_CLASS(capture), "target-object"))
+            g_object_set(capture, "target-object", serial.toLatin1().constData(), nullptr);
+        else
+            g_object_set(capture, "path", QByteArray::number(node).constData(), nullptr);
+        gst_object_unref(capture);
+        startScreenDecoder(*input);
+    });
+    input->state = tr("Selecting screen");
+    emit mediaInputsChanged();
+    portal->start(input->screenCursor);
+#elif defined(Q_OS_WIN)
+    const auto targets = desktopTargets();
+    if (targets.isEmpty())
+        report(tr("No display or window is available to share."));
+    else
+        emit desktopTargetRequested(input->id, targets);
+#endif
+}
+
+void Studio::shareDesktopTarget(const QString &inputId, const QString &targetId)
+{
+#if defined(Q_OS_WIN)
+    const auto entry = std::find_if(mediaInputs_.begin(), mediaInputs_.end(), [&inputId](const auto &input) {
+        return input->id == inputId;
+    });
+    if (entry == mediaInputs_.end())
+        return;
+    auto &input = **entry;
+    if (!input.screen || !input.loaded || input.decoder)
+        return;
+    const auto targets = desktopTargets();
+    if (std::none_of(targets.begin(), targets.end(), [&targetId](const QVariant &target) {
+            return target.toMap().value("id").toString() == targetId;
+        })) {
+        report(tr("That display or window is no longer available. Open the picker again."));
+        return;
+    }
+    const bool window = targetId.startsWith(QStringLiteral("window:"));
+    const auto source = QStringLiteral("d3d11screencapturesrc capture-api=wgc show-border=true show-cursor=%1 %2=%3")
+        .arg(input.screenCursor ? QStringLiteral("true") : QStringLiteral("false"),
+             window ? QStringLiteral("window-handle") : QStringLiteral("monitor-handle"),
+             targetId.section(':', 1, 1));
+    if (openScreenDecoder(input, source))
+        startScreenDecoder(input);
+#else
+    Q_UNUSED(inputId);
+    Q_UNUSED(targetId);
+#endif
+}
+
+bool Studio::openScreenDecoder(MediaInput &input, const QString &source)
+{
+    const auto graph = QStringLiteral(
+        "%1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+        "! videoconvert ! videoscale add-borders=true ! videorate ! %2 "
+        "! intervideosink name=picture channel=%3 sync=false async=false"
+    ).arg(source, QString::fromLatin1(LiveForgeMedia::video), channel(input.channelToken, 'v'));
+    input.loadError.clear();
+    GError *error = nullptr;
+    input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);
+    if (!error && input.decoder)
+        return true;
+    g_clear_error(&error);
+    stopScreenInput(input);
+    input.loadError = tr("Could not open the screen capture pipeline.");
+    report(input.loadError);
+    emit mediaInputsChanged();
+    return false;
+}
+
+void Studio::startScreenDecoder(MediaInput &input)
+{
+    input.receivedPicture.store(false, std::memory_order_relaxed);
+    watchMediaPicture(input);
+    if (gst_element_set_state(input.decoder, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        stopScreenInput(input);
+        input.loadError = tr("Could not start screen capture.");
+        report(input.loadError);
+    } else {
+        input.screenOpening.start();
+        input.state = tr("Opening screen");
+    }
+    emit mediaInputsChanged();
+}
+
+void Studio::stopScreenInput(MediaInput &input)
+{
+    closeDecoder(input.decoder);
+#if defined(Q_OS_LINUX)
+    if (input.portal)
+        input.portal->close();
+#endif
+    input.screenOpening.invalidate();
+    input.state = tr("Choose screen");
+}
+
+void Studio::stopScreenInput(int slot)
+{
+    if (auto *input = mediaInput(slot); input && input->screen) {
+        stopScreenInput(*input);
+        report({});
+        emit mediaInputsChanged();
+    }
 }
 
 void Studio::clearMediaInputs()
@@ -529,7 +773,7 @@ bool Studio::setMediaInputLoaded(int slot, bool load)
 int Studio::duplicateMediaInput(int slot)
 {
     const auto *input = mediaInput(slot);
-    if (!input)
+    if (!input || input->screen)
         return -1;
     const auto name = input->name.left(72) + tr(" copy");
     const auto audio = input->audio;
@@ -546,7 +790,7 @@ void Studio::relinkMediaInput(int slot, const QUrl &url)
     auto *input = mediaInput(slot);
     const QFileInfo file(url.toLocalFile());
     const bool remote = isRemotePage(url);
-    if (!input || !pipeline_ || (!remote && (!url.isLocalFile() || !file.isFile() || !file.isReadable())))
+    if (!input || input->screen || !pipeline_ || (!remote && (!url.isLocalFile() || !file.isFile() || !file.isReadable())))
         return;
     if (input->replacement) {
         report(tr("A replacement is already being prepared."));
@@ -664,8 +908,8 @@ void Studio::removeMediaInput(int slot)
                                    [slot](const auto &input) { return input->slot == slot; });
     if (found == mediaInputs_.end())
         return;
-    if (mediaInputOnAir(**found) || sceneReferencesMedia(slot)) {
-        report(tr("Remove the source from Program and both scenes before deleting it."));
+    if (mediaInputOnAir(**found) || sceneReferencesMedia(slot) || overlayReferences(slot)) {
+        report(tr("Remove the source from Program, scenes and overlay channels before deleting it."));
         return;
     }
     if (preview_ == slot)
@@ -679,7 +923,7 @@ void Studio::removeMediaInput(int slot)
 void Studio::playMediaInput(int slot, bool play)
 {
     auto *input = mediaInput(slot);
-    if (!input || !input->bin || input->hasAlpha())
+    if (!input || !input->bin || !input->hasAudio())
         return;
     if (play && (!input->decoder || input->state == tr("Ended"))) {
         openMediaInput(*input);
@@ -699,6 +943,12 @@ bool Studio::pollMediaInput(MediaInput &input)
     const auto previous = input.state;
     while (auto *message = gst_bus_pop(bus)) {
         const auto type = GST_MESSAGE_TYPE(message);
+        if (input.screen && (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS)) {
+            gst_message_unref(message);
+            stopScreenInput(input);
+            report(tr("Screen capture ended. Choose a screen or window to share again."));
+            break;
+        }
         if (type == GST_MESSAGE_ERROR) {
             GError *error = nullptr;
             gst_message_parse_error(message, &error, nullptr);
@@ -716,7 +966,7 @@ bool Studio::pollMediaInput(MediaInput &input)
         if (type == GST_MESSAGE_EOS || (type == GST_MESSAGE_APPLICATION
             && gst_structure_has_name(gst_message_get_structure(message), "liveforge-bank-ended"))) {
             input.state = tr("Ended");
-        } else if (!input.web && type == GST_MESSAGE_STATE_CHANGED
+        } else if (!input.web && !input.screen && type == GST_MESSAGE_STATE_CHANGED
                    && GST_MESSAGE_SRC(message) == GST_OBJECT(input.decoder)) {
             GstState state;
             GstState pending;
@@ -727,6 +977,16 @@ bool Studio::pollMediaInput(MediaInput &input)
         gst_message_unref(message);
     }
     gst_object_unref(bus);
+    if (input.screen && input.screenOpening.isValid()) {
+        if (input.receivedPicture.load(std::memory_order_acquire)) {
+            input.screenOpening.invalidate();
+            input.state = tr("Sharing screen");
+            report({});
+        } else if (input.screenOpening.hasExpired(12000)) {
+            stopScreenInput(input);
+            report(tr("The shared screen did not return a picture."));
+        }
+    }
     return previous != input.state;
 }
 

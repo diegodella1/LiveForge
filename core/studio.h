@@ -17,6 +17,9 @@
 #include <gst/gst.h>
 #include "browser_renderer.h"
 #include "program_relay.h"
+#if defined(Q_OS_LINUX)
+#include "screen_portal.h"
+#endif
 
 class QJsonValue;
 
@@ -27,12 +30,13 @@ class Studio final : public QObject {
     Q_PROPERTY(QString projectName READ projectName NOTIFY projectChanged)
     Q_PROPERTY(bool hasProject READ hasProject NOTIFY projectChanged)
     Q_PROPERTY(bool htmlAvailable READ htmlAvailable CONSTANT)
+    Q_PROPERTY(bool screenCaptureAvailable READ screenCaptureAvailable CONSTANT)
     Q_PROPERTY(int fadeMilliseconds READ fadeMilliseconds NOTIFY statusChanged)
     Q_PROPERTY(bool blackoutAudio READ blackoutAudio NOTIFY statusChanged)
     Q_PROPERTY(bool blackedOut READ blackedOut NOTIFY statusChanged)
     Q_PROPERTY(QVariantList mediaInputs READ mediaInputs NOTIFY mediaInputsChanged)
     Q_PROPERTY(QVariantList cameraInputs READ cameraInputs NOTIFY cameraInputsChanged)
-    Q_PROPERTY(QVariantList audioChannels READ audioChannels NOTIFY mediaInputsChanged)
+    Q_PROPERTY(QVariantList audioChannels READ audioChannels NOTIFY audioChannelsChanged)
     Q_PROPERTY(QVariantMap audioSettings READ audioSettings NOTIFY audioSettingsChanged)
     Q_PROPERTY(QVariantMap audioLevels READ audioLevels NOTIFY meterChanged)
     Q_PROPERTY(QVariantList extraLayers READ extraLayers NOTIFY sceneChanged)
@@ -50,6 +54,7 @@ class Studio final : public QObject {
     Q_PROPERTY(int streamRetryCount READ streamRetryCount NOTIFY statusChanged)
     Q_PROPERTY(QString sourceState READ sourceState NOTIFY statusChanged)
     Q_PROPERTY(QString overlayState READ overlayState NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList overlayChannels READ overlayChannels NOTIFY overlayChannelsChanged)
     Q_PROPERTY(bool auxiliaryClip READ auxiliaryClip WRITE setAuxiliaryClip NOTIFY statusChanged)
     Q_PROPERTY(bool auxiliaryMic READ auxiliaryMic WRITE setAuxiliaryMic NOTIFY statusChanged)
     Q_PROPERTY(qreal peak READ peak NOTIFY meterChanged)
@@ -91,6 +96,7 @@ public:
     int streamRetryCount() const { return streamRetryCount_; }
     QString sourceState() const { return sourceState_; }
     QString overlayState() const { return overlayState_; }
+    QVariantList overlayChannels() const;
     bool auxiliaryClip() const { return auxiliaryClip_; }
     bool auxiliaryMic() const { return auxiliaryMic_; }
     void setAuxiliaryClip(bool enabled);
@@ -118,6 +124,11 @@ public:
     Q_INVOKABLE void toggleBlackout();
     Q_INVOKABLE void configureTransitions(int milliseconds, bool fadeProgramAudio);
     Q_INVOKABLE int addMediaInput(const QUrl &url, bool load = true);
+    Q_INVOKABLE int addScreenInput(bool cursor = true);
+    Q_INVOKABLE void shareScreenInput(int slot);
+    Q_INVOKABLE void shareDesktopTarget(const QString &inputId, const QString &targetId);
+    Q_INVOKABLE void stopScreenInput(int slot);
+    bool screenCaptureAvailable() const;
     Q_INVOKABLE bool acceptsWebAddress(const QUrl &url) const { return isRemotePage(url); }
     Q_INVOKABLE void reloadWebInput(int slot);
     Q_INVOKABLE bool setMediaInputLoaded(int slot, bool load);
@@ -136,10 +147,20 @@ public:
     Q_INVOKABLE void startPlaylist(int index = 0);
     Q_INVOKABLE void stopPlaylist();
     Q_INVOKABLE QStringList cameras();
+    Q_INVOKABLE QStringList cameraAudioDevices();
+    Q_INVOKABLE bool assignCameraAudio(int slot, int device);
+    unsigned cameraAudioBuffers(int slot) const { return camera_.at(slot).soundBuffers.load(std::memory_order_relaxed); }
     Q_INVOKABLE bool loadCamera(int index, int slot = 0);
     Q_INVOKABLE void clearCamera(int slot);
     Q_INVOKABLE void loadOverlay(const QUrl &url);
     Q_INVOKABLE void setOverlay(bool visible);
+    Q_INVOKABLE bool prepareTitle(int slot, int layout, const QString &headline, const QString &detail);
+    Q_INVOKABLE bool prepareOverlayInput(int slot, int source, int layout);
+    Q_INVOKABLE void previewOverlay(int slot);
+    Q_INVOKABLE void clearOverlayPreview();
+    Q_INVOKABLE void takeOverlayChannel(int slot);
+    Q_INVOKABLE void hideOverlayChannel(int slot);
+    Q_INVOKABLE void clearOverlayChannel(int slot);
     Q_INVOKABLE void setTone(bool enabled);
     Q_INVOKABLE void setProgramDisplayActive(bool active);
     Q_INVOKABLE void setGain(double gain);
@@ -165,13 +186,17 @@ signals:
     void projectChanged();
     void sceneChanged();
     void mediaInputsChanged();
+    void desktopTargetRequested(const QString &inputId, const QVariantList &targets);
     void cameraInputsChanged();
+    void audioChannelsChanged();
     void statusChanged();
     void meterChanged();
     void audioSettingsChanged();
     void playlistChanged();
     void monitorFrame(bool program, const QImage &frame);
     void graphicPreview(const QImage &frame);
+    void channelOverlayPreview(const QImage &frame);
+    void overlayChannelsChanged();
     void programDisplayFrame(const QImage &frame);
     void fatalError();
     void outputError();
@@ -221,6 +246,45 @@ private:
         GstElement *gate = nullptr;
     };
 
+    struct OverlayCue {
+        int source = -1;
+        int layout = 0;
+        QString headline;
+        QString detail;
+        bool empty() const { return source < 0 && headline.isEmpty(); }
+    };
+
+    struct OverlayFeed {
+        OverlayCue cue;
+        GstElement *bin = nullptr;
+        GstPad *pad = nullptr;
+        GstElement *previewSink = nullptr;
+        QElapsedTimer opening;
+        std::atomic_bool picture{false};
+    };
+
+    struct OverlayChannel {
+        OverlayCue cue;
+        std::unique_ptr<OverlayFeed> live;
+        std::unique_ptr<OverlayFeed> pending;
+    };
+    static constexpr int overlayCount = 8;
+    using OverlayCues = std::array<OverlayCue, overlayCount>;
+    struct MediaInput;
+    bool overlaySlot(int slot) const;
+    QString overlayInputChannel(int slot) const;
+    bool overlayInputReady(int slot) const;
+    bool overlayInputLive(int slot) const;
+    bool overlayReferences(int slot) const;
+    std::unique_ptr<OverlayFeed> openOverlayFeed(int slot, const OverlayCue &cue, bool preview);
+    void closeOverlayFeed(std::unique_ptr<OverlayFeed> &feed);
+    void pollOverlayChannels();
+    void resetOverlayChannels(const OverlayCues &cues);
+    bool handleOverlayError(GstMessage *message);
+    QJsonValue saveOverlayChannels() const;
+    static bool readOverlayChannels(const QJsonValue &value, OverlayCues &cues,
+                                    const std::vector<std::unique_ptr<MediaInput>> &inputs);
+
     struct InputAudio {
         double gain = 1.0;
         bool muted = false;
@@ -248,6 +312,13 @@ private:
         bool image = false;
         bool web = false;
         bool hasAlpha() const { return image || web; }
+        bool screen = false;
+        bool screenCursor = true;
+        bool hasAudio() const { return !hasAlpha() && !screen; }
+        QElapsedTimer screenOpening;
+#if defined(Q_OS_LINUX)
+        std::unique_ptr<ScreenPortal> portal;
+#endif
         bool loaded = false;
         GstElement *bin = nullptr;
         GstElement *decoder = nullptr;
@@ -280,6 +351,9 @@ private:
     void openMediaInput(MediaInput &input);
     void openImageInput(MediaInput &input);
     void openWebInput(MediaInput &input);
+    bool openScreenDecoder(MediaInput &input, const QString &source);
+    void startScreenDecoder(MediaInput &input);
+    void stopScreenInput(MediaInput &input);
     static void watchMediaPicture(MediaInput &input);
     bool pollMediaInput(MediaInput &input);
     void pollMediaInputs();
@@ -307,6 +381,9 @@ private:
     void streamFailed();
     void pollClip();
     void pollCamera(int slot);
+    void pollCameraAudio(int slot);
+    void updateCameraAudio(int slot);
+    void stopCameraAudio(int slot);
     bool checkCameraEdit(int slot);
     bool connectCamera(GstDevice *device, int slot, const QString &key);
     void retryCameraConnections(bool immediately = false);
@@ -362,6 +439,9 @@ private:
     QString overlayPath_;
     bool overlayLoaded_ = false;
     BrowserRenderer browser_;
+    std::array<OverlayChannel, overlayCount> overlays_{};
+    std::unique_ptr<OverlayFeed> overlayPreview_;
+    int overlayPreviewSlot_ = -1;
     GstElement *pipeline_ = nullptr;
     GstElement *clip_ = nullptr;
     GstElement *mic_ = nullptr;
@@ -386,6 +466,11 @@ private:
         QElapsedTimer sinceFrame;
         unsigned observedFrames = 0;
         std::atomic_uint frames{0};
+        GstElement *sound = nullptr;
+        QString soundName;
+        QString soundId;
+        InputAudio audio;
+        std::atomic_uint soundBuffers{0};
     };
     std::array<CameraInput, 2> camera_{};
     QElapsedTimer lastCameraScan_;
@@ -402,4 +487,5 @@ private:
     QElapsedTimer streamStable_;
     quint64 streamBytes_ = 0;
     QList<GstDevice *> devices_;
+    QList<GstDevice *> audioDevices_;
 };

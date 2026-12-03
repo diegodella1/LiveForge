@@ -27,3 +27,5 @@ The operator workspace now uses a horizontal input bank below the monitors and g
 Created video, image and Browser inputs can now change source type in place. Loaded inputs stage a decodable picture before replacement. Scene references and the project library retain the same input identity.
 
 The audio mixer now exposes independent faders, mute and pre-fader peaks for local videos, Clip and the default microphone. Video channels can follow Program transitions or stay on independently. RTMP can retry a dropped destination while Program recording continues. Screen capture, configurable audio devices and additional audio buses remain open for the multicamera profile.
+
+The Linux desktop portal can share a screen or window. Camera slots accept an assigned audio device. The project now supports eight independent overlay cues with editable titles and visual inputs. A Program recording verified a title correction, scoreboard removal and source cut. The production test still needs two cameras and a shared screen on hardware.

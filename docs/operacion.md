@@ -7,7 +7,7 @@ Abrí LiveForge desde el menú de aplicaciones, o iniciá el ejecutable compilad
 1. Elegí **Color bars** en **Preview** y pulsá **Cut** para verlo en **Program**.
 2. Abrí **Open clip…** en el menú de la tarjeta **Clip**, preparalo en Preview y hacé el pase con **Fade**. El audio del clip acompaña la mezcla. El tono de prueba está en **Audio…**.
 3. **Add input… → Camera…** permite asignar una cámara. El menú de cada tarjeta y **Tools → Camera assignments…** llevan a su configuración. Las asignaciones con identificador persistente se guardan en el proyecto y se reintentan si el mismo dispositivo vuelve. **T-bar** despliega el control manual. **Fade to black** funde Program y permite restaurarlo. En **Tools → Transition settings…** podés ajustar la duración de **Fade** y elegir si el audio de Program sigue al aire durante el fundido a negro.
-4. **Graphics → Open graphic…** carga un PNG o un HTML local. El HTML usa Chromium y Python 3 en un proceso separado. Puede leer recursos del mismo directorio. Probá con [la gráfica de ejemplo](../assets/lower-third.html). La gráfica aparece sobre Preview al cargarla. **Take graphic** y **Hide graphic** controlan si sale por Program.
+4. **Graphics → Overlay channels…** abre ocho canales independientes entre los monitores y la lista de entradas. Elegí un canal, prepará un título o asigná una fuente y revisalo en **Preview**. **Take** lo envía a Program. Los canales al aire se marcan en rojo.
 5. **Record → Record Program…** y **Record backup…** graban Program con audio en archivos MKV separados. Elegí un nombre distinto para cada uno. Podés empezar y detener cada grabación por separado en el mismo menú. El grabador de respaldo permite elegir **Program mix** o **Aux 1**. Aux 1 puede recibir el clip aunque esté en Preview y el micrófono cuando lo habilitás. El fader y el fundido a negro de Program no cambian Aux 1.
 6. **Stream…** inicia un destino RTMP/RTMPS explícito. **Reconnect automatically** está activado al abrir el diálogo. Si se corta la conexión, LiveForge reintenta hasta cinco veces con esperas crecientes. Usá **Cancel retry** para detener los intentos. La grabación se controla por separado. Para ensayar, usá un receptor local.
 7. **Tools → Playlist…** permite armar, ordenar y repetir una lista de videos. **Play on Program** toma el control de Program. Si un archivo falla, la lista avanza. El fondo es negro mientras abre cada clip, cuando la lista termina o al usar **Stop to black**.
@@ -22,11 +22,28 @@ Abrí LiveForge desde el menú de aplicaciones, o iniciá el ejecutable compilad
 1. **Add input…** reúne cámaras, archivos de video, imágenes, páginas HTTPS públicas y HTML local. Los archivos y las páginas se guardan en la biblioteca del proyecto. Podés almacenar hasta 64 entradas y mantener cuatro cargadas.
 2. **Inputs** muestra las fuentes cargadas. Una pulsación las lleva a Preview. El borde y el estado de cada tarjeta distinguen Preview y Program. Abrí sus ajustes con clic derecho, doble clic o **Input settings…**. Usá **Cut** o **Fade** para llevarlas a Program.
 3. **Input settings → Change source…** permite cambiar una entrada entre video, imagen, página web y HTML local. También está en **Library → Manage…**. Conserva el nombre, la posición de la entrada y las referencias de sus capas. Si una entrada cargada está al aire, sacala de Program antes de cambiarla. LiveForge prepara el reemplazo mientras conserva la fuente anterior.
-4. **Media library** permite buscar por nombre, renombrar, duplicar, reordenar y retirar una fuente del mezclador. Quitar una entrada del proyecto conserva el archivo en disco. Si una escena usa la fuente, primero reemplazala en esa escena.
+4. **Media library** permite buscar por nombre, renombrar, duplicar, reordenar y retirar una fuente del mezclador. Quitar una entrada del proyecto conserva el archivo en disco. Primero reemplazá la fuente en las escenas y los canales de overlay que la usan.
 5. Las imágenes se pueden usar como fuentes directas o capas. Los PNG conservan transparencia al superponerse a un fondo de escena. La reproducción de video y los formatos de imagen disponibles dependen de los decodificadores instalados.
 6. Las páginas web y el HTML local también se pueden usar como fuentes de Preview y como capas. En Linux requieren Chromium y Python 3. Las páginas remotas usan HTTPS en el puerto estándar y se abren con un perfil temporal. La entrada de navegador aporta video, incluido el canal alfa.
 
-**Project** guarda la biblioteca, las fuentes cargadas, ambas escenas, las referencias al clip y a la gráfica, la selección de Preview y la playlist. **Ctrl+S** guarda en el proyecto que figura en la barra superior. **Open previous revision** abre el guardado anterior cuando hubo cambios. Para conservar esa revisión como otro proyecto, usá **Save as…**. Al abrir un proyecto, Program arranca en negro y las salidas se controlan manualmente.
+**Project** guarda la biblioteca, las fuentes cargadas, ambas escenas, las referencias al clip y a la gráfica, las configuraciones de los ocho canales de overlay, la selección de Preview y la playlist. **Ctrl+S** guarda en el proyecto que figura en la barra superior. **Open previous revision** abre el guardado anterior cuando hubo cambios. Para conservar esa revisión como otro proyecto, usá **Save as…**. Al abrir un proyecto, Program arranca en negro, los overlays quedan preparados fuera del aire y las salidas se controlan manualmente.
+
+### Gráficas en vivo
+
+- Usá **Title** para un zócalo, un marcador o una etiqueta, con una segunda línea opcional. Corregí el texto y pulsá **Preview** para revisarlo. **Apply on air** reemplaza el texto una vez que la versión corregida está lista. **Remove from air** retira el canal seleccionado.
+- Usá **Input** para superponer una entrada ya cargada a pantalla completa o en la esquina derecha. Los PNG y contenidos web con transparencia conservan el alfa. Los canales de número mayor quedan por encima y usan solo el video de la entrada. **Fade to black** cubre también las gráficas al aire.
+- **Graphics → Open graphic…** abre el canal directo para un PNG o un HTML local. El HTML usa Chromium y Python 3 en un proceso separado y puede leer recursos del mismo directorio. Probá con [la gráfica de ejemplo](../assets/lower-third.html).
+
+### Edición de escenas en Preview
+
+- Desde los ajustes de la escena, abrí **Edit scene…** para el PiP o **Layers…** para las capas adicionales. El inspector se acopla junto a Preview y Program. Con una fuente asignada a la capa, arrastrá el contorno para moverla o su esquina inferior derecha para ajustar el tamaño.
+- Con foco en el contorno, las flechas mueven la capa y **+** y **−** ajustan el tamaño. **Shift** aumenta el paso. El inspector se bloquea si la escena pasa a Program. En la franja inferior podés ver qué grabadores están activos y si la transmisión está enviando, reconectando o en error.
+
+### Captura en la compilación de desarrollo
+
+- En Linux, **Add input… → Screen or window…** abre el selector de tu escritorio. Podés mostrar u ocultar el puntero. Llevá la entrada a Preview y hacé **Cut** cuando esté lista. **Stop sharing** corta la captura sin detener la grabación. Al abrir el proyecto, volvé a elegir la pantalla o ventana para iniciar una nueva sesión.
+- En el candidato para Windows, elegí el monitor o la ventana en el selector de LiveForge y confirmá para comenzar la captura. El proyecto guarda la entrada y la preferencia del puntero. Al volver a abrirlo, confirmá una nueva selección.
+- En **Camera settings…**, asigná una cámara y elegí su dispositivo de audio. Canal y medidor aparecen en **Audio…**, con fader, mute y **Follow video**. Al reabrir un proyecto se recuperan los ajustes del mezclador. Volvé a elegir el dispositivo antes de incorporar su audio.
 
 ## Instalar la versión de desarrollo en Arch u Omarchy
 
@@ -34,7 +51,7 @@ Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.16.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.18.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.
@@ -75,6 +92,7 @@ python3 tools/verify_rtmp.py build/liveforge build/test-rtmp
 python3 tools/verify_rtmp_reconnect.py build/liveforge build/test-rtmp-reconnect
 python3 tools/verify_rtmp_reconnect.py build/liveforge build/test-rtmp-cancel --cancel
 python3 tools/verify_input_audio.py build/liveforge build/test-input-audio
+python3 tools/verify_overlays.py build/liveforge build/test-overlays
 ```
 
 Las verificaciones requieren FFmpeg. Para medir sincronía con pulsos repetidos, pasá a `verify_sync.py` las opciones `--seconds 1800 --period 30`. El informe queda en `sync-report.json`. Las pruebas de RTMP abren receptores en loopback y requieren acceso a sockets locales. El estado de hardware, plataformas y funciones está en [validation.md](validation.md).

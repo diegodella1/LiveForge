@@ -24,10 +24,11 @@ LiveForge keeps the live picture and the next shot in view. Prepare an input in 
 | Workflow | Available in the development preview |
 | --- | --- |
 | **Prepare a show** | Add cameras, video files, stills, HTTPS pages and local HTML. Organize reusable inputs in the media library and change a source while preserving its scene references. |
-| **Switch and compose** | Build two reusable scenes with graphics and layers. Preview the next shot, cut or fade to it, and send Program to a fullscreen display. |
-| **Mix audio** | Adjust local video, Clip and microphone channels individually. Use pre-fader peak meters, mute a channel, or have its audio follow the picture. |
+| **Switch and compose** | Build two reusable scenes with layers. Preview the next shot, cut or fade to it, and send Program to a fullscreen display. |
+| **Put graphics on air** | Use eight independent overlay channels. Preview a lower third, scoreboard, corner label or visual input. Apply a title correction on air or remove a single graphic. |
+| **Mix audio** | Adjust local video, Clip, camera and microphone channels individually. Use pre-fader peak meters, mute a channel, or have its audio follow the picture. |
 | **Record and stream** | Run independent Program recordings, record a video-only ISO, and stream to a destination you choose. RTMP can reconnect while Program keeps recording. |
-| **Save your work** | Reopen a show with its media library, scenes, playlist and audio settings. Check for missing media or open the previous saved revision. |
+| **Save your work** | Reopen a show with its media library, scenes, overlay cues, playlist and audio settings. Check for missing media or open the previous saved revision. |
 
 ## Make your first cut
 
@@ -55,9 +56,7 @@ Recording and streaming use GStreamer plugins from the Base, Good, Bad, Ugly and
 
 ## Next production milestone
 
-1. Add screen and window capture and bring each camera's audio into the mixer.
-2. Run independent overlays and edit titles from the production desk.
-3. Create and rearrange scenes and edit their layers on a visual canvas.
+Create and rearrange scenes and edit their layers on a visual canvas. Extend screen and window capture to Windows.
 
 The acceptance run uses two cameras, one shared screen and three simultaneous graphics. While Program records, the operator edits a lower third, removes the scoreboard and cuts between cameras. The resulting recording must show each change and continue playing through the whole sequence.
 

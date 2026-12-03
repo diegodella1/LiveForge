@@ -103,6 +103,10 @@ Studio::Studio(QObject *parent) : QObject(parent)
     timer_.setInterval(16);
     connect(&timer_, &QTimer::timeout, this, &Studio::tick);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::audioSettingsChanged);
+    connect(this, &Studio::mediaInputsChanged, this, &Studio::audioChannelsChanged);
+    connect(this, &Studio::cameraInputsChanged, this, &Studio::audioChannelsChanged);
+    connect(this, &Studio::mediaInputsChanged, this, &Studio::overlayChannelsChanged);
+    connect(this, &Studio::cameraInputsChanged, this, &Studio::overlayChannelsChanged);
     streamRetry_.setSingleShot(true);
     connect(&streamRetry_, &QTimer::timeout, this, [this] {
         if (pipeline_ && streaming() && !stream_.pipeline)
@@ -134,13 +138,18 @@ Studio::~Studio()
     releaseOutput(record_);
     releaseOutput(backupRecord_);
     releaseOutput(iso_);
+    resetOverlayChannels({});
     release(clip_);
     release(mic_);
-    for (auto &camera : camera_)
+    for (auto &camera : camera_) {
+        release(camera.sound);
         release(camera.pipeline);
+    }
     clearMediaInputs();
     release(pipeline_);
     for (auto *device : devices_)
+        gst_object_unref(device);
+    for (auto *device : audioDevices_)
         gst_object_unref(device);
 }
 
@@ -179,6 +188,13 @@ bool Studio::start()
         "videotestsrc is-live=true pattern=black ! %1 "
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%5 "
     ).arg(video, audio, overlayVideo, QString::number(overlayPad), QString::number(blackoutPad));
+    for (int slot = 0; slot < int(camera_.size()); ++slot) {
+        graph += QStringLiteral(
+            "interaudiosrc channel=lf-camera-audio-%1 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
+            "! %2 ! level name=camera_audio_meter_%1 interval=100000000 "
+            "! volume name=camera_audio_trim_%1 ! volume name=camera_audio_gate_%1 mute=true ! audio_mix. "
+        ).arg(QString::number(slot), audio);
+    }
     for (int index = 0; index < sceneSource; ++index) {
         const QString feed[] = {"videotestsrc is-live=true pattern=smpte",
                                 "videotestsrc is-live=true pattern=black",
@@ -244,7 +260,7 @@ bool Studio::start()
         g_object_set(pad, "zorder", slot, nullptr);
         gst_object_unref(pad);
     }
-    for (const auto [index, zorder] : {std::pair{overlayPad, 100u}, std::pair{blackoutPad, 101u}}) {
+    for (const auto [index, zorder] : {std::pair{overlayPad, 100u}, std::pair{blackoutPad, 200u}}) {
         const auto name = QByteArray("sink_") + QByteArray::number(index);
         auto *pad = gst_element_get_static_pad(compositor, name.constData());
         g_object_set(pad, "zorder", zorder, "alpha", 0.0, nullptr);
@@ -387,6 +403,8 @@ void Studio::updateMix(double amount)
     const auto clipGain = audioFollowGain(clipSource, clipAudio_.follow, amount);
     g_object_set(volume, "mute", !clip_ || clipGain == 0, "volume", clipGain, nullptr);
     gst_object_unref(volume);
+    for (int slot = 0; slot < int(camera_.size()); ++slot)
+        updateCameraAudio(slot);
     updateMediaMix(amount);
 }
 
@@ -457,7 +475,8 @@ bool Studio::usesSource(int input, int source) const
 
 bool Studio::sourceOnAir(int source) const
 {
-    return usesSource(program_, source) || (transitioning() && usesSource(fadeTarget_, source));
+    return usesSource(program_, source) || (transitioning() && usesSource(fadeTarget_, source))
+        || overlayInputLive(source);
 }
 
 bool Studio::sceneEditable() const
@@ -678,8 +697,13 @@ QVariantList Studio::audioChannels() const
         QVariantMap{{"slot", microphoneAudioSlot}, {"name", tr("Microphone")}, {"canFollow", false}},
         QVariantMap{{"slot", clipSource}, {"name", tr("Clip")}, {"canFollow", true}}
     };
+    for (int slot = 0; slot < int(camera_.size()); ++slot) {
+        if (camera_[slot].sound)
+            result.append(QVariantMap{{"slot", firstCamera + slot}, {"name", inputName(firstCamera + slot)},
+                                      {"canFollow", true}});
+    }
     for (const auto &input : mediaInputs_) {
-        if (input->loaded && !input->hasAlpha())
+        if (input->loaded && input->hasAudio())
             result.append(QVariantMap{{"slot", input->slot}, {"name", input->name}, {"canFollow", true}});
     }
     return result;
@@ -706,6 +730,8 @@ QVariantMap Studio::audioSettings() const
 {
     QVariantMap result{{QString::number(microphoneAudioSlot), audioValues(microphoneAudio_)},
                        {QString::number(clipSource), audioValues(clipAudio_)}};
+    for (int slot = 0; slot < int(camera_.size()); ++slot)
+        result.insert(QString::number(firstCamera + slot), audioValues(camera_[slot].audio));
     for (const auto &input : mediaInputs_)
         result.insert(QString::number(input->slot), audioValues(input->audio));
     return result;
@@ -715,6 +741,8 @@ QVariantMap Studio::audioLevels() const
 {
     QVariantMap result{{QString::number(microphoneAudioSlot), microphoneAudio_.peak},
                        {QString::number(clipSource), clipAudio_.peak}};
+    for (int slot = 0; slot < int(camera_.size()); ++slot)
+        result.insert(QString::number(firstCamera + slot), camera_[slot].audio.peak);
     for (const auto &input : mediaInputs_) {
         if (input->audioMeter)
             result.insert(QString::number(input->slot), input->audio.peak);
@@ -728,6 +756,8 @@ Studio::InputAudio *Studio::inputAudio(int slot)
         return &microphoneAudio_;
     if (slot == clipSource)
         return &clipAudio_;
+    if (slot >= firstCamera && slot < sceneSource)
+        return &camera_[slot - firstCamera].audio;
     auto *input = mediaInput(slot);
     return input ? &input->audio : nullptr;
 }
@@ -743,6 +773,11 @@ void Studio::applyInputAudio(int slot)
         g_object_set(volume, "volume", settings.gain,
                      "mute", settings.muted || (mic && micState_ != tr("Live")), nullptr);
         gst_object_unref(volume);
+    } else if (slot >= firstCamera && slot < sceneSource) {
+        auto *trim = element(pipeline_, qPrintable(QStringLiteral("camera_audio_trim_%1").arg(slot - firstCamera)));
+        const auto &audio = camera_[slot - firstCamera].audio;
+        g_object_set(trim, "volume", audio.gain, "mute", audio.muted, nullptr);
+        gst_object_unref(trim);
     } else if (const auto *input = mediaInput(slot); input && input->audioTrim) {
         g_object_set(input->audioTrim, "volume", input->audio.gain, "mute", input->audio.muted, nullptr);
     }
@@ -1139,6 +1174,18 @@ QString cameraKey(GstDevice *device)
     gst_structure_free(properties);
     return key;
 }
+
+QString cameraAudioId(GstDevice *device, const QString &fallback)
+{
+    auto *properties = gst_device_get_properties(device);
+    if (!properties)
+        return fallback;
+    auto *description = gst_structure_to_string(properties);
+    const QString identifier = QString::fromUtf8(description);
+    g_free(description);
+    gst_structure_free(properties);
+    return identifier;
+}
 }
 
 QStringList Studio::cameras()
@@ -1159,6 +1206,27 @@ QStringList Studio::cameras()
     return names;
 }
 
+QStringList Studio::cameraAudioDevices()
+{
+    for (auto *device : audioDevices_)
+        gst_object_unref(device);
+    audioDevices_.clear();
+    auto *monitor = gst_device_monitor_new();
+    gst_device_monitor_add_filter(monitor, "Audio/Source", nullptr);
+    auto *found = gst_device_monitor_get_devices(monitor);
+    gst_object_unref(monitor);
+    QStringList names{tr("No camera audio")};
+    for (auto *entry = found; entry; entry = entry->next) {
+        auto *device = GST_DEVICE(entry->data);
+        audioDevices_.append(device);
+        auto *name = gst_device_get_display_name(device);
+        names.append(QString::fromUtf8(name));
+        g_free(name);
+    }
+    g_list_free(found);
+    return names;
+}
+
 QVariantList Studio::cameraInputs() const
 {
     QVariantList result;
@@ -1166,9 +1234,118 @@ QVariantList Studio::cameraInputs() const
         const auto state = camera.pipeline ? (camera.opening.isValid() ? tr("Connecting") : tr("Ready")) :
             camera.name.isEmpty() ? tr("Unassigned") :
             camera.key.isEmpty() ? tr("Unavailable") : tr("Reconnecting");
-        result.append(QVariantMap{{"name", camera.name}, {"state", state}});
+        result.append(QVariantMap{{"name", camera.name}, {"state", state}, {"audioName", camera.soundName}});
     }
     return result;
+}
+
+bool Studio::assignCameraAudio(int slot, int device)
+{
+    if (!pipeline_ || slot < 0 || slot >= int(camera_.size()) || device < 0 || device > audioDevices_.size())
+        return false;
+    auto &camera = camera_[slot];
+    if (device == 0) {
+        stopCameraAudio(slot);
+        return true;
+    }
+    if (!camera.pipeline) {
+        report(tr("Assign a camera before adding its audio."));
+        return false;
+    }
+    auto *selected = audioDevices_[device - 1];
+    auto *label = gst_device_get_display_name(selected);
+    const QString name = QString::fromUtf8(label);
+    g_free(label);
+    const auto id = cameraAudioId(selected, name);
+    if (camera.sound && camera.soundId == id)
+        return true;
+    if (camera_[1 - slot].sound && camera_[1 - slot].soundId == id) {
+        report(tr("This audio device is already assigned to the other camera."));
+        return false;
+    }
+
+    QString error;
+    auto *candidate = parse(QStringLiteral(
+        "queue name=capture_in max-size-time=200000000 max-size-bytes=0 max-size-buffers=0 leaky=downstream "
+        "! audioconvert ! audioresample ! %1 ! identity name=camera_sound_counter signal-handoffs=true "
+        "! interaudiosink channel=lf-camera-audio-%2 sync=false"
+    ).arg(audio, QString::number(slot)), error);
+    auto *source = gst_device_create_element(selected, "capture");
+    if (!candidate || !source || !gst_bin_add(GST_BIN(candidate), source)) {
+        if (source)
+            gst_object_unref(source);
+        if (candidate)
+            gst_object_unref(candidate);
+        report(tr("Could not open the camera audio device."));
+        return false;
+    }
+    auto *entry = element(candidate, "capture_in");
+    const bool linked = gst_element_link(source, entry);
+    gst_object_unref(entry);
+    if (!linked) {
+        gst_object_unref(candidate);
+        report(tr("The camera audio device has an unsupported format."));
+        return false;
+    }
+    release(camera.sound);
+    camera.soundName.clear();
+    camera.sound = candidate;
+    camera.soundBuffers.store(0, std::memory_order_relaxed);
+    auto *counter = element(candidate, "camera_sound_counter");
+    g_signal_connect(counter, "handoff", G_CALLBACK(+[](GstElement *, GstBuffer *, gpointer data) {
+        static_cast<std::atomic_uint *>(data)->fetch_add(1, std::memory_order_relaxed);
+    }), &camera.soundBuffers);
+    gst_object_unref(counter);
+    if (gst_element_set_state(camera.sound, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        stopCameraAudio(slot);
+        report(tr("The camera audio device could not start."));
+        return false;
+    }
+    camera.soundName = name;
+    camera.soundId = id;
+    applyInputAudio(firstCamera + slot);
+    updateCameraAudio(slot);
+    emit cameraInputsChanged();
+    report({});
+    return true;
+}
+
+void Studio::updateCameraAudio(int slot)
+{
+    const auto &camera = camera_[slot];
+    auto *gate = element(pipeline_, qPrintable(QStringLiteral("camera_audio_gate_%1").arg(slot)));
+    const auto gain = audioFollowGain(firstCamera + slot, camera.audio.follow, mixAmount_);
+    g_object_set(gate, "mute", !camera.sound || !camera.pipeline || gain == 0.0, "volume", gain, nullptr);
+    gst_object_unref(gate);
+}
+
+void Studio::stopCameraAudio(int slot)
+{
+    auto &camera = camera_[slot];
+    release(camera.sound);
+    camera.soundName.clear();
+    camera.soundId.clear();
+    camera.soundBuffers.store(0, std::memory_order_relaxed);
+    camera.audio.peak = 0.0;
+    if (pipeline_)
+        updateCameraAudio(slot);
+    emit cameraInputsChanged();
+}
+
+void Studio::pollCameraAudio(int slot)
+{
+    auto &camera = camera_[slot];
+    while (camera.sound) {
+        auto *item = message(camera.sound);
+        if (!item)
+            return;
+        const auto type = GST_MESSAGE_TYPE(item);
+        gst_message_unref(item);
+        if (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS) {
+            stopCameraAudio(slot);
+            report(tr("Audio disconnected from %1.").arg(inputName(firstCamera + slot)));
+        }
+    }
 }
 
 bool Studio::checkCameraEdit(int slot)
@@ -1199,6 +1376,8 @@ bool Studio::loadCamera(int index, int slot)
     }
     if (camera.pipeline && !key.isEmpty() && camera.key == key)
         return true;
+    if (camera.sound)
+        stopCameraAudio(slot);
     const bool loaded = connectCamera(device, slot, key);
     if (loaded)
         report({});
@@ -1223,6 +1402,7 @@ bool Studio::connectCamera(GstDevice *device, int slot, const QString &key)
             camera.opening.start();
         else
             camera.opening.invalidate();
+        updateCameraAudio(slot);
         emit cameraInputsChanged();
     }
     return loaded;
@@ -1261,6 +1441,7 @@ void Studio::clearCamera(int slot)
     if (preview_ == firstCamera + slot)
         select(blackSource);
     auto &camera = camera_[slot];
+    stopCameraAudio(slot);
     release(camera.pipeline);
     camera.name.clear();
     camera.key.clear();
@@ -1418,11 +1599,14 @@ void Studio::saveProject(const QUrl &url)
     QJsonArray inputs;
     for (const auto &input : mediaInputs_) {
         const auto address = mediaUrl(*input);
-        inputs.append(QJsonObject{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
-                                  {"path", address.isLocalFile() ? relative(input->path) : input->path},
-                                  {"loaded", input->loaded},
-                                  {"audio", QJsonObject::fromVariantMap(audioValues(input->audio))},
-                                  {"kind", input->web ? "web" : input->image ? "image" : "video"}});
+        QJsonObject entry{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
+                          {"path", address.isLocalFile() ? relative(input->path) : input->path},
+                          {"loaded", input->loaded},
+                          {"audio", QJsonObject::fromVariantMap(audioValues(input->audio))},
+                          {"kind", input->screen ? "screen" : input->web ? "web" : input->image ? "image" : "video"}};
+        if (input->screen)
+            entry.insert("showCursor", input->screenCursor);
+        inputs.append(entry);
     }
     const auto serializeScene = [this](const SceneEntry &entry) {
         const auto &composition = entry.composition;
@@ -1453,10 +1637,13 @@ void Studio::saveProject(const QUrl &url)
                         {"audioMixer", QJsonObject{
                             {"clip", QJsonObject::fromVariantMap(audioValues(clipAudio_))},
                             {"microphone", QJsonObject::fromVariantMap(audioValues(microphoneAudio_))},
+                            {"cameraA", QJsonObject::fromVariantMap(audioValues(camera_[0].audio))},
+                            {"cameraB", QJsonObject::fromVariantMap(audioValues(camera_[1].audio))},
                         }},
                         {"cameraAssignments", cameraAssignments},
                         {"extraLayers", first.value("extraLayers")},
                         {"inputs", inputs},
+                        {"overlays", saveOverlayChannels()},
                         {"scene", first.value("scene")},
                         {"secondScene", serializeScene(scenes_[1])},
                         {"auxiliaryClip", auxiliaryClip_},
@@ -1557,9 +1744,12 @@ void Studio::openProject(const QUrl &url)
     const auto mixerSettings = mixerField.toObject();
     InputAudio restoredClip;
     InputAudio restoredMicrophone{1.0, false, false, 0.0};
+    std::array<InputAudio, 2> restoredCameraAudio;
     if ((!mixerField.isUndefined() && !mixerField.isObject())
         || !readAudioValues(mixerSettings.value("clip"), restoredClip)
-        || !readAudioValues(mixerSettings.value("microphone"), restoredMicrophone)) {
+        || !readAudioValues(mixerSettings.value("microphone"), restoredMicrophone)
+        || !readAudioValues(mixerSettings.value("cameraA"), restoredCameraAudio[0])
+        || !readAudioValues(mixerSettings.value("cameraB"), restoredCameraAudio[1])) {
         report(tr("Invalid project audio settings."));
         return;
     }
@@ -1580,10 +1770,12 @@ void Studio::openProject(const QUrl &url)
         const auto name = item.value("name").toString().trimmed();
         const auto loaded = item.value("loaded");
         const auto kind = item.value("kind");
+        const bool screen = kind.toString() == "screen";
         if (!validMediaSlot(slot) || QUuid(id).isNull()
-            || path.isEmpty() || name.isEmpty() || name.size() > 80
+            || (screen ? !path.isEmpty() : path.isEmpty()) || name.isEmpty() || name.size() > 80
             || (!loaded.isUndefined() && !loaded.isBool())
-            || (!kind.isUndefined() && kind.toString() != "video" && kind.toString() != "image" && kind.toString() != "web")
+            || (!kind.isUndefined() && !screen && kind.toString() != "video"
+                && kind.toString() != "image" && kind.toString() != "web")
             || (kind.toString() == "web" && !isRemotePage(QUrl(path)) && !isHtmlFile(path))
             || std::any_of(restoredInputs.begin(), restoredInputs.end(), [&](const auto &input) {
                 return input->slot == slot || QUuid(input->id) == QUuid(id);
@@ -1600,7 +1792,10 @@ void Studio::openProject(const QUrl &url)
             return;
         }
         input->web = kind.toString() == "web";
-        input->path = input->web && isRemotePage(QUrl(path)) ? path : projectFolder.absoluteFilePath(path);
+        input->screen = screen;
+        input->screenCursor = item.value("showCursor").toBool(true);
+        if (!screen)
+            input->path = input->web && isRemotePage(QUrl(path)) ? path : projectFolder.absoluteFilePath(path);
         input->image = kind.isUndefined() ? isImageFile(path) : kind.toString() == "image";
         input->loaded = loaded.toBool(true);
         if (input->loaded && ++loadedMedia > maxLoadedMedia) {
@@ -1691,12 +1886,23 @@ void Studio::openProject(const QUrl &url)
         report(tr("Invalid scene configuration."));
         return;
     }
+    OverlayCues restoredOverlays{};
+    if (!readOverlayChannels(project.value("overlays"), restoredOverlays, restoredInputs)) {
+        report(tr("Invalid overlay configuration."));
+        return;
+    }
+    resetOverlayChannels({});
     stopPlaylist();
     setMicrophone(false);
     clipAudio_ = restoredClip;
     microphoneAudio_ = restoredMicrophone;
     applyInputAudio(clipSource);
     applyInputAudio(microphoneAudioSlot);
+    for (int slot = 0; slot < int(camera_.size()); ++slot) {
+        stopCameraAudio(slot);
+        camera_[slot].audio = restoredCameraAudio[slot];
+        applyInputAudio(firstCamera + slot);
+    }
     blackedOut_ = false;
     blackoutFade_.invalidate();
     blackoutAmount_ = 0;
@@ -1750,6 +1956,7 @@ void Studio::openProject(const QUrl &url)
         }
     }
     emit mediaInputsChanged();
+    resetOverlayChannels(restoredOverlays);
     scenes_ = restored;
     sceneEditorIndex_ = std::max(0, sceneIndex(selection));
     for (int index = 0; index < int(scenes_.size()); ++index)
@@ -2156,6 +2363,7 @@ void Studio::pollCamera(int slot)
         gst_message_unref(item);
         if (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS) {
             release(camera.pipeline);
+            updateCameraAudio(slot);
             camera.opening.invalidate();
             lastCameraScan_.start();
             camera.issue = error.isEmpty() ? tr("The camera disconnected.") : error;
@@ -2178,6 +2386,7 @@ void Studio::pollCamera(int slot)
     } else if ((camera.opening.isValid() && camera.opening.hasExpired(7000))
                || (camera.sinceFrame.isValid() && camera.sinceFrame.hasExpired(3000))) {
         release(camera.pipeline);
+        updateCameraAudio(slot);
         camera.opening.invalidate();
         camera.sinceFrame.invalidate();
         lastCameraScan_.start();
@@ -2207,6 +2416,10 @@ void Studio::updateLevel(GstMessage *message, const GstStructure *data)
         clipAudio_.peak = level;
     } else if (g_strcmp0(name, "mic_meter") == 0) {
         microphoneAudio_.peak = level;
+    } else if (g_strcmp0(name, "camera_audio_meter_0") == 0) {
+        camera_[0].audio.peak = level;
+    } else if (g_strcmp0(name, "camera_audio_meter_1") == 0) {
+        camera_[1].audio.peak = level;
     } else {
         const auto found = std::find_if(mediaInputs_.begin(), mediaInputs_.end(), [source](const auto &input) {
             return input->audioMeter && GST_OBJECT(input->audioMeter) == source;
@@ -2327,23 +2540,33 @@ void Studio::tick()
     pollClip();
     if (playlistRunning_ && playlistStarting_.isValid() && playlistStarting_.hasExpired(7000))
         finishPlaylistClip(false);
-    for (int slot = 0; slot < int(camera_.size()); ++slot)
+    for (int slot = 0; slot < int(camera_.size()); ++slot) {
         pollCamera(slot);
+        pollCameraAudio(slot);
+    }
     retryCameraConnections();
+    pollOverlayChannels();
     pollRecording(record_);
     pollRecording(backupRecord_);
     pollRecording(iso_);
     pollStream();
     while (auto *item = message(pipeline_)) {
         if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_ERROR) {
+            if (handleOverlayError(item)) {
+                gst_message_unref(item);
+                continue;
+            }
             report(diagnostic(item));
             gst_message_unref(item);
             setMicrophone(false);
+            for (int slot = 0; slot < int(camera_.size()); ++slot)
+                stopCameraAudio(slot);
             stopStreaming();
             stopRecording();
             stopBackupRecording();
             stopIso();
             stopBrowser();
+            resetOverlayChannels({});
             clearMediaInputs();
             release(pipeline_);
             emit fatalError();
