@@ -1,0 +1,58 @@
+name: Publish verified Windows installer
+on:
+  workflow_run:
+    workflows: [Build and verify installers]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: liveforge-development-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Check the Windows verification and release
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^project\(LiveForge VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)
+          test -n "$version"
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" \
+            --jq '.jobs[] | select(.name == "verify-windows-installer") | .conclusion')
+          if [[ $result != success ]] || ! gh release view "v$version" >/dev/null 2>&1; then
+              exit 0
+          fi
+          if gh release view "v$version" --json assets --jq '.assets[].name' |
+              grep -Fxq "LiveForge-$version-windows-x64-setup.exe"; then
+              exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: steps.verify.outputs.version != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          name: windows-installer
+          path: dist
+      - name: Attach the Windows installer to Releases
+        if: steps.verify.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum "LiveForge-$VERSION-windows-x64-setup.exe" > SHA256SUMS-windows)
+          gh release upload "v$VERSION" "dist/LiveForge-$VERSION-windows-x64-setup.exe" dist/SHA256SUMS-windows
