@@ -5,17 +5,30 @@ permissions:
 jobs:
   ubuntu:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y file ninja-build qt6-base-dev qt6-declarative-dev \
+      - name: Install build tools and media runtimes
+        timeout-minutes: 6
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y file ninja-build qt6-base-dev qt6-declarative-dev \
             qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
             qml6-module-qtquick-controls qml6-module-qtquick-templates \
             qml6-module-qtquick-dialogs qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg nginx libnginx-mod-rtmp
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg
+          testdir="$RUNNER_TEMP/liveforge-rtmp"
+          mkdir -p "$testdir"
+          (
+            cd "$testdir"
+            apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 download nginx libnginx-mod-rtmp
+            for package in ./*.deb; do dpkg-deb -x "$package" .; done
+          )
+          echo "$testdir/usr/sbin" >> "$GITHUB_PATH"
       - run: cmake --preset release && cmake --build --preset release
       - run: |
           python3 tools/verify_av.py build/liveforge
@@ -25,8 +38,9 @@ jobs:
           python3 tools/verify_media_library.py build/liveforge build/media-library-check
           python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
           python3 tools/verify_rtmp.py build/liveforge build/rtmp-disabled-check
-          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-reconnect-check --nginx-module /usr/lib/nginx/modules/ngx_rtmp_module.so
-          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-cancel-check --cancel --nginx-module /usr/lib/nginx/modules/ngx_rtmp_module.so
+          module="$RUNNER_TEMP/liveforge-rtmp/usr/lib/nginx/modules/ngx_rtmp_module.so"
+          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-reconnect-check --nginx-module "$module"
+          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-cancel-check --cancel --nginx-module "$module"
       - run: cpack --config build/CPackConfig.cmake -B dist
       - name: Install and launch the Ubuntu package
         run: |
@@ -40,6 +54,7 @@ jobs:
           if-no-files-found: error
   windows:
     runs-on: windows-2025
+    timeout-minutes: 20
     defaults:
       run:
         shell: msys2 {0}
@@ -62,7 +77,9 @@ jobs:
             mingw-w64-ucrt-x86_64-ca-certificates
             mingw-w64-ucrt-x86_64-nsis
       - run: cmake --preset release && cmake --build --preset release
-      - run: bash packaging/windows/build-installer.sh
+      - name: Assemble the Windows setup executable
+        timeout-minutes: 8
+        run: bash packaging/windows/build-installer.sh
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
@@ -71,6 +88,7 @@ jobs:
   verify-windows-installer:
     needs: windows
     runs-on: windows-2025
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

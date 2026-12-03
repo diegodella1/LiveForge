@@ -16,6 +16,7 @@ stage=$(mktemp -d "$root/build/windows-package.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 
 cp build/liveforge.exe "$stage/"
+echo "Deploying Qt runtime and QML modules"
 windeployqt --release --no-translations --qmldir apps/desktop "$stage/liveforge.exe"
 
 plugins=(
@@ -32,9 +33,9 @@ cp "$MINGW_PREFIX/libexec/gstreamer-1.0/gst-plugin-scanner.exe" "$stage/"
 cp "$MINGW_PREFIX/lib/gio/modules/libgioopenssl.dll" "$stage/gio-modules/"
 cp -L "$MINGW_PREFIX/etc/ssl/certs/ca-bundle.crt" "$stage/ca-bundle.crt"
 
-declare -A packages=()
 declare -A examined=()
 queue=()
+installed_files=()
 while IFS= read -r -d '' file; do
     queue+=("$file")
 done < <(find "$stage" -type f \( -iname '*.dll' -o -iname '*.exe' \) -print0)
@@ -51,8 +52,7 @@ for (( index=0; index<${#queue[@]}; index++ )); do
         *) installed="$MINGW_PREFIX/bin/$basename" ;;
     esac
     if [[ -f "$installed" ]]; then
-        owner=$(pacman -Qoq "$installed")
-        packages[$owner]=1
+        installed_files+=("$installed")
     fi
     imports=$(objdump -p "$file" | awk '/DLL Name:/ {print $3}')
     for dll in $imports; do
@@ -68,9 +68,11 @@ for (( index=0; index<${#queue[@]}; index++ )); do
     done
 done
 
-packages[mingw-w64-ucrt-x86_64-ca-certificates]=1
+echo "Recording the bundled runtime versions and notices"
+installed_files+=("$MINGW_PREFIX/etc/ssl/certs/ca-bundle.crt")
+mapfile -t packages < <(pacman -Qoq -- "${installed_files[@]}" | sort -u)
 mkdir -p "$stage/third-party"
-for package in "${!packages[@]}"; do
+for package in "${packages[@]}"; do
     pacman -Q "$package"
     while IFS= read -r file; do
         if [[ $file == */share/licenses/* && -f "$file" ]]; then
@@ -80,6 +82,7 @@ for package in "${!packages[@]}"; do
 done | sort > "$stage/third-party/MSYS2-packages.txt"
 
 output="$root/dist/LiveForge-$version-windows-x64-setup.exe"
+echo "Compiling the setup executable"
 MSYS2_ARG_CONV_EXCL='-D' makensis \
     "-DAPP_VERSION=$version" "-DSTAGE_DIR=$(cygpath -w "$stage")" \
     "-DOUTPUT_FILE=$(cygpath -w "$output")" packaging/windows/installer.nsi

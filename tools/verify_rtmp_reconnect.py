@@ -27,6 +27,14 @@ master_process off;
 error_log stderr info;
 pid "{target.with_suffix('.pid')}";
 events {{ worker_connections 32; }}
+http {{
+    access_log off;
+    client_body_temp_path "{target.parent}/client-body";
+    proxy_temp_path "{target.parent}/proxy";
+    fastcgi_temp_path "{target.parent}/fastcgi";
+    uwsgi_temp_path "{target.parent}/uwsgi";
+    scgi_temp_path "{target.parent}/scgi";
+}}
 rtmp {{
     server {{
         listen 127.0.0.1:{port};
@@ -38,7 +46,7 @@ rtmp {{
     }}
 }}
 """)
-    return ["nginx", "-c", str(config), "-p", str(target.parent)]
+    return ["nginx", "-e", "stderr", "-c", str(config), "-p", str(target.parent)]
 
 
 @contextmanager
