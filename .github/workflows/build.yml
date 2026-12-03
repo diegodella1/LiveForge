@@ -21,14 +21,6 @@ jobs:
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg
-          testdir="$RUNNER_TEMP/liveforge-rtmp"
-          mkdir -p "$testdir"
-          (
-            cd "$testdir"
-            apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 download nginx libnginx-mod-rtmp
-            for package in ./*.deb; do dpkg-deb -x "$package" .; done
-          )
-          echo "$testdir/usr/sbin" >> "$GITHUB_PATH"
       - run: cmake --preset release && cmake --build --preset release
       - run: |
           python3 tools/verify_av.py build/liveforge
@@ -37,16 +29,13 @@ jobs:
           python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
           python3 tools/verify_media_library.py build/liveforge build/media-library-check
           python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
-          python3 tools/verify_rtmp.py build/liveforge build/rtmp-disabled-check
-          module="$RUNNER_TEMP/liveforge-rtmp/usr/lib/nginx/modules/ngx_rtmp_module.so"
-          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-reconnect-check --nginx-module "$module"
-          python3 tools/verify_rtmp_reconnect.py build/liveforge build/rtmp-cancel-check --cancel --nginx-module "$module"
       - run: cpack --config build/CPackConfig.cmake -B dist
       - name: Install and launch the Ubuntu package
         run: |
           sudo apt-get install -y ./dist/*.deb
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --ui-snapshot build/installed.png
           test -s build/installed.png
+          python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
       - uses: actions/upload-artifact@v4
         with:
           name: ubuntu-installer

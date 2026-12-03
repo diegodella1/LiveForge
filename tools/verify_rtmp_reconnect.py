@@ -70,7 +70,9 @@ def wait_media(target, sender, receiver_process):
     deadline = time.monotonic() + 9
     while not target.exists() or target.stat().st_size < 20_000:
         if time.monotonic() > deadline or sender.poll() is not None or receiver_process.poll() is not None:
-            raise RuntimeError(f"RTMP receiver did not receive media in {target}")
+            log = target.with_suffix(".log")
+            details = log.read_text(errors="replace")[-1500:] if log.exists() else ""
+            raise RuntimeError(f"RTMP receiver did not receive media in {target}\n{details}")
         time.sleep(0.1)
 
 
