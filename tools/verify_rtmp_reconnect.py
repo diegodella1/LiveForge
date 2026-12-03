@@ -2,6 +2,7 @@
 """Test RTMP receiver restart while Program is recorded to disk."""
 import argparse
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import socket
@@ -105,10 +106,10 @@ def verify(binary, directory, cancel, nginx=None):
         run("ffmpeg", "-v", "error", "-xerror", "-i", str(media), "-fps_mode", "passthrough",
             "-enc_time_base:v", "1:1000", "-f", "null", "-")
         for track in ("v:0", "a:0"):
-            timestamps = run("ffprobe", "-v", "error", "-select_streams", track,
-                             "-show_entries", "packet=dts_time", "-of", "csv=p=0", str(media),
-                             stdout=subprocess.PIPE).stdout.splitlines()
-            times = [float(stamp) for stamp in timestamps]
+            packets = json.loads(run("ffprobe", "-v", "error", "-select_streams", track,
+                                     "-show_entries", "packet=dts_time", "-of", "json", str(media),
+                                     stdout=subprocess.PIPE).stdout)["packets"]
+            times = [float(packet["dts_time"]) for packet in packets]
             assert len(times) >= 15 and all(a < b for a, b in zip(times, times[1:])), (media, track)
     duration = float(run("ffprobe", "-v", "error", "-show_entries", "format=duration",
                          "-of", "csv=p=0", str(recording), stdout=subprocess.PIPE).stdout)
