@@ -2,9 +2,9 @@
 
 El proyecto termina con una versión general instalable y aprobada en Windows 11 y Ubuntu 24.04. La cobertura se mide contra el [PRD](PRD_LiveForge.md), la matriz de capacidades y los cuatro flujos de aprobación. M0–M6 entregan incrementos ejecutables y evidencia acumulada. Las validaciones con hardware y cuentas autorizadas forman parte de la ejecución.
 
-## Plan de cierre desde la 0.26
+## Plan de cierre desde la 0.27
 
-La 0.26 tiene instaladores de desarrollo verificados en CI. En la última prueba corta con dos Program, dos ISO y dos envíos, los cuatro grabadores sostuvieron aproximadamente 30 fps y finalizaron tras el corte de RTMP. El ensayo de 130 segundos con el DEB midió de 3,5 a 6 ms de desfase A/V en Program. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.26](https://github.com/diegodella1/LiveForge/releases/tag/v0.26.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47258372959)
+La 0.27 tiene instaladores de desarrollo verificados en CI y un inventario SPDX por plataforma. En dos pruebas cortas con dos Program, dos ISO y dos envíos, los cuatro grabadores rondaron los 30 fps y finalizaron tras el corte de RTMP. Las combinaciones cubrieron 1080p en todas las grabaciones y 720p en las tres secundarias. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.27](https://github.com/diegodella1/LiveForge/releases/tag/v0.27.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47262288588)
 
 | Hito | Próximo trabajo verificable | Cierre |
 |---|---|---|
@@ -67,9 +67,9 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 
 **Corte 0.26.** Las salidas de Program del mismo perfil comparten codificación. El diagnóstico de instalación detecta dependencias multimedia obligatorias y opcionales. En Ubuntu se probó la actualización desde 0.25, el arranque y la desinstalación con un proyecto conservado.
 
-**Candidato 0.27.** La mesa permite operar cuatro retornos de audio con exclusiones independientes, adelantar el clip al aire desde la playlist y medir el tiempo de video que falta al final de cada grabación. Los retornos requieren una salida de audio por destino.
+**Corte 0.27.** La mesa permite operar cuatro retornos de audio con exclusiones independientes, adelantar el clip al aire desde la playlist y medir la diferencia entre el último cuadro y el pedido de detener la grabación. Los retornos requieren una salida de audio por destino.
 
-**Ensayos pendientes.** Repetir el ensayo combinado bajo carga controlada, medir sincronía sostenida y probar la ruta multicámara con pantalla en ambos escritorios. Ampliar Aux 1 a retornos independientes por invitado y completar las rutas de transporte del perfil Producción.
+**Ensayos pendientes.** Repetir el ensayo combinado bajo carga sostenida, medir sincronía y probar la ruta multicámara con pantalla en ambos escritorios. Verificar los dispositivos dedicados para los retornos y completar las rutas de transporte del perfil Producción.
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.
 

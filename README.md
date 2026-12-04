@@ -7,8 +7,8 @@
 <p align="center"><strong>A live video production desk for cameras, scenes, graphics, audio and live streaming.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.26.0/LiveForge-0.26.0-windows-x64-setup.exe">Download for Windows</a> ·
-  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.26.0/liveforge_0.26.0_amd64.deb">Download for Ubuntu</a> ·
+  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.27.0/LiveForge-0.27.0-windows-x64-setup.exe">Download for Windows</a> ·
+  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.27.0/liveforge_0.27.0_amd64.deb">Download for Ubuntu</a> ·
   <a href="#make-your-first-cut">Quick start</a> ·
   <a href="docs/operacion.md">Guía en español</a> ·
   <a href="#next-production-milestone">Roadmap</a> ·
@@ -26,9 +26,9 @@ LiveForge keeps the live picture and the next shot in view. Prepare an input in 
 | **Prepare a show** | Add cameras, video files, stills, HTTPS pages, local HTML, SRT and RTSP streams. Organize reusable inputs in the media library and replace sources while preserving their scene references. |
 | **Switch and compose** | Build up to six scenes and use them as layers. Move, resize and align layers directly on Preview with undo and redo, then cut or fade to Program. |
 | **Put graphics on air** | Use eight independent overlay channels. Preview a lower third, scoreboard, corner label or visual input. Apply a title correction on air or remove a single graphic. |
-| **Mix audio** | Adjust source channels individually. Use audio-follow-video, per-source sends and one source exclusion on Aux 1. Monitor PFL, AFL or the Aux 1 mix independently. |
+| **Mix audio** | Adjust source channels individually. Monitor PFL, AFL or the Aux 1 mix. Send up to four mix-minus returns to separate audio devices. |
 | **Record and stream** | Run independent Program recordings and up to four source ISOs with optional audio and a common timeline. Choose 1080p30 or 720p30 per recorder. Program recordings and RTMP and SRT share video encoding when their profiles match. |
-| **Run a playlist** | Rehearse a playlist from the selected clip. Edit upcoming clips while Program is playing the current clip. |
+| **Run a playlist** | Rehearse a playlist from the selected clip. Edit upcoming clips or advance to the next clip while the playlist is on air. |
 | **Save your work** | Reopen a show with its media library, scenes, overlay cues, playlist and audio settings. Relink moved files from a folder or restore an autosaved copy after an interrupted session. |
 
 ## Make your first cut
@@ -41,7 +41,7 @@ The [operator guide](docs/operacion.md) covers source changes, scene layers, web
 
 ## Run a development build
 
-Open [GitHub Releases](https://github.com/diegodella1/LiveForge/releases) for the compiled development installers. On Windows 11 x86-64, run the setup executable and open LiveForge from Start. On Ubuntu 24.04 x86-64, open the DEB with your package installer or use `sudo apt install ./liveforge_0.26.0_amd64.deb`.
+Open [GitHub Releases](https://github.com/diegodella1/LiveForge/releases) for the compiled development installers, SHA-256 sums and component inventories. On Windows 11 x86-64, run the setup executable and open LiveForge from Start. On Ubuntu 24.04 x86-64, open the DEB with your package installer or use `sudo apt install ./liveforge_0.27.0_amd64.deb`.
 
 LiveForge is a C++20 desktop application built with Qt Quick and GStreamer. Check the [test results](docs/validation.md) for the environments and workflows verified so far.
 
