@@ -49,7 +49,11 @@ Desde la 0.29, la lista y **Dry run…** muestran la duración detectada. Si hay
 
 Para programar un inicio, abrí **Schedule…** en la playlist. Elegí el primer clip, la fecha y hora local, y la zona IANA. Si la hora se repite, indicá la primera o segunda ocurrencia. Si el reloj salta esa hora, elegí otra. LiveForge conserva el instante UTC al cambiar la zona del equipo.
 
-**Soft** espera que termine la playlist actual. **Hard** puede interrumpirla. Ambos respetan las transiciones en curso, la grabación ISO del clip y **Hold starts**. Pasada la ventana de retraso, el inicio queda como **Missed**. Si dos inicios coinciden en el mismo instante, **Hard** tiene prioridad y el orden de la lista desempata. La mesa prepara el clip al ejecutar el inicio agendado.
+**Soft** espera que termine la playlist actual. **Hard** puede interrumpirla. Ambos respetan las transiciones en curso, la grabación ISO del clip y **Hold starts**. Pasada la ventana de retraso, el inicio queda como **Missed**. Si dos inicios coinciden en el mismo instante, **Hard** tiene prioridad y el orden de la lista desempata.
+
+Desde la 0.30, cuando la playlist está detenida, la agenda puede preparar el primer clip hasta cuatro segundos antes de la hora. La fila indica **Preparing**, **Ready** o **Unavailable**. Un inicio duro durante una lista aprovecha el clip precargado si coincide con el que ya está listo. La preparación mantiene el video y el audio fuera de Program hasta la toma.
+
+**Fallback still** permite elegir una imagen de la biblioteca. Mantenela cargada y comprobá que reciba imagen antes de armar la agenda. LiveForge sigue saltando clips ilegibles. Si la lista se agota tras un fallo, la imagen queda en Program hasta la próxima toma. El final normal aplica **End on black** o **Return to Program**, según lo elegido. La configuración del respaldo usa el formato 4 de proyecto.
 
 Activá **Arm schedule** y guardá el proyecto para autorizar la ejecución. Al abrir ese proyecto armado, LiveForge puede disparar los horarios vigentes y continuar desde el siguiente clip guardado. El comando `liveforge --project /ruta/al/show.lfproject` abre un proyecto al arrancar. Las copias creadas con **Save as…** y las revisiones anteriores se abren con la agenda desarmada.
 
@@ -91,7 +95,7 @@ Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.29.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.30.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.

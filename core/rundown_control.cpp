@@ -27,6 +27,14 @@ QVariantList Studio::rundownStarts() const
     for (const auto &start : rundownStarts_) {
         const int index = rundownClipIndex(start.clipId);
         QString state = index < 0 ? tr("Missing clip") : tr("Pending");
+        if (start.id == rundownPreloadId_) {
+            if (preload_.state == PreloadState::Preparing)
+                state = tr("Preparing");
+            else if (preload_.state == PreloadState::Ready)
+                state = tr("Ready");
+            else if (preload_.state == PreloadState::Unavailable)
+                state = tr("Unavailable");
+        }
         const auto decision = rundownExecution_.decided.constFind(start.id);
         if (decision != rundownExecution_.decided.cend()) {
             switch (*decision) {
@@ -120,8 +128,12 @@ void Studio::refreshRundownConfiguration()
     QJsonArray starts;
     for (const auto &start : rundownStarts_)
         starts.append(Rundown::toJson(start));
+    const auto *fallback = playlistFallback();
     const auto config = QJsonObject{{"armed", rundownArmed_}, {"starts", starts}, {"clips", clips},
-                                    {"repeat", playlistRepeat_}, {"restoreProgram", playlistRestoreProgram_}};
+                                    {"repeat", playlistRepeat_}, {"restoreProgram", playlistRestoreProgram_},
+                                    {"fallbackId", playlistFallbackId_},
+                                    {"fallbackPath", fallback ? fallback->path : QString{}},
+                                    {"fallbackLoaded", fallback && fallback->loaded}};
     const auto encoded = QJsonDocument(config).toJson(QJsonDocument::Compact);
     if (encoded != rundownConfiguration_) {
         rundownConfiguration_ = encoded;
@@ -132,6 +144,8 @@ void Studio::refreshRundownConfiguration()
 void Studio::loadRundownExecution()
 {
     rundownLock_.reset();
+    if (!std::exchange(rundownPreloadId_, {}).isEmpty())
+        clearNextPlaylistClip();
     rundownExecutionPath_.clear();
     rundownExecution_ = {};
     rundownFailure_.clear();
@@ -204,16 +218,50 @@ bool Studio::checkpointPlaylistTake()
     return false;
 }
 
+void Studio::prepareScheduledCue(const QDateTime &now)
+{
+    const Rundown::Start *upcoming = nullptr;
+    if (pipeline_ && rundownArmed_ && rundownSaved() && !rundownHeld_
+        && !rundownResume_ && !playlistRunning_ && rundownCanTake()) {
+        const auto horizon = now.addMSecs(4000);
+        for (const auto &start : rundownStarts_) {
+            if (start.utc <= now || start.utc > horizon || rundownExecution_.decided.contains(start.id)
+                || rundownClipIndex(start.clipId) < 0)
+                continue;
+            if (!upcoming || start.utc < upcoming->utc
+                || (start.utc == upcoming->utc && start.mode == Rundown::Mode::Hard
+                    && upcoming->mode == Rundown::Mode::Soft))
+                upcoming = &start;
+        }
+    }
+    if (!upcoming) {
+        if (!rundownPreloadId_.isEmpty()) {
+            rundownPreloadId_.clear();
+            clearNextPlaylistClip();
+            emit rundownChanged();
+        }
+        return;
+    }
+    const bool changed = std::exchange(rundownPreloadId_, upcoming->id) != upcoming->id;
+    preparePlaylistClip(rundownClipIndex(upcoming->clipId));
+    if (changed)
+        emit rundownChanged();
+}
+
 void Studio::pollRundown()
 {
-    if (!pipeline_ || !rundownArmed_ || !rundownSaved() || rundownHeld_ || rundownExecutionPath_.isEmpty())
-        return;
     const auto now = QDateTime::currentDateTimeUtc();
+    if (!pipeline_ || !rundownArmed_ || !rundownSaved() || rundownHeld_ || rundownExecutionPath_.isEmpty()) {
+        prepareScheduledCue(now);
+        return;
+    }
     if (!rundownResume_
         && std::none_of(rundownStarts_.cbegin(), rundownStarts_.cend(), [this, &now](const auto &start) {
             return start.utc <= now && !rundownExecution_.decided.contains(start.id);
-        }))
+        })) {
+        prepareScheduledCue(now);
         return;
+    }
     if (!lockRundownExecution())
         return;
 
@@ -246,6 +294,7 @@ void Studio::pollRundown()
         rundownFailure_ = tr("The project changed on disk. Reopen it to run the saved schedule.");
         if (!rundownTracking_)
             rundownLock_.reset();
+        prepareScheduledCue(now);
         emit rundownChanged();
         return;
     }
@@ -261,8 +310,6 @@ void Studio::pollRundown()
         if (!saveRundownExecution(next))
             return;
         rundownResume_ = false;
-        rundownTracking_ = false;
-        stopPlaylist();
         rundownTracking_ = true;
         beginPlaylist(rundownClipIndex(start.clipId));
         return;

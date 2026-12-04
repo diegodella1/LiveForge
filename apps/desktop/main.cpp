@@ -151,18 +151,74 @@ static bool probeRundownInterruption(Studio &studio, const QUrl &project, const 
         return false;
     studio.setRundownArmed(true);
     studio.saveProject(project);
+    bool wasOnAir = false;
+    bool cutToBlack = false;
+    const auto monitor = QObject::connect(&studio, &Studio::selectionChanged, &studio, [&] {
+        if (studio.playlistRunning()) {
+            if (wasOnAir && studio.program() != 2)
+                cutToBlack = true;
+            wasOnAir |= studio.program() == 2;
+        }
+    });
     studio.startPlaylist(0);
     waitFor([] { return false; }, 2850);
-    if (!studio.playlistRunning() || studio.playlistIndex() != 0 || studio.program() != 2
-        || studio.rundownStarts()[0].toMap().value("state") != QStringLiteral("Pending"))
-        return false;
-    if (!waitFor([&] { return studio.playlistIndex() == 1 && studio.program() == 2; }, 5500))
-        return false;
+    const bool softWaited = studio.playlistRunning() && studio.playlistIndex() == 0 && studio.program() == 2
+        && studio.rundownStarts()[0].toMap().value("state") == QStringLiteral("Pending");
+    const bool interrupted = softWaited
+        && waitFor([&] { return studio.playlistIndex() == 1 && studio.program() == 2; }, 5500);
     const auto starts = studio.rundownStarts();
+    QObject::disconnect(monitor);
     studio.setRundownHeld(true);
     studio.stopPlaylist();
-    return starts[0].toMap().value("state") == QStringLiteral("Pending")
+    return interrupted && !cutToBlack && starts[0].toMap().value("state") == QStringLiteral("Pending")
         && starts[1].toMap().value("state") == QStringLiteral("Started");
+}
+
+static bool probeRundownPreload(Studio &studio, const QUrl &project, const QStringList &files)
+{
+    if (files.size() != 2)
+        return false;
+    studio.appendPlaylist({QUrl::fromLocalFile(files[0]), QUrl::fromLocalFile(files[1])});
+    if (!studio.setPlaylistRange(1, 300, 2200))
+        return false;
+    const auto due = QDateTime::currentDateTimeUtc().addSecs(4).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    if (!studio.addRundownStart(1, due, "UTC", 0, true, 5).isEmpty())
+        return false;
+    studio.setRundownArmed(true);
+    studio.saveProject(project);
+    if (!waitFor([&] { return studio.rundownStarts()[0].toMap().value("state") == QStringLiteral("Ready"); }, 3400)
+        || studio.playlistRunning() || studio.program() != 1)
+        return false;
+    return waitFor([&] { return studio.playlistRunning() && studio.playlistIndex() == 1 && studio.program() == 2; }, 5000);
+}
+
+static bool probeRundownFallback(Studio &studio, const QUrl &project, const QStringList &files, const QUrl &recording)
+{
+    if (files.size() != 3 || recording.isEmpty() || studio.addMediaInput(QUrl::fromLocalFile(files[2])) < 0)
+        return false;
+    const auto fallback = studio.mediaInputs().first().toMap();
+    const auto id = fallback.value("id").toString();
+    const int slot = fallback.value("slot").toInt();
+    studio.setPlaylistFallbackId(id);
+    studio.setPlaylistRestoreProgram(true);
+    studio.appendPlaylist({QUrl::fromLocalFile(files[0]), QUrl::fromLocalFile(files[1])});
+    if (!studio.setPlaylistRange(0, 100, 1650))
+        return false;
+    const auto due = QDateTime::currentDateTimeUtc().addSecs(4).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    if (!studio.addRundownStart(0, due, "UTC", 0, true, 10).isEmpty())
+        return false;
+    studio.setRundownArmed(true);
+    studio.saveProject(project);
+    studio.setPlaylistFallbackId({});
+    studio.openProject(project);
+    if (studio.playlistFallbackId() != id || !studio.rundownSaved() || studio.rehearsePlaylist(0).size() != 4)
+        return false;
+    studio.recordTo(recording);
+    const bool played = waitFor([&] { return studio.playlistRunning() && studio.program() == 2; }, 6500)
+        && waitFor([&] { return !studio.playlistRunning() && studio.program() == slot; }, 4500);
+    waitFor([] { return false; }, 1600);
+    studio.stopRecording();
+    return waitFor([&] { return studio.recordState() == "Idle"; }, 7500) && played;
 }
 
 static bool probeGuestReturns(Studio &studio, const QStringList &files, const QDir &directory)
@@ -663,6 +719,11 @@ int main(int argc, char **argv)
         const auto scenario = parser.value(rundownTest);
         if (scenario == "interrupt")
             return probeRundownInterruption(studio, project, parser.values(playlistClip)) ? 0 : 11;
+        if (scenario == "warm")
+            return probeRundownPreload(studio, project, parser.values(playlistClip)) ? 0 : 11;
+        if (scenario == "fallback")
+            return probeRundownFallback(studio, project, parser.values(playlistClip),
+                                        QUrl::fromLocalFile(parser.value(recording))) ? 0 : 11;
         if (scenario == "prepare") {
             if (!prepareRundownProbe(studio, project, parser.values(playlistClip)))
                 return 11;

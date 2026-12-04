@@ -2129,6 +2129,17 @@ ApplicationWindow {
             return row >= 0 && row < playlistList.count
                 && (!studio.playlistRunning || row > studio.playlistIndex)
         }
+        function fallbackChoices(): var {
+            const stills = studio.mediaInputs.filter(input => input.image)
+            const choices = [{name: "None", id: ""}]
+            for (const input of stills) {
+                const state = input.available ? "" : " · Unavailable"
+                choices.push({name: input.name + state, id: input.id})
+            }
+            if (studio.playlistFallbackId && !stills.some(input => input.id === studio.playlistFallbackId))
+                choices.push({name: "Missing still", id: studio.playlistFallbackId})
+            return choices
+        }
         function durationLabel(ms: real): string {
             if (!Number.isFinite(ms) || ms < 0)
                 return ""
@@ -2255,6 +2266,23 @@ ApplicationWindow {
                         else
                             studio.startPlaylist(Math.max(0, playlistList.currentIndex))
                     }
+                }
+            }
+            RowLayout {
+                Label { text: "Fallback still" }
+                ComboBox {
+                    Layout.preferredWidth: 245
+                    model: playlistDialog.fallbackChoices()
+                    textRole: "name"
+                    valueRole: "id"
+                    currentValue: studio.playlistFallbackId
+                    Accessible.name: "Fallback still when the playlist runs out of playable clips"
+                    onActivated: studio.playlistFallbackId = currentValue
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: "Used when no remaining clip plays."
+                    wrapMode: Text.Wrap
                 }
             }
         }

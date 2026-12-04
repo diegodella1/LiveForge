@@ -73,6 +73,10 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 
 **Corte 0.29.** La lista calcula la duración de cada tramo y puede devolver Program a su fuente anterior al terminar. El rundown permite programar inicios por zona horaria, registrar su ejecución y reanudar desde el próximo clip de un proyecto armado. [Prueba de playlist](tools/verify_playlist.py) · [Prueba de programación y recuperación](tools/verify_rundown.py)
 
+**Candidato 0.30.** La mesa precarga el primer clip de un inicio próximo cuando la playlist está detenida. Un inicio duro puede tomar el siguiente clip ya preparado sin insertar negro entre las tomas. La prueba comprueba ambos casos con clips reales. [Prueba de programación y recuperación](tools/verify_rundown.py)
+
+La lista admite una imagen de reemplazo cargada de antemano. Si se agota tras un fallo, la imagen pasa a Program y se conserva hasta la próxima toma. Quedan los respaldos de video y los reintentos del perfil Canal. [Prueba de programación y recuperación](tools/verify_rundown.py)
+
 **Ensayos pendientes.** Repetir el ensayo combinado bajo carga sostenida, medir sincronía y probar la ruta multicámara con pantalla en ambos escritorios. Verificar los dispositivos dedicados para los retornos y completar las rutas de transporte del perfil Producción.
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.

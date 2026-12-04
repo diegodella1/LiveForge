@@ -98,6 +98,7 @@ class Studio final : public QObject {
     Q_PROPERTY(bool playlistRunning READ playlistRunning NOTIFY playlistChanged)
     Q_PROPERTY(bool playlistRepeat READ playlistRepeat WRITE setPlaylistRepeat NOTIFY playlistChanged)
     Q_PROPERTY(bool playlistRestoreProgram READ playlistRestoreProgram WRITE setPlaylistRestoreProgram NOTIFY playlistChanged)
+    Q_PROPERTY(QString playlistFallbackId READ playlistFallbackId WRITE setPlaylistFallbackId NOTIFY playlistChanged)
     Q_PROPERTY(QVariantList rundownStarts READ rundownStarts NOTIFY rundownChanged)
     Q_PROPERTY(bool rundownArmed READ rundownArmed WRITE setRundownArmed NOTIFY rundownChanged)
     Q_PROPERTY(bool rundownHeld READ rundownHeld WRITE setRundownHeld NOTIFY rundownChanged)
@@ -174,6 +175,8 @@ public:
     bool playlistRepeat() const { return playlistRepeat_; }
     void setPlaylistRepeat(bool repeat);
     bool playlistRestoreProgram() const { return playlistRestoreProgram_; }
+    QString playlistFallbackId() const { return playlistFallbackId_; }
+    void setPlaylistFallbackId(const QString &id);
     void setPlaylistRestoreProgram(bool restore);
     QVariantList rundownStarts() const;
     bool rundownArmed() const { return rundownArmed_; }
@@ -634,6 +637,8 @@ private:
     void finishPlaylistClip(bool success);
     void beginPlaylist(int index);
     void endPlaylist(int source, bool clearCheckpoint = true);
+    const MediaInput *playlistFallback() const;
+    int playlistFallbackSource() const;
     QString playlistSourceIdentity(int slot) const;
     static constexpr int rundownStartLimit = 64;
     bool rundownCanTake() const;
@@ -644,7 +649,9 @@ private:
     bool saveRundownExecution(const Rundown::Execution &next);
     bool checkpointPlaylistTake();
     void pollRundown();
+    void prepareScheduledCue(const QDateTime &now);
     void prepareNextPlaylistClip();
+    void preparePlaylistClip(int index);
     void pollNextPlaylistClip();
     void clearNextPlaylistClip();
     void selectClipLane(int lane);
@@ -754,6 +761,7 @@ private:
     bool playlistRunning_ = false;
     bool playlistRepeat_ = false;
     bool playlistRestoreProgram_ = false;
+    QString playlistFallbackId_;
     int playlistPreviousSource_ = -1;
     QString playlistPreviousIdentity_;
     QList<Rundown::Start> rundownStarts_;
@@ -765,6 +773,7 @@ private:
     QByteArray rundownSavedProjectDigest_;
     QString rundownExecutionPath_;
     QString rundownFailure_;
+    QString rundownPreloadId_;
     bool rundownArmed_ = false;
     bool rundownHeld_ = false;
     bool rundownResume_ = false;

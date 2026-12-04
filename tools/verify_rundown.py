@@ -63,6 +63,23 @@ def verify(binary, directory):
     assert json.loads(journal.read_text(encoding="utf-8")) == after
     run(str(binary.resolve()), "--rundown-test", "interrupt", "--playlist-project", str(directory / "interrupt.lfproject"),
         "--playlist-clip", str(first), "--playlist-clip", str(second), env=media_environment(), timeout=18)
+    run(str(binary.resolve()), "--rundown-test", "warm", "--playlist-project", str(directory / "warm.lfproject"),
+        "--playlist-clip", str(first), "--playlist-clip", str(second), env=media_environment(), timeout=15)
+
+    slate = directory / "slate.png"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=lime:s=640x360", "-frames:v", "1", str(slate))
+    fallback = directory / "fallback.lfproject"
+    run(str(binary.resolve()), "--rundown-test", "fallback", "--playlist-project", str(fallback),
+        "--playlist-clip", str(first), "--playlist-clip", str(directory / "missing.mp4"),
+        "--playlist-clip", str(slate), "--record", str(directory / "fallback.mkv"),
+        env=media_environment(), timeout=24)
+    frames = classes(directory / "fallback-00000.mkv")
+    assert frames.count("red") >= 10 and set(frames[-10:]) == {"lime"}, frames
+    fallback_data = json.loads(fallback.read_text(encoding="utf-8"))
+    recorded = json.loads(fallback.with_suffix(".lfproject.rundown").read_text(encoding="utf-8"))
+    assert fallback_data["schemaVersion"] == 4 and fallback_data["playlistFallbackId"] == fallback_data["inputs"][0]["id"]
+    decision = fallback_data["rundown"]["starts"][0]["id"]
+    assert recorded["nextClip"] == "" and recorded["decided"] == {decision: "started"}, recorded
 
     revision = directory / "revision.lfproject"
     marker_path = directory / "revision.out"
@@ -87,7 +104,7 @@ def verify(binary, directory):
             if process.poll() is None:
                 process.kill()
     assert not revision.with_suffix(".lfproject.rundown").exists()
-    print("PASS time-zone transitions, holds, priority, hard interruption, restart, no duplicates and external disarm")
+    print("PASS scheduling, ready cues, hard interruption, fallback, restart, no duplicate takes and external disarm")
 
 
 if __name__ == "__main__":

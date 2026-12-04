@@ -49,6 +49,7 @@ constexpr int playlistLimit = 256;
 constexpr int legacyProjectVersion = 1;
 constexpr int trimProjectVersion = 2;
 constexpr int rundownProjectVersion = 3;
+constexpr int fallbackProjectVersion = 4;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
@@ -156,6 +157,14 @@ Studio::Studio(QObject *parent) : QObject(parent)
     connect(&timer_, &QTimer::timeout, this, &Studio::tick);
     connect(this, &Studio::playlistChanged, this, &Studio::prepareNextPlaylistClip);
     connect(this, &Studio::playlistChanged, this, &Studio::refreshRundownConfiguration);
+    connect(this, &Studio::mediaInputsChanged, this, [this] {
+        if (!playlistFallbackId_.isEmpty())
+            refreshRundownConfiguration();
+    });
+    connect(this, &Studio::nextPlaylistStatusChanged, this, [this] {
+        if (!rundownPreloadId_.isEmpty())
+            emit rundownChanged();
+    });
     rundownTimer_.setInterval(250);
     connect(&rundownTimer_, &QTimer::timeout, this, &Studio::pollRundown);
     connect(this, &Studio::playlistChanged, this, &Studio::probeNextPlaylistDuration);
@@ -2114,9 +2123,15 @@ void Studio::prepareNextPlaylistClip()
 {
     const int index = nextPlaylistIndex();
     if (index < 0 || playlistStarting_.isValid()) {
-        clearNextPlaylistClip();
+        if (rundownPreloadId_.isEmpty())
+            clearNextPlaylistClip();
         return;
     }
+    preparePlaylistClip(index);
+}
+
+void Studio::preparePlaylistClip(int index)
+{
     const auto &entry = playlist_.at(index);
     if (preload_.index == index && preload_.entry == entry)
         return;
@@ -2216,6 +2231,13 @@ QVariantList Studio::rehearsePlaylist(int index) const
     if (playlistRepeat_ && hasReadableFile)
         end = tr("Repeat from the first clip");
     actions.append(QVariantMap{{"action", end}});
+    if (!playlistFallbackId_.isEmpty()) {
+        const auto *fallback = playlistFallback();
+        actions.append(QVariantMap{{"action", tr("Fallback if no clip can play")},
+                                   {"name", fallback ? fallback->name : tr("Missing still image")},
+                                   {"path", fallback ? fallback->path : QString{}},
+                                   {"skipped", playlistFallbackSource() < 0}});
+    }
     return actions;
 }
 
@@ -2292,6 +2314,33 @@ void Studio::setPlaylistRestoreProgram(bool restore)
     emit playlistChanged();
 }
 
+const Studio::MediaInput *Studio::playlistFallback() const
+{
+    const auto found = std::find_if(mediaInputs_.cbegin(), mediaInputs_.cend(), [this](const auto &input) {
+        return input->id == playlistFallbackId_ && input->image;
+    });
+    return found == mediaInputs_.cend() ? nullptr : found->get();
+}
+
+int Studio::playlistFallbackSource() const
+{
+    const auto *fallback = playlistFallback();
+    return fallback && fallback->bin && fallback->decoder
+        && fallback->receivedPicture.load(std::memory_order_acquire) ? fallback->slot : -1;
+}
+
+void Studio::setPlaylistFallbackId(const QString &id)
+{
+    if (playlistFallbackId_ == id)
+        return;
+    if (!id.isEmpty() && std::none_of(mediaInputs_.cbegin(), mediaInputs_.cend(), [&id](const auto &input) {
+        return input->id == id && input->image;
+    }))
+        return;
+    playlistFallbackId_ = id;
+    emit playlistChanged();
+}
+
 QString Studio::playlistSourceIdentity(int slot) const
 {
     if (const auto *entry = mediaInput(slot))
@@ -2342,9 +2391,13 @@ bool Studio::rundownCanTake() const
 
 void Studio::beginPlaylist(int index)
 {
+    if (!playlistRunning_) {
+        playlistPreviousSource_ = program_;
+        playlistPreviousIdentity_ = playlistSourceIdentity(program_);
+    }
     playlistRunning_ = true;
-    playlistPreviousSource_ = program_;
-    playlistPreviousIdentity_ = playlistSourceIdentity(program_);
+    playlistStarting_.invalidate();
+    rundownPreloadId_.clear();
     playlistFailures_ = 0;
     playlistSkipped_ = 0;
     playlistIndex_ = index - 1;
@@ -2422,7 +2475,8 @@ void Studio::advancePlaylist()
             }
             clearNextPlaylistClip();
         } else if ((!prepared || preload_.state != PreloadState::Unavailable) && file.isFile() && file.isReadable()) {
-            takePlaylistSource(blackSource);
+            const int fallback = playlistFailures_ > 0 ? playlistFallbackSource() : -1;
+            takePlaylistSource(fallback >= 0 ? fallback : blackSource);
             release(clip_);
             clearNextPlaylistClip();
             if (entry.range.trimmed())
@@ -2444,6 +2498,12 @@ void Studio::advancePlaylist()
     const bool restore = playlistRestoreProgram_ && !playlistPreviousIdentity_.isEmpty()
         && sceneSourceAvailable(previous) && !usesSource(previous, clipSource)
         && playlistSourceIdentity(previous) == playlistPreviousIdentity_;
+    const int fallback = playlistFailures_ > 0 ? playlistFallbackSource() : -1;
+    if (fallback >= 0) {
+        endPlaylist(fallback);
+        report(tr("Playlist stopped. Fallback on Program: %1.").arg(inputName(fallback)));
+        return;
+    }
     endPlaylist(restore ? previous : blackSource);
     report(playlistSkipped_ > 0 ? tr("Playlist stopped. Skipped %1 unavailable clips.").arg(playlistSkipped_)
                                 : tr("Playlist finished."));
@@ -3001,8 +3061,11 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         return !projectFolder || path.isEmpty() ? path : projectFolder->relativeFilePath(path);
     };
     QJsonArray playlist;
-    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_;
+    const bool hasFallback = !playlistFallbackId_.isEmpty();
+    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback;
     int projectVersion = planned ? rundownProjectVersion : legacyProjectVersion;
+    if (hasFallback)
+        projectVersion = fallbackProjectVersion;
     for (const auto &entry : playlist_) {
         const auto path = relative(entry.path);
         if (planned) {
@@ -3097,6 +3160,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
                         {"graphic", relative(overlayPath_)}};
     if (playlistRestoreProgram_)
         project.insert("playlistRestoreProgram", true);
+    if (hasFallback)
+        project.insert("playlistFallbackId", playlistFallbackId_);
     if (planned) {
         QJsonArray starts;
         for (const auto &start : rundownStarts_)
@@ -3151,8 +3216,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion == legacyProjectVersion || previousVersion == trimProjectVersion
-         || previousVersion == rundownProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= fallbackProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -3213,8 +3277,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if ((projectVersion != legacyProjectVersion && projectVersion != trimProjectVersion
-         && projectVersion != rundownProjectVersion) || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > fallbackProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -3361,7 +3424,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
             const auto fields = entry.toObject();
             clip.path = fields.value("path").toString();
             clip.range = {fields.value("inMs").toInteger(-1), fields.value("outMs").toInteger(-2)};
-            if (projectVersion == rundownProjectVersion)
+            if (projectVersion >= rundownProjectVersion)
                 clip.id = fields.value("id").toString();
         }
         if (projectVersion < rundownProjectVersion)
@@ -3377,7 +3440,12 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     }
     QList<Rundown::Start> restoredStarts;
     bool restoredArmed = false;
-    if (projectVersion == rundownProjectVersion) {
+    const auto restoredFallback = project.value("playlistFallbackId").toString();
+    if (projectVersion == fallbackProjectVersion && (restoredFallback.size() != 36 || QUuid(restoredFallback).isNull())) {
+        report(tr("Invalid playlist fallback."));
+        return false;
+    }
+    if (projectVersion >= rundownProjectVersion) {
         const auto rundown = project.value("rundown").toObject();
         const auto starts = rundown.value("starts");
         const auto armed = rundown.value("armed");
@@ -3564,6 +3632,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     setAuxiliaryMic(project.value("auxiliaryMic").toBool(auxiliaryMic()));
     playlistMediaDurations_.clear();
     playlist_ = std::move(restoredPlaylist);
+    playlistFallbackId_ = projectVersion >= fallbackProjectVersion ? restoredFallback : QString{};
     rundownStarts_ = std::move(restoredStarts);
     rundownArmed_ = restoredArmed;
     rundownHeld_ = false;
