@@ -1821,6 +1821,9 @@ bool Studio::joinSource(GstElement *&source, const QString &description,
         g_object_set(decoder, "uri", url.toEncoded().constData(), nullptr);
         gst_object_unref(decoder);
         auto *sink = element(candidate, "clip_sink");
+        const bool trimmed = initialState == GST_STATE_PAUSED;
+        if (trimmed)
+            g_object_set(sink, "show-preroll-frame", FALSE, nullptr);
         auto *pad = gst_element_get_static_pad(sink, "sink");
         gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, +[](
             GstPad *pad, GstPadProbeInfo *info, gpointer) {
@@ -1837,8 +1840,9 @@ bool Studio::joinSource(GstElement *&source, const QString &description,
         struct ClipReady {
             std::atomic<guint32> *seek;
             bool ready;
+            bool waitForFirstRender;
         };
-        auto *ready = new ClipReady{&playlistSeekSequence_, initialState == GST_STATE_PLAYING};
+        auto *ready = new ClipReady{&playlistSeekSequence_, !trimmed, trimmed};
         gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM), +[](
             GstPad *pad, GstPadProbeInfo *info, gpointer data) {
             auto &ready = *static_cast<ClipReady *>(data);
@@ -1851,6 +1855,9 @@ bool Studio::joinSource(GstElement *&source, const QString &description,
                 return GST_PAD_PROBE_OK;
             }
             if (!ready.ready)
+                return GST_PAD_PROBE_OK;
+            // The next buffer arrives after the sink has rendered the first sought frame.
+            if (std::exchange(ready.waitForFirstRender, false))
                 return GST_PAD_PROBE_OK;
             auto *sink = gst_pad_get_parent_element(pad);
             if (sink) {
