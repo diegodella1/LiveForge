@@ -2148,6 +2148,7 @@ ApplicationWindow {
                             return modelData + (studio.program === 2 ? " · On Program" : " · Loading")
                         if (studio.nextPlaylistIndex === index)
                             return modelData + " · Up next"
+                                + (studio.nextPlaylistStatus ? " · " + studio.nextPlaylistStatus : "")
                         return modelData
                     }
                     highlighted: ListView.isCurrentItem

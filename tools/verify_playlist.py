@@ -131,7 +131,17 @@ def verify(binary, directory):
     assert saved_trim == [{"path": source.name, "inMs": 1550, "outMs": 3980}, blue.name], saved_trim
     silent = classes(record(binary, directory, "trimmed-video-only", [extended, blue], "--playlist-trim"))
     assert 21 <= silent.count("red") <= 27 and silent.index("red") < silent.index("blue"), silent
-    print("PASS rehearsal, live edit, trim and project reload, manual advance, repeat and fallback")
+    incoming = fixture(directory, "blue", sound=True, duration="2.8", name="preload-first")
+    seamless = record(binary, directory, "preload", [incoming, source], "--playlist-preload")
+    frames = classes(seamless)
+    first_end = len(frames) - 1 - list(reversed(frames)).index("blue")
+    second_start = frames.index("lime")
+    assert 1 <= second_start - first_end <= 2 and "red" not in frames, frames
+    current = levels(seamless, 1.3, (750, 1000))
+    upcoming = levels(seamless, second_start / 10 + 0.4, (750, 1000))
+    assert current[0] > 500 and current[1] < 50, current
+    assert upcoming[0] < 50 and upcoming[1] > 500, upcoming
+    print("PASS rehearsal, live edit, trim and project reload, manual advance, repeat, fallback and isolated preload")
 
 
 if __name__ == "__main__":

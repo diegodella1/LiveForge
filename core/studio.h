@@ -90,6 +90,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY playlistChanged)
     Q_PROPERTY(int playlistIndex READ playlistIndex NOTIFY playlistChanged)
     Q_PROPERTY(int nextPlaylistIndex READ nextPlaylistIndex NOTIFY playlistChanged)
+    Q_PROPERTY(QString nextPlaylistStatus READ nextPlaylistStatus NOTIFY nextPlaylistStatusChanged)
     Q_PROPERTY(bool playlistRunning READ playlistRunning NOTIFY playlistChanged)
     Q_PROPERTY(bool playlistRepeat READ playlistRepeat WRITE setPlaylistRepeat NOTIFY playlistChanged)
     Q_PROPERTY(bool tone READ tone NOTIFY statusChanged)
@@ -157,6 +158,7 @@ public:
     QStringList playlistNames() const;
     int playlistIndex() const { return playlistIndex_; }
     int nextPlaylistIndex() const;
+    QString nextPlaylistStatus() const;
     bool playlistRunning() const { return playlistRunning_; }
     bool playlistRepeat() const { return playlistRepeat_; }
     void setPlaylistRepeat(bool repeat);
@@ -291,6 +293,7 @@ signals:
     void monitorLevelChanged();
     void guestReturnsChanged();
     void playlistChanged();
+    void nextPlaylistStatusChanged();
     void monitorFrame(bool program, const QImage &frame);
     void graphicPreview(const QImage &frame);
     void channelOverlayPreview(const QImage &frame);
@@ -583,16 +586,25 @@ private:
         qint64 inMs = 0;
         qint64 outMs = -1;
         bool trimmed() const { return inMs > 0 || outMs >= 0; }
+        bool operator==(const ClipRange &) const = default;
     };
     struct PlaylistEntry {
         QString path;
         ClipRange range;
+        bool operator==(const PlaylistEntry &) const = default;
     };
     static bool validClipRange(const ClipRange &range);
+    GstElement *makeClip(const QUrl &url, int lane, bool trimmed, bool standby,
+                         std::atomic<guint32> &sequence);
+    static bool seekClip(GstElement *clip, const ClipRange &range, std::atomic<guint32> &sequence);
     void openClip(const QUrl &url);
     bool canEditPlaylistClip(int index) const;
     void advancePlaylist();
     void finishPlaylistClip(bool success);
+    void prepareNextPlaylistClip();
+    void pollNextPlaylistClip();
+    void clearNextPlaylistClip();
+    void selectClipLane(int lane);
     void takePlaylistSource(int index);
     bool pushGraphic(const QImage &image);
     void startBrowser(const QString &path);
@@ -602,8 +614,7 @@ private:
     void releaseOutput(Output &output);
     int programRoute(const Output &output) const;
     bool joinSource(GstElement *&source, const QString &description,
-                    const QUrl &url, GstDevice *device, int cameraSlot = 0,
-                    GstState initialState = GST_STATE_PLAYING);
+                    GstDevice *device, int cameraSlot);
 
     QTimer timer_;
     ProgramRelay relay_;
@@ -678,6 +689,19 @@ private:
     QList<PlaylistEntry> playlist_;
     std::optional<ClipRange> pendingPlaylistSeek_;
     std::atomic<guint32> playlistSeekSequence_{GST_SEQNUM_INVALID};
+    enum class PreloadState { Idle, Preparing, Ready, Unavailable };
+    struct PlaylistPreload {
+        GstElement *pipeline = nullptr;
+        PlaylistEntry entry;
+        QElapsedTimer started;
+        std::atomic<guint32> seekSequence{GST_SEQNUM_INVALID};
+        int index = -1;
+        bool needsSeek = false;
+        bool hasFrame = false;
+        bool prerolled = false;
+        PreloadState state = PreloadState::Idle;
+    } preload_;
+    int clipLane_ = 0;
     int playlistIndex_ = -1;
     int playlistFailures_ = 0;
     int playlistSkipped_ = 0;

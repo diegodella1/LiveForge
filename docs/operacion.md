@@ -41,7 +41,9 @@ En el desarrollo posterior a 0.26, `requested_stop_ns` registra la orden de cier
 
 En **Tools → Playlist…**, seleccioná un clip y usá **Dry run…** para revisar qué clips se podrían abrir, cuáles saltaría la lista y si terminaría en negro o volvería al comienzo. Los códecs se comprueban al reproducir. Durante la reproducción podés agregar, reordenar o quitar clips posteriores al que está activo. **Up next** marca la próxima fila y **Next clip** permite avanzar antes de que termine el clip actual. Si el siguiente medio falta, la lista busca el próximo disponible.
 
-En el desarrollo posterior a 0.27, **Trim…** permite elegir el punto de entrada y la salida de un clip en segundos con hasta tres decimales. Dejá la salida vacía para usar el final del archivo. **Dry run…** muestra el intervalo configurado. Los proyectos sin recortes mantienen el formato anterior. Guardar un recorte usa el formato 2 y requiere una compilación que lo admita para volver a abrirlo.
+En la 0.28, **Trim…** permite elegir el punto de entrada y la salida de un clip en segundos con hasta tres decimales. Dejá la salida vacía para usar el final del archivo. **Dry run…** muestra el intervalo configurado. Los proyectos sin recortes mantienen el formato anterior. Guardar un recorte usa el formato 2 y requiere una compilación que lo admita para volver a abrirlo.
+
+Mientras corre la playlist, el próximo clip indica **Preparing**, **Ready** o **Unavailable**. Cuando esté listo, el cambio de clip aprovecha la precarga. Podés mover, borrar o recortar clips próximos. Si cambia el próximo clip o su recorte, la mesa vuelve a prepararlo.
 
 LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos. Si encuentra una copia al arrancar, podés restaurarla como proyecto separado, descartarla o dejarla pendiente desde **Project → Recover unsaved project…**. Al restaurar, Program arranca en negro y las salidas quedan detenidas. Usá **Save as…** para guardar la copia recuperada. La primera ventana que abre LiveForge se reserva el autoguardado hasta que se cierra.
 
@@ -79,7 +81,7 @@ Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.27.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.28.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.
@@ -90,7 +92,7 @@ Descargá el paquete x86-64 o compilalo con CMake y generalo con CPack desde la 
 
 ```sh
 cpack --config build/CPackConfig.cmake -B dist
-sudo apt install ./dist/liveforge_0.27.0_amd64.deb
+sudo apt install ./dist/liveforge_0.28.0_amd64.deb
 ```
 
 Desde la 0.27, las descargas incluyen un inventario SPDX por instalador. El de Ubuntu registra las versiones de los paquetes obligatorios en el entorno de verificación. El de Windows registra los paquetes MSYS2 usados para armar el contenido y el instalador. Los avisos de terceros disponibles se incluyen en `third-party` de Windows y en la documentación de cada paquete de Ubuntu.

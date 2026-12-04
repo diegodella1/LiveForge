@@ -525,6 +525,7 @@ int main(int argc, char **argv)
     const QCommandLineOption playlistLiveEdit("playlist-live-edit", "Reorder three playlist clips while the first plays.");
     const QCommandLineOption playlistNext("playlist-next", "Advance from the first clip past an unavailable clip.");
     const QCommandLineOption playlistTrim("playlist-trim", "Exercise a trimmed segment of the first playlist clip.");
+    const QCommandLineOption playlistPreload("playlist-preload", "Verify the trimmed second clip is ready before the first ends.");
     const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
     const QCommandLineOption isoAudio("iso-audio", "Include source audio in the isolated recording.");
     const QCommandLineOption isoThroughout("iso-throughout", "Keep the isolated clip recording until Program stops.");
@@ -560,7 +561,7 @@ int main(int argc, char **argv)
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
-                       overlappingOutputs, systemCheck, playlistNext, playlistTrim, showGuestReturns, guestReturnsTest});
+                       overlappingOutputs, systemCheck, playlistNext, playlistTrim, playlistPreload, showGuestReturns, guestReturnsTest});
     parser.process(app);
 
     Studio studio;
@@ -863,7 +864,7 @@ int main(int argc, char **argv)
         const auto playlist = parser.values(playlistClip);
         if ((parser.isSet(playlistLiveEdit) || parser.isSet(playlistNext)) && playlist.size() != 3)
             return 2;
-        if (parser.isSet(playlistTrim) && playlist.size() != 2)
+        if ((parser.isSet(playlistTrim) || parser.isSet(playlistPreload)) && playlist.size() != 2)
             return 2;
         const bool isoTest = parser.isSet(iso);
         const bool isoWithAudio = parser.isSet(isoAudio);
@@ -1163,7 +1164,32 @@ int main(int argc, char **argv)
         });
         if (parser.isSet(srt))
             QTimer::singleShot(overlapping ? 16000 : 5000, &app, [&] { studio.stopSrt(); });
+        bool changedPreloadedRange = false;
         if (!playlist.isEmpty()) {
+            if (parser.isSet(playlistPreload)) {
+                QObject::connect(&studio, &Studio::selectionChanged, &app, [&, wasOnAir = false]() mutable {
+                    if (studio.playlistRunning()) {
+                        if (wasOnAir && studio.program() != 2)
+                            app.exit(11);
+                        wasOnAir |= studio.program() == 2;
+                    }
+                });
+                QObject::connect(&studio, &Studio::nextPlaylistStatusChanged, &app, [&] {
+                    if (changedPreloadedRange || studio.nextPlaylistStatus() != QStringLiteral("Ready"))
+                        return;
+                    changedPreloadedRange = true;
+                    QTimer::singleShot(0, &app, [&] {
+                        if (!studio.setPlaylistRange(1, 1550, 3980)
+                            || studio.nextPlaylistStatus() != QStringLiteral("Preparing"))
+                            app.exit(11);
+                    });
+                });
+                QTimer::singleShot(1900, &app, [&] {
+                    if (!changedPreloadedRange || studio.playlistIndex() != 0 || studio.nextPlaylistIndex() != 1
+                        || studio.program() != 2 || studio.nextPlaylistStatus() != QStringLiteral("Ready"))
+                        app.exit(11);
+                });
+            }
             QTimer::singleShot(100, &app, [&] {
                 QList<QUrl> entries;
                 for (const auto &path : playlist)
@@ -1172,6 +1198,10 @@ int main(int argc, char **argv)
                 studio.setPlaylistRepeat(parser.isSet(repeatPlaylist));
                 if (parser.isSet(playlistTrim) && (studio.setPlaylistRange(0, 1550, 1200)
                                                    || !studio.setPlaylistRange(0, 1550, 3980))) {
+                    app.exit(11);
+                    return;
+                }
+                if (parser.isSet(playlistPreload) && !studio.setPlaylistRange(1, 0, 800)) {
                     app.exit(11);
                     return;
                 }

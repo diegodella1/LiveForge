@@ -149,6 +149,7 @@ Studio::Studio(QObject *parent) : QObject(parent)
     scenes_[1] = defaultScene(1);
     timer_.setInterval(16);
     connect(&timer_, &QTimer::timeout, this, &Studio::tick);
+    connect(this, &Studio::playlistChanged, this, &Studio::prepareNextPlaylistClip);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::audioSettingsChanged);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::audioChannelsChanged);
     connect(this, &Studio::cameraInputsChanged, this, &Studio::audioChannelsChanged);
@@ -192,6 +193,7 @@ Studio::~Studio()
     for (auto &output : isolated_)
         releaseOutput(output);
     resetOverlayChannels({});
+    release(preload_.pipeline);
     release(clip_);
     release(mic_);
     for (auto &camera : camera_) {
@@ -232,7 +234,11 @@ bool Studio::start()
         "! queue max-size-time=250000000 leaky=downstream "
         "! appsink name=aux_audio_tap sync=false async=false max-buffers=25 drop=true "
         "audiotestsrc is-live=true wave=sine volume=0.1 ! %2 ! volume name=pilot mute=true ! audio_mix. "
-        "interaudiosrc channel=lf-clip-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
+        "interaudiosrc channel=lf-clip-0-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
+        "! clip_audio_lanes.sink_0 "
+        "interaudiosrc channel=lf-clip-1-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
+        "! clip_audio_lanes.sink_1 "
+        "input-selector name=clip_audio_lanes sync-streams=false "
         "! %2 ! level name=clip_meter interval=100000000 ! volume name=clip_trim ! tee name=clip_audio "
         "clip_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=clip_volume mute=true ! audio_mix. "
         "clip_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_clip mute=true ! aux_mix. "
@@ -240,6 +246,8 @@ bool Studio::start()
         "! %2 ! level name=mic_meter interval=100000000 ! volume name=mic_volume mute=true ! tee name=mic_audio "
         "mic_audio. ! queue max-size-time=200000000 leaky=downstream ! audio_mix. "
         "mic_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_mic mute=true ! aux_mix. "
+        "intervideosrc channel=lf-clip-0-v timeout=18446744073709551615 ! clip_video_lanes.sink_0 "
+        "intervideosrc channel=lf-clip-1-v timeout=18446744073709551615 ! clip_video_lanes.sink_1 "
         "input-selector name=preview sync-streams=false ! tee name=preview_video "
         "intervideosrc channel=lf-graphic timeout=18446744073709551615 ! %3 "
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%4 "
@@ -262,7 +270,7 @@ bool Studio::start()
     for (int index = 0; index < sceneSource; ++index) {
         const QString feed[] = {"videotestsrc is-live=true pattern=smpte",
                                 "videotestsrc is-live=true pattern=black",
-                                "intervideosrc channel=lf-clip-v timeout=18446744073709551615",
+                                "input-selector name=clip_video_lanes sync-streams=false",
                                 "intervideosrc channel=lf-camera-0",
                                 "intervideosrc channel=lf-camera-1"};
         graph += QStringLiteral(
@@ -316,6 +324,7 @@ bool Studio::start()
         return false;
     }
 
+    selectClipLane(0);
     relay_.attach(pipeline_);
     auto *graphic = element(pipeline_, "graphic");
     auto *graphicCaps = gst_caps_from_string(overlayVideo);
@@ -1784,8 +1793,7 @@ void Studio::pollMicrophone()
     }
 }
 
-bool Studio::joinSource(GstElement *&source, const QString &description,
-                        const QUrl &url, GstDevice *device, int cameraSlot, GstState initialState)
+bool Studio::joinSource(GstElement *&source, const QString &description, GstDevice *device, int cameraSlot)
 {
     QString error;
     auto *candidate = parse(description, error);
@@ -1793,100 +1801,128 @@ bool Studio::joinSource(GstElement *&source, const QString &description,
         report(error);
         return false;
     }
-    if (device) {
-        auto *capture = gst_device_create_element(device, "capture");
-        auto *entry = element(candidate, "video_input");
-        if (!capture || !gst_bin_add(GST_BIN(candidate), capture)) {
-            if (capture)
-                gst_object_unref(capture);
-            gst_object_unref(entry);
-            gst_object_unref(candidate);
-            report(tr("Camera could not be opened."));
-            return false;
-        }
-        auto *counter = element(candidate, "camera_counter");
-        g_signal_connect(counter, "handoff", G_CALLBACK(+[](GstElement *, GstBuffer *, gpointer data) {
-            static_cast<std::atomic_uint *>(data)->fetch_add(1, std::memory_order_relaxed);
-        }), &camera_[cameraSlot].frames);
-        gst_object_unref(counter);
-        const bool linked = gst_element_link(capture, entry);
+    auto *capture = gst_device_create_element(device, "capture");
+    auto *entry = element(candidate, "video_input");
+    if (!capture || !gst_bin_add(GST_BIN(candidate), capture)) {
+        if (capture)
+            gst_object_unref(capture);
         gst_object_unref(entry);
-        if (!linked) {
-            gst_object_unref(candidate);
-            report(tr("Camera format is unavailable."));
-            return false;
-        }
-    } else {
-        auto *decoder = element(candidate, "decoder");
-        g_object_set(decoder, "uri", url.toEncoded().constData(), nullptr);
-        gst_object_unref(decoder);
-        auto *sink = element(candidate, "clip_sink");
-        const bool trimmed = initialState == GST_STATE_PAUSED;
-        if (trimmed)
-            g_object_set(sink, "show-preroll-frame", FALSE, nullptr);
-        auto *pad = gst_element_get_static_pad(sink, "sink");
-        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, +[](
-            GstPad *pad, GstPadProbeInfo *info, gpointer) {
-            if (GST_EVENT_TYPE(gst_pad_probe_info_get_event(info)) == GST_EVENT_EOS) {
-                auto *sink = gst_pad_get_parent_element(pad);
-                if (sink) {
-                    gst_element_post_message(sink, gst_message_new_application(
-                        GST_OBJECT(sink), gst_structure_new_empty("liveforge-clip-ended")));
-                    gst_object_unref(sink);
-                }
-            }
-            return GST_PAD_PROBE_OK;
-        }, nullptr, nullptr);
-        struct ClipReady {
-            std::atomic<guint32> *seek;
-            bool ready;
-            bool waitForFirstRender;
-        };
-        auto *ready = new ClipReady{&playlistSeekSequence_, !trimmed, trimmed};
-        gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM), +[](
-            GstPad *pad, GstPadProbeInfo *info, gpointer data) {
-            auto &ready = *static_cast<ClipReady *>(data);
-            if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
-                auto *event = gst_pad_probe_info_get_event(info);
-                if (GST_EVENT_TYPE(event) == GST_EVENT_SEGMENT) {
-                    const auto expected = ready.seek->load(std::memory_order_acquire);
-                    ready.ready = ready.ready || (expected != GST_SEQNUM_INVALID && gst_event_get_seqnum(event) == expected);
-                }
-                return GST_PAD_PROBE_OK;
-            }
-            if (!ready.ready)
-                return GST_PAD_PROBE_OK;
-            // The next buffer arrives after the sink has rendered the first sought frame.
-            if (std::exchange(ready.waitForFirstRender, false))
-                return GST_PAD_PROBE_OK;
-            auto *sink = gst_pad_get_parent_element(pad);
-            if (sink) {
-                gst_element_post_message(sink, gst_message_new_application(
-                    GST_OBJECT(sink), gst_structure_new_empty("liveforge-clip-frame")));
-                gst_object_unref(sink);
-            }
-            return GST_PAD_PROBE_REMOVE;
-        }, ready, +[](gpointer data) { delete static_cast<ClipReady *>(data); });
-        gst_object_unref(pad);
-        gst_object_unref(sink);
+        gst_object_unref(candidate);
+        report(tr("Camera could not be opened."));
+        return false;
+    }
+    auto *counter = element(candidate, "camera_counter");
+    g_signal_connect(counter, "handoff", G_CALLBACK(+[](GstElement *, GstBuffer *, gpointer data) {
+        static_cast<std::atomic_uint *>(data)->fetch_add(1, std::memory_order_relaxed);
+    }), &camera_[cameraSlot].frames);
+    gst_object_unref(counter);
+    const bool linked = gst_element_link(capture, entry);
+    gst_object_unref(entry);
+    if (!linked) {
+        gst_object_unref(candidate);
+        report(tr("Camera format is unavailable."));
+        return false;
     }
     release(source);
     source = candidate;
-    if (device)
-        camera_[cameraSlot].frames.store(0, std::memory_order_relaxed);
-    if (gst_element_set_state(source, initialState) == GST_STATE_CHANGE_FAILURE) {
+    camera_[cameraSlot].frames.store(0, std::memory_order_relaxed);
+    if (gst_element_set_state(source, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
         release(source);
         report(tr("Source could not be started."));
         return false;
     }
-    if (!device) {
-        if (!playlistRunning_)
-            clipPath_ = url.toLocalFile();
-        sourceState_ = tr("Clip loading");
-        updateMix(1);
-    }
     emit statusChanged();
     return true;
+}
+
+GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool standby,
+                            std::atomic<guint32> &sequence)
+{
+    QString graph = QStringLiteral(
+        "uridecodebin name=decoder caps=\"video/x-raw; audio/x-raw\" "
+        "decoder. ! queue ! video/x-raw ! videoconvert ! videoscale add-borders=true ! videorate "
+        "! %1 ! tee name=clip_video_output "
+        "clip_video_output. ! queue ! intervideosink name=clip_sink channel=lf-clip-%3-v "
+        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
+        "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-%3-a async=false "
+    ).arg(video, audio, QString::number(lane));
+    if (lane == 0 && !standby) {
+        graph += QStringLiteral(
+            "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-clip-iso-v async=false "
+            "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-iso-a async=false");
+    }
+    QString error;
+    auto *candidate = parse(graph, error);
+    if (!candidate) {
+        if (!standby)
+            report(error);
+        return nullptr;
+    }
+    auto *decoder = element(candidate, "decoder");
+    g_object_set(decoder, "uri", url.toEncoded().constData(), nullptr);
+    gst_object_unref(decoder);
+
+    auto *sink = element(candidate, "clip_sink");
+    if (trimmed && !standby)
+        g_object_set(sink, "show-preroll-frame", FALSE, nullptr);
+    auto *pad = gst_element_get_static_pad(sink, "sink");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, +[](
+        GstPad *pad, GstPadProbeInfo *info, gpointer) {
+        if (GST_EVENT_TYPE(gst_pad_probe_info_get_event(info)) == GST_EVENT_EOS) {
+            auto *sink = gst_pad_get_parent_element(pad);
+            if (sink) {
+                gst_element_post_message(sink, gst_message_new_application(
+                    GST_OBJECT(sink), gst_structure_new_empty("liveforge-clip-ended")));
+                gst_object_unref(sink);
+            }
+        }
+        return GST_PAD_PROBE_OK;
+    }, nullptr, nullptr);
+    struct ClipReady {
+        std::atomic<guint32> *seek;
+        bool ready;
+        bool waitForFirstRender;
+    };
+    auto *ready = new ClipReady{&sequence, !trimmed, trimmed && !standby};
+    gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM), +[](
+        GstPad *pad, GstPadProbeInfo *info, gpointer data) {
+        auto &ready = *static_cast<ClipReady *>(data);
+        if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+            auto *event = gst_pad_probe_info_get_event(info);
+            if (GST_EVENT_TYPE(event) == GST_EVENT_SEGMENT) {
+                const auto expected = ready.seek->load(std::memory_order_acquire);
+                ready.ready = ready.ready || (expected != GST_SEQNUM_INVALID && gst_event_get_seqnum(event) == expected);
+            }
+            return GST_PAD_PROBE_OK;
+        }
+        if (!ready.ready || std::exchange(ready.waitForFirstRender, false))
+            return GST_PAD_PROBE_OK;
+        auto *sink = gst_pad_get_parent_element(pad);
+        if (sink) {
+            gst_element_post_message(sink, gst_message_new_application(
+                GST_OBJECT(sink), gst_structure_new_empty("liveforge-clip-frame")));
+            gst_object_unref(sink);
+        }
+        return GST_PAD_PROBE_REMOVE;
+    }, ready, +[](gpointer data) { delete static_cast<ClipReady *>(data); });
+    gst_object_unref(pad);
+    gst_object_unref(sink);
+    return candidate;
+}
+
+bool Studio::seekClip(GstElement *clip, const ClipRange &range, std::atomic<guint32> &sequence)
+{
+    auto *seek = gst_event_new_seek(1.0, GST_FORMAT_TIME,
+        GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
+        GST_SEEK_TYPE_SET, range.inMs * qint64(GST_MSECOND),
+        range.outMs >= 0 ? GST_SEEK_TYPE_SET : GST_SEEK_TYPE_NONE,
+        range.outMs >= 0 ? range.outMs * qint64(GST_MSECOND) : -1);
+    sequence.store(gst_event_get_seqnum(seek), std::memory_order_release);
+    // The linked video sink routes the seek for media with a video track alone.
+    auto *picture = element(clip, "clip_sink");
+    const bool accepted = gst_element_send_event(picture, seek);
+    gst_object_unref(picture);
+    return accepted;
 }
 
 void Studio::loadClip(const QUrl &url)
@@ -1910,16 +1946,22 @@ void Studio::loadClip(const QUrl &url)
 
 void Studio::openClip(const QUrl &url)
 {
-    joinSource(clip_, QStringLiteral(
-        "uridecodebin name=decoder caps=\"video/x-raw; audio/x-raw\" "
-        "decoder. ! queue ! video/x-raw ! videoconvert ! videoscale add-borders=true ! videorate "
-        "! %1 ! tee name=clip_video_output "
-        "clip_video_output. ! queue ! intervideosink name=clip_sink channel=lf-clip-v "
-        "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-clip-iso-v async=false "
-        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
-        "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-a async=false "
-        "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-iso-a async=false"
-    ).arg(video, audio), url, nullptr, 0, pendingPlaylistSeek_ ? GST_STATE_PAUSED : GST_STATE_PLAYING);
+    const bool trimmed = pendingPlaylistSeek_.has_value();
+    auto *candidate = makeClip(url, clipLane_, trimmed, false, playlistSeekSequence_);
+    if (!candidate)
+        return;
+    release(clip_);
+    clip_ = candidate;
+    if (gst_element_set_state(clip_, trimmed ? GST_STATE_PAUSED : GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        release(clip_);
+        report(tr("Source could not be started."));
+        return;
+    }
+    if (!playlistRunning_)
+        clipPath_ = url.toLocalFile();
+    sourceState_ = tr("Clip loading");
+    updateMix(1);
+    emit statusChanged();
 }
 
 void Studio::playClip(bool play)
@@ -1948,6 +1990,107 @@ int Studio::nextPlaylistIndex() const
     if (next < playlist_.size())
         return next;
     return playlistRepeat_ ? 0 : -1;
+}
+
+QString Studio::nextPlaylistStatus() const
+{
+    switch (preload_.state) {
+    case PreloadState::Idle: return {};
+    case PreloadState::Preparing: return tr("Preparing");
+    case PreloadState::Ready: return tr("Ready");
+    case PreloadState::Unavailable: return tr("Unavailable");
+    }
+    return {};
+}
+
+void Studio::clearNextPlaylistClip()
+{
+    release(preload_.pipeline);
+    preload_.started.invalidate();
+    preload_.index = -1;
+    if (std::exchange(preload_.state, PreloadState::Idle) != PreloadState::Idle)
+        emit nextPlaylistStatusChanged();
+}
+
+void Studio::prepareNextPlaylistClip()
+{
+    const int index = nextPlaylistIndex();
+    if (index < 0 || playlistStarting_.isValid()) {
+        clearNextPlaylistClip();
+        return;
+    }
+    const auto &entry = playlist_.at(index);
+    if (preload_.index == index && preload_.entry == entry)
+        return;
+    clearNextPlaylistClip();
+    preload_.index = index;
+    preload_.entry = entry;
+    preload_.needsSeek = entry.range.trimmed();
+    preload_.hasFrame = false;
+    preload_.prerolled = false;
+    preload_.seekSequence.store(GST_SEQNUM_INVALID, std::memory_order_relaxed);
+    const QFileInfo file(entry.path);
+    if (file.isFile() && file.isReadable()) {
+        preload_.pipeline = makeClip(QUrl::fromLocalFile(file.filePath()), 1 - clipLane_,
+                                    preload_.needsSeek, true, preload_.seekSequence);
+    }
+    if (preload_.pipeline
+        && gst_element_set_state(preload_.pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE) {
+        preload_.started.start();
+        preload_.state = PreloadState::Preparing;
+    } else {
+        release(preload_.pipeline);
+        preload_.state = PreloadState::Unavailable;
+    }
+    emit nextPlaylistStatusChanged();
+}
+
+void Studio::pollNextPlaylistClip()
+{
+    if (!preload_.pipeline)
+        return;
+    bool failed = false;
+    while (auto *item = message(preload_.pipeline)) {
+        const auto type = GST_MESSAGE_TYPE(item);
+        if (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS) {
+            failed = true;
+        } else if (type == GST_MESSAGE_ASYNC_DONE && GST_MESSAGE_SRC(item) == GST_OBJECT(preload_.pipeline)) {
+            if (std::exchange(preload_.needsSeek, false))
+                failed = !seekClip(preload_.pipeline, preload_.entry.range, preload_.seekSequence);
+            else
+                preload_.prerolled = true;
+        } else if (type == GST_MESSAGE_APPLICATION) {
+            const auto *data = gst_message_get_structure(item);
+            preload_.hasFrame |= gst_structure_has_name(data, "liveforge-clip-frame");
+            failed = gst_structure_has_name(data, "liveforge-clip-ended");
+        }
+        gst_message_unref(item);
+        if (failed)
+            break;
+    }
+    if (failed || (preload_.started.isValid() && preload_.started.hasExpired(7000))) {
+        release(preload_.pipeline);
+        preload_.started.invalidate();
+        preload_.state = PreloadState::Unavailable;
+        emit nextPlaylistStatusChanged();
+    } else if (preload_.state == PreloadState::Preparing && preload_.hasFrame && preload_.prerolled) {
+        preload_.started.invalidate();
+        preload_.state = PreloadState::Ready;
+        emit nextPlaylistStatusChanged();
+    }
+}
+
+void Studio::selectClipLane(int lane)
+{
+    const auto name = QByteArray("sink_") + QByteArray::number(lane);
+    for (const auto *selectorName : {"clip_video_lanes", "clip_audio_lanes"}) {
+        auto *selector = element(pipeline_, selectorName);
+        auto *pad = gst_element_get_static_pad(selector, name.constData());
+        g_object_set(selector, "active-pad", pad, nullptr);
+        gst_object_unref(pad);
+        gst_object_unref(selector);
+    }
+    clipLane_ = lane;
 }
 
 QVariantList Studio::rehearsePlaylist(int index) const
@@ -2080,6 +2223,8 @@ void Studio::stopPlaylist()
     playlistIndex_ = -1;
     takePlaylistSource(blackSource);
     release(clip_);
+    clearNextPlaylistClip();
+    selectClipLane(0);
     sourceState_ = tr("No clip");
     emit playlistChanged();
     emit statusChanged();
@@ -2087,8 +2232,6 @@ void Studio::stopPlaylist()
 
 void Studio::advancePlaylist()
 {
-    takePlaylistSource(blackSource);
-    release(clip_);
     pendingPlaylistSeek_.reset();
     playlistSeekSequence_.store(GST_SEQNUM_INVALID, std::memory_order_relaxed);
     while (playlistFailures_ < playlist_.size()) {
@@ -2099,7 +2242,25 @@ void Studio::advancePlaylist()
 
         const auto &entry = playlist_.at(playlistIndex_);
         const QFileInfo file(entry.path);
-        if (file.isFile() && file.isReadable()) {
+        const bool prepared = preload_.index == next && preload_.entry == entry;
+        if (prepared && preload_.state == PreloadState::Ready) {
+            if (gst_element_set_state(preload_.pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE) {
+                auto *previous = clip_;
+                clip_ = std::exchange(preload_.pipeline, nullptr);
+                selectClipLane(1 - clipLane_);
+                clearNextPlaylistClip();
+                sourceState_ = tr("Clip playing");
+                takePlaylistSource(clipSource);
+                release(previous);
+                emit playlistChanged();
+                emit statusChanged();
+                return;
+            }
+            clearNextPlaylistClip();
+        } else if ((!prepared || preload_.state != PreloadState::Unavailable) && file.isFile() && file.isReadable()) {
+            takePlaylistSource(blackSource);
+            release(clip_);
+            clearNextPlaylistClip();
             if (entry.range.trimmed())
                 pendingPlaylistSeek_ = entry.range;
             openClip(QUrl::fromLocalFile(file.filePath()));
@@ -2388,7 +2549,7 @@ bool Studio::connectCamera(GstDevice *device, int slot, const QString &key)
         "! %1 ! identity name=camera_counter signal-handoffs=true ! tee name=camera_video_output "
         "camera_video_output. ! queue ! intervideosink channel=lf-camera-%2 "
         "camera_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-camera-iso-%2 async=false"
-    ).arg(video, QString::number(slot)), {}, device, slot);
+    ).arg(video, QString::number(slot)), device, slot);
     if (loaded || !camera.pipeline) {
         auto *name = gst_device_get_display_name(device);
         camera.name = QString::fromUtf8(name);
@@ -4224,17 +4385,7 @@ void Studio::pollClip()
         } else if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_ASYNC_DONE
                    && GST_MESSAGE_SRC(item) == GST_OBJECT(clip_) && pendingPlaylistSeek_) {
             const auto range = *std::exchange(pendingPlaylistSeek_, std::nullopt);
-            auto *seek = gst_event_new_seek(1.0, GST_FORMAT_TIME,
-                GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
-                GST_SEEK_TYPE_SET, range.inMs * qint64(GST_MSECOND),
-                range.outMs >= 0 ? GST_SEEK_TYPE_SET : GST_SEEK_TYPE_NONE,
-                range.outMs >= 0 ? range.outMs * qint64(GST_MSECOND) : -1);
-            playlistSeekSequence_.store(gst_event_get_seqnum(seek), std::memory_order_release);
-            // The linked video sink also routes seeks for clips without an audio track.
-            auto *picture = element(clip_, "clip_sink");
-            const bool accepted = gst_element_send_event(picture, seek);
-            gst_object_unref(picture);
-            if (!accepted
+            if (!seekClip(clip_, range, playlistSeekSequence_)
                 || gst_element_set_state(clip_, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
                 gst_message_unref(item);
                 finishPlaylistClip(false);
@@ -4326,6 +4477,7 @@ void Studio::tick()
     }
     pollMicrophone();
     pollMediaInputs();
+    pollNextPlaylistClip();
     pollClip();
     if (playlistRunning_ && playlistStarting_.isValid() && playlistStarting_.hasExpired(7000))
         finishPlaylistClip(false);
@@ -4362,6 +4514,7 @@ void Studio::tick()
             stopBackupRecording();
             stopIso();
             stopBrowser();
+            clearNextPlaylistClip();
             resetOverlayChannels({});
             clearMediaInputs();
             clearNestedSceneLinks();
