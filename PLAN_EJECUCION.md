@@ -71,6 +71,8 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 
 **Corte 0.28.** La playlist conserva los recortes al recuperar una revisión y prepara el siguiente clip en una ruta de audio y video aparte. El ensayo verifica el corte directo en la grabación de Program y la regeneración de la precarga al editar el próximo recorte. [Prueba de playlist](tools/verify_playlist.py)
 
+**Desarrollo posterior.** La lista calcula la duración de cada tramo y puede devolver Program a su fuente anterior al terminar. El ensayo incluye un clip faltante al final de la lista y la restauración de esa opción al reabrir el proyecto. [Prueba de playlist](tools/verify_playlist.py)
+
 **Ensayos pendientes.** Repetir el ensayo combinado bajo carga sostenida, medir sincronía y probar la ruta multicámara con pantalla en ambos escritorios. Verificar los dispositivos dedicados para los retornos y completar las rutas de transporte del perfil Producción.
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.

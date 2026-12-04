@@ -9,6 +9,8 @@
 #include <vector>
 
 #include <QElapsedTimer>
+#include <QFutureWatcher>
+#include <QHash>
 #include <QImage>
 #include <QJsonArray>
 #include <QObject>
@@ -88,11 +90,13 @@ class Studio final : public QObject {
     Q_PROPERTY(int auxiliaryExcludedSource READ auxiliaryExcludedSource NOTIFY auxiliaryExcludedSourceChanged)
     Q_PROPERTY(qreal peak READ peak NOTIFY meterChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY playlistChanged)
+    Q_PROPERTY(QVariantList playlistDurations READ playlistDurations NOTIFY playlistDurationsChanged)
     Q_PROPERTY(int playlistIndex READ playlistIndex NOTIFY playlistChanged)
     Q_PROPERTY(int nextPlaylistIndex READ nextPlaylistIndex NOTIFY playlistChanged)
     Q_PROPERTY(QString nextPlaylistStatus READ nextPlaylistStatus NOTIFY nextPlaylistStatusChanged)
     Q_PROPERTY(bool playlistRunning READ playlistRunning NOTIFY playlistChanged)
     Q_PROPERTY(bool playlistRepeat READ playlistRepeat WRITE setPlaylistRepeat NOTIFY playlistChanged)
+    Q_PROPERTY(bool playlistRestoreProgram READ playlistRestoreProgram WRITE setPlaylistRestoreProgram NOTIFY playlistChanged)
     Q_PROPERTY(bool tone READ tone NOTIFY statusChanged)
 public:
     explicit Studio(QObject *parent = nullptr);
@@ -156,12 +160,15 @@ public:
     void setAuxiliaryMic(bool enabled);
     qreal peak() const { return peak_; }
     QStringList playlistNames() const;
+    QVariantList playlistDurations() const;
     int playlistIndex() const { return playlistIndex_; }
     int nextPlaylistIndex() const;
     QString nextPlaylistStatus() const;
     bool playlistRunning() const { return playlistRunning_; }
     bool playlistRepeat() const { return playlistRepeat_; }
     void setPlaylistRepeat(bool repeat);
+    bool playlistRestoreProgram() const { return playlistRestoreProgram_; }
+    void setPlaylistRestoreProgram(bool restore);
     bool tone() const { return tone_; }
     unsigned cameraFrames(int slot = 0) const
     {
@@ -293,6 +300,7 @@ signals:
     void monitorLevelChanged();
     void guestReturnsChanged();
     void playlistChanged();
+    void playlistDurationsChanged();
     void nextPlaylistStatusChanged();
     void monitorFrame(bool program, const QImage &frame);
     void graphicPreview(const QImage &frame);
@@ -594,6 +602,9 @@ private:
         bool operator==(const PlaylistEntry &) const = default;
     };
     static bool validClipRange(const ClipRange &range);
+    qint64 playlistDuration(const PlaylistEntry &entry) const;
+    void probeNextPlaylistDuration();
+    void readPlayingDuration(GstElement *clip, const PlaylistEntry &entry);
     GstElement *makeClip(const QUrl &url, int lane, bool trimmed, bool standby,
                          std::atomic<guint32> &sequence);
     static bool seekClip(GstElement *clip, const ClipRange &range, std::atomic<guint32> &sequence);
@@ -601,6 +612,8 @@ private:
     bool canEditPlaylistClip(int index) const;
     void advancePlaylist();
     void finishPlaylistClip(bool success);
+    void endPlaylist(int source);
+    QString playlistSourceIdentity(int slot) const;
     void prepareNextPlaylistClip();
     void pollNextPlaylistClip();
     void clearNextPlaylistClip();
@@ -687,6 +700,9 @@ private:
     std::atomic_uint micBuffers_{0};
     QElapsedTimer playlistStarting_;
     QList<PlaylistEntry> playlist_;
+    QHash<QString, qint64> playlistMediaDurations_;
+    QFutureWatcher<qint64> playlistDurationProbe_;
+    QString playlistDurationPath_;
     std::optional<ClipRange> pendingPlaylistSeek_;
     std::atomic<guint32> playlistSeekSequence_{GST_SEQNUM_INVALID};
     enum class PreloadState { Idle, Preparing, Ready, Unavailable };
@@ -707,6 +723,9 @@ private:
     int playlistSkipped_ = 0;
     bool playlistRunning_ = false;
     bool playlistRepeat_ = false;
+    bool playlistRestoreProgram_ = false;
+    int playlistPreviousSource_ = -1;
+    QString playlistPreviousIdentity_;
     struct CameraInput {
         GstElement *pipeline = nullptr;
         QString name;

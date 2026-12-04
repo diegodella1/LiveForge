@@ -526,6 +526,8 @@ int main(int argc, char **argv)
     const QCommandLineOption playlistNext("playlist-next", "Advance from the first clip past an unavailable clip.");
     const QCommandLineOption playlistTrim("playlist-trim", "Exercise a trimmed segment of the first playlist clip.");
     const QCommandLineOption playlistPreload("playlist-preload", "Verify the trimmed second clip is ready before the first ends.");
+    const QCommandLineOption playlistTimingTest("playlist-timing-test", "Verify discovered and trimmed playlist durations.");
+    const QCommandLineOption playlistReturn("playlist-return", "Restore the previous Program source after the playlist ends.");
     const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
     const QCommandLineOption isoAudio("iso-audio", "Include source audio in the isolated recording.");
     const QCommandLineOption isoThroughout("iso-throughout", "Keep the isolated clip recording until Program stops.");
@@ -561,7 +563,8 @@ int main(int argc, char **argv)
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
-                       overlappingOutputs, systemCheck, playlistNext, playlistTrim, playlistPreload, showGuestReturns, guestReturnsTest});
+                       overlappingOutputs, systemCheck, playlistNext, playlistTrim, playlistPreload, playlistTimingTest, playlistReturn,
+                       showGuestReturns, guestReturnsTest});
     parser.process(app);
 
     Studio studio;
@@ -582,6 +585,26 @@ int main(int argc, char **argv)
     }
     if (!studio.start())
         qWarning().noquote() << studio.notice();
+    if (parser.isSet(playlistTimingTest)) {
+        const auto paths = parser.values(playlistClip);
+        if (paths.size() != 4)
+            return 2;
+        QList<QUrl> entries;
+        for (const auto &path : paths)
+            entries.append(QUrl::fromLocalFile(path));
+        studio.appendPlaylist(entries);
+        if (!studio.setPlaylistRange(0, 500, 5000)
+            || !waitFor([&] { return studio.playlistDurations().at(3).toLongLong() > 0; }, 8500))
+            return 11;
+        const auto durations = studio.playlistDurations();
+        const auto rehearsal = studio.rehearsePlaylist(0);
+        const bool valid = durations[0].toLongLong() == 1300
+            && durations[1].toLongLong() == -1 && durations[2].toLongLong() == -1
+            && std::abs(durations[3].toLongLong() - 2800) < 75
+            && rehearsal[0].toMap().value("durationMs").toLongLong() == 1300
+            && !studio.playlistRunning() && studio.program() == 1;
+        return valid ? 0 : 11;
+    }
     if (parser.isSet(guestReturnsTest)) {
         const bool passed = probeGuestReturns(studio, parser.values(bankFile), QDir(parser.value(guestReturnsTest)));
         std::fprintf(stderr, "Four independent guest returns: %s (%s)\n",
@@ -864,7 +887,8 @@ int main(int argc, char **argv)
         const auto playlist = parser.values(playlistClip);
         if ((parser.isSet(playlistLiveEdit) || parser.isSet(playlistNext)) && playlist.size() != 3)
             return 2;
-        if ((parser.isSet(playlistTrim) || parser.isSet(playlistPreload)) && playlist.size() != 2)
+        if ((parser.isSet(playlistTrim) || parser.isSet(playlistPreload) || parser.isSet(playlistReturn))
+            && playlist.size() != 2)
             return 2;
         const bool isoTest = parser.isSet(iso);
         const bool isoWithAudio = parser.isSet(isoAudio);
@@ -1166,6 +1190,12 @@ int main(int argc, char **argv)
             QTimer::singleShot(overlapping ? 16000 : 5000, &app, [&] { studio.stopSrt(); });
         bool changedPreloadedRange = false;
         if (!playlist.isEmpty()) {
+            if (parser.isSet(playlistReturn)) {
+                QTimer::singleShot(3700, &app, [&] {
+                    if (studio.playlistRunning() || studio.program() != 0)
+                        app.exit(11);
+                });
+            }
             if (parser.isSet(playlistPreload)) {
                 QObject::connect(&studio, &Studio::selectionChanged, &app, [&, wasOnAir = false]() mutable {
                     if (studio.playlistRunning()) {
@@ -1196,6 +1226,7 @@ int main(int argc, char **argv)
                     entries.append(QUrl::fromLocalFile(path));
                 studio.appendPlaylist(entries);
                 studio.setPlaylistRepeat(parser.isSet(repeatPlaylist));
+                studio.setPlaylistRestoreProgram(parser.isSet(playlistReturn));
                 if (parser.isSet(playlistTrim) && (studio.setPlaylistRange(0, 1550, 1200)
                                                    || !studio.setPlaylistRange(0, 1550, 3980))) {
                     app.exit(11);
@@ -1220,9 +1251,14 @@ int main(int argc, char **argv)
                     }
                     while (!studio.playlistNames().isEmpty())
                         studio.removePlaylistClip(0);
+                    studio.setPlaylistRestoreProgram(false);
                     studio.openProject(project);
                     const auto media = studio.checkMediaFiles();
                     if (studio.playlistNames().size() != entries.size() || media.size() != entries.size()) {
+                        app.exit(11);
+                        return;
+                    }
+                    if (studio.playlistRestoreProgram() != parser.isSet(playlistReturn)) {
                         app.exit(11);
                         return;
                     }
@@ -1258,6 +1294,14 @@ int main(int argc, char **argv)
                         app.exit(11);
                         return;
                     }
+                }
+                if (parser.isSet(playlistReturn)) {
+                    if (rehearsal.constLast().toMap().value("action") != QStringLiteral("Return to previous Program source")) {
+                        app.exit(11);
+                        return;
+                    }
+                    studio.select(0);
+                    studio.take();
                 }
                 studio.startPlaylist();
             });

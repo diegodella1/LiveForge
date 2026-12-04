@@ -12,11 +12,13 @@
 #include <QLocale>
 #include <QRandomGenerator>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QUuid>
 #include <QUrlQuery>
 #include <QDebug>
+#include <QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -25,6 +27,7 @@
 #include <utility>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
+#include <gst/pbutils/pbutils.h>
 #include <gst/video/video.h>
 
 namespace {
@@ -150,6 +153,19 @@ Studio::Studio(QObject *parent) : QObject(parent)
     timer_.setInterval(16);
     connect(&timer_, &QTimer::timeout, this, &Studio::tick);
     connect(this, &Studio::playlistChanged, this, &Studio::prepareNextPlaylistClip);
+    connect(this, &Studio::playlistChanged, this, &Studio::probeNextPlaylistDuration);
+    connect(this, &Studio::playlistChanged, this, &Studio::playlistDurationsChanged);
+    connect(&playlistDurationProbe_, &QFutureWatcher<qint64>::finished, this, [this] {
+        const QString path = std::exchange(playlistDurationPath_, {});
+        if (std::any_of(playlist_.cbegin(), playlist_.cend(),
+                        [&path](const auto &entry) { return entry.path == path; })) {
+            if (playlistMediaDurations_.value(path, -1) < 0) {
+                playlistMediaDurations_.insert(path, playlistDurationProbe_.result());
+                emit playlistDurationsChanged();
+            }
+        }
+        probeNextPlaylistDuration();
+    });
     connect(this, &Studio::mediaInputsChanged, this, &Studio::audioSettingsChanged);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::audioChannelsChanged);
     connect(this, &Studio::cameraInputsChanged, this, &Studio::audioChannelsChanged);
@@ -1982,6 +1998,81 @@ QStringList Studio::playlistNames() const
     return names;
 }
 
+void Studio::probeNextPlaylistDuration()
+{
+    if (playlistRunning_)
+        return;
+    QSet<QString> paths;
+    for (const auto &entry : playlist_)
+        paths.insert(entry.path);
+    for (auto it = playlistMediaDurations_.begin(); it != playlistMediaDurations_.end();) {
+        if (paths.contains(it.key()))
+            ++it;
+        else
+            it = playlistMediaDurations_.erase(it);
+    }
+    if (!playlistDurationPath_.isEmpty())
+        return;
+    const auto pending = std::find_if(playlist_.cbegin(), playlist_.cend(), [this](const auto &entry) {
+        return !playlistMediaDurations_.contains(entry.path);
+    });
+    if (pending == playlist_.cend())
+        return;
+    playlistDurationPath_ = pending->path;
+    playlistDurationProbe_.setFuture(QtConcurrent::run([path = playlistDurationPath_]() -> qint64 {
+        if (!QFileInfo(path).isFile())
+            return -1;
+        auto *discoverer = gst_discoverer_new(3 * GST_SECOND, nullptr);
+        if (!discoverer)
+            return -1;
+        const auto uri = QUrl::fromLocalFile(path).toEncoded();
+        auto *media = gst_discoverer_discover_uri(discoverer, uri.constData(), nullptr);
+        qint64 result = -1;
+        if (media) {
+            const auto duration = gst_discoverer_info_get_duration(media);
+            auto *streams = gst_discoverer_info_get_video_streams(media);
+            if (streams && gst_discoverer_info_get_result(media) == GST_DISCOVERER_OK
+                && GST_CLOCK_TIME_IS_VALID(duration) && duration > 0)
+                result = qint64(duration / GST_MSECOND);
+            gst_discoverer_stream_info_list_free(streams);
+            gst_discoverer_info_unref(media);
+        }
+        g_object_unref(discoverer);
+        return result;
+    }));
+}
+
+qint64 Studio::playlistDuration(const PlaylistEntry &entry) const
+{
+    const auto duration = playlistMediaDurations_.value(entry.path, -1);
+    if (duration < 0)
+        return -1;
+    const auto end = entry.range.outMs >= 0 ? std::min(duration, entry.range.outMs) : duration;
+    return std::max(qint64(0), end - entry.range.inMs);
+}
+
+QVariantList Studio::playlistDurations() const
+{
+    QVariantList durations;
+    for (const auto &entry : playlist_)
+        durations.append(playlistDuration(entry));
+    return durations;
+}
+
+void Studio::readPlayingDuration(GstElement *clip, const PlaylistEntry &entry)
+{
+    if (playlistMediaDurations_.value(entry.path, -1) >= 0)
+        return;
+    auto *picture = element(clip, "clip_sink");
+    gint64 duration = -1;
+    const bool known = gst_element_query_duration(picture, GST_FORMAT_TIME, &duration);
+    gst_object_unref(picture);
+    if (known && duration > 0) {
+        playlistMediaDurations_.insert(entry.path, qint64(duration) / qint64(GST_MSECOND));
+        emit playlistDurationsChanged();
+    }
+}
+
 int Studio::nextPlaylistIndex() const
 {
     if (!playlistRunning_ || playlist_.isEmpty())
@@ -2076,6 +2167,7 @@ void Studio::pollNextPlaylistClip()
     } else if (preload_.state == PreloadState::Preparing && preload_.hasFrame && preload_.prerolled) {
         preload_.started.invalidate();
         preload_.state = PreloadState::Ready;
+        readPlayingDuration(preload_.pipeline, preload_.entry);
         emit nextPlaylistStatusChanged();
     }
 }
@@ -2110,11 +2202,13 @@ QVariantList Studio::rehearsePlaylist(int index) const
         actions.append(QVariantMap{
             {"action", available ? tr("Play clip") : tr("Skip unreadable file")},
             {"name", file.fileName()}, {"path", file.absoluteFilePath()}, {"skipped", !available},
-            {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}
+            {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}, {"durationMs", playlistDuration(entry)}
         });
     }
-    actions.append(QVariantMap{{"action", playlistRepeat_ && hasReadableFile ? tr("Repeat from the first clip")
-                                                                             : tr("End on black")}});
+    QString end = playlistRestoreProgram_ ? tr("Return to previous Program source") : tr("End on black");
+    if (playlistRepeat_ && hasReadableFile)
+        end = tr("Repeat from the first clip");
+    actions.append(QVariantMap{{"action", end}});
     return actions;
 }
 
@@ -2183,6 +2277,26 @@ void Studio::setPlaylistRepeat(bool repeat)
     emit playlistChanged();
 }
 
+void Studio::setPlaylistRestoreProgram(bool restore)
+{
+    if (playlistRestoreProgram_ == restore)
+        return;
+    playlistRestoreProgram_ = restore;
+    emit playlistChanged();
+}
+
+QString Studio::playlistSourceIdentity(int slot) const
+{
+    if (const auto *entry = mediaInput(slot))
+        return entry->id;
+    const int index = sceneIndex(slot);
+    if (index >= 0)
+        return scenes_[index].id;
+    if (slot >= firstCamera && slot < sceneSource)
+        return camera_[slot - firstCamera].pipeline ? camera_[slot - firstCamera].key : QString{};
+    return QString::number(slot);
+}
+
 void Studio::takePlaylistSource(int index)
 {
     fadeTarget_ = index;
@@ -2198,6 +2312,8 @@ void Studio::startPlaylist(int index)
         return;
     }
     playlistRunning_ = true;
+    playlistPreviousSource_ = program_;
+    playlistPreviousIdentity_ = playlistSourceIdentity(program_);
     playlistFailures_ = 0;
     playlistSkipped_ = 0;
     playlistIndex_ = index - 1;
@@ -2215,13 +2331,18 @@ void Studio::nextPlaylistClip()
 
 void Studio::stopPlaylist()
 {
+    endPlaylist(blackSource);
+}
+
+void Studio::endPlaylist(int source)
+{
     if (!playlistRunning_)
         return;
     playlistStarting_.invalidate();
     pendingPlaylistSeek_.reset();
     playlistRunning_ = false;
     playlistIndex_ = -1;
-    takePlaylistSource(blackSource);
+    takePlaylistSource(source);
     release(clip_);
     clearNextPlaylistClip();
     selectClipLane(0);
@@ -2276,7 +2397,11 @@ void Studio::advancePlaylist()
         ++playlistFailures_;
         ++playlistSkipped_;
     }
-    stopPlaylist();
+    const int previous = playlistPreviousSource_;
+    const bool restore = playlistRestoreProgram_ && !playlistPreviousIdentity_.isEmpty()
+        && sceneSourceAvailable(previous) && !usesSource(previous, clipSource)
+        && playlistSourceIdentity(previous) == playlistPreviousIdentity_;
+    endPlaylist(restore ? previous : blackSource);
     report(playlistSkipped_ > 0 ? tr("Playlist stopped. Skipped %1 unavailable clips.").arg(playlistSkipped_)
                                 : tr("Playlist finished."));
 }
@@ -2922,6 +3047,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder) const
                         {"preview", previewScene > 1 ? blackSource : preview_},
                         {"clip", relative(clipPath_)},
                         {"graphic", relative(overlayPath_)}};
+    if (playlistRestoreProgram_)
+        project.insert("playlistRestoreProgram", true);
     if (const auto *excluded = mediaInput(auxiliaryExcludedSource_))
         project.insert("auxiliaryExcludedSource", excluded->id);
     else if (auxiliaryExcludedSource_ != noAuxiliaryExclusion)
@@ -3321,7 +3448,9 @@ bool Studio::readProject(const QUrl &url, bool recover)
                          project.value("blackoutAudio").toBool(true));
     setAuxiliaryClip(project.value("auxiliaryClip").toBool(auxiliaryClip()));
     setAuxiliaryMic(project.value("auxiliaryMic").toBool(auxiliaryMic()));
+    playlistMediaDurations_.clear();
     playlist_ = std::move(restoredPlaylist);
+    setPlaylistRestoreProgram(project.value("playlistRestoreProgram").toBool());
     setPlaylistRepeat(project.value("playlistRepeat").toBool());
     const auto clipPath = project.value("clip").toString();
     const auto graphicPath = project.value("graphic").toString();
@@ -4404,6 +4533,7 @@ void Studio::pollClip()
             } else if (playlistRunning_ && gst_structure_has_name(data, "liveforge-clip-frame")) {
                 playlistStarting_.invalidate();
                 takePlaylistSource(clipSource);
+                readPlayingDuration(clip_, playlist_.at(playlistIndex_));
                 emit playlistChanged();
             }
         } else if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_EOS) {

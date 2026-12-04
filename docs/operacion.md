@@ -45,6 +45,8 @@ En la 0.28, **Trim…** permite elegir el punto de entrada y la salida de un cli
 
 Mientras corre la playlist, el próximo clip indica **Preparing**, **Ready** o **Unavailable**. Cuando esté listo, el cambio de clip aprovecha la precarga. Podés mover, borrar o recortar clips próximos. Si cambia el próximo clip o su recorte, la mesa vuelve a prepararlo.
 
+En el desarrollo posterior a la 0.28, la lista y **Dry run…** muestran la duración detectada. Si hay recorte, muestran cuánto dura el tramo dentro del archivo. Con **Return to Program**, la última fila devuelve Program a la fuente que estaba al aire al iniciar la lista. Si esa fuente dejó de estar disponible o contiene el clip de la playlist, Program pasa a negro. **Stop to black** conserva la salida manual a negro.
+
 LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos. Si encuentra una copia al arrancar, podés restaurarla como proyecto separado, descartarla o dejarla pendiente desde **Project → Recover unsaved project…**. Al restaurar, Program arranca en negro y las salidas quedan detenidas. Usá **Save as…** para guardar la copia recuperada. La primera ventana que abre LiveForge se reserva el autoguardado hasta que se cierra.
 
 ### Gráficas en vivo

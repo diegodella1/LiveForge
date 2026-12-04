@@ -65,15 +65,19 @@ def check_trim_audio(recording, next_frame):
 
 
 def record(binary, directory, name, clips, *options):
+    args = [str(binary.resolve()), "--smoke", "8", "--record", str(directory / (name + ".mkv"))]
+    for clip in clips:
+        args += ["--playlist-clip", str(clip)]
+    run(*args, *options, env=media_environment(), timeout=28)
+    return directory / (name + "-00000.mkv")
+
+
+def media_environment():
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-    args = [str(binary.resolve()), "--smoke", "8", "--record", str(directory / (name + ".mkv"))]
-    for clip in clips:
-        args += ["--playlist-clip", str(clip)]
-    run(*args, *options, env=env, timeout=28)
-    return directory / (name + "-00000.mkv")
+    return env
 
 
 def verify(binary, directory):
@@ -141,7 +145,16 @@ def verify(binary, directory):
     upcoming = levels(seamless, second_start / 10 + 0.4, (750, 1000))
     assert current[0] > 500 and current[1] < 50, current
     assert upcoming[0] < 50 and upcoming[1] > 500, upcoming
-    print("PASS rehearsal, live edit, trim and project reload, manual advance, repeat, fallback and isolated preload")
+    timing = [str(binary.resolve()), "--playlist-timing-test"]
+    for file in (red, missing, corrupt, incoming):
+        timing += ["--playlist-clip", str(file)]
+    run(*timing, env=media_environment(), timeout=22)
+    return_project = directory / "return.lfproject"
+    returned = classes(record(binary, directory, "return", [blue, missing],
+                              "--playlist-return", "--playlist-project", str(return_project)))
+    assert returned.count("blue") >= 10 and set(returned[-12:]) == {"unknown"}, returned
+    assert json.loads(return_project.read_text())["playlistRestoreProgram"] is True
+    print("PASS rehearsal, live edit, trim and project reload, manual advance, repeat, fallback, isolated preload, timing and end action")
 
 
 if __name__ == "__main__":

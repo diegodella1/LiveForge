@@ -2129,6 +2129,18 @@ ApplicationWindow {
             return row >= 0 && row < playlistList.count
                 && (!studio.playlistRunning || row > studio.playlistIndex)
         }
+        function durationLabel(ms: real): string {
+            if (!Number.isFinite(ms) || ms < 0)
+                return ""
+            const seconds = ms / 1000
+            const minutes = Math.floor(seconds / 60)
+            if (minutes === 0)
+                return seconds.toFixed(1) + " s"
+            const pad = part => String(part).padStart(2, "0")
+            const wholeSeconds = pad(Math.floor(seconds) % 60)
+            return minutes < 60 ? minutes + ":" + wholeSeconds
+                                : Math.floor(minutes / 60) + ":" + pad(minutes % 60) + ":" + wholeSeconds
+        }
         contentItem: ColumnLayout {
             spacing: 12
             ListView {
@@ -2144,12 +2156,14 @@ ApplicationWindow {
                     required property string modelData
                     width: ListView.view.width
                     text: {
+                        const duration = playlistDialog.durationLabel(studio.playlistDurations[index] ?? -1)
+                        const name = duration ? modelData + " · " + duration : modelData
                         if (studio.playlistIndex === index)
-                            return modelData + (studio.program === 2 ? " · On Program" : " · Loading")
+                            return name + (studio.program === 2 ? " · On Program" : " · Loading")
                         if (studio.nextPlaylistIndex === index)
-                            return modelData + " · Up next"
+                            return name + " · Up next"
                                 + (studio.nextPlaylistStatus ? " · " + studio.nextPlaylistStatus : "")
-                        return modelData
+                        return name
                     }
                     highlighted: ListView.isCurrentItem
                     onClicked: playlistList.currentIndex = index
@@ -2201,6 +2215,14 @@ ApplicationWindow {
                     text: "Repeat playlist"
                     checked: studio.playlistRepeat
                     onToggled: studio.playlistRepeat = checked
+                }
+                ComboBox {
+                    Layout.preferredWidth: 175
+                    model: ["End on black", "Return to Program"]
+                    currentIndex: studio.playlistRestoreProgram ? 1 : 0
+                    enabled: !studio.playlistRepeat
+                    Accessible.name: "When the playlist ends"
+                    onActivated: studio.playlistRestoreProgram = currentIndex === 1
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {
@@ -2317,7 +2339,9 @@ ApplicationWindow {
                         ? " · " + (modelData.inMs / 1000) + " s → "
                           + (modelData.outMs >= 0 ? (modelData.outMs / 1000) + " s" : "end")
                         : ""
-                    text: modelData.name ? modelData.action + " · " + modelData.name + range : modelData.action
+                    readonly property string duration: playlistDialog.durationLabel(modelData.durationMs ?? -1)
+                    text: modelData.name ? modelData.action + " · " + modelData.name + range
+                                          + (duration ? " · " + duration : "") : modelData.action
                     ToolTip.visible: hovered && !!modelData.path
                     ToolTip.text: modelData.path || ""
                 }

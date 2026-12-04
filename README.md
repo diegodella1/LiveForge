@@ -45,7 +45,7 @@ Open [GitHub Releases](https://github.com/diegodella1/LiveForge/releases) for th
 
 LiveForge is a C++20 desktop application built with Qt Quick and GStreamer. Check the [test results](docs/validation.md) for the environments and workflows verified so far.
 
-With CMake, Ninja, Qt 6 Quick/QuickControls2 and the GStreamer core, app and video development libraries installed:
+With CMake, Ninja, Qt 6 Concurrent, Quick and QuickControls2, and the GStreamer core, app, video and pbutils development libraries installed:
 
 ```sh
 cmake --preset release
