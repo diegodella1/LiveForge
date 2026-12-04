@@ -336,6 +336,55 @@ static bool probeLayerColor(Studio &studio, const QString &clip, const QString &
     return waitFor([&] { return studio.recordState() == "Idle"; }, 7500) && locked;
 }
 
+static bool probeLayerChroma(Studio &studio, const QString &clip, const QString &image, const QString &project,
+                             const QString &recording)
+{
+    if (!studio.chromaAvailable() || clip.isEmpty() || image.isEmpty() || project.isEmpty() || recording.isEmpty())
+        return false;
+    const auto local = [](const QString &path) { return QUrl::fromLocalFile(path); };
+    const int background = studio.addMediaInput(local(image));
+    if (background < 0)
+        return false;
+    studio.loadClip(local(clip));
+    studio.editScene(0);
+    const int sceneSlot = studio.sceneEditorSlot();
+    studio.configureScene(background, -1, 40, 0, 0, 100);
+    studio.configureLayer(0, 2, 100, 0, 0, 100, true);
+    studio.adjustLayerChroma(2, 1, 28);
+    const auto chroma = studio.layerChroma();
+    studio.saveProject(local(project));
+    studio.adjustLayerChroma(2, 0, 20);
+    studio.openProject(local(project));
+    if (studio.preview() != sceneSlot || studio.layerChroma() != chroma
+        || chroma[2].toMap().value("mode").toInt() != 1
+        || !waitFor([&] { return studio.sourceState() == "Clip playing"; }, 4000))
+        return false;
+    studio.recordTo(local(recording));
+    if (!waitFor([&] { return studio.recordState() == "Recording"; }, 4500))
+        return false;
+    studio.take();
+    studio.adjustLayerChroma(2, 0, 28);
+    const bool locked = studio.program() == sceneSlot && studio.layerChroma() == chroma;
+    waitFor([] { return false; }, 2400);
+    studio.select(1);
+    studio.take();
+    studio.editScene(0);
+    studio.adjustLayerChroma(2, 2, 28);
+    const bool blueSelected = studio.layerChroma()[2].toMap().value("mode").toInt() == 2;
+    waitFor([] { return false; }, 250);
+    studio.take();
+    waitFor([] { return false; }, 1800);
+    studio.select(1);
+    studio.take();
+    studio.editScene(0);
+    studio.adjustLayerChroma(2, 0, 28);
+    waitFor([] { return false; }, 250);
+    studio.take();
+    waitFor([] { return false; }, 1800);
+    studio.stopRecording();
+    return waitFor([&] { return studio.recordState() == "Idle"; }, 7500) && locked && blueSelected;
+}
+
 static bool probeNestedScenes(Studio &studio, const QString &clip, const QString &project,
                               const QString &recording)
 {
@@ -713,6 +762,7 @@ int main(int argc, char **argv)
                                          "project path");
     const QCommandLineOption sceneTest("scene-test", "Verify a configured scene and write its project.", "path");
     const QCommandLineOption sceneColorTest("scene-color-test", "Verify color correction in a recorded scene.", "project");
+    const QCommandLineOption sceneChromaTest("scene-chroma-test", "Verify chroma keying in a recorded scene.", "project");
     const QCommandLineOption nestedSceneTest("nested-scene-test", "Verify nested scenes and write the project.", "path");
     const QCommandLineOption networkInputTest("network-input-test", "Verify a loopback input during a sender restart.", "address");
     const QCommandLineOption displaySnapshot("display-snapshot", "Capture the fullscreen Program window.", "path");
@@ -736,7 +786,7 @@ int main(int argc, char **argv)
     const QCommandLineOption browserSource("browser-source", "Browser input used during a recording smoke test.", "file or HTTPS URL");
     const QCommandLineOption browserProject("browser-project", "Save and reopen the browser input project.", "path");
     const QCommandLineOption dualSceneTest("dual-scene-test", "Duplicate and edit a scene while the original is on air.");
-    parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, sceneColorTest, micProbe, screenProbe, iso, smoke, recording, stream, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
+    parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, sceneColorTest, sceneChromaTest, micProbe, screenProbe, iso, smoke, recording, stream, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
@@ -766,6 +816,9 @@ int main(int argc, char **argv)
     if (parser.isSet(sceneColorTest))
         return probeLayerColor(studio, parser.value(clip), parser.value(libraryImage),
                                parser.value(sceneColorTest), parser.value(recording)) ? 0 : 11;
+    if (parser.isSet(sceneChromaTest))
+        return probeLayerChroma(studio, parser.value(clip), parser.value(libraryImage),
+                                parser.value(sceneChromaTest), parser.value(recording)) ? 0 : 11;
     if (parser.isSet(rundownTest)) {
         const auto project = QUrl::fromLocalFile(parser.value(playlistProject));
         if (parser.value(playlistProject).isEmpty())

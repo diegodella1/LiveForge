@@ -51,11 +51,69 @@ constexpr int trimProjectVersion = 2;
 constexpr int rundownProjectVersion = 3;
 constexpr int fallbackProjectVersion = 4;
 constexpr int colorProjectVersion = 5;
+constexpr int chromaProjectVersion = 6;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
 constexpr int outputFramesPerSecond = 30;
 using LiveForgeMedia::recordingProfiles;
+
+struct ClipVideoTiming {
+    const std::atomic_bool *chromaActive;
+    guint32 segmentSequence = GST_SEQNUM_INVALID;
+    GstClockTime correctedThrough = GST_CLOCK_TIME_NONE;
+};
+
+GstPadProbeReturn keepClipTimestampsCurrent(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
+{
+    auto &timing = *static_cast<ClipVideoTiming *>(data);
+    if (!timing.chromaActive->load(std::memory_order_relaxed)) {
+        timing.correctedThrough = GST_CLOCK_TIME_NONE;
+        return GST_PAD_PROBE_OK;
+    }
+    auto *event = gst_pad_get_sticky_event(pad, GST_EVENT_SEGMENT, 0);
+    if (!event)
+        return GST_PAD_PROBE_OK;
+    const GstSegment *segment = nullptr;
+    gst_event_parse_segment(event, &segment);
+    if (segment->format != GST_FORMAT_TIME) {
+        gst_event_unref(event);
+        return GST_PAD_PROBE_OK;
+    }
+    auto *buffer = GST_PAD_PROBE_INFO_BUFFER(probe);
+    const auto original = gst_segment_to_running_time(segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer));
+    if (timing.segmentSequence != gst_event_get_seqnum(event)) {
+        timing.segmentSequence = gst_event_get_seqnum(event);
+        timing.correctedThrough = GST_CLOCK_TIME_NONE;
+    }
+    auto *source = gst_pad_get_parent_element(pad);
+    const auto now = source ? gst_element_get_current_running_time(source) : GST_CLOCK_TIME_NONE;
+    if (source)
+        gst_object_unref(source);
+    constexpr GstClockTime frameDuration = GST_SECOND / outputFramesPerSecond;
+    GstClockTime timestamp = original;
+    bool corrected = false;
+    if (GST_CLOCK_TIME_IS_VALID(now) && GST_CLOCK_TIME_IS_VALID(original)
+        && now > original && now - original > 2 * frameDuration) {
+        // intervideosrc reads a current frame even when its frame counter runs late.
+        const auto currentFrame = now / frameDuration * frameDuration;
+        const auto position = gst_segment_position_from_running_time(segment, GST_FORMAT_TIME, currentFrame);
+        if (GST_CLOCK_TIME_IS_VALID(position)) {
+            buffer = gst_buffer_make_writable(buffer);
+            GST_BUFFER_PTS(buffer) = position;
+            GST_PAD_PROBE_INFO_DATA(probe) = buffer;
+            timestamp = currentFrame;
+            corrected = true;
+        }
+    }
+    gst_event_unref(event);
+    if (!GST_CLOCK_TIME_IS_VALID(timestamp))
+        return GST_PAD_PROBE_OK;
+    if (GST_CLOCK_TIME_IS_VALID(timing.correctedThrough) && timestamp <= timing.correctedThrough)
+        return GST_PAD_PROBE_DROP;
+    timing.correctedThrough = corrected ? timestamp : GST_CLOCK_TIME_NONE;
+    return GST_PAD_PROBE_OK;
+}
 
 bool validRecordingProfile(int profile)
 {
@@ -249,6 +307,10 @@ Studio::~Studio()
 
 bool Studio::start()
 {
+    if (auto *filter = gst_element_factory_find("alpha")) {
+        chromaAvailable_ = true;
+        gst_object_unref(filter);
+    }
     QString graph = QStringLiteral(
         "compositor name=mix background=black force-live=true ignore-inactive-pads=true "
         "! videoconvert ! %1 ! tee name=program "
@@ -278,8 +340,8 @@ bool Studio::start()
         "! %2 ! level name=mic_meter interval=100000000 ! volume name=mic_volume mute=true ! tee name=mic_audio "
         "mic_audio. ! queue max-size-time=200000000 leaky=downstream ! audio_mix. "
         "mic_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_mic mute=true ! aux_mix. "
-        "intervideosrc channel=lf-clip-0-v timeout=18446744073709551615 ! clip_video_lanes.sink_0 "
-        "intervideosrc channel=lf-clip-1-v timeout=18446744073709551615 ! clip_video_lanes.sink_1 "
+        "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! clip_video_lanes.sink_0 "
+        "intervideosrc name=clip_video_input_1 channel=lf-clip-1-v timeout=18446744073709551615 ! clip_video_lanes.sink_1 "
         "input-selector name=preview sync-streams=false ! tee name=preview_video "
         "intervideosrc channel=lf-graphic timeout=18446744073709551615 ! %3 "
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%4 "
@@ -322,15 +384,17 @@ bool Studio::start()
         const QString output = QStringLiteral("scene_video_%1").arg(scene);
         for (int branch = 0; branch < sceneBranchCount; ++branch) {
             const auto selector = sceneInputName(scene, branch);
+            const auto chroma = chromaAvailable_
+                ? QStringLiteral("! alpha name=%1_key prefer-passthrough=true ").arg(selector) : QString{};
             graph += QStringLiteral(
                 "input-selector name=%1 sync-streams=false "
                 "! valve name=%1_gate drop=true drop-mode=forward-sticky-events "
-                "! videocrop name=%1_crop ! videoflip name=%1_rotate ! videobalance name=%1_color "
+                "! videocrop name=%1_crop ! videoflip name=%1_rotate %5! videobalance name=%1_color "
                 "! videoscale ! video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1 "
                 "! queue max-size-buffers=3 leaky=downstream ! %2.sink_%3 "
                 "queue name=%1_nested max-size-buffers=3 max-size-bytes=0 max-size-time=0 leaky=downstream "
                 "! %1.sink_%4 "
-            ).arg(selector, mixer, QString::number(branch), QString::number(nestedScenePad));
+            ).arg(selector, mixer, QString::number(branch), QString::number(nestedScenePad), chroma);
         }
         graph += QStringLiteral(
             "compositor name=%1 background=black force-live=true ignore-inactive-pads=true "
@@ -356,6 +420,15 @@ bool Studio::start()
         return false;
     }
 
+    for (const auto *name : {"clip_video_input_0", "clip_video_input_1"}) {
+        auto *source = element(pipeline_, name);
+        auto *pad = gst_element_get_static_pad(source, "src");
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepClipTimestampsCurrent,
+                          new ClipVideoTiming{&clipChromaActive_},
+                          [](gpointer state) { delete static_cast<ClipVideoTiming *>(state); });
+        gst_object_unref(pad);
+        gst_object_unref(source);
+    }
     selectClipLane(0);
     relay_.attach(pipeline_);
     auto *graphic = element(pipeline_, "graphic");
@@ -877,6 +950,27 @@ void Studio::adjustLayerColor(int layer, int brightness, int contrast, int satur
     applySceneEdit(layout);
 }
 
+QVariantList Studio::layerChroma() const
+{
+    QVariantList values;
+    for (const auto &key : scenes_[sceneEditorIndex_].chroma)
+        values.append(QVariantMap{{"mode", key.mode}, {"angle", key.angle}});
+    return values;
+}
+
+void Studio::adjustLayerChroma(int layer, int mode, int angle)
+{
+    if (!sceneEditable() || layer < 0 || layer >= sceneBranchCount)
+        return;
+    const LayerChroma key{mode, angle};
+    const auto *input = mediaInput(scenes_[sceneEditorIndex_].layerAt(layer).source);
+    if (!key.valid() || (mode != 0 && (!chromaAvailable_ || (input && input->hasAlpha()))))
+        return;
+    SceneLayout layout = scenes_[sceneEditorIndex_];
+    layout.chroma[layer] = key;
+    applySceneEdit(layout);
+}
+
 QVariantList Studio::layerValues(const std::array<Layer, 2> &layers)
 {
     QVariantList values;
@@ -908,6 +1002,7 @@ void Studio::swapLayers()
     std::swap(layout.layers[0], layout.layers[1]);
     std::swap(layout.transforms[2], layout.transforms[3]);
     std::swap(layout.colors[2], layout.colors[3]);
+    std::swap(layout.chroma[2], layout.chroma[3]);
     applySceneEdit(layout);
 }
 
@@ -1030,10 +1125,21 @@ void Studio::discardSceneHistoryForSource(int source)
 
 void Studio::updateSceneActivity(bool refresh)
 {
+    bool clipChromaActive = false;
     for (int index = 0; index < int(scenes_.size()); ++index) {
         auto &entry = scenes_[index];
         const auto slot = sceneSlots[index];
         const bool active = !entry.id.isEmpty() && (usesSource(preview_, slot) || sourceOnAir(slot));
+        if (active && chromaAvailable_ && !playlistRunning_ && !clipChromaActive) {
+            for (int branch = 0; branch < sceneBranchCount; ++branch) {
+                const auto layer = entry.layerAt(branch);
+                if (entry.chroma[branch].mode != 0 && layer.visible && layer.opacity > 0
+                    && usesSource(layer.source, clipSource)) {
+                    clipChromaActive = true;
+                    break;
+                }
+            }
+        }
         if (!refresh && active == entry.active)
             continue;
         entry.active = active;
@@ -1057,6 +1163,7 @@ void Studio::updateSceneActivity(bool refresh)
             }
         }
     }
+    clipChromaActive_.store(clipChromaActive, std::memory_order_relaxed);
 }
 
 void Studio::disconnectNestedScene(int scene, int branch)
@@ -1207,6 +1314,17 @@ bool Studio::applyScene(int index)
         }
         gst_object_unref(filter);
     };
+    const auto configureKey = [](GstElement *container, const QByteArray &name, const LayerChroma &settings) {
+        auto *filter = element(container, (name + "_key").constData());
+        int method = 0;
+        float angle = 0;
+        g_object_get(filter, "method", &method, "angle", &angle, nullptr);
+        if (angle != settings.angle)
+            g_object_set(filter, "angle", double(settings.angle), nullptr);
+        if (method != settings.mode)
+            g_object_set(filter, "method", settings.mode, nullptr);
+        gst_object_unref(filter);
+    };
     for (int branch = 0; branch < sceneBranchCount; ++branch) {
         const auto layer = entry.layerAt(branch);
         activate(layer.source < 0 ? blackSource : layer.source, branch);
@@ -1218,6 +1336,8 @@ bool Studio::applyScene(int index)
         const auto name = sceneInputName(index, branch).toLatin1();
         configureTransform(pipeline_, name, transform);
         configureColor(pipeline_, name, color);
+        if (chromaAvailable_)
+            configureKey(pipeline_, name, still ? LayerChroma{} : entry.chroma[branch]);
         const auto padName = QByteArray("sink_") + QByteArray::number(branch);
         auto *pad = gst_element_get_static_pad(compositor, padName.constData());
         place(pad, layer, branch, visible && !still, transform);
@@ -2446,6 +2566,7 @@ void Studio::beginPlaylist(int index)
         playlistPreviousIdentity_ = playlistSourceIdentity(program_);
     }
     playlistRunning_ = true;
+    clipChromaActive_.store(false, std::memory_order_relaxed);
     playlistStarting_.invalidate();
     rundownPreloadId_.clear();
     playlistFailures_ = 0;
@@ -3117,9 +3238,16 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
             return color != LayerColor{};
         });
     });
-    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor;
+    const bool hasChroma = std::any_of(scenes_.cbegin(), scenes_.cend(), [](const auto &scene) {
+        return !scene.id.isEmpty() && std::any_of(scene.chroma.cbegin(), scene.chroma.cend(), [](const auto &key) {
+            return key != LayerChroma{};
+        });
+    });
+    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma;
     int projectVersion = planned ? rundownProjectVersion : legacyProjectVersion;
-    if (hasColor)
+    if (hasChroma)
+        projectVersion = chromaProjectVersion;
+    else if (hasColor)
         projectVersion = colorProjectVersion;
     else if (hasFallback)
         projectVersion = fallbackProjectVersion;
@@ -3179,6 +3307,12 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
             for (const auto &color : entry.colors)
                 colors.append(QJsonObject::fromVariantMap(color.values()));
             serialized.insert("colors", colors);
+        }
+        if (std::any_of(entry.chroma.cbegin(), entry.chroma.cend(), [](const auto &key) { return key != LayerChroma{}; })) {
+            QJsonArray keys;
+            for (const auto &key : entry.chroma)
+                keys.append(QJsonObject{{"mode", key.mode}, {"angle", key.angle}});
+            serialized.insert("chroma", keys);
         }
         return serialized;
     };
@@ -3280,7 +3414,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= colorProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= chromaProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -3341,7 +3475,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > colorProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > chromaProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -3614,6 +3748,19 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
                 if (!color.valid() || !bypass.isBool())
                     return false;
                 entry.colors[index] = color;
+            }
+        }
+        const auto savedChroma = record.value("chroma");
+        if (projectVersion >= chromaProjectVersion && !savedChroma.isUndefined()) {
+            const auto keys = savedChroma.toArray();
+            if (keys.size() != sceneBranchCount)
+                return false;
+            for (int index = 0; index < sceneBranchCount; ++index) {
+                const auto fields = keys[index].toObject();
+                const LayerChroma key{fields.value("mode").toInt(-1), fields.value("angle").toInt(-1)};
+                if (!key.valid())
+                    return false;
+                entry.chroma[index] = key;
             }
         }
         return true;
@@ -3941,6 +4088,7 @@ QVariantList Studio::runtimeChecks() const
     components("rtmp", tr("RTMP output"), false, {"rtmp2sink", "flvmux"});
     components("srt", tr("SRT input and output"), false, {"srtsrc", "srtsink", "mpegtsmux", "tsdemux"});
     components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
+    components("chroma", tr("Scene chroma key"), false, {"alpha"});
 
     const bool screen = screenCaptureAvailable();
     checks.append(QVariantMap{{"id", "screen"}, {"name", tr("Screen and window capture")}, {"available", screen},

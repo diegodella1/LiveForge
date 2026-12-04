@@ -53,6 +53,8 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList extraLayers READ extraLayers NOTIFY sceneChanged)
     Q_PROPERTY(QVariantList layerTransforms READ layerTransforms NOTIFY sceneChanged)
     Q_PROPERTY(QVariantList layerColors READ layerColors NOTIFY sceneChanged)
+    Q_PROPERTY(QVariantList layerChroma READ layerChroma NOTIFY sceneChanged)
+    Q_PROPERTY(bool chromaAvailable READ chromaAvailable CONSTANT)
     Q_PROPERTY(QVariantMap scene READ scene NOTIFY sceneChanged)
     Q_PROPERTY(int sceneEditorIndex READ sceneEditorIndex NOTIFY sceneChanged)
     Q_PROPERTY(int sceneEditorSlot READ sceneEditorSlot NOTIFY sceneChanged)
@@ -127,6 +129,8 @@ public:
     QVariantList extraLayers() const;
     QVariantList layerTransforms() const;
     QVariantList layerColors() const;
+    QVariantList layerChroma() const;
+    bool chromaAvailable() const { return chromaAvailable_; }
     bool sceneEditable() const;
     int sceneEditorIndex() const { return sceneEditorIndex_; }
     int sceneEditorSlot() const { return sceneSlots[sceneEditorIndex_]; }
@@ -206,6 +210,7 @@ public:
     Q_INVOKABLE void configureLayer(int row, int source, int size, int x, int y, int opacity, bool visible);
     Q_INVOKABLE void transformLayer(int layer, int left, int top, int right, int bottom, int rotation);
     Q_INVOKABLE void adjustLayerColor(int layer, int brightness, int contrast, int saturation, int hue, bool bypass);
+    Q_INVOKABLE void adjustLayerChroma(int layer, int mode, int angle);
     Q_INVOKABLE void swapLayers();
     Q_INVOKABLE void beginSceneEdit();
     Q_INVOKABLE void endSceneEdit();
@@ -379,11 +384,19 @@ private:
         bool operator==(const LayerColor &) const = default;
     };
 
+    struct LayerChroma {
+        int mode = 0;
+        int angle = 20;
+        bool valid() const { return mode >= 0 && mode <= 2 && angle >= 0 && angle <= 90; }
+        bool operator==(const LayerChroma &) const = default;
+    };
+
     struct SceneLayout {
         Scene composition;
         std::array<Layer, 2> layers{};
         std::array<LayerTransform, sceneBranchCount> transforms{};
         std::array<LayerColor, sceneBranchCount> colors{};
+        std::array<LayerChroma, sceneBranchCount> chroma{};
         bool references(int source) const;
         Layer layerAt(int branch) const;
         bool operator==(const SceneLayout &) const = default;
@@ -776,6 +789,8 @@ private:
     bool playlistRunning_ = false;
     bool playlistRepeat_ = false;
     bool playlistRestoreProgram_ = false;
+    bool chromaAvailable_ = false;
+    std::atomic_bool clipChromaActive_{false};
     QString playlistFallbackId_;
     int playlistPreviousSource_ = -1;
     QString playlistPreviousIdentity_;

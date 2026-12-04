@@ -285,6 +285,7 @@ ApplicationWindow {
         default property alias fields: fieldLayout.data
         property bool cropping: false
         property bool colorMode: false
+        property bool chromaMode: false
         property bool cropAvailable: false
         Layout.preferredWidth: Math.min(425, window.width * 0.36)
         Layout.fillHeight: true
@@ -321,6 +322,7 @@ ApplicationWindow {
                     onClicked: {
                         studio.endSceneEdit()
                         inspector.colorMode = false
+                        inspector.chromaMode = false
                         inspector.cropping = !inspector.cropping
                     }
                 }
@@ -362,7 +364,22 @@ ApplicationWindow {
                     onClicked: {
                         studio.endSceneEdit()
                         inspector.cropping = false
+                        inspector.chromaMode = false
                         inspector.colorMode = !inspector.colorMode
+                    }
+                }
+                ActionButton {
+                    objectName: "liveforgeLayerChromaMode"
+                    compact: true
+                    text: "Chroma"
+                    Accessible.name: "Adjust layer chroma key"
+                    accent: inspector.chromaMode
+                    enabled: inspector.cropAvailable || inspector.chromaMode
+                    onClicked: {
+                        studio.endSceneEdit()
+                        inspector.cropping = false
+                        inspector.colorMode = false
+                        inspector.chromaMode = !inspector.chromaMode
                     }
                 }
             }
@@ -2051,6 +2068,9 @@ ApplicationWindow {
         readonly property bool canTransform: selectedLayer > 0 && settings.source >= 0
         readonly property var transformSettings: studio.layerTransforms[selectedLayer]
         readonly property var colorSettings: studio.layerColors[selectedLayer]
+        readonly property var chromaSettings: studio.layerChroma[selectedLayer]
+        readonly property bool chromaSourceSupported: !studio.mediaInputs.some(input =>
+            input.slot === settings.source && (input.image || input.web))
 
         function updateTransform(index, changes) {
             if (!studio.sceneEditable || studio.preview !== studio.sceneEditorSlot)
@@ -2080,6 +2100,11 @@ ApplicationWindow {
             studio.adjustLayerColor(selectedLayer, color.brightness, color.contrast, color.saturation, color.hue, color.bypass)
         }
 
+        function updateChroma(mode, angle) {
+            if (studio.sceneEditable && studio.preview === studio.sceneEditorSlot && settings.source >= 0)
+                studio.adjustLayerChroma(selectedLayer, mode, angle)
+        }
+
         TabBar {
             Layout.fillWidth: true
             currentIndex: sceneInspector.selectedLayer
@@ -2098,7 +2123,7 @@ ApplicationWindow {
             spacing: 6
             RowLayout {
                 Layout.fillWidth: true
-                visible: !sceneInspector.colorMode
+                visible: !sceneInspector.colorMode && !sceneInspector.chromaMode
                 ComboBox {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -2132,7 +2157,7 @@ ApplicationWindow {
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
-                visible: sceneInspector.canTransform && !sceneInspector.cropping && !sceneInspector.colorMode
+                visible: sceneInspector.canTransform && !sceneInspector.cropping && !sceneInspector.colorMode && !sceneInspector.chromaMode
                 Repeater {
                     model: [
                         { label: "Horizontal (%)", key: "x", minimum: 0 },
@@ -2160,7 +2185,7 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
-                visible: sceneInspector.canTransform && !sceneInspector.cropping && !sceneInspector.colorMode
+                visible: sceneInspector.canTransform && !sceneInspector.cropping && !sceneInspector.colorMode && !sceneInspector.chromaMode
                 ComboBox {
                     Layout.fillWidth: true
                     implicitHeight: 34
@@ -2282,9 +2307,55 @@ ApplicationWindow {
                     }
                 }
             }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: sceneInspector.chromaMode && sceneInspector.settings.source >= 0
+                ComboBox {
+                    Layout.fillWidth: true
+                    Accessible.name: "Chroma key color"
+                    model: ["Off", "Green", "Blue"]
+                    currentIndex: sceneInspector.chromaSettings.mode
+                    enabled: studio.chromaAvailable && sceneInspector.chromaSourceSupported
+                    onActivated: sceneInspector.updateChroma(currentIndex, sceneInspector.chromaSettings.angle)
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: studio.chromaAvailable && sceneInspector.chromaSourceSupported
+                    Label { text: "Tolerance"; color: window.dim }
+                    Item { Layout.fillWidth: true }
+                    Label { text: sceneInspector.chromaSettings.angle + "°"; color: window.dim }
+                }
+                Slider {
+                    Layout.fillWidth: true
+                    Accessible.name: "Chroma key tolerance"
+                    visible: studio.chromaAvailable && sceneInspector.chromaSourceSupported
+                    enabled: sceneInspector.chromaSettings.mode !== 0
+                    from: 0
+                    to: 90
+                    stepSize: 1
+                    value: sceneInspector.chromaSettings.angle
+                    onPressedChanged: pressed ? studio.beginSceneEdit() : studio.endSceneEdit()
+                    onMoved: sceneInspector.updateChroma(sceneInspector.chromaSettings.mode, Math.round(value))
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: !studio.chromaAvailable || !sceneInspector.chromaSourceSupported
+                    text: studio.chromaAvailable ? "Chroma key is available for video layers."
+                                                 : "Chroma key requires the GStreamer alpha plugin."
+                    wrapMode: Text.Wrap
+                    color: window.dim
+                }
+                ActionButton {
+                    visible: (!studio.chromaAvailable || !sceneInspector.chromaSourceSupported)
+                             && sceneInspector.chromaSettings.mode !== 0
+                    compact: true
+                    text: "Turn key off"
+                    onClicked: sceneInspector.updateChroma(0, sceneInspector.chromaSettings.angle)
+                }
+            }
             Label {
                 Layout.fillWidth: true
-                visible: sceneInspector.colorMode && sceneInspector.settings.source < 0
+                visible: (sceneInspector.colorMode || sceneInspector.chromaMode) && sceneInspector.settings.source < 0
                 text: "Choose a layer with a source."
                 wrapMode: Text.Wrap
                 color: window.dim

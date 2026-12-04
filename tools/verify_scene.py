@@ -98,6 +98,37 @@ def verify(binary, directory):
     assert saved["schemaVersion"] == 5 and saved["scenes"][0]["colors"][2]["saturation"] == 0, saved
     print("PASS color correction and alpha preservation, bypass undo, project reload and Program protection")
 
+    plate = directory / "chroma.mp4"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=lime:s=640x360:r=30",
+        "-vf", "drawbox=x=320:y=0:w=320:h=360:color=blue:t=fill,drawbox=x=220:y=80:w=200:h=200:color=red:t=fill",
+        "-c:v", "libx264", "-t", "12", str(plate))
+    background = directory / "yellow.png"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=yellow:s=640x360", "-frames:v", "1", str(background))
+    chroma_project = directory / "chroma.lfproject"
+    run(str(binary.resolve()), "--scene-chroma-test", str(chroma_project), "--clip", str(plate),
+        "--library-image", str(background), "--record", str(directory / "chroma-program.mkv"), env=env, timeout=28)
+    recording = directory / "chroma-program-00000.mkv"
+    green_key = frame(recording, 1.4)
+    yellow = sample(green_key, 60, 80)
+    blue = sample(green_key, 260, 80)
+    red = sample(green_key, 160, 80)
+    assert min(yellow[:2]) > 180 and yellow[2] < 32, yellow
+    assert blue[2] > 180 and max(blue[:2]) < 32, blue
+    assert red[0] > 180 and max(red[1:]) < 32, red
+    blue_key = frame(recording, 3.7)
+    green = sample(blue_key, 60, 80)
+    yellow = sample(blue_key, 260, 80)
+    assert green[1] > 180 and max(green[0], green[2]) < 32, green
+    assert min(yellow[:2]) > 180 and yellow[2] < 32, yellow
+    disabled = frame(recording, 5.7)
+    green = sample(disabled, 60, 80)
+    blue = sample(disabled, 260, 80)
+    assert green[1] > 180 and max(green[0], green[2]) < 32, green
+    assert blue[2] > 180 and max(blue[:2]) < 32, blue
+    saved = json.loads(chroma_project.read_text())
+    assert saved["schemaVersion"] == 6 and saved["scenes"][0]["chroma"][2] == {"mode": 1, "angle": 28}, saved
+    print("PASS green and blue chroma keys, project reload, Program protection and key disable")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

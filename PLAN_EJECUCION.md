@@ -81,9 +81,13 @@ La lista admite una imagen de reemplazo cargada de antemano. Si se agota tras un
 
 El editor de capas incorpora brillo, contraste, saturación y tono en Preview, con bypass y deshacer por capa. El ensayo comprueba la transparencia en Program y la recuperación de los ajustes al reabrir el proyecto. Quedan chroma/luma key, scopes y LUT. [Prueba de composición](tools/verify_scene.py)
 
+**Candidato 0.32.** El editor incorpora clave verde y azul para video con tolerancia y bloqueo al aire. El ensayo captura ambos modos y su desactivación en Program. Cuando una capa usa el clip con chroma, la recepción corrige marcas de tiempo atrasadas de esa ruta. Quedan luma key, ajuste de derrame y suavizado, scopes y LUT. [Prueba de composición](tools/verify_scene.py)
+
 **Ensayos pendientes.** Repetir el ensayo combinado bajo carga sostenida, medir sincronía y probar la ruta multicámara con pantalla en ambos escritorios. Verificar los dispositivos dedicados para los retornos y completar las rutas de transporte del perfil Producción.
 
 La prueba sintética local de la 0.30 se interrumpió después de cerrar catorce segmentos de un minuto en Program y en ISO. Las 28 muestras de Program dieron de −85,7 a −18,3 ms entre audio y video. En el peor pulso, el audio y la imagen de ISO quedaron a 1,5 ms y la imagen de Program llegó 87 ms después de la de ISO. Sigue abierto el criterio de ±40 ms. [Ensayo de 30 minutos en GitHub Actions](https://github.com/diegodella1/LiveForge/actions/runs/47274326066)
+
+La 0.31 completó el ensayo sintético de 30 minutos en un runner Ubuntu 24.04. Program e ISO cubrieron los 60 pulsos. El desfase de Program quedó entre −40 y −30 ms. Queda repetir la medición bajo carga de producción y con las fuentes físicas de referencia. [Informe y manifiestos](https://github.com/diegodella1/LiveForge/actions/runs/47274326066/artifacts/15813289607)
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.
 

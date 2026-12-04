@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/sustained-sync.yml]
+    paths: [.github/workflows/sustained-sync.yml, CMakeLists.txt]
 
 permissions:
   contents: read
 
 jobs:
   ubuntu-software:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[sync-check]')
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
