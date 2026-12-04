@@ -87,6 +87,7 @@ class Studio final : public QObject {
     Q_PROPERTY(qreal peak READ peak NOTIFY meterChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY playlistChanged)
     Q_PROPERTY(int playlistIndex READ playlistIndex NOTIFY playlistChanged)
+    Q_PROPERTY(int nextPlaylistIndex READ nextPlaylistIndex NOTIFY playlistChanged)
     Q_PROPERTY(bool playlistRunning READ playlistRunning NOTIFY playlistChanged)
     Q_PROPERTY(bool playlistRepeat READ playlistRepeat WRITE setPlaylistRepeat NOTIFY playlistChanged)
     Q_PROPERTY(bool tone READ tone NOTIFY statusChanged)
@@ -152,6 +153,7 @@ public:
     qreal peak() const { return peak_; }
     QStringList playlistNames() const;
     int playlistIndex() const { return playlistIndex_; }
+    int nextPlaylistIndex() const;
     bool playlistRunning() const { return playlistRunning_; }
     bool playlistRepeat() const { return playlistRepeat_; }
     void setPlaylistRepeat(bool repeat);
@@ -207,6 +209,7 @@ public:
     Q_INVOKABLE void removePlaylistClip(int index);
     Q_INVOKABLE QVariantList rehearsePlaylist(int index) const;
     Q_INVOKABLE void startPlaylist(int index = 0);
+    Q_INVOKABLE void nextPlaylistClip();
     Q_INVOKABLE void stopPlaylist();
     Q_INVOKABLE QStringList cameras();
     Q_INVOKABLE QStringList cameraAudioDevices();
@@ -501,6 +504,7 @@ private:
         QString timelinePath;
         QString timelineSource;
         GstClockTime timelineOrigin = GST_CLOCK_TIME_NONE;
+        GstClockTime timelineStop = GST_CLOCK_TIME_NONE;
         QJsonArray timelineSegments;
         bool timelineWarning = false;
     };

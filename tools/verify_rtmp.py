@@ -47,6 +47,8 @@ def report_recorders(directory, secondary_hd):
         report[name] = {"height": video_info["height"], "video_seconds": round(video_seconds, 3),
                         "recorded_frames": recorded_frames, "fps": round(recorded_frames / video_seconds, 2),
                         "estimated_missing_frames": video_info["estimated_missing_frames"]}
+        if "video_tail_gap_ns" in metadata:
+            report[name]["video_tail_gap_ms"] = round(metadata["video_tail_gap_ns"] / 1e6, 1)
     assert len(clocks) == 1, clocks
     (directory / "recorder-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))

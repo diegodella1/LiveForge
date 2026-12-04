@@ -1771,6 +1771,16 @@ QStringList Studio::playlistNames() const
     return names;
 }
 
+int Studio::nextPlaylistIndex() const
+{
+    if (!playlistRunning_ || playlist_.isEmpty())
+        return -1;
+    const int next = playlistIndex_ + 1;
+    if (next < playlist_.size())
+        return next;
+    return playlistRepeat_ ? 0 : -1;
+}
+
 QVariantList Studio::rehearsePlaylist(int index) const
 {
     QVariantList actions;
@@ -1856,6 +1866,14 @@ void Studio::startPlaylist(int index)
     advancePlaylist();
 }
 
+void Studio::nextPlaylistClip()
+{
+    const int next = nextPlaylistIndex();
+    if (next < 0 || next == playlistIndex_)
+        return;
+    finishPlaylistClip(true);
+}
+
 void Studio::stopPlaylist()
 {
     if (!playlistRunning_)
@@ -1875,12 +1893,10 @@ void Studio::advancePlaylist()
     takePlaylistSource(blackSource);
     release(clip_);
     while (playlistFailures_ < playlist_.size()) {
-        ++playlistIndex_;
-        if (playlistIndex_ >= playlist_.size()) {
-            if (!playlistRepeat_)
-                break;
-            playlistIndex_ = 0;
-        }
+        const int next = nextPlaylistIndex();
+        if (next < 0)
+            break;
+        playlistIndex_ = next;
 
         const QFileInfo file(playlist_.at(playlistIndex_));
         if (file.isFile() && file.isReadable()) {
@@ -3313,6 +3329,7 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.timelinePath = directory.absoluteFilePath(timelineFile);
     output.timelineSource = source >= 0 ? inputName(source) : tr("Program");
     output.timelineOrigin = GST_CLOCK_TIME_NONE;
+    output.timelineStop = GST_CLOCK_TIME_NONE;
     output.timelineSegments = {};
     output.timelineWarning = false;
     startOutput(output, true, location, isoChannel, auxiliary, isoAudioChannel);
@@ -3592,6 +3609,11 @@ void Studio::stopOutput(Output &output)
     output.opening.invalidate();
     output.closing.start();
     output.state = tr("Finalizing");
+    if (pipeline_ && GST_CLOCK_TIME_IS_VALID(output.timelineOrigin)) {
+        const auto now = gst_element_get_current_running_time(pipeline_);
+        if (GST_CLOCK_TIME_IS_VALID(now) && now >= output.timelineOrigin)
+            output.timelineStop = now - output.timelineOrigin;
+    }
     const auto route = programRoute(output);
     if (route >= 0) {
         relay_.stop(route, true);
@@ -3849,10 +3871,17 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
         {"encoded_frames", qint64(output.videoStats->encodedFrames.load(std::memory_order_relaxed))},
         {"estimated_missing_frames", qint64(output.videoStats->estimatedMissingFrames.load(std::memory_order_relaxed))},
     };
-    const QJsonObject metadata{{"version", 1}, {"clock_id", recordingClockId_},
-                               {"clock_utc", recordingClockUtc_}, {"offset_ns", qint64(output.timelineOrigin)},
-                               {"source", output.timelineSource}, {"source_slot", output.source}, {"audio", audioRoute},
-                               {"state", state}, {"video", videoInfo}, {"segments", output.timelineSegments}};
+    QJsonObject metadata{{"version", 1}, {"clock_id", recordingClockId_},
+                         {"clock_utc", recordingClockUtc_}, {"offset_ns", qint64(output.timelineOrigin)},
+                         {"source", output.timelineSource}, {"source_slot", output.source}, {"audio", audioRoute},
+                         {"state", state}, {"video", videoInfo}, {"segments", output.timelineSegments}};
+    const auto lastSegment = output.timelineSegments.last().toObject();
+    if (GST_CLOCK_TIME_IS_VALID(output.timelineStop)) {
+        metadata.insert("requested_stop_ns", qint64(output.timelineStop));
+        const auto videoEnd = lastSegment.value("end_ns").toInteger(-1);
+        if (state == QStringLiteral("closed") && videoEnd >= 0)
+            metadata.insert("video_tail_gap_ns", std::max(qint64(0), qint64(output.timelineStop) - videoEnd));
+    }
     if (!writeProjectFile(output.timelinePath, QJsonDocument(metadata).toJson()) && !output.timelineWarning) {
         output.timelineWarning = true;
         report(tr("The recording timeline could not be saved. Check the destination folder."));

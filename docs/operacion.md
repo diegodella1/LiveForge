@@ -25,6 +25,8 @@ En **Audio… → Aux 1 excludes**, seleccioná la entrada que querés retirar d
 
 Cada grabador guarda un archivo `nombre.timeline.json` junto a los MKV. Compará grabaciones con el mismo `clock_id`. La posición de cada cuadro en ese reloj es `offset_ns` más su marca de tiempo original en el MKV. Si tu editor reinicia cada segmento en cero al importarlo, ubicá el comienzo usando `offset_ns + start_ns`. Los valores son nanosegundos. El archivo también identifica la fuente, el bus de audio y los segmentos cerrados. Desde 0.25, `video` indica el perfil, los cuadros codificados y los estimados como faltantes entre marcas de tiempo del codificador.
 
+En el desarrollo posterior a 0.26, `requested_stop_ns` registra la orden de cierre en el reloj local del archivo. `video_tail_gap_ns` mide el intervalo desde el final del video guardado hasta esa orden cuando el archivo cerró correctamente. El ensayo de seis salidas expresa ese intervalo en milisegundos.
+
 ### Fuentes y biblioteca
 
 1. **Add input…** reúne cámaras, archivos de video, imágenes, páginas HTTPS públicas y HTML local. Los archivos y las páginas se guardan en la biblioteca del proyecto. Podés almacenar hasta 64 entradas y mantener cuatro cargadas.
@@ -37,7 +39,7 @@ Cada grabador guarda un archivo `nombre.timeline.json` junto a los MKV. Compará
 
 **Project** guarda la biblioteca, las fuentes cargadas, las escenas en su orden, las referencias al clip y a la gráfica, las configuraciones de los ocho canales de overlay, la selección de Preview y la playlist. **Ctrl+S** guarda en el proyecto que figura en la barra superior. **Open previous revision** abre el guardado anterior cuando hubo cambios. Para conservar esa revisión como otro proyecto, usá **Save as…**. Al abrir un proyecto, Program arranca en negro, los overlays quedan preparados fuera del aire y las salidas se controlan manualmente.
 
-En **Tools → Playlist…**, seleccioná un clip y usá **Dry run…** para revisar qué clips se podrían abrir, cuáles saltaría la lista y si terminaría en negro o volvería al comienzo. Los códecs se comprueban al reproducir. Durante la reproducción podés agregar, reordenar o quitar clips posteriores al que está activo.
+En **Tools → Playlist…**, seleccioná un clip y usá **Dry run…** para revisar qué clips se podrían abrir, cuáles saltaría la lista y si terminaría en negro o volvería al comienzo. Los códecs se comprueban al reproducir. Durante la reproducción podés agregar, reordenar o quitar clips posteriores al que está activo. En el desarrollo posterior a 0.26, **Up next** marca la próxima fila y **Next clip** permite avanzar antes de que termine el clip actual. Si el siguiente medio falta, la lista busca el próximo disponible.
 
 LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos. Si encuentra una copia al arrancar, podés restaurarla como proyecto separado, descartarla o dejarla pendiente desde **Project → Recover unsaved project…**. Al restaurar, Program arranca en negro y las salidas quedan detenidas. Usá **Save as…** para guardar la copia recuperada. La primera ventana que abre LiveForge se reserva el autoguardado hasta que se cierra.
 

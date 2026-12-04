@@ -2138,8 +2138,13 @@ ApplicationWindow {
                     required property int index
                     required property string modelData
                     width: ListView.view.width
-                    text: modelData + (studio.playlistRunning && studio.playlistIndex === index
-                                       ? (studio.program === 2 ? " · On Program" : " · Loading") : "")
+                    text: {
+                        if (studio.playlistIndex === index)
+                            return modelData + (studio.program === 2 ? " · On Program" : " · Loading")
+                        if (studio.nextPlaylistIndex === index)
+                            return modelData + " · Up next"
+                        return modelData
+                    }
                     highlighted: ListView.isCurrentItem
                     onClicked: playlistList.currentIndex = index
                 }
@@ -2185,7 +2190,14 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {
+                    text: "Next clip"
+                    visible: studio.playlistRunning
+                    enabled: studio.nextPlaylistIndex >= 0 && studio.nextPlaylistIndex !== studio.playlistIndex
+                    onClicked: studio.nextPlaylistClip()
+                }
+                ActionButton {
                     text: "Dry run…"
+                    visible: !studio.playlistRunning
                     enabled: playlistList.count > 0 && !studio.playlistRunning
                     onClicked: {
                         rehearsalDialog.actions = studio.rehearsePlaylist(Math.max(0, playlistList.currentIndex))

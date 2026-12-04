@@ -10,13 +10,13 @@ import subprocess
 from verify_av import run
 
 
-def fixture(directory, color, sound):
-    path = directory / (color + ".mp4")
+def fixture(directory, color, sound, duration="1.8", name=None):
+    path = directory / ((name or color) + ".mp4")
     command = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
                f"color={color}:s=640x360:r=30"]
     if sound:
         command += ["-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000", "-c:a", "aac"]
-    run(*command, "-c:v", "libx264", "-t", "1.8", str(path))
+    run(*command, "-c:v", "libx264", "-t", duration, str(path))
     return path
 
 
@@ -85,7 +85,12 @@ def verify(binary, directory):
     lime = fixture(directory, "lime", sound=False)
     edited = classes(record(binary, directory, "live-edit", [red, blue, lime], "--playlist-live-edit"))
     assert edited.index("red") < edited.index("lime") < edited.index("blue"), edited
-    print("PASS rehearsal, live edit of upcoming clips, ordered and repeated playback, fallback and project round trip")
+    extended = fixture(directory, "red", sound=False, duration="4.8", name="long-red")
+    advanced = classes(record(binary, directory, "next", [extended, missing, blue], "--playlist-next"))
+    assert 5 <= advanced.count("red") <= 24 and advanced.count("blue") >= 10, advanced
+    assert advanced.index("red") < advanced.index("blue") < 34, advanced
+    assert set(advanced[-10:]) == {"black"}, advanced
+    print("PASS rehearsal, live edit, manual advance, ordered and repeated playback, fallback and project round trip")
 
 
 if __name__ == "__main__":

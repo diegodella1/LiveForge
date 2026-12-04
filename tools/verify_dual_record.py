@@ -27,16 +27,35 @@ def peak(path, second):
     return max((abs(sample) for sample in array("h", data)), default=0)
 
 
+def recording_timeline(path):
+    manifest = path.with_name(path.name.removesuffix("-00000.mkv") + ".timeline.json")
+    return json.loads(manifest.read_text())
+
+
 def check_recording_profile(path, width, height, kbps, encoder="shared_program"):
     video = next(stream for stream in inspect(path)["streams"] if stream["codec_type"] == "video")
     assert (video["width"], video["height"]) == (width, height), (path, video)
-    timeline = path.with_name(path.name.removesuffix("-00000.mkv") + ".timeline.json")
-    data = json.loads(timeline.read_text())
+    data = recording_timeline(path)
     metrics = data["video"]
     assert (metrics["width"], metrics["height"], metrics["fps"], metrics["kbps"]) == (width, height, 30, kbps), metrics
     assert metrics["encoder"] == encoder, metrics
     assert metrics["encoded_frames"] >= int(video["nb_read_packets"]) > 0, (video, metrics)
     assert metrics["estimated_missing_frames"] >= 0 and data["state"] == "closed", data
+
+
+def video_packets(path):
+    return json.loads(run(
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_data_hash", "SHA256",
+        "-show_entries", "packet=pts_time,flags,data_hash", "-of", "json",
+        str(path), stdout=subprocess.PIPE,
+    ).stdout)["packets"]
+
+
+def program_frames(packets, timeline):
+    origin = timeline["offset_ns"] / 1e9
+    fps = timeline["video"]["fps"]
+    return {round((float(packet["pts_time"]) + origin) * fps): packet["data_hash"]
+            for packet in packets if "K" not in packet["flags"]}
 
 
 def verify(binary, directory):
@@ -85,12 +104,17 @@ def verify(binary, directory):
     auxiliary = directory / "aux-00000.mkv"
     assert peak(auxiliary, 2) > 250, "Aux did not contain the clip"
     check_recording_profile(auxiliary, 1920, 1080, 4500)
-    first_video_packet = json.loads(run(
-        "ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
-        "-show_entries", "packet=pts_time,flags", "-of", "json",
-        str(auxiliary), stdout=subprocess.PIPE,
-    ).stdout)["packets"][0]
+    auxiliary_packets = video_packets(auxiliary)
+    first_video_packet = auxiliary_packets[0]
     assert "K" in first_video_packet["flags"] and float(first_video_packet["pts_time"]) < 0.5, first_video_packet
+    program_only = directory / "program-only-00000.mkv"
+    program_timeline = recording_timeline(program_only)
+    auxiliary_timeline = recording_timeline(auxiliary)
+    assert program_timeline["clock_id"] == auxiliary_timeline["clock_id"]
+    program_video = program_frames(video_packets(program_only), program_timeline)
+    auxiliary_video = program_frames(auxiliary_packets, auxiliary_timeline)
+    overlap = program_video.keys() & auxiliary_video.keys()
+    assert len(overlap) >= 15 and all(program_video[frame] == auxiliary_video[frame] for frame in overlap), overlap
     print("PASS independent 1080p and 720p recorders, video metrics, sink failure recovery and Aux 1")
 
 

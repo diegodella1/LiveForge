@@ -177,3 +177,11 @@ The development build covers a small portion of P0. Complete source lifecycle an
 - In the final combined run, all 502 video packets at common Program clock positions in A and B had identical SHA-256 hashes. In the baseline run with separate encoders, 2 of 162 packets at common clock positions matched.
 - The extracted Ubuntu package detected its required runtime components and passed the Program recording smoke check. A 130-second Program and ISO run matched all 13 synthetic events, with Program audio 3.5 to 6.0 ms after video.
 - The Ubuntu suite and the Windows Server installer check passed in CI. GitHub published both 0.26.0 packages with a SHA-256 manifest. The local isolated Ubuntu trial upgraded from 0.25.0, launched the installed application, exercised project save and history, then removed the package. A separate project from 0.25.0 retained its original SHA-256. [0.26.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.26.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47258372959)
+
+## Recording boundary measurement
+
+- The development build after 0.26 records the media clock at the stop request. The Program and ISO manifests reported tail gaps of 103 and 32 ms in a short clip test. The metric measures the gap between the final video timestamp and the stop request. The existing missing-frame estimate measures gaps between encoded frames.
+
+## Manual playlist advance
+
+- The Ubuntu development build marked the next playlist row and allowed the operator to advance before the active clip ended. In the automated Program recording, a 4.8-second red clip played for 1.2 seconds of sampled output. The playlist skipped a missing file, aired the blue clip at 1.4 seconds and finished on black. The suite also passed rehearsal, repeat, live edits, corrupt-file fallback and project reload.

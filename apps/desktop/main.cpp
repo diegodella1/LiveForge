@@ -456,6 +456,7 @@ int main(int argc, char **argv)
     const QCommandLineOption repeatPlaylist("playlist-repeat", "Loop the development playlist.");
     const QCommandLineOption playlistProject("playlist-project", "Apply playlist project round trip in the smoke test.", "path");
     const QCommandLineOption playlistLiveEdit("playlist-live-edit", "Reorder three playlist clips while the first plays.");
+    const QCommandLineOption playlistNext("playlist-next", "Advance from the first clip past an unavailable clip.");
     const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
     const QCommandLineOption isoAudio("iso-audio", "Include source audio in the isolated recording.");
     const QCommandLineOption isoThroughout("iso-throughout", "Keep the isolated clip recording until Program stops.");
@@ -491,7 +492,7 @@ int main(int argc, char **argv)
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
-                       overlappingOutputs, systemCheck});
+                       overlappingOutputs, systemCheck, playlistNext});
     parser.process(app);
 
     Studio studio;
@@ -786,7 +787,7 @@ int main(int argc, char **argv)
                     || (expectBackupFailure && !backupFailed) ? 6 : 0);
         });
         const auto playlist = parser.values(playlistClip);
-        if (parser.isSet(playlistLiveEdit) && playlist.size() != 3)
+        if ((parser.isSet(playlistLiveEdit) || parser.isSet(playlistNext)) && playlist.size() != 3)
             return 2;
         const bool isoTest = parser.isSet(iso);
         const bool isoWithAudio = parser.isSet(isoAudio);
@@ -1152,6 +1153,22 @@ int main(int argc, char **argv)
                     studio.appendPlaylist({QUrl::fromLocalFile(playlist[1])});
                     const QStringList expected{initial[0], initial[2], initial[1]};
                     if (studio.playlistNames() != expected || studio.program() != onAir || studio.playlistIndex() != 0)
+                        app.exit(11);
+                });
+            }
+            if (parser.isSet(playlistNext)) {
+                QTimer::singleShot(1600, &app, [&] {
+                    if (studio.playlistIndex() != 0 || studio.program() != 2 || studio.nextPlaylistIndex() != 1) {
+                        app.exit(11);
+                        return;
+                    }
+                    studio.nextPlaylistClip();
+                    if (studio.playlistIndex() != 2 || studio.nextPlaylistIndex() != -1) {
+                        app.exit(11);
+                        return;
+                    }
+                    studio.nextPlaylistClip();
+                    if (studio.playlistIndex() != 2)
                         app.exit(11);
                 });
             }
