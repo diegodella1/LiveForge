@@ -36,6 +36,8 @@ class QLockFile;
 class Studio final : public QObject {
     Q_OBJECT
     Q_PROPERTY(int preview READ preview NOTIFY selectionChanged)
+    Q_PROPERTY(int previewAudio READ previewAudio NOTIFY selectionChanged)
+    Q_PROPERTY(QVariantMap inputTransports READ inputTransports NOTIFY transportChanged)
     Q_PROPERTY(int program READ program NOTIFY selectionChanged)
     Q_PROPERTY(QString projectName READ projectName NOTIFY projectChanged)
     Q_PROPERTY(bool hasProject READ hasProject NOTIFY projectChanged)
@@ -50,6 +52,11 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList cameraInputs READ cameraInputs NOTIFY cameraInputsChanged)
     Q_PROPERTY(QVariantList audioChannels READ audioChannels NOTIFY audioChannelsChanged)
     Q_PROPERTY(QVariantMap audioSettings READ audioSettings NOTIFY audioSettingsChanged)
+    Q_PROPERTY(double masterGain READ masterGain WRITE setGain NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool masterMuted READ masterMuted WRITE setMasterMuted NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QVariantMap inputFraming READ inputFraming NOTIFY inputFramingChanged)
+    Q_PROPERTY(QVariantMap inputCanvases READ inputCanvases NOTIFY inputCanvasesChanged)
+    Q_PROPERTY(int loadedInputLimit READ loadedInputLimit CONSTANT)
     Q_PROPERTY(QVariantMap audioLevels READ audioLevels NOTIFY meterChanged)
     Q_PROPERTY(QVariantList extraLayers READ extraLayers NOTIFY sceneChanged)
     Q_PROPERTY(QVariantList layerTransforms READ layerTransforms NOTIFY sceneChanged)
@@ -86,6 +93,9 @@ class Studio final : public QObject {
     Q_PROPERTY(int recorderLimit READ recorderLimit CONSTANT)
     Q_PROPERTY(QStringList recordingProfiles READ recordingProfiles CONSTANT)
     Q_PROPERTY(QString streamState READ streamState NOTIFY statusChanged)
+    Q_PROPERTY(QString streamError READ streamError NOTIFY statusChanged)
+    Q_PROPERTY(double streamKbps READ streamKbps NOTIFY statusChanged)
+    Q_PROPERTY(qint64 streamBytes READ streamBytes NOTIFY statusChanged)
     Q_PROPERTY(QString srtState READ srtState NOTIFY statusChanged)
     Q_PROPERTY(bool srtAvailable READ srtAvailable CONSTANT)
     Q_PROPERTY(bool streaming READ streaming NOTIFY statusChanged)
@@ -163,6 +173,9 @@ public:
     int recorderLimit() const { return int(isolated_.size()) + 2; }
     QStringList recordingProfiles() const;
     QString streamState() const { return stream_.state; }
+    QString streamError() const { return streamError_; }
+    double streamKbps() const { return streamKbps_; }
+    qint64 streamBytes() const { return qint64(streamBytes_); }
     QString srtState() const { return srt_.state; }
     bool srtAvailable() const;
     bool streaming() const { return !streamUrl_.isEmpty(); }
@@ -249,6 +262,19 @@ public:
     Q_INVOKABLE void moveMediaInput(int slot, int steps);
     Q_INVOKABLE void removeMediaInput(int slot);
     Q_INVOKABLE void playMediaInput(int slot, bool play);
+    int previewAudio() const { return previewAudio_; }
+    QVariantMap inputTransports() const;
+    Q_INVOKABLE void playInput(int slot, bool play);
+    Q_INVOKABLE void stopInput(int slot);
+    Q_INVOKABLE void setInputLoop(int slot, bool loop);
+    Q_INVOKABLE void stepInput(int slot, int direction);
+    Q_INVOKABLE void seekInputItem(int slot, int index);
+    Q_INVOKABLE bool seekInput(int slot, qint64 milliseconds);
+    Q_INVOKABLE void setImageSeconds(int slot, int index, int seconds);
+    Q_INVOKABLE int addSequenceInput(const QString &kind, const QList<QUrl> &files);
+    Q_INVOKABLE void appendSequenceFiles(int slot, const QList<QUrl> &files);
+    Q_INVOKABLE void moveSequenceItem(int slot, int index, int direction);
+    Q_INVOKABLE void removeSequenceItem(int slot, int index);
     Q_INVOKABLE void loadClip(const QUrl &url);
     Q_INVOKABLE void playClip(bool play);
     Q_INVOKABLE void appendPlaylist(const QList<QUrl> &urls);
@@ -285,6 +311,22 @@ public:
     Q_INVOKABLE void setTone(bool enabled);
     Q_INVOKABLE void setProgramDisplayActive(bool active);
     Q_INVOKABLE void setGain(double gain);
+    double masterGain() const { return masterGain_; }
+    bool masterMuted() const { return masterMuted_; }
+    void setMasterMuted(bool muted);
+    int loadedInputLimit() const { return maxLoadedMedia; }
+    QVariantMap inputFraming() const { return inputFraming_; }
+    QVariantMap inputCanvases() const { return inputCanvases_; }
+    Q_INVOKABLE bool editInputLayer(int slot, int index, const QVariantMap &changes);
+    Q_INVOKABLE void removeInputLayer(int slot, int index);
+    Q_INVOKABLE void resetInputCanvas(int slot);
+    Q_INVOKABLE void watchInput(int slot);
+    QImage inputFrame(int slot);
+    Q_INVOKABLE void configureInputFraming(int slot, double zoom, double x, double y);
+    Q_INVOKABLE int addAudioInput(const QUrl &url, bool load = true);
+    Q_INVOKABLE int addAudioCapture(int device);
+    Q_INVOKABLE void browserInput(int slot, const QVariantMap &event);
+    QImage browserFrame(int slot) const;
     Q_INVOKABLE void setMicrophone(bool enabled);
     Q_INVOKABLE void setMicrophoneGain(double gain);
     Q_INVOKABLE void configureInputAudio(int slot, double gain, bool muted, bool follow);
@@ -307,6 +349,7 @@ public:
     Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false, int profile = 0);
     Q_INVOKABLE void stopIso(int source = -1);
     Q_INVOKABLE void streamTo(const QString &url, bool reconnect = true);
+    Q_INVOKABLE void startStream(const QString &server, const QString &key, bool reconnect = true);
     Q_INVOKABLE void sendSrt(const QString &url, bool listen = false);
     Q_INVOKABLE void sendSrtMode(const QString &url, const QString &mode);
     Q_INVOKABLE void stopSrt();
@@ -347,6 +390,9 @@ signals:
     void statusChanged();
     void meterChanged();
     void audioSettingsChanged();
+    void inputFramingChanged();
+    void inputCanvasesChanged();
+    void transportChanged();
     void auxiliaryExcludedSourceChanged();
     void monitorChanged();
     void monitorLevelChanged();
@@ -554,20 +600,34 @@ private:
         std::atomic_bool receivedPicture{false};
         std::atomic<GstClockTime> lastNetworkPicture{0};
         bool image = false;
+        bool audioOnly = false;
+        QString audioDevice;
+        QImage browserFrame;
         bool web = false;
         bool network = false;
         QElapsedTimer networkTimer;
         bool hasAlpha() const { return image || web; }
         bool screen = false;
         bool screenCursor = true;
-        bool hasAudio() const { return !hasAlpha() && !screen; }
+        bool hasAudio() const { return browserAudio || (!hasAlpha() && !screen); }
         QElapsedTimer screenOpening;
 #if defined(Q_OS_LINUX)
         std::unique_ptr<ScreenPortal> portal;
 #endif
         bool loaded = false;
+        bool loop = false;
+        bool paused = false;
+        bool stopped = false;
+        QString sequenceKind;
+        QStringList files;
+        QList<int> imageSeconds;
+        int itemIndex = 0;
+        QElapsedTimer slideTimer;
+        int slideRemainingMs = 0;
+        bool hasTransport() const { return !web && !screen && !network && audioDevice.isEmpty() && (!image || !files.isEmpty()); }
         GstElement *bin = nullptr;
         GstElement *decoder = nullptr;
+        GstElement *browserAudio = nullptr;
         GstElement *gain = nullptr;
         GstElement *audioTrim = nullptr;
         GstElement *audioMeter = nullptr;
@@ -581,7 +641,29 @@ private:
     };
 
     static constexpr int firstMediaSlot = 8;
-    static constexpr int maxLoadedMedia = 4;
+    static constexpr int maxLoadedMedia = 16;
+    double masterGain_ = 1.0;
+    int previewAudio_ = -1;
+    bool clipLoop_ = false;
+    bool clipStopped_ = false;
+    void restartInput(int slot);
+    void cueProgramInputs(int target);
+    void finishMediaItem(MediaInput &input);
+    bool masterMuted_ = false;
+    QVariantMap inputFraming_;
+    QVariantMap inputCanvases_;
+    QHash<int, QString> canvasStructures_;
+    GstElement *inputViewer_ = nullptr;
+    int inputViewerSlot_ = -1;
+    GstElement *canvasOwner(int slot) const;
+    bool ensureInputTap(int slot);
+    void refreshInputCanvases();
+    void applyInputCanvas(int slot);
+    void disconnectInputCanvas(int slot);
+    bool canvasReferences(int slot) const;
+    bool validInputGraph(const SceneEntries &scenes, const QVariantMap &canvases) const;
+    void applyInputFraming(int slot);
+    static bool isAudioFile(const QString &path);
     static constexpr int mediaLibraryLimit = 64;
     static bool validMediaSlot(int slot);
     static bool isImageFile(const QString &path);
@@ -814,6 +896,13 @@ private:
     QList<PlaylistEntry> playlist_;
     QHash<QString, qint64> playlistMediaDurations_;
     QFutureWatcher<qint64> playlistDurationProbe_;
+    QTimer transportTimer_;
+    mutable QElapsedTimer transportCacheClock_;
+    mutable QVariantMap transportCache_;
+    QFutureWatcher<qint64> inputDurationProbe_;
+    QString inputDurationPath_;
+    QHash<QString, qint64> inputDurations_;
+    void probeNextInputDuration();
     QString playlistDurationPath_;
     std::optional<ClipRange> pendingPlaylistSeek_;
     std::atomic<guint32> playlistSeekSequence_{GST_SEQNUM_INVALID};
@@ -894,6 +983,9 @@ private:
     quint64 srtBytes_ = 0;
     bool srtListener_ = false;
     QString streamUrl_;
+    QString streamError_;
+    QString streamKey_;
+    double streamKbps_ = 0;
     bool streamReconnect_ = true;
     int streamRetryCount_ = 0;
     QTimer streamRetry_;

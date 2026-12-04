@@ -15,7 +15,7 @@ mkdir -p dist
 stage=$(mktemp -d "$root/build/windows-package.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 
-cp build/liveforge.exe "$stage/"
+cp "${LIVEFORGE_BUILD_DIR:-build}/liveforge.exe" "$stage/"
 echo "Deploying Qt runtime and QML modules"
 windeployqt --release --no-translations --qmldir apps/desktop "$stage/liveforge.exe"
 test -f "$stage/qml/QtQuick/Controls/qtquickcontrols2plugin.dll"
@@ -27,11 +27,11 @@ QmlImports = qml
 EOF
 
 plugins=(
-    coreelements alpha app audioconvert audiomixer audioparsers audioresample audiotestsrc
+    coreelements alpha app aiff audioconvert audiomixer audioparsers audioresample audiotestsrc
     autodetect avi compositor d3d11 flv flac imagefreeze inter isomp4 jpeg level libav
-    matroska mediafoundation mpegtsdemux mpegtsmux multifile playback png rawparse rtmp2 rtp
+    matroska mediafoundation mpg123 mpegtsdemux mpegtsmux multifile ogg opus opusparse playback png rawparse rtmp2 rtp
     rtpmanager rtsp srt typefindfunctions udp videoconvertscale videocrop videofilter
-    videoparsersbad videorate videotestsrc volume wasapi2 wavparse x264
+    videoparsersbad videorate videotestsrc volume vorbis wasapi2 wavparse x264
 )
 mkdir -p "$stage/gstreamer-1.0" "$stage/gio-modules"
 for plugin in "${plugins[@]}"; do
@@ -41,12 +41,31 @@ cp "$MINGW_PREFIX/libexec/gstreamer-1.0/gst-plugin-scanner.exe" "$stage/"
 cp "$MINGW_PREFIX/lib/gio/modules/libgioopenssl.dll" "$stage/gio-modules/"
 cp -L "$MINGW_PREFIX/etc/ssl/certs/ca-bundle.crt" "$stage/ca-bundle.crt"
 
+# Browser sources use the installed Edge/Chrome with an isolated profile.
+# Bundle the worker runtime so users do not need to install Python themselves.
+cp "$MINGW_PREFIX/bin/python.exe" "$stage/"
+python - "$MINGW_PREFIX" "$stage" <<'PY'
+import pathlib, shutil, sys, zipfile
+prefix, stage = map(pathlib.Path, sys.argv[1:])
+version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+stdlib = prefix / "lib" / version
+destination = stage / "lib"
+destination.mkdir(exist_ok=True)
+with zipfile.ZipFile(destination / f"python{sys.version_info.major}{sys.version_info.minor}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    for source in stdlib.rglob("*.py"):
+        relative = source.relative_to(stdlib)
+        if not set(relative.parts) & {"site-packages", "test", "tests", "tkinter", "idlelib", "ensurepip", "__pycache__"}:
+            archive.write(source, relative.as_posix())
+shutil.copytree(stdlib / "lib-dynload", destination / version / "lib-dynload")
+shutil.copy2(stdlib / "os.py", destination / version / "os.py")
+PY
+
 declare -A examined=()
 queue=()
 installed_files=()
 while IFS= read -r -d '' file; do
     queue+=("$file")
-done < <(find "$stage" -type f \( -iname '*.dll' -o -iname '*.exe' \) -print0)
+done < <(find "$stage" -type f \( -iname '*.dll' -o -iname '*.exe' -o -iname '*.pyd' \) -print0)
 
 for (( index=0; index<${#queue[@]}; )); do
     batch=("${queue[@]:index:32}")
@@ -57,6 +76,7 @@ for (( index=0; index<${#queue[@]}; )); do
             gstreamer-1.0/*) installed="$MINGW_PREFIX/lib/gstreamer-1.0/$basename" ;;
             gio-modules/*) installed="$MINGW_PREFIX/lib/gio/modules/$basename" ;;
             gst-plugin-scanner.exe) installed="$MINGW_PREFIX/libexec/gstreamer-1.0/$basename" ;;
+            lib/python*) installed="$MINGW_PREFIX/${file#"$stage/"}" ;;
             qml/*) installed="$MINGW_PREFIX/share/qt6/${file#"$stage/"}" ;;
             */*) installed="$MINGW_PREFIX/share/qt6/plugins/${file#"$stage/"}" ;;
             *) installed="$MINGW_PREFIX/bin/$basename" ;;
@@ -85,6 +105,7 @@ mapfile -t packages < <(
     {
         pacman -Qoq -- "${installed_files[@]}"
         pacman -Qq mingw-w64-ucrt-x86_64-nsis
+        pacman -Qq mingw-w64-ucrt-x86_64-python
     } | sort -u
 )
 mkdir -p "$stage/third-party"
@@ -105,3 +126,7 @@ MSYS2_ARG_CONV_EXCL='-D' makensis \
 test -s "$output"
 python packaging/installer_sbom.py "$output" dist/windows-x64.spdx.json \
     --windows-packages "$stage/third-party/MSYS2-packages.txt" --version "$version"
+if [[ ${LIVEFORGE_PORTABLE:-0} == 1 ]]; then
+    mkdir -p "$root/dist/LiveForge-$version-windows-x64"
+    cp -R "$stage/." "$root/dist/LiveForge-$version-windows-x64/"
+fi

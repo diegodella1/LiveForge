@@ -1,5 +1,45 @@
 # Development validation
 
+## 0.34.4 input composition, timelines and stream diagnostics
+
+The English repository documentation update preserved all 113 requirement IDs/priorities, all 116 matrix rows and the acceptance gates, and checked local Markdown links and package-version consistency. The Windows source was rebuilt after the English browser-input test-text update; browser interaction and operator-panel checks passed in `build/verified-english-repository/`. The package hash below identifies the previously validated installer payload, before this documentation/test-text-only follow-up.
+
+The packaged Windows build passed `--input-canvas-test` in `build/verified-windows-0344-final-canvas/`: a 1920×1080 input viewer; base positioning/scaling/cropping; overlay pixels on the viewer and Program; ten rendered layers and refusal of an eleventh; input/input and input/scene cycle rejection; project round trip and restored rendering; hiding/removing layers, protecting referenced sources and resetting to passthrough; playlist duration discovery; paused and playing file seeks. The panel probe also simulates holding a seek slider across live position updates and verifies the final seek position. Startup and all independent panels were captured and inspected.
+
+`tools/verify_windows_inputs.py --stream-only --receiver-ffmpeg C:/ffmpeg/bin/ffmpeg.exe` passed in `build/verified-windows-0344-final-stream/`. The loopback receiver received decodable video and audio, was interrupted, and received a second connection while Program recording continued. The sender checks its Sending/Reconnecting/Sending states. Invalid URL, unreachable server, nonempty redacted error, and cancellation of retry passed. This host's MSYS2 FFmpeg uses librtmp and cannot listen with `-listen 1`; the separate installed FFmpeg provides the receiver. This is a local transport test, not a test of a real streaming account or platform authorization.
+
+The full packaged regression in `build/verified-windows-0344-regression/` passed file transport and lists, audio-only Take preserving the picture, recorded channel/master gain and mute, browser interaction and isolated browser audio, source removal, switching, bank composition, HTML rendering and nonmodal panels. The last slider/image-seek change was covered by the final canvas/UI run. The user's 74.7 MiB HEVC clip, a public HTTPS page and desktop capture also passed in `build/verified-windows-0344-desktop/`. The package reuses the validated Qt/GStreamer/Python runtime; no new runtime modules were added. Final application SHA-256: `1242A91ED06EDD883D1C687D3B1699F02E50F146F5A510766BC85A588F2B6CAE`; installer size: 129,303,188 bytes. These fixtures do not measure sustained load with sixteen HD/4K sources and ten active layers on every source.
+
+## 0.34.3 per-input transport and lists
+
+`--input-transport-test DIRECTORY` and `tools/verify_windows_inputs.py --transport` exercise file playback pause/position preservation, stop/rewind, repeated loop, re-cueing a finished non-looped source on take, and audio-only take/re-take without changing Program video. They also check unequal slideshow intervals, pause holding the current image, previous/next, list looping, append/reorder/removal, automatic video/audio playlist advancement and end, built-in clip transport and project round trips. The native development run passed under `build/transport-0343-1/`; the panel probe renders the input buttons and independent list editor.
+
+The packaged Windows run passed transport/list tests, recorded mixer and browser audio checks, isolation between browser pages, UI panels, switching/removal and input-bank checks in `build/verified-windows-0343/`. The HEVC sample, HTTPS and display capture checks passed in `build/verified-windows-0343-desktop/`. The sample assertion now checks decoded frame content rather than one center pixel: automatic restart changes the visible moment, and the moving camera can put a dark object at the center of a valid frame. The final installer is 129,234,040 bytes and reuses the validated 0.34.2 runtime dependencies; only application code/resources changed.
+
+## 0.34.2 mixer and interactive browser
+
+- Added `--mixer-controls-test DIRECTORY`: loads five independent audio-only sources and a still, verifies that selecting audio does not change Preview/Program video, round-trips master mute/gain and framing, and removes a muted audio input. A recorded fixture checks unity and half channel gain, channel mute, quarter master gain, master mute and the fifth channel. Measured PCM RMS ratios were 1.00 / 0.50 / 0.00 / 0.25 / 0.00 / 1.00.
+- Added `--browser-interaction-test HTML`: checks click, Unicode text insertion, scroll and click coordinates at 200% page zoom. A local Edge fixture first painted in approximately 1.3 seconds. Windows audio capture targets the actual browser process and its children, rather than the Python launcher. A second silent page checks channel isolation; optional recording verifies the browser channel mute and master gain.
+- The panel probe now renders the framing and browser interaction windows alongside Library, Mixer, Playlist and Graphics. The mixer shows loaded visual sources without audio as disabled channels.
+- `tools/verify_windows_inputs.py --extended` runs these checks and analyzes recorded PCM as well as video pixels. `--development` exposes development DLLs; omit it to test the portable payload with only Windows system directories in PATH.
+- The complete Windows payload suite passed under `build/verified-windows-0342/` with development DLLs removed from PATH: five audio-only channels, framing, project persistence, browser interaction and two-page audio isolation, recorded browser mute/master gain, all six operator windows, switching/removal, independent video inputs, the 74.7 MiB HEVC sample, HTTPS and desktop capture. Browser PCM RMS was 2323.7 at unity, 0 muted and 1161.7 with the master at 50%. First content took 2.7 seconds in the packaged run while the installer was being compressed.
+
+Process capture uses GStreamer's [wasapi2src process loopback](https://gstreamer.freedesktop.org/documentation/wasapi2/wasapi2src.html), which requires Windows build 20348 or later. These short fixtures do not establish sustained performance with 16 HD/4K videos, every audio device, authenticated sites or DRM playback. External page loading remains dependent on the site and connection.
+
+## 0.34.1 Windows input corrections
+
+Local Windows validation with GCC 16.2, Qt 6.12.1 and GStreamer 1.28.9:
+
+- Decoded H.264/AAC clips and two dynamic video inputs, including a silent input, and verified scene pixels and independent audio in recorded output. The previous hardware decoder selection returned D3D-backed frames to a CPU-only branch; Windows URI decoders now select software decoding.
+- Loaded a 74.7 MiB HEVC 3840×2160 59.94 fps source and verified a nonblack decoded picture in the 1080p Program recording.
+- Rendered local HTML and a public HTTPS page through Edge, and verified frames in Program. The Windows worker uses a loopback DevTools WebSocket, retains the existing local-file/public-HTTPS restrictions, and exits on its parent shutdown request. The package now bundles its Python runtime.
+- Selected a display, received frames through DXGI, recorded Program, stopped sharing and restored the saved screen input. The MSYS2 capture plugin does not expose the WGC properties used by the previous implementation. Individual windows are offered only when the runtime exposes that capability.
+- Verified Preview/Program exchange for Cut, timed Fade and completed T-bar; cancelling the T-bar preserves the original assignment. Removing an on-air input remains blocked; removing it after taking it off air succeeds.
+- Opened Library, Audio, Playlist and Graphics concurrently as independent non-modal windows and rendered each. These panels no longer replace the input bank or close when another panel receives focus.
+- Repeated the input suite against the portable installer payload with only Windows system directories in the child process PATH: bundled runtime, transitions/removal, two video inputs and their audio, browser pixels, independent panels, the HEVC sample, HTTPS and desktop capture all passed. Installer size: 128,951,774 bytes. Evidence is generated under `build/verified-windows-0.34.1-2/` on this host.
+
+Regression entry points: `--input-controls-test IMAGE`, `--panels-test DIRECTORY`, and `tools/verify_windows_inputs.py`. The latter tests a packaged application with development DLL paths removed; `--screen`, `--sample` and `--web-url` opt into desktop, additional media and external page checks. These short runs do not certify long productions, every GPU/codec, or browser audio.
+
 ## Initial development baseline
 
 Local host: Omarchy 4.5, x86-64, Intel i7-5500U, 15 GiB RAM, GCC 16.2, CMake 4.4, Qt 6.12 and GStreamer 1.28.8. The sandbox hid device nodes. The Wayland and Chicony USB camera trials ran with approved access on the host. Missing runtime plugins and CMake were extracted from signed Arch packages for local development.

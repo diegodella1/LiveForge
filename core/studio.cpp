@@ -274,6 +274,20 @@ QStringList audioDeviceLabels(const char *deviceClass, QList<GstDevice *> &devic
 
 Studio::Studio(QObject *parent) : QObject(parent)
 {
+    connect(this, &Studio::transportChanged, this, [this] { transportCacheClock_.invalidate(); });
+    connect(this, &Studio::statusChanged, this, &Studio::transportChanged);
+    connect(this, &Studio::mediaInputsChanged, this, &Studio::transportChanged);
+    connect(this, &Studio::mediaInputsChanged, this, &Studio::refreshInputCanvases);
+    transportTimer_.setInterval(250);
+    connect(&transportTimer_, &QTimer::timeout, this, &Studio::transportChanged);
+    transportTimer_.start();
+    connect(this, &Studio::mediaInputsChanged, this, &Studio::probeNextInputDuration);
+    connect(this, &Studio::statusChanged, this, &Studio::probeNextInputDuration);
+    connect(&inputDurationProbe_, &QFutureWatcher<qint64>::finished, this, [this] {
+        inputDurations_.insert(std::exchange(inputDurationPath_, {}), inputDurationProbe_.result());
+        emit transportChanged();
+        probeNextInputDuration();
+    });
     QSettings settings(QStringLiteral("LiveForge"), QStringLiteral("LiveForge"));
     savedSceneLayouts_ = settings.value(QStringLiteral("scenes/layouts")).toList();
     scenes_[0] = defaultScene(0);
@@ -334,6 +348,7 @@ Studio::Studio(QObject *parent) : QObject(parent)
 
 Studio::~Studio()
 {
+    watchInput(-1);
     closeGuestReturns();
     closeMonitor(QStringLiteral("Idle"));
     timer_.stop();
@@ -452,7 +467,7 @@ bool Studio::start()
                                 "intervideosrc channel=lf-camera-0",
                                 "intervideosrc channel=lf-camera-1"};
         graph += QStringLiteral(
-            "%1 ! %2 ! tee name=s%3 "
+            "%1 ! %2 ! videocrop name=source_crop_%3 ! videoscale ! %2 ! tee name=canvas_raw_%3 canvas_raw_%3. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%3 sync-streams=false ! tee name=s%3 "
             "s%3. ! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%3 "
             "s%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%3 "
         ).arg(feed[index], video, QString::number(index));
@@ -485,11 +500,11 @@ bool Studio::start()
         graph += QStringLiteral(
             "compositor name=%1 background=black force-live=true ignore-inactive-pads=true "
             "! valve name=%3_gate drop=true drop-mode=transform-to-gap "
-            "! videoconvert ! %2 ! tee name=%3 "
+            "! videoconvert ! %2 ! videocrop name=%3_crop ! videoscale ! %2 ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=%3 "
             "%3. ! queue max-size-buffers=3 leaky=downstream ! mix.sink_%4 "
             "%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%5 "
         ).arg(mixer, video, output, QString::number(sceneMixPad(scene)),
-              QString::number(sceneSource + scene));
+              QString::number(sceneSource + scene), QString::number(sceneSlots[scene]));
         graph += thumbnailBranch(output, QString::number(sceneSlots[scene]));
     }
     for (const auto &branch : {QStringLiteral("program"), QStringLiteral("preview_video")}) {
@@ -589,6 +604,12 @@ void Studio::select(int index)
 {
     if (!pipeline_ || index < 0)
         return;
+    if (const auto *input = mediaInput(index); input && input->audioOnly && input->bin) {
+        previewAudio_ = index;
+        emit selectionChanged();
+        return;
+    }
+    previewAudio_ = -1;
     const int scene = sceneIndex(index);
     if (scene >= 0 && scenes_[scene].id.isEmpty())
         return;
@@ -596,7 +617,7 @@ void Studio::select(int index)
         endSceneEdit();
     if (index >= sourceCount && scene < 0) {
         const auto *input = mediaInput(index);
-        if (!input || !input->bin)
+        if (!input || !input->bin || input->audioOnly)
             return;
         const auto &link = input->links[1];
         g_object_set(link.target, "active-pad", link.pad, nullptr);
@@ -615,10 +636,18 @@ void Studio::select(int index)
 
 void Studio::take(int milliseconds)
 {
+    if (pipeline_ && previewAudio_ >= 0 && !playlistRunning_ && !transitioning()) {
+        const int audio = previewAudio_;
+        previewAudio_ = -1;
+        restartInput(audio);
+        emit selectionChanged();
+        return;
+    }
     if (!pipeline_ || playlistRunning_ || preview_ == program_ || transitioning())
         return;
     endSceneEdit();
     fadeTarget_ = preview_;
+    cueProgramInputs(fadeTarget_);
     if (milliseconds <= 0) {
         finishTake();
         return;
@@ -631,6 +660,11 @@ void Studio::take(int milliseconds)
 
 void Studio::moveTBar(double position)
 {
+    if (previewAudio_ >= 0) {
+        if (position >= 1)
+            take();
+        return;
+    }
     if (!pipeline_ || playlistRunning_ || fade_.isValid())
         return;
     if (position <= 0) {
@@ -646,6 +680,7 @@ void Studio::moveTBar(double position)
             return;
         endSceneEdit();
         fadeTarget_ = preview_;
+        cueProgramInputs(fadeTarget_);
         manualFade_ = true;
         emit selectionChanged();
     }
@@ -690,12 +725,12 @@ void Studio::toggleBlackout()
 void Studio::finishTake()
 {
     endSceneEdit();
+    const int previousProgram = program_;
     program_ = fadeTarget_;
     fade_.invalidate();
     manualFade_ = false;
     updateMix(1);
-    updateSceneActivity();
-    emit selectionChanged();
+    select(previousProgram);
 }
 
 void Studio::updateMix(double amount)
@@ -880,13 +915,14 @@ void Studio::removeScene(int slot)
         report(tr("Take the scene off Program before removing it."));
         return;
     }
-    if (std::any_of(scenes_.begin(), scenes_.end(), [slot](const auto &scene) { return scene.references(slot); })) {
+    if (canvasReferences(slot) || std::any_of(scenes_.begin(), scenes_.end(), [slot](const auto &scene) { return scene.references(slot); })) {
         report(tr("Remove this scene from the layers that reference it before deleting it."));
         return;
     }
     if (preview_ == slot)
         select(blackSource);
     discardSceneHistoryForSource(slot);
+    resetInputCanvas(slot);
     scenes_[index] = {};
     sceneHistory_[index] = {};
     sceneOrder_.removeOne(index);
@@ -937,18 +973,22 @@ bool Studio::usesSource(int input, int source) const
 
 bool Studio::sceneContainsSource(int input, int source, bool visibleOnly) const
 {
-    std::array<bool, sceneSlots.size()> visited{};
+    QSet<int> visited;
     const auto search = [&](const auto &visit, int slot) -> bool {
-        if (slot == source)
-            return true;
+        if (slot == source) return true;
+        if (visited.contains(slot)) return false;
+        visited.insert(slot);
+        const auto canvas = inputCanvases_.value(QString::number(slot)).toList();
+        for (int i = 1; i < canvas.size(); ++i) {
+            const auto layer = canvas[i].toMap();
+            if ((!visibleOnly || (layer.value("visible", true).toBool() && layer.value("opacity", 100).toDouble() > 0))
+                && visit(visit, layer.value("source").toInt())) return true;
+        }
         const int index = sceneIndex(slot);
-        if (index < 0 || scenes_[index].id.isEmpty() || std::exchange(visited[index], true))
-            return false;
-        for (int branch = 0; branch < sceneBranchCount; ++branch) {
-            const auto layer = scenes_[index].layerAt(branch);
-            if (layer.source >= 0 && (!visibleOnly || (layer.visible && layer.opacity > 0))
-                && visit(visit, layer.source)) {
-                return true;
+        if (index >= 0 && !scenes_[index].id.isEmpty()) {
+            for (int branch = 0; branch < sceneBranchCount; ++branch) {
+                const auto layer = scenes_[index].layerAt(branch);
+                if (layer.source >= 0 && (!visibleOnly || (layer.visible && layer.opacity > 0)) && visit(visit, layer.source)) return true;
             }
         }
         return false;
@@ -1343,7 +1383,7 @@ bool Studio::applySceneEdit(const SceneLayout &layout)
         return true;
     auto proposed = scenes_;
     static_cast<SceneLayout &>(proposed[sceneEditorIndex_]) = layout;
-    if (!validSceneGraph(proposed)) {
+    if (!validSceneGraph(proposed) || !validInputGraph(proposed, inputCanvases_)) {
         report(tr("This layer would create a circular scene reference."));
         return false;
     }
@@ -1384,7 +1424,7 @@ void Studio::restoreSceneEdit(bool redo)
     auto &current = static_cast<SceneLayout &>(scenes_[sceneEditorIndex_]);
     auto proposed = scenes_;
     static_cast<SceneLayout &>(proposed[sceneEditorIndex_]) = from.last();
-    if (!validSceneGraph(proposed)) {
+    if (!validSceneGraph(proposed) || !validInputGraph(proposed, inputCanvases_)) {
         report(tr("This edit would create a circular scene reference."));
         return;
     }
@@ -1423,7 +1463,7 @@ void Studio::updateSceneActivity(bool refresh)
     for (int index = 0; index < int(scenes_.size()); ++index) {
         auto &entry = scenes_[index];
         const auto slot = sceneSlots[index];
-        const bool active = !entry.id.isEmpty() && (usesSource(preview_, slot) || sourceOnAir(slot));
+        const bool active = !entry.id.isEmpty() && (usesSource(preview_, slot) || sourceOnAir(slot) || usesSource(inputViewerSlot_, slot));
         if (active && chromaAvailable_ && !playlistRunning_ && !clipChromaActive) {
             for (int branch = 0; branch < sceneBranchCount; ++branch) {
                 const auto layer = entry.layerAt(branch);
@@ -1727,11 +1767,21 @@ void Studio::setTone(bool enabled)
 
 void Studio::setGain(double gain)
 {
-    if (!pipeline_)
+    if (!std::isfinite(gain))
         return;
-    auto *master = element(pipeline_, "master");
-    g_object_set(master, "volume", std::clamp(gain, 0.0, 1.0), nullptr);
-    gst_object_unref(master);
+    masterGain_ = std::clamp(gain, 0.0, 1.0);
+    if (pipeline_) {
+        auto *master = element(pipeline_, "master");
+        g_object_set(master, "volume", masterGain_, "mute", masterMuted_, nullptr);
+        gst_object_unref(master);
+    }
+    emit audioSettingsChanged();
+}
+
+void Studio::setMasterMuted(bool muted)
+{
+    masterMuted_ = muted;
+    setGain(masterGain_);
 }
 
 void Studio::setMicrophoneGain(double gain)
@@ -1751,8 +1801,10 @@ QVariantList Studio::audioChannels() const
                                       {"canFollow", true}});
     }
     for (const auto &input : mediaInputs_) {
-        if (input->loaded && input->hasAudio())
-            result.append(QVariantMap{{"slot", input->slot}, {"name", input->name}, {"canFollow", true}});
+        if (input->loaded)
+            result.append(QVariantMap{{"slot", input->slot}, {"name", input->name},
+                                      {"hasAudio", input->hasAudio()}, {"canFollow", !input->audioOnly},
+                                      {"audioOnly", input->audioOnly}});
     }
     return result;
 }
@@ -1852,7 +1904,8 @@ void Studio::configureInputAudio(int slot, double gain, bool muted, bool follow)
     auto *settings = inputAudio(slot);
     if (!settings || !std::isfinite(gain))
         return;
-    const bool nextFollow = slot != microphoneAudioSlot && follow;
+    const auto *media = mediaInput(slot);
+    const bool nextFollow = slot != microphoneAudioSlot && !(media && media->audioOnly) && follow;
     const bool routingChanged = settings->follow != nextFollow;
     settings->gain = std::clamp(gain, 0.0, 1.0);
     settings->muted = muted;
@@ -2356,13 +2409,13 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
                             std::atomic<guint32> &sequence)
 {
     QString graph = QStringLiteral(
-        "uridecodebin name=decoder caps=\"video/x-raw; audio/x-raw\" "
+        "%4 name=decoder caps=\"video/x-raw; audio/x-raw\" "
         "decoder. ! queue ! video/x-raw ! videoconvert ! videoscale add-borders=true ! videorate "
         "! %1 ! tee name=clip_video_output "
         "clip_video_output. ! queue ! intervideosink name=clip_sink channel=lf-clip-%3-v "
         "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
         "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-%3-a async=false "
-    ).arg(video, audio, QString::number(lane));
+    ).arg(video, audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder));
     if (lane == 0 && !standby) {
         graph += QStringLiteral(
             "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-clip-iso-v async=false "
@@ -2485,6 +2538,7 @@ void Studio::playClip(bool play)
 {
     if (!clip_ || playlistRunning_)
         return;
+    clipStopped_ = false;
     if (play && sourceState_ == tr("Clip ended"))
         gst_element_seek_simple(clip_, GST_FORMAT_TIME,
                                 GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT), 0);
@@ -3591,11 +3645,21 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         QJsonObject entry{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
                           {"path", address.isLocalFile() ? relative(input->path) : input->path},
                           {"loaded", input->loaded},
+                          {"audioOnly", input->audioOnly},
+                          {"loop", input->loop},
                           {"audio", QJsonObject::fromVariantMap(audioValues(input->audio))},
-                          {"kind", input->screen ? "screen" : input->network ? "network" :
+                          {"kind", !input->audioDevice.isEmpty() ? "audio-capture" : input->screen ? "screen" : input->network ? "network" :
                                    input->web ? "web" : input->image ? "image" : "video"}};
         if (input->screen)
             entry.insert("showCursor", input->screenCursor);
+        if (!input->files.isEmpty()) {
+            QJsonArray files;
+            for (int index = 0; index < input->files.size(); ++index)
+                files.append(QJsonObject{{"path", relative(input->files[index])}, {"seconds", input->imageSeconds.value(index, 5)}});
+            entry.insert("sequenceKind", input->sequenceKind);
+            entry.insert("files", files);
+            entry.insert("itemIndex", input->itemIndex);
+        }
         inputs.append(entry);
     }
     const auto serializeScene = [this](const SceneEntry &entry) {
@@ -3657,6 +3721,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     }
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
+                            {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
                             {"clip", QJsonObject::fromVariantMap(audioValues(clipAudio_))},
                             {"microphone", QJsonObject::fromVariantMap(audioValues(microphoneAudio_))},
                             {"cameraA", QJsonObject::fromVariantMap(audioValues(camera_[0].audio))},
@@ -3665,6 +3730,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
                         {"cameraAssignments", cameraAssignments},
                         {"extraLayers", first.value("extraLayers")},
                         {"inputs", inputs},
+                        {"inputFraming", QJsonObject::fromVariantMap(inputFraming_)},
+                        {"inputCanvases", QJsonObject::fromVariantMap(inputCanvases_)},
                         {"overlays", saveOverlayChannels()},
                         {"scene", first.value("scene")},
                         {"scenes", sceneCollection},
@@ -3675,6 +3742,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
                         {"blackoutAudio", blackoutAudio_},
                         {"playlist", playlist},
                         {"playlistRepeat", playlistRepeat_},
+                        {"clipLoop", clipLoop_},
                         {"preview", previewScene > 1 ? blackSource : preview_},
                         {"clip", relative(clipPath_)},
                         {"graphic", relative(overlayPath_)}};
@@ -3855,6 +3923,27 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto projectFolder = QFileInfo(file).dir();
     const auto mixerField = project.value("audioMixer");
     const auto mixerSettings = mixerField.toObject();
+    const double restoredMaster = mixerSettings.value("masterGain").toDouble(1.0);
+    const bool restoredMasterMuted = mixerSettings.value("masterMuted").toBool(false);
+    if (!std::isfinite(restoredMaster) || restoredMaster < 0 || restoredMaster > 1) {
+        report(tr("Invalid master volume."));
+        return false;
+    }
+    const auto restoredFraming = project.value("inputFraming").toObject().toVariantMap();
+    for (auto it = restoredFraming.cbegin(); it != restoredFraming.cend(); ++it) {
+        const auto values = it.value().toMap();
+        const double zoom = values.value("zoom").toDouble();
+        const double x = values.value("x").toDouble();
+        const double y = values.value("y").toDouble();
+        bool slotValid = false;
+        const int slot = it.key().toInt(&slotValid);
+        if (!slotValid || slot < 0 || slot > firstMediaSlot + mediaLibraryLimit
+            || !std::isfinite(zoom) || zoom < 1 || zoom > 4
+            || !std::isfinite(x) || std::abs(x) > 1 || !std::isfinite(y) || std::abs(y) > 1) {
+            report(tr("Invalid input framing."));
+            return false;
+        }
+    }
     InputAudio restoredClip;
     InputAudio restoredMicrophone{1.0, false, false, 0.0};
     std::array<InputAudio, 2> restoredCameraAudio;
@@ -3885,11 +3974,13 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         const auto kind = item.value("kind");
         const bool screen = kind.toString() == "screen";
         const bool network = kind.toString() == "network";
+        const bool capture = kind.toString() == "audio-capture";
         if (!validMediaSlot(slot) || QUuid(id).isNull()
             || (screen ? !path.isEmpty() : path.isEmpty()) || name.isEmpty() || name.size() > 80
             || (!loaded.isUndefined() && !loaded.isBool())
             || (!kind.isUndefined() && !screen && !network && kind.toString() != "video"
-                && kind.toString() != "image" && kind.toString() != "web")
+                && kind.toString() != "image" && kind.toString() != "web" && !capture)
+            || (capture && (QUrl(path).scheme() != "audio-capture" || QUrl(path).path().isEmpty()))
             || (kind.toString() == "web" && !isRemotePage(QUrl(path)) && !isHtmlFile(path))
             || (network && !isNetworkStream(QUrl(path)))
             || std::any_of(restoredInputs.begin(), restoredInputs.end(), [&](const auto &input) {
@@ -3909,10 +4000,42 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         input->web = kind.toString() == "web";
         input->screen = screen;
         input->network = network;
+        input->audioDevice = capture ? QUrl(path).path() : QString{};
+        input->audioOnly = capture || item.value("audioOnly").toBool(isAudioFile(path));
+        if (input->audioOnly)
+            input->audio.follow = false;
         input->screenCursor = item.value("showCursor").toBool(true);
         if (!screen)
-            input->path = network || (input->web && isRemotePage(QUrl(path))) ? path : projectFolder.absoluteFilePath(path);
+            input->path = capture || network || (input->web && isRemotePage(QUrl(path))) ? path : projectFolder.absoluteFilePath(path);
         input->image = kind.isUndefined() ? isImageFile(path) : kind.toString() == "image";
+        input->loop = item.value("loop").toBool();
+        input->paused = input->audioOnly && !capture && !network;
+        const auto files = item.value("files").toArray();
+        if (!files.isEmpty()) {
+            input->sequenceKind = item.value("sequenceKind").toString();
+            if (files.size() > 256 || (input->sequenceKind != "images" && input->sequenceKind != "audio" && input->sequenceKind != "video")
+                || input->image != (input->sequenceKind == "images") || input->audioOnly != (input->sequenceKind == "audio")
+                || capture || network || input->web || screen) {
+                report(tr("Invalid input playlist.")); return false;
+            }
+            for (const auto &file : files) {
+                const auto entry = file.toObject();
+                const auto location = entry.value("path").toString();
+                const int seconds = entry.value("seconds").toInt(5);
+                if (location.isEmpty() || seconds < 1 || seconds > 3600 || (input->image && !isImageFile(location))) {
+                    report(tr("Invalid input playlist item.")); return false;
+                }
+                input->files.append(projectFolder.absoluteFilePath(location));
+                input->imageSeconds.append(seconds);
+            }
+            input->itemIndex = item.value("itemIndex").toInt();
+            if (input->itemIndex < 0 || input->itemIndex >= input->files.size()) {
+                report(tr("Invalid input playlist position.")); return false;
+            }
+            input->path = input->files[input->itemIndex];
+            input->paused = true;
+            input->stopped = true;
+        }
         input->loaded = loaded.toBool(true);
         if (input->loaded && ++loadedMedia > maxLoadedMedia) {
             report(tr("The project has too many loaded media sources."));
@@ -4158,7 +4281,27 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
             }
         }
     }
-    if (!validSceneGraph(restored)) {
+    const auto restoredCanvases = project.value("inputCanvases").toObject().toVariantMap();
+    const auto canvasSourceValid = [&](int slot) {
+        if (slot >= 0 && slot < sceneSource) return true;
+        const int scene = sceneIndex(slot);
+        if (scene >= 0) return !restored[scene].id.isEmpty();
+        return std::any_of(restoredInputs.cbegin(), restoredInputs.cend(), [slot](const auto &input) {
+            return input->slot == slot && !input->audioOnly;
+        });
+    };
+    for (auto it = restoredCanvases.cbegin(); it != restoredCanvases.cend(); ++it) {
+        const auto layers = it.value().toList();
+        if (!canvasSourceValid(it.key().toInt()) || layers.isEmpty()
+            || layers.first().toMap().value("source", -1).toInt() != it.key().toInt()
+            || std::any_of(layers.cbegin(), layers.cend(), [&](const auto &entry) {
+                return !canvasSourceValid(entry.toMap().value("source", -1).toInt());
+            })) {
+            report(tr("Invalid input layer source in the project."));
+            return false;
+        }
+    }
+    if (!validSceneGraph(restored) || !validInputGraph(restored, restoredCanvases)) {
         report(tr("The project contains a circular scene reference."));
         return false;
     }
@@ -4208,6 +4351,8 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     setMicrophone(false);
     auxiliaryExcludedSource_ = restoredExclusion;
     clipAudio_ = restoredClip;
+    masterMuted_ = restoredMasterMuted;
+    setGain(restoredMaster);
     microphoneAudio_ = restoredMicrophone;
     applyInputAudio(clipSource);
     applyInputAudio(microphoneAudioSlot);
@@ -4238,6 +4383,8 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     rundownHeld_ = false;
     setPlaylistRestoreProgram(project.value("playlistRestoreProgram").toBool());
     setPlaylistRepeat(project.value("playlistRepeat").toBool());
+    clipLoop_ = project.value("clipLoop").toBool();
+    previewAudio_ = -1;
     const auto clipPath = project.value("clip").toString();
     const auto graphicPath = project.value("graphic").toString();
     const auto fullClip = projectFolder.absoluteFilePath(clipPath);
@@ -4264,8 +4411,16 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         emit cameraInputsChanged();
         retryCameraConnections(true);
     }
+    watchInput(-1);
+    for (const auto &key : inputCanvases_.keys()) disconnectInputCanvas(key.toInt());
+    inputCanvases_.clear();
     clearMediaInputs();
     mediaInputs_ = std::move(restoredInputs);
+    inputFraming_ = restoredFraming;
+    for (int slot = 0; slot < firstMediaSlot + mediaLibraryLimit; ++slot)
+        if (!mediaInput(slot))
+            applyInputFraming(slot);
+    emit inputFramingChanged();
     for (auto &input : mediaInputs_) {
         if (!input->loaded) {
             input->state = mediaExists(*input) ? tr("In library") : tr("Missing");
@@ -4287,6 +4442,9 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
             connectNestedScene(index, branch, blackSource);
     }
     scenes_ = restored;
+    inputCanvases_ = restoredCanvases;
+    refreshInputCanvases();
+    emit inputCanvasesChanged();
     sceneHistory_ = {};
     isolated_ = {};
     sceneOrder_ = restoredOrder;
@@ -4647,6 +4805,18 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     startOutput(output, true, location, isoChannel, auxiliary, isoAudioChannel);
 }
 
+void Studio::startStream(const QString &server, const QString &key, bool reconnect)
+{
+    if (streaming()) return;
+    QString destination = server.trimmed();
+    streamKey_ = key.trimmed();
+    if (!streamKey_.isEmpty()) {
+        while (destination.endsWith('/')) destination.chop(1);
+        destination += '/' + streamKey_;
+    }
+    streamTo(destination, reconnect);
+}
+
 void Studio::streamTo(const QString &url, bool reconnect)
 {
     if (!pipeline_ || streaming())
@@ -4654,12 +4824,16 @@ void Studio::streamTo(const QString &url, bool reconnect)
     const QUrl target(url);
     if (!target.isValid() || (target.scheme() != "rtmp" && target.scheme() != "rtmps")
         || target.host().isEmpty() || target.path().isEmpty()) {
-        report(tr("Enter a valid RTMP or RTMPS destination."));
+        streamError_ = tr("Enter a valid RTMP or RTMPS server URL, including the application path (for example /live).\nAdd the stream key in its separate field, or use the complete publish URL.");
+        stream_.state = tr("Error");
+        report(streamError_);
         return;
     }
     streamUrl_ = url;
     streamReconnect_ = reconnect;
     streamRetryCount_ = 0;
+    streamError_.clear();
+    streamKbps_ = 0;
     startOutput(stream_, false, streamUrl_);
 }
 
@@ -4768,8 +4942,10 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     QString error;
     output.pipeline = parse(graph, error);
     if (!output.pipeline) {
-        if (&output == &stream_)
+        if (&output == &stream_) {
             streamUrl_.clear();
+            streamError_ = tr("Output unavailable. %1").arg(error);
+        }
         output.state = tr("Error");
         report(tr("Output unavailable. %1").arg(error));
         emit outputError();
@@ -4996,6 +5172,8 @@ void Studio::stopStreaming()
     streamRetry_.stop();
     streamRetryCount_ = 0;
     releaseOutput(stream_);
+    streamKbps_ = 0;
+    streamKey_.clear();
     stream_.state = tr("Idle");
     emit statusChanged();
 }
@@ -5071,6 +5249,9 @@ void Studio::pollSrt()
 void Studio::streamFailed()
 {
     releaseOutput(stream_);
+    streamKbps_ = 0;
+    if (streamError_.isEmpty())
+        streamError_ = tr("The server connection could not start. Check the server address, stream key and internet connection.");
     if (streamReconnect_ && streaming() && streamRetryCount_ < maxStreamRetries) {
         const int delay = 1000 << streamRetryCount_;
         ++streamRetryCount_;
@@ -5081,7 +5262,7 @@ void Studio::streamFailed()
     }
     streamUrl_.clear();
     stream_.state = tr("Error");
-    report(tr("Stream connection failed. Check the receiver and destination."));
+    report(streamError_);
     emit outputError();
 }
 
@@ -5091,15 +5272,27 @@ void Studio::pollStream()
         return;
     while (auto *item = message(stream_.pipeline)) {
         const auto type = GST_MESSAGE_TYPE(item);
-        gst_message_unref(item);
-        // Network errors can include the full destination key.
         if (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS) {
+            QString reason = type == GST_MESSAGE_ERROR ? diagnostic(item) : tr("The server closed the connection.");
+            // Never expose a publish key in a notice, UI diagnostic or copied error.
+            reason.replace(streamUrl_, QStringLiteral("[destination]"));
+            const QUrl target(streamUrl_);
+            for (const auto &secret : {streamKey_, target.path(), target.fileName(), target.query(), target.password()}) {
+                if (!secret.isEmpty()) {
+                    reason.replace(secret, QStringLiteral("[hidden]"));
+                    reason.replace(QString::fromLatin1(QUrl::toPercentEncoding(secret)), QStringLiteral("[hidden]"));
+                }
+            }
+            streamError_ = reason;
+            gst_message_unref(item);
             streamFailed();
             return;
         }
+        gst_message_unref(item);
     }
     if (streamStatsCheck_.isValid() && !streamStatsCheck_.hasExpired(250))
         return;
+    const auto elapsed = streamStatsCheck_.isValid() ? streamStatsCheck_.elapsed() : 250;
     streamStatsCheck_.start();
     auto *destination = element(stream_.pipeline, "destination");
     GstStructure *stats = nullptr;
@@ -5109,16 +5302,24 @@ void Studio::pollStream()
         gst_structure_get_uint64(stats, "out-bytes-total", &bytes);
         gst_structure_free(stats);
     }
+    guint64 rendered = 0;
+    if (auto *sinkStats = gst_base_sink_get_stats(GST_BASE_SINK(destination))) {
+        gst_structure_get_uint64(sinkStats, "rendered", &rendered);
+        gst_structure_free(sinkStats);
+    }
     gst_object_unref(destination);
     if (bytes > streamBytes_) {
+        streamKbps_ = double(bytes - streamBytes_) * 8.0 / std::max<qint64>(1, elapsed);
         streamBytes_ = bytes;
         streamProgress_.start();
-        if (stream_.state == tr("Starting")) {
+        if (stream_.state == tr("Starting") && rendered > 0) {
             stream_.state = tr("Sending");
             streamStable_.start();
-            emit statusChanged();
+            streamError_.clear();
         }
+        emit statusChanged();
     } else if (streamProgress_.hasExpired(8000)) {
+        streamError_ = tr("No data was sent for 8 seconds. The server may be unreachable or may have rejected the stream key. Check the receiver and network.");
         streamFailed();
         return;
     }
@@ -5371,6 +5572,8 @@ void Studio::pollClip()
                     return;
                 }
                 sourceState_ = tr("Clip ended");
+                if (clipLoop_ && !clipStopped_)
+                    restartInput(clipSource);
                 emit statusChanged();
             } else if (playlistRunning_ && gst_structure_has_name(data, "liveforge-clip-frame")) {
                 if (!checkpointPlaylistTake()) {
@@ -5385,6 +5588,8 @@ void Studio::pollClip()
             }
         } else if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_EOS) {
             sourceState_ = tr("Clip ended");
+            if (clipLoop_ && !clipStopped_ && !playlistRunning_)
+                restartInput(clipSource);
             emit statusChanged();
         } else if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_STATE_CHANGED
                    && GST_MESSAGE_SRC(item) == GST_OBJECT(clip_)) {

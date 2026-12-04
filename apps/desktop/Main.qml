@@ -50,6 +50,7 @@ ApplicationWindow {
         { name: "All", matches: input => true },
         { name: "Cameras", matches: input => input.slot === 3 || input.slot === 4 },
         { name: "Media", matches: input => input.slot === 2 || (input.loaded && !input.screen && !input.network) },
+        { name: "Audio", matches: input => input.audioOnly },
         { name: "Scenes", matches: input => input.isScene === true },
         { name: "Live sources", matches: input => input.screen || input.network }
     ]
@@ -61,8 +62,7 @@ ApplicationWindow {
         camerasDialog.selectCurrentAudio()
         camerasDialog.open()
     }
-    property bool showLibrary: false
-    onShowLibraryChanged: if (showLibrary) sceneInspector.close()
+    property alias showLibrary: libraryPanel.visible
     property string selectedMediaId: ""
     readonly property int selectedMediaRow: studio.mediaInputs.findIndex(input => input.id === selectedMediaId)
     readonly property var selectedMedia: selectedMediaRow < 0 ? null : studio.mediaInputs[selectedMediaRow]
@@ -76,12 +76,12 @@ ApplicationWindow {
     }
     property bool manualControls: false
     readonly property bool canTake: !studio.playlistRunning && !studio.transitioning
-                                    && studio.preview !== studio.program
-    readonly property int previewSceneIndex: studio.sceneCatalog.findIndex(scene => scene.slot === studio.preview)
+                                    && (studio.previewAudio >= 0 || studio.preview !== studio.program)
+    readonly property int selectedInputSlot: studio.previewAudio >= 0 ? studio.previewAudio : studio.preview
+    readonly property int previewSceneIndex: studio.previewAudio >= 0 ? -1 : studio.sceneCatalog.findIndex(scene => scene.slot === studio.preview)
 
     function openSceneInspector(index: int) {
         studio.editScene(index)
-        showLibrary = false
         sceneInspector.open()
     }
 
@@ -101,6 +101,23 @@ ApplicationWindow {
     }
 
     function inputActions(slot: int): var {
+        const actions = baseInputActions(slot)
+        const input = studio.mediaInputs.find(entry => entry.slot === slot)
+        if (input && input.sequenceKind)
+            actions.unshift({ label: "Edit input playlist…", enabled: true, run: () => { inputListPanel.slot = slot; inputListPanel.open() } })
+        if (!input || !input.audioOnly)
+            actions.push({ label: "Zoom and framing…", enabled: true, run: () => {
+                framingPanel.slot = slot; framingPanel.open()
+            }})
+        actions.push({ label: "Audio mixer…", enabled: true, run: () => micDialog.open() })
+        if (input && input.web)
+            actions.unshift({ label: "Interact with page…", enabled: input.loaded, run: () => {
+                browserPanel.slot = slot; browserPanel.open()
+            }})
+        return actions
+    }
+
+    function baseInputActions(slot: int): var {
         const row = studio.sceneCatalog.findIndex(scene => scene.slot === slot)
         if (row >= 0) {
             const scene = studio.sceneCatalog[row]
@@ -120,6 +137,7 @@ ApplicationWindow {
                 }}
             ]
         }
+        const remove = { label: "Remove input", enabled: true, run: () => studio.removeMediaInput(slot) }
         const rename = { label: "Rename input…", enabled: true, run: () => window.renameInput(slot) }
         if (slot === 3 || slot === 4)
             return [{ label: "Camera settings…", enabled: true, run: () => window.openCameras(slot - 3) }, rename]
@@ -138,11 +156,15 @@ ApplicationWindow {
         const input = studio.mediaInputs.find(entry => entry.slot === slot)
         if (!input)
             return []
+        if (input.audioCapture)
+            return [{ label: "Restart audio input", enabled: input.loaded, run: () => {
+                studio.playMediaInput(slot, false); studio.playMediaInput(slot, true)
+            }}, rename, remove]
         if (input.screen) {
             const sharing = input.available || input.state === "Selecting screen"
             return [{ label: sharing ? "Stop sharing" : "Choose screen or window…",
                       enabled: sharing || studio.screenCaptureAvailable,
-                      run: () => sharing ? studio.stopScreenInput(slot) : studio.shareScreenInput(slot) }, rename]
+                      run: () => sharing ? studio.stopScreenInput(slot) : studio.shareScreenInput(slot) }, rename, remove]
         }
         const actions = [
             { label: "Change source…", enabled: !input.replacing, run: () => window.openSourceEditor(input.id) },
@@ -154,9 +176,10 @@ ApplicationWindow {
         ]
         if (!input.image && !input.web && !input.network) {
             const playing = input.state === "Playing"
-            actions.push({ label: playing ? "Pause video" : "Play video", enabled: input.available,
+            actions.push({ label: (playing ? "Pause " : "Play ") + (input.audioOnly ? "audio" : "video"), enabled: input.available,
                            run: () => studio.playMediaInput(slot, !playing) })
         }
+        actions.push(remove)
         return actions
     }
 
@@ -190,7 +213,7 @@ ApplicationWindow {
     }
 
     readonly property var layerSources: sceneInputs.map((name, slot) => ({ name, slot }))
-        .concat(studio.mediaInputs.filter(input => input.loaded), studio.nestedSceneSources)
+        .concat(studio.mediaInputs.filter(input => input.loaded && !input.audioOnly), studio.nestedSceneSources)
     function inputLabel(slot: int): string {
         if (slot >= 0 && slot < sceneInputs.length)
             return sceneInputs[slot]
@@ -276,6 +299,469 @@ ApplicationWindow {
             desktopTarget.currentIndex = -1
             desktopPicker.open()
         }
+    }
+
+    ToolPanel {
+        id: libraryPanel
+        objectName: "liveforgeMediaLibrary"
+        title: "Media library"
+        width: 940
+        minimumWidth: 860
+        height: 460
+
+        panelContent: ColumnLayout {
+            implicitHeight: 390
+            spacing: 8
+            RowLayout {
+                Label {
+                    text: "Media library"
+                    color: window.ink
+                    font.weight: Font.DemiBold
+                }
+                Item { Layout.fillWidth: true }
+                Label {
+                    text: window.loadedMediaCount + " of " + studio.loadedInputLimit + " loaded"
+                    color: window.dim
+                }
+                ActionButton {
+                    compact: true
+                    text: "Close"
+                    onClicked: window.showLibrary = false
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 12
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 4
+                    EditorField {
+                        id: mediaSearch
+                        Layout.fillWidth: true
+                        placeholderText: "Find a video, image or page"
+                        Accessible.name: "Search media library"
+                    }
+                    ListView {
+                        id: mediaList
+                        objectName: "liveforgeMediaList"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 220
+                        clip: true
+                        model: studio.mediaInputs.filter(input =>
+                            input.name.toLowerCase().includes(mediaSearch.text.trim().toLowerCase()))
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: ItemDelegate {
+                            id: mediaRow
+                            required property var modelData
+                            readonly property string displayStatus: modelData.replacing ?
+                                "Preparing replacement" : modelData.state
+                            width: ListView.view.width
+                            highlighted: window.selectedMediaId === modelData.id
+                            text: modelData.name
+                            Accessible.description: displayStatus
+                            background: Rectangle {
+                                radius: 6
+                                color: mediaRow.highlighted ? "#22352e" :
+                                       mediaRow.hovered ? "#303139" : "transparent"
+                                border.color: mediaRow.activeFocus ? window.green : "transparent"
+                            }
+                            contentItem: RowLayout {
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: mediaRow.text
+                                    color: window.ink
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    text: mediaRow.displayStatus
+                                    color: mediaRow.highlighted ? window.green : window.dim
+                                }
+                            }
+                            onClicked: window.chooseMedia(modelData.slot)
+                        }
+                        Label {
+                            anchors.centerIn: parent
+                            visible: mediaList.count === 0
+                            text: studio.mediaInputs.length ? "No matching inputs" : "Add a video, image or page"
+                            color: window.dim
+                        }
+                    }
+                }
+                Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: window.edge }
+                ColumnLayout {
+                    Layout.preferredWidth: Math.min(470, libraryPanel.width * 0.53)
+                    Layout.fillHeight: true
+                    spacing: 6
+                    Label {
+                        text: "Select a file to inspect it"
+                        color: window.dim
+                        visible: !window.selectedMedia
+                    }
+                    RowLayout {
+                        visible: window.selectedMedia !== null
+                        EditorField {
+                            id: mediaName
+                            Layout.fillWidth: true
+                            maximumLength: 80
+                            Accessible.name: "Media name"
+                            onAccepted: if (window.selectedMedia) studio.renameMediaInput(window.selectedMedia.slot, text)
+                        }
+                        ActionButton {
+                            compact: true
+                            text: "Rename"
+                            enabled: window.selectedMedia !== null && mediaName.text.trim().length > 0 &&
+                                     mediaName.text.trim() !== window.selectedMedia.name
+                            onClicked: studio.renameMediaInput(window.selectedMedia.slot, mediaName.text)
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: window.selectedMedia !== null
+                        text: window.selectedMedia && window.selectedMedia.screen ? window.selectedMedia.state :
+                              window.selectedMedia ? (window.selectedMedia.network ? window.selectedMedia.state :
+                              window.selectedMedia.web ? "Browser" :
+                              window.selectedMedia.image ? "Image" : "Video") + "  ·  " + window.selectedMedia.path : ""
+                        color: window.dim
+                        elide: Text.ElideMiddle
+                        id: mediaPath
+                        HoverHandler { id: pathHover }
+                        ToolTip.visible: pathHover.hovered && truncated
+                        ToolTip.text: mediaPath.text
+                    }
+                    RowLayout {
+                        visible: window.selectedMedia !== null
+                        ActionButton {
+                            objectName: "liveforgeMediaPreview"
+                            compact: true
+                            text: window.selectedMedia && window.selectedMedia.screen && !window.selectedMedia.available
+                                  ? "Choose screen…" :
+                                  window.selectedMedia && window.selectedMedia.loaded ? "Send to Preview" : "Load to Preview"
+                            accent: true
+                            enabled: window.selectedMedia !== null && (window.selectedMedia.screen && !window.selectedMedia.available
+                                     ? studio.screenCaptureAvailable && window.selectedMedia.state !== "Selecting screen" :
+                                     window.selectedMedia.loaded ?
+                                     window.selectedMedia.available : window.selectedMedia.state !== "Missing" && window.loadedMediaCount < studio.loadedInputLimit)
+                            onClicked: {
+                                const slot = window.selectedMedia.slot
+                                if (window.selectedMedia.screen && !window.selectedMedia.available)
+                                    studio.shareScreenInput(slot)
+                                else if (studio.setMediaInputLoaded(slot, true) && window.selectedMedia.available)
+                                    studio.select(slot)
+                            }
+                        }
+                        ActionButton {
+                            compact: true
+                            text: window.selectedMedia && window.selectedMedia.state === "Playing" ? "Pause" : "Play"
+                            visible: window.selectedMedia !== null && window.selectedMedia.loaded &&
+                                     !window.selectedMedia.image && !window.selectedMedia.web &&
+                                     !window.selectedMedia.screen && !window.selectedMedia.network
+                            enabled: window.selectedMedia !== null && window.selectedMedia.available
+                            onClicked: studio.playMediaInput(window.selectedMedia.slot, window.selectedMedia.state !== "Playing")
+                        }
+                        ActionButton {
+                            compact: true
+                            text: "Reload"
+                            visible: window.selectedMedia !== null && window.selectedMedia.loaded && window.selectedMedia.web
+                            onClicked: studio.reloadWebInput(window.selectedMedia.slot)
+                        }
+                        ActionButton {
+                            compact: true
+                            text: "Manage…"
+                            onClicked: mediaMenu.open()
+                            Menu {
+                                id: mediaMenu
+                                MenuItem {
+                                    text: "Change source…"
+                                    enabled: window.selectedMedia !== null && !window.selectedMedia.replacing
+                                    onTriggered: window.openSourceEditor(window.selectedMedia.id)
+                                }
+                                MenuItem {
+                                    text: "Duplicate entry"
+                                    enabled: window.selectedMedia !== null && !window.selectedMedia.screen
+                                    onTriggered: window.chooseMedia(studio.duplicateMediaInput(window.selectedMedia.slot))
+                                }
+                                MenuItem {
+                                    text: "Move up"
+                                    enabled: window.selectedMediaRow > 0
+                                    onTriggered: studio.moveMediaInput(window.selectedMedia.slot, -1)
+                                }
+                                MenuItem {
+                                    text: "Move down"
+                                    enabled: window.selectedMediaRow >= 0 && window.selectedMediaRow + 1 < studio.mediaInputs.length
+                                    onTriggered: studio.moveMediaInput(window.selectedMedia.slot, 1)
+                                }
+                                MenuSeparator {}
+                                MenuItem {
+                                    text: "Unload source"
+                                    enabled: window.selectedMedia !== null && window.selectedMedia.loaded
+                                    onTriggered: studio.setMediaInputLoaded(window.selectedMedia.slot, false)
+                                }
+                                MenuItem {
+                                    text: "Remove input"
+                                    onTriggered: studio.removeMediaInput(window.selectedMedia.slot)
+                                }
+                            }
+                        }
+                    }
+                    Item { Layout.fillHeight: true }
+                }
+            }
+        }
+    }
+
+    ToolPanel {
+        id: overlayDesk
+        objectName: "liveforgeOverlayDesk"
+        title: "Graphics and overlays"
+        width: 920
+        minimumWidth: 900
+        property int slot: 0
+        property bool showData: false
+        readonly property var channel: studio.overlayChannels[slot]
+        readonly property var inputs: [2, 3, 4].map(slot => ({ name: window.inputLabel(slot), slot }))
+            .concat(studio.mediaInputs)
+
+        function loadChannel() {
+            studio.clearOverlayPreview()
+            overlayKind.currentIndex = channel.source < 0 ? 0 : 1
+            overlayLayout.currentIndex = channel.layout
+            overlayName.text = channel.headline
+            overlayDetail.text = channel.detail
+            overlaySource.currentIndex = inputs.findIndex(input => input.slot === channel.source)
+        }
+
+        function open() {
+            sceneInspector.close()
+            show()
+            raise()
+            requestActivate()
+            loadChannel()
+        }
+
+        function prepare(): bool {
+            if (channel.dataFile)
+                return channel.ready
+            return overlayKind.currentIndex === 0
+                ? studio.prepareTitle(slot, overlayLayout.currentIndex, overlayName.text, overlayDetail.text)
+                : studio.prepareOverlayInput(slot, overlaySource.currentValue, overlayLayout.currentIndex)
+        }
+
+        onChannelChanged: {
+            if (channel.dataFile) {
+                overlayName.text = channel.headline
+                overlayDetail.text = channel.detail
+            }
+        }
+        onVisibleChanged: if (!visible) studio.clearOverlayPreview()
+
+        panelContent: ColumnLayout {
+            spacing: 8
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Label {
+                    text: "Overlays"
+                    Layout.rightMargin: 8
+                    font.weight: Font.DemiBold
+                }
+                Repeater {
+                    model: studio.overlayChannels.length
+                    delegate: ActionButton {
+                        required property int index
+                        readonly property var channel: studio.overlayChannels[index]
+                        Layout.preferredWidth: 34
+                        compact: true
+                        text: index + 1
+                        live: channel.live
+                        accent: overlayDesk.slot === index
+                        Accessible.name: "Overlay " + (index + 1)
+                            + (channel.name ? " " + channel.name : "") + (live ? ", on air" : "")
+                        ToolTip.visible: hovered && channel.ready
+                        ToolTip.text: channel.live ? channel.liveName : channel.name
+                        onClicked: {
+                            if (overlayDesk.slot !== index) {
+                                overlayDesk.slot = index
+                                overlayDesk.loadChannel()
+                            }
+                        }
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 8
+                    elide: Text.ElideRight
+                    color: overlayDesk.channel.live ? window.red : window.dim
+                    text: overlayDesk.channel.pending ? "Waiting for picture…"
+                        : overlayDesk.channel.live ? "On air · " + overlayDesk.channel.liveName
+                        : overlayDesk.channel.ready ? "Ready · " + overlayDesk.channel.name : ""
+                }
+                ActionButton {
+                    compact: true
+                    text: overlayDesk.channel.dataFile ? "Data linked" : "Data…"
+                    accent: overlayDesk.showData
+                    visible: overlayKind.currentIndex === 0
+                    onClicked: overlayDesk.showData = !overlayDesk.showData
+                }
+                ActionButton {
+                    compact: true
+                    text: "Close"
+                    Accessible.name: "Close overlay controls"
+                    onClicked: overlayDesk.visible = false
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                ComboBox {
+                    id: overlayKind
+                    Layout.preferredWidth: 95
+                    enabled: !overlayDesk.channel.dataFile
+                    Accessible.name: "Overlay type"
+                    model: ["Title", "Input"]
+                    onActivated: {
+                        overlayLayout.currentIndex = 0
+                        studio.clearOverlayPreview()
+                    }
+                }
+                ComboBox {
+                    id: overlayLayout
+                    Layout.preferredWidth: 134
+                    enabled: !overlayDesk.channel.dataFile
+                    Accessible.name: "Overlay layout"
+                    model: overlayKind.currentIndex === 0
+                        ? ["Lower third", "Scoreboard", "Corner label"]
+                        : ["Full frame", "Top right", "Bottom right"]
+                }
+                EditorField {
+                    id: overlayName
+                    Layout.fillWidth: true
+                    placeholderText: "Title text"
+                    Accessible.name: placeholderText
+                    maximumLength: 80
+                    readOnly: !!overlayDesk.channel.dataFile
+                    visible: overlayKind.currentIndex === 0
+                }
+                EditorField {
+                    id: overlayDetail
+                    Layout.fillWidth: true
+                    placeholderText: "Second line"
+                    Accessible.name: placeholderText
+                    maximumLength: 130
+                    readOnly: !!overlayDesk.channel.dataFile
+                    visible: overlayKind.currentIndex === 0
+                }
+                ComboBox {
+                    id: overlaySource
+                    Layout.fillWidth: true
+                    model: overlayDesk.inputs
+                    textRole: "name"
+                    valueRole: "slot"
+                    Accessible.name: "Overlay input"
+                    displayText: currentIndex < 0 ? "Choose input" : currentText
+                    visible: overlayKind.currentIndex === 1
+                }
+                ActionButton {
+                    compact: true
+                    text: "Preview"
+                    enabled: overlayTake.canPrepare
+                    onClicked: { if (overlayDesk.prepare()) studio.previewOverlay(overlayDesk.slot) }
+                }
+                ActionButton {
+                    id: overlayTake
+                    compact: true
+                    readonly property bool canPrepare: overlayKind.currentIndex === 0
+                        ? overlayName.text.trim().length > 0 : overlaySource.currentIndex >= 0
+                    text: overlayDesk.channel.live ? "Apply on air" : "Take"
+                    accent: true
+                    enabled: canPrepare && !overlayDesk.channel.pending
+                    onClicked: { if (overlayDesk.prepare()) studio.takeOverlayChannel(overlayDesk.slot) }
+                }
+                ActionButton {
+                    compact: true
+                    text: overlayDesk.channel.live ? "Remove from air" : "Cancel take"
+                    visible: overlayDesk.channel.live || overlayDesk.channel.pending
+                    onClicked: studio.hideOverlayChannel(overlayDesk.slot)
+                }
+                ActionButton {
+                    compact: true
+                    text: "Clear channel"
+                    visible: overlayDesk.channel.ready && !overlayDesk.channel.live && !overlayDesk.channel.pending
+                    onClicked: {
+                        studio.clearOverlayChannel(overlayDesk.slot)
+                        overlayDesk.loadChannel()
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: overlayDesk.showData && overlayKind.currentIndex === 0
+                ActionButton {
+                    compact: true
+                    text: overlayDesk.channel.dataFile ? "Replace data file…" : "Link JSON or CSV…"
+                    onClicked: {
+                        overlayDataPicker.slot = overlayDesk.slot
+                        overlayDataPicker.layoutIndex = overlayLayout.currentIndex
+                        overlayDataPicker.open()
+                    }
+                }
+                ActionButton {
+                    compact: true
+                    visible: !!overlayDesk.channel.dataFile
+                    text: "Unlink"
+                    onClicked: studio.unlinkOverlayData(overlayDesk.slot)
+                }
+                CheckBox {
+                    visible: !!overlayDesk.channel.dataFile
+                    text: "Update title on air"
+                    checked: overlayDesk.channel.followData
+                    onToggled: studio.followOverlayDataOnAir(overlayDesk.slot, checked)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: overlayDesk.channel.dataStatus || ""
+                    color: window.dim
+                    elide: Text.ElideRight
+                    ToolTip.visible: dataPathHover.hovered && !!overlayDesk.channel.dataFile
+                    ToolTip.text: overlayDesk.channel.dataFile || ""
+                    HoverHandler { id: dataPathHover }
+                }
+            }
+        }
+    }
+
+    component ToolPanel: ApplicationWindow {
+        id: toolPanel
+        property Item panelContent
+        signal opened()
+        visible: false
+        modality: Qt.NonModal
+        transientParent: window
+        color: window.surface
+        palette: window.palette
+        font: window.font
+        width: 800
+        height: Math.min(760, Math.max(280, (panelContent ? panelContent.implicitHeight : 400) + 28))
+        minimumWidth: 480
+        minimumHeight: 260
+        function open() { show(); raise(); requestActivate() }
+        onVisibilityChanged: if (visible) opened()
+        ScrollView {
+            id: toolScroll
+            anchors.fill: parent
+            anchors.margins: 12
+            contentWidth: availableWidth
+            contentHeight: toolPanel.panelContent ? toolPanel.panelContent.implicitHeight : 0
+            clip: true
+        }
+        Binding { target: toolPanel.panelContent; property: "parent"; value: toolScroll.contentItem }
+        Binding { target: toolPanel.panelContent; property: "width"; value: toolScroll.availableWidth }
+        Binding { target: toolPanel.panelContent; property: "height"; value: toolPanel.panelContent ? toolPanel.panelContent.implicitHeight : 0 }
+        Connections { target: window; function onVisibleChanged() { if (!window.visible) toolPanel.close() } }
     }
 
     component ActionButton: Button {
@@ -500,25 +986,72 @@ ApplicationWindow {
         }
     }
 
+    component InputButton: ToolButton {
+        opacity: enabled ? 1 : 0.35
+        property bool active: false
+        property string hint: ""
+        implicitWidth: 26; implicitHeight: 25; padding: 1
+        font.family: "Segoe UI Symbol"; font.pixelSize: 13
+        Accessible.name: hint
+        ToolTip.visible: hovered
+        ToolTip.text: hint
+        background: Rectangle {
+            radius: 3
+            color: parent.active ? "#315743" : parent.hovered ? "#35413c" : "#252d29"
+            border.color: parent.active ? window.green : "#414a46"
+        }
+    }
+
+    function timeLabel(ms) {
+        if (ms === undefined || ms < 0) return "--:--"
+        const n = Math.floor(ms / 1000)
+        return (n >= 3600 ? Math.floor(n / 3600) + ":" : "") + String(Math.floor(n / 60) % 60).padStart(2, "0") + ":" + String(n % 60).padStart(2, "0")
+    }
+    component InputTimeline: ColumnLayout {
+        id: timeline
+        required property int slot
+        readonly property var transport: studio.inputTransports[String(slot)] || {}
+        spacing: 0
+        Slider {
+            id: timeSeek
+            objectName: "liveforgeInputSeek" + timeline.slot
+            property real requestedPosition: 0
+            Layout.fillWidth: true; implicitHeight: 20
+            from: 0; to: Math.max(1, timeline.transport.durationMs || 0)
+            enabled: !!timeline.transport.available && timeline.transport.durationMs > 0
+            Accessible.name: "Playback position"
+            onMoved: { requestedPosition = value; if (!pressed && enabled) studio.seekInput(timeline.slot, Math.round(value)) }
+            onPressedChanged: { if (pressed) requestedPosition = value; else if (enabled) studio.seekInput(timeline.slot, Math.round(requestedPosition)) }
+            Binding { target: timeSeek; property: "value"; value: timeline.transport.positionMs || 0; when: !timeSeek.pressed; restoreMode: Binding.RestoreNone }
+        }
+        Label {
+            Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; font.pixelSize: 10; color: window.dim
+            text: window.timeLabel(timeSeek.pressed ? timeSeek.value : timeline.transport.positionMs) + " / " + window.timeLabel(timeline.transport.durationMs)
+        }
+    }
+
     component SourceTile: Button {
         id: tile
         objectName: "liveforgeInputTile" + input.slot
         required property var input
         property bool editControls: true
         property bool selectable: true
-        readonly property bool onProgram: input.slot === studio.program
-        readonly property bool inPreview: input.slot === studio.preview
+        readonly property bool onProgram: input.audioOnly ? transport.playing && hasSound && !audio.muted && audio.gain > 0 : input.slot === studio.program
+        readonly property bool inPreview: input.audioOnly ? input.slot === studio.previewAudio : studio.previewAudio < 0 && input.slot === studio.preview
+        readonly property var transport: studio.inputTransports[String(input.slot)] || { available: false, playing: false, loop: false, count: 1, index: 0 }
+        readonly property var audio: studio.audioSettings[String(input.slot)] || { gain: 1, muted: false, follow: true }
+        readonly property bool hasSound: studio.audioChannels.some(channel => channel.slot === input.slot && channel.hasAudio !== false)
         readonly property bool canPreview: input.loaded === undefined || input.available || onProgram || inPreview
         readonly property bool canRename: input.slot >= 2
-        readonly property bool pictureExpected: input.available !== false
+        readonly property bool pictureExpected: !input.audioOnly && input.available !== false
         readonly property string pictureId: [input.slot, input.id || "", input.path || ""].join(":")
         readonly property string kind: input.isScene ? "Scene" : input.screen ? "Screen" :
-            input.network ? "Network" : input.web ? "Browser" : input.image ? "Image" :
+            input.audioOnly ? "Audio" : input.network ? "Network" : input.web ? "Browser" : input.image ? "Image" :
             input.slot === 3 || input.slot === 4 ? "Camera" : input.slot < 2 ? "Test signal" : "Video"
         readonly property string tally: onProgram && inPreview ? "PGM / PVW" :
             onProgram ? "PROGRAM" : inPreview ? "PREVIEW" : ""
-        implicitWidth: 168
-        implicitHeight: 142
+        implicitWidth: 212
+        implicitHeight: editControls ? 244 : 142
         padding: 4
         focusPolicy: Qt.StrongFocus
         Accessible.name: [input.name, kind, tally, input.state].filter(text => text).join(", ")
@@ -533,7 +1066,14 @@ ApplicationWindow {
                 studio.select(input.slot)
         }
         onDoubleClicked: if (editControls) window.editInput(input.slot, tile)
+        ToolTip.visible: hovered && !!input.error
+        ToolTip.text: input.error || ""
         Keys.onPressed: event => {
+            if (event.key === Qt.Key_Delete && tile.editControls && input.id && !input.isScene) {
+                studio.removeMediaInput(input.slot)
+                event.accepted = true
+                return
+            }
             if (event.key !== Qt.Key_F2 || !tile.canRename || !tile.editControls)
                 return
             window.renameInput(tile.input.slot)
@@ -565,6 +1105,12 @@ ApplicationWindow {
                     anchors.fill: parent
                     thumbnail: true
                     visible: tile.pictureExpected && hasPicture
+                }
+                InputButton {
+                    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 5
+                    visible: tile.editControls && !tile.input.audioOnly
+                    text: "⛶"; hint: "Enlarge and edit layers — " + tile.input.name
+                    onClicked: { inputCanvasPanel.slot = tile.input.slot; inputCanvasPanel.selectedLayer = 0; inputCanvasPanel.open() }
                 }
                 Timer {
                     interval: 250
@@ -622,7 +1168,7 @@ ApplicationWindow {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: tile.input.replacing ? "Preparing replacement" :
+                        text: tile.transport.stopped ? tile.kind + " · Stopped" : tile.input.replacing ? "Preparing replacement" :
                               tile.input.isScene && sourcePicture.hasPicture && !tile.inPreview && !tile.onProgram
                               ? "Scene · Last preview" : [tile.kind, tile.input.state].filter(Boolean).join(" · ")
                         color: /missing|error|unavailable|reconnecting/i.test(text) ? window.red : window.dim
@@ -653,6 +1199,29 @@ ApplicationWindow {
                         color: tileSettings.hovered || tileSettings.activeFocus ? "#35413c" : "transparent"
                     }
                 }
+            }
+            InputTimeline { slot: tile.input.slot; visible: tile.editControls && !!tile.transport.available; Layout.fillWidth: true; Layout.preferredHeight: 34 }
+            RowLayout {
+                visible: tile.editControls
+                Layout.fillWidth: true; Layout.preferredHeight: 27; spacing: 3
+                InputButton { text: "◀|"; hint: "Previous item — " + tile.input.name; enabled: tile.transport.available && tile.transport.count > 1 && (tile.transport.index > 0 || tile.transport.loop); onClicked: studio.stepInput(tile.input.slot, -1) }
+                InputButton { objectName: "liveforgeInputPlay" + tile.input.slot; text: "▶"; hint: "Play — " + tile.input.name; active: tile.transport.playing; enabled: tile.transport.available; onClicked: studio.playInput(tile.input.slot, true) }
+                InputButton { objectName: "liveforgeInputPause" + tile.input.slot; text: "Ⅱ"; hint: "Pause — " + tile.input.name; enabled: tile.transport.available; onClicked: studio.playInput(tile.input.slot, false) }
+                InputButton { objectName: "liveforgeInputStop" + tile.input.slot; text: "■"; hint: "Stop and return to start — " + tile.input.name; enabled: tile.transport.available; onClicked: studio.stopInput(tile.input.slot) }
+                InputButton { text: "|▶"; hint: "Next item — " + tile.input.name; enabled: tile.transport.available && tile.transport.count > 1 && (tile.transport.index + 1 < tile.transport.count || tile.transport.loop); onClicked: studio.stepInput(tile.input.slot, 1) }
+                InputButton { objectName: "liveforgeInputLoop" + tile.input.slot; text: "↻"; hint: "Loop — " + tile.input.name; active: tile.transport.loop; enabled: tile.transport.available; onClicked: studio.setInputLoop(tile.input.slot, !tile.transport.loop) }
+                InputButton { text: "≡"; hint: "Edit playlist — " + tile.input.name; enabled: !!tile.input.sequenceKind; onClicked: { inputListPanel.slot = tile.input.slot; inputListPanel.open() } }
+                Item { Layout.fillWidth: true }
+            }
+            RowLayout {
+                visible: tile.editControls
+                Layout.fillWidth: true; Layout.preferredHeight: 28; spacing: 3
+                enabled: tile.hasSound
+                InputButton { objectName: "liveforgeInputMute" + tile.input.slot; text: tile.audio.muted ? "M" : "♪"; hint: (tile.audio.muted ? "Unmute — " : "Mute — ") + tile.input.name; active: tile.audio.muted; onClicked: studio.configureInputAudio(tile.input.slot, tile.audio.gain, !tile.audio.muted, tile.audio.follow) }
+                InputButton { text: "−"; hint: "Lower volume — " + tile.input.name; onClicked: studio.configureInputAudio(tile.input.slot, tile.audio.gain - 0.05, tile.audio.muted, tile.audio.follow) }
+                Slider { Layout.fillWidth: true; Layout.minimumWidth: 20; implicitHeight: 24; from: 0; to: 1; value: tile.audio.gain; Accessible.name: "Volume — " + tile.input.name; onMoved: studio.configureInputAudio(tile.input.slot, value, tile.audio.muted, tile.audio.follow) }
+                InputButton { text: "+"; hint: "Raise volume — " + tile.input.name; onClicked: studio.configureInputAudio(tile.input.slot, tile.audio.gain + 0.05, tile.audio.muted, tile.audio.follow) }
+                Label { Layout.preferredWidth: 31; font.pixelSize: 10; text: tile.hasSound ? Math.round(tile.audio.gain * 100) + "%" : "—"; color: window.dim }
             }
         }
     }
@@ -688,6 +1257,7 @@ ApplicationWindow {
                     elide: Text.ElideRight
                     text: card.program && studio.blackedOut ? "Fade to black" :
                           card.program && studio.transitioning ? "Transitioning" :
+                          !card.program && studio.previewAudio >= 0 ? "Audio ready: " + window.inputLabel(studio.previewAudio) :
                           window.inputLabel(card.program ? studio.program : studio.preview)
                     textFormat: Text.PlainText
                     color: window.ink
@@ -987,7 +1557,7 @@ ApplicationWindow {
                         from: 0
                         to: 1
                         value: 0
-                        enabled: !studio.playlistRunning && (studio.preview !== studio.program || value > 0)
+                        enabled: !studio.playlistRunning && (studio.previewAudio >= 0 || studio.preview !== studio.program || value > 0)
                         Accessible.name: "Manual transition"
                         onMoved: studio.moveTBar(value)
                         Connections {
@@ -1016,236 +1586,11 @@ ApplicationWindow {
             MonitorCard { program: true }
         }
 
-        Pane {
-            id: overlayDesk
-            objectName: "liveforgeOverlayDesk"
-            Layout.fillWidth: true
-            visible: false
-            padding: 10
-            background: Rectangle {
-                radius: 10
-                color: window.surface
-                border.color: window.edge
-            }
-            property int slot: 0
-            property bool showData: false
-            readonly property var channel: studio.overlayChannels[slot]
-            readonly property var inputs: [2, 3, 4].map(slot => ({ name: window.inputLabel(slot), slot }))
-                .concat(studio.mediaInputs)
-
-            function loadChannel() {
-                studio.clearOverlayPreview()
-                overlayKind.currentIndex = channel.source < 0 ? 0 : 1
-                overlayLayout.currentIndex = channel.layout
-                overlayName.text = channel.headline
-                overlayDetail.text = channel.detail
-                overlaySource.currentIndex = inputs.findIndex(input => input.slot === channel.source)
-            }
-
-            function open() {
-                sceneInspector.close()
-                visible = true
-                window.showLibrary = false
-                loadChannel()
-            }
-
-            function prepare(): bool {
-                if (channel.dataFile)
-                    return channel.ready
-                return overlayKind.currentIndex === 0
-                    ? studio.prepareTitle(slot, overlayLayout.currentIndex, overlayName.text, overlayDetail.text)
-                    : studio.prepareOverlayInput(slot, overlaySource.currentValue, overlayLayout.currentIndex)
-            }
-
-            onChannelChanged: {
-                if (channel.dataFile) {
-                    overlayName.text = channel.headline
-                    overlayDetail.text = channel.detail
-                }
-            }
-            onVisibleChanged: if (!visible) studio.clearOverlayPreview()
-
-            contentItem: ColumnLayout {
-                spacing: 8
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Label {
-                        text: "Overlays"
-                        Layout.rightMargin: 8
-                        font.weight: Font.DemiBold
-                    }
-                    Repeater {
-                        model: studio.overlayChannels.length
-                        delegate: ActionButton {
-                            required property int index
-                            readonly property var channel: studio.overlayChannels[index]
-                            Layout.preferredWidth: 34
-                            compact: true
-                            text: index + 1
-                            live: channel.live
-                            accent: overlayDesk.slot === index
-                            Accessible.name: "Overlay " + (index + 1)
-                                + (channel.name ? " " + channel.name : "") + (live ? ", on air" : "")
-                            ToolTip.visible: hovered && channel.ready
-                            ToolTip.text: channel.live ? channel.liveName : channel.name
-                            onClicked: {
-                                if (overlayDesk.slot !== index) {
-                                    overlayDesk.slot = index
-                                    overlayDesk.loadChannel()
-                                }
-                            }
-                        }
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 8
-                        elide: Text.ElideRight
-                        color: overlayDesk.channel.live ? window.red : window.dim
-                        text: overlayDesk.channel.pending ? "Waiting for picture…"
-                            : overlayDesk.channel.live ? "On air · " + overlayDesk.channel.liveName
-                            : overlayDesk.channel.ready ? "Ready · " + overlayDesk.channel.name : ""
-                    }
-                    ActionButton {
-                        compact: true
-                        text: overlayDesk.channel.dataFile ? "Data linked" : "Data…"
-                        accent: overlayDesk.showData
-                        visible: overlayKind.currentIndex === 0
-                        onClicked: overlayDesk.showData = !overlayDesk.showData
-                    }
-                    ActionButton {
-                        compact: true
-                        text: "Close"
-                        Accessible.name: "Close overlay controls"
-                        onClicked: overlayDesk.visible = false
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    ComboBox {
-                        id: overlayKind
-                        Layout.preferredWidth: 95
-                        enabled: !overlayDesk.channel.dataFile
-                        Accessible.name: "Overlay type"
-                        model: ["Title", "Input"]
-                        onActivated: {
-                            overlayLayout.currentIndex = 0
-                            studio.clearOverlayPreview()
-                        }
-                    }
-                    ComboBox {
-                        id: overlayLayout
-                        Layout.preferredWidth: 134
-                        enabled: !overlayDesk.channel.dataFile
-                        Accessible.name: "Overlay layout"
-                        model: overlayKind.currentIndex === 0
-                            ? ["Lower third", "Scoreboard", "Corner label"]
-                            : ["Full frame", "Top right", "Bottom right"]
-                    }
-                    EditorField {
-                        id: overlayName
-                        Layout.fillWidth: true
-                        placeholderText: "Title text"
-                        Accessible.name: placeholderText
-                        maximumLength: 80
-                        readOnly: !!overlayDesk.channel.dataFile
-                        visible: overlayKind.currentIndex === 0
-                    }
-                    EditorField {
-                        id: overlayDetail
-                        Layout.fillWidth: true
-                        placeholderText: "Second line"
-                        Accessible.name: placeholderText
-                        maximumLength: 130
-                        readOnly: !!overlayDesk.channel.dataFile
-                        visible: overlayKind.currentIndex === 0
-                    }
-                    ComboBox {
-                        id: overlaySource
-                        Layout.fillWidth: true
-                        model: overlayDesk.inputs
-                        textRole: "name"
-                        valueRole: "slot"
-                        Accessible.name: "Overlay input"
-                        displayText: currentIndex < 0 ? "Choose input" : currentText
-                        visible: overlayKind.currentIndex === 1
-                    }
-                    ActionButton {
-                        compact: true
-                        text: "Preview"
-                        enabled: overlayTake.canPrepare
-                        onClicked: { if (overlayDesk.prepare()) studio.previewOverlay(overlayDesk.slot) }
-                    }
-                    ActionButton {
-                        id: overlayTake
-                        compact: true
-                        readonly property bool canPrepare: overlayKind.currentIndex === 0
-                            ? overlayName.text.trim().length > 0 : overlaySource.currentIndex >= 0
-                        text: overlayDesk.channel.live ? "Apply on air" : "Take"
-                        accent: true
-                        enabled: canPrepare && !overlayDesk.channel.pending
-                        onClicked: { if (overlayDesk.prepare()) studio.takeOverlayChannel(overlayDesk.slot) }
-                    }
-                    ActionButton {
-                        compact: true
-                        text: overlayDesk.channel.live ? "Remove from air" : "Cancel take"
-                        visible: overlayDesk.channel.live || overlayDesk.channel.pending
-                        onClicked: studio.hideOverlayChannel(overlayDesk.slot)
-                    }
-                    ActionButton {
-                        compact: true
-                        text: "Clear channel"
-                        visible: overlayDesk.channel.ready && !overlayDesk.channel.live && !overlayDesk.channel.pending
-                        onClicked: {
-                            studio.clearOverlayChannel(overlayDesk.slot)
-                            overlayDesk.loadChannel()
-                        }
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: overlayDesk.showData && overlayKind.currentIndex === 0
-                    ActionButton {
-                        compact: true
-                        text: overlayDesk.channel.dataFile ? "Replace data file…" : "Link JSON or CSV…"
-                        onClicked: {
-                            overlayDataPicker.slot = overlayDesk.slot
-                            overlayDataPicker.layoutIndex = overlayLayout.currentIndex
-                            overlayDataPicker.open()
-                        }
-                    }
-                    ActionButton {
-                        compact: true
-                        visible: !!overlayDesk.channel.dataFile
-                        text: "Unlink"
-                        onClicked: studio.unlinkOverlayData(overlayDesk.slot)
-                    }
-                    CheckBox {
-                        visible: !!overlayDesk.channel.dataFile
-                        text: "Update title on air"
-                        checked: overlayDesk.channel.followData
-                        onToggled: studio.followOverlayDataOnAir(overlayDesk.slot, checked)
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: overlayDesk.channel.dataStatus || ""
-                        color: window.dim
-                        elide: Text.ElideRight
-                        ToolTip.visible: dataPathHover.hovered && !!overlayDesk.channel.dataFile
-                        ToolTip.text: overlayDesk.channel.dataFile || ""
-                        HoverHandler { id: dataPathHover }
-                    }
-                }
-            }
-        }
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 208
-            visible: !window.showLibrary
+            Layout.preferredHeight: 314
+            visible: true
             color: window.surface
             border.color: window.edge
             radius: 10
@@ -1277,10 +1622,10 @@ ApplicationWindow {
                         id: inputSettingsButton
                         objectName: "liveforgeInputSettingsButton"
                         compact: true
-                        visible: window.inputActions(studio.preview).length > 0
+                        visible: window.inputActions(window.selectedInputSlot).length > 0
                         text: "Input settings…"
-                        Accessible.description: window.inputLabel(studio.preview)
-                        onClicked: window.openInputActions(studio.preview, inputSettingsButton)
+                        Accessible.description: window.inputLabel(window.selectedInputSlot)
+                        onClicked: window.openInputActions(window.selectedInputSlot, inputSettingsButton)
                     }
                 }
                 ListView {
@@ -1293,14 +1638,14 @@ ApplicationWindow {
                     clip: true
                     spacing: 7
                     model: window.visibleInputs.length
-                    currentIndex: window.visibleInputs.findIndex(input => input.slot === studio.preview)
+                    currentIndex: window.visibleInputs.findIndex(input => input.slot === (studio.previewAudio >= 0 ? studio.previewAudio : studio.preview))
                     keyNavigationEnabled: false
                     onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
                     ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
                     delegate: SourceTile {
                         required property int index
                         input: window.visibleInputs[index] || { slot: -1, name: "" }
-                        width: Math.max(148, Math.min(192, Math.floor((sourceStrip.width - 49) / 8)))
+                        width: Math.max(212, Math.min(236, Math.floor((sourceStrip.width - 35) / 6)))
                     }
                 }
                 Label {
@@ -1311,216 +1656,6 @@ ApplicationWindow {
                     verticalAlignment: Text.AlignVCenter
                     color: window.dim
                     text: "No inputs in this group"
-                }
-            }
-        }
-        Rectangle {
-            id: libraryPanel
-            Layout.fillWidth: true
-            Layout.preferredHeight: 190
-            visible: window.showLibrary
-            color: window.surface
-            border.color: window.edge
-            radius: 10
-
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 10
-                spacing: 8
-                RowLayout {
-                    Label {
-                        text: "Media library"
-                        color: window.ink
-                        font.weight: Font.DemiBold
-                    }
-                    Item { Layout.fillWidth: true }
-                    Label {
-                        text: window.loadedMediaCount + " of 4 loaded"
-                        color: window.dim
-                    }
-                    ActionButton {
-                        compact: true
-                        text: "Close"
-                        onClicked: window.showLibrary = false
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    spacing: 12
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        spacing: 4
-                        EditorField {
-                            id: mediaSearch
-                            Layout.fillWidth: true
-                            placeholderText: "Find a video, image or page"
-                            Accessible.name: "Search media library"
-                        }
-                        ListView {
-                            id: mediaList
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            model: studio.mediaInputs.filter(input =>
-                                input.name.toLowerCase().includes(mediaSearch.text.trim().toLowerCase()))
-                            ScrollBar.vertical: ScrollBar {}
-                            delegate: ItemDelegate {
-                                id: mediaRow
-                                required property var modelData
-                                readonly property string displayStatus: modelData.replacing ?
-                                    "Preparing replacement" : modelData.state
-                                width: ListView.view.width
-                                highlighted: window.selectedMediaId === modelData.id
-                                text: modelData.name
-                                Accessible.description: displayStatus
-                                background: Rectangle {
-                                    radius: 6
-                                    color: mediaRow.highlighted ? "#22352e" :
-                                           mediaRow.hovered ? "#303139" : "transparent"
-                                    border.color: mediaRow.activeFocus ? window.green : "transparent"
-                                }
-                                contentItem: RowLayout {
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: mediaRow.text
-                                        color: window.ink
-                                        elide: Text.ElideRight
-                                    }
-                                    Label {
-                                        text: mediaRow.displayStatus
-                                        color: mediaRow.highlighted ? window.green : window.dim
-                                    }
-                                }
-                                onClicked: window.chooseMedia(modelData.slot)
-                            }
-                            Label {
-                                anchors.centerIn: parent
-                                visible: mediaList.count === 0
-                                text: studio.mediaInputs.length ? "No matching inputs" : "Add a video, image or page"
-                                color: window.dim
-                            }
-                        }
-                    }
-                    Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: window.edge }
-                    ColumnLayout {
-                        Layout.preferredWidth: Math.min(470, libraryPanel.width * 0.57)
-                        Layout.fillHeight: true
-                        spacing: 6
-                        Label {
-                            text: "Select a file to inspect it"
-                            color: window.dim
-                            visible: !window.selectedMedia
-                        }
-                        RowLayout {
-                            visible: window.selectedMedia !== null
-                            EditorField {
-                                id: mediaName
-                                Layout.fillWidth: true
-                                maximumLength: 80
-                                Accessible.name: "Media name"
-                                onAccepted: if (window.selectedMedia) studio.renameMediaInput(window.selectedMedia.slot, text)
-                            }
-                            ActionButton {
-                                compact: true
-                                text: "Rename"
-                                enabled: window.selectedMedia !== null && mediaName.text.trim().length > 0 &&
-                                         mediaName.text.trim() !== window.selectedMedia.name
-                                onClicked: studio.renameMediaInput(window.selectedMedia.slot, mediaName.text)
-                            }
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            visible: window.selectedMedia !== null
-                            text: window.selectedMedia && window.selectedMedia.screen ? window.selectedMedia.state :
-                                  window.selectedMedia ? (window.selectedMedia.network ? window.selectedMedia.state :
-                                  window.selectedMedia.web ? "Browser" :
-                                  window.selectedMedia.image ? "Image" : "Video") + "  ·  " + window.selectedMedia.path : ""
-                            color: window.dim
-                            elide: Text.ElideMiddle
-                            id: mediaPath
-                            HoverHandler { id: pathHover }
-                            ToolTip.visible: pathHover.hovered && truncated
-                            ToolTip.text: mediaPath.text
-                        }
-                        RowLayout {
-                            visible: window.selectedMedia !== null
-                            ActionButton {
-                                objectName: "liveforgeMediaPreview"
-                                compact: true
-                                text: window.selectedMedia && window.selectedMedia.screen && !window.selectedMedia.available
-                                      ? "Choose screen…" :
-                                      window.selectedMedia && window.selectedMedia.loaded ? "Send to Preview" : "Load to Preview"
-                                accent: true
-                                enabled: window.selectedMedia !== null && (window.selectedMedia.screen && !window.selectedMedia.available
-                                         ? studio.screenCaptureAvailable && window.selectedMedia.state !== "Selecting screen" :
-                                         window.selectedMedia.loaded ?
-                                         window.selectedMedia.available : window.selectedMedia.state !== "Missing" && window.loadedMediaCount < 4)
-                                onClicked: {
-                                    const slot = window.selectedMedia.slot
-                                    if (window.selectedMedia.screen && !window.selectedMedia.available)
-                                        studio.shareScreenInput(slot)
-                                    else if (studio.setMediaInputLoaded(slot, true) && window.selectedMedia.available)
-                                        studio.select(slot)
-                                }
-                            }
-                            ActionButton {
-                                compact: true
-                                text: window.selectedMedia && window.selectedMedia.state === "Playing" ? "Pause" : "Play"
-                                visible: window.selectedMedia !== null && window.selectedMedia.loaded &&
-                                         !window.selectedMedia.image && !window.selectedMedia.web &&
-                                         !window.selectedMedia.screen && !window.selectedMedia.network
-                                enabled: window.selectedMedia !== null && window.selectedMedia.available
-                                onClicked: studio.playMediaInput(window.selectedMedia.slot, window.selectedMedia.state !== "Playing")
-                            }
-                            ActionButton {
-                                compact: true
-                                text: "Reload"
-                                visible: window.selectedMedia !== null && window.selectedMedia.loaded && window.selectedMedia.web
-                                onClicked: studio.reloadWebInput(window.selectedMedia.slot)
-                            }
-                            ActionButton {
-                                compact: true
-                                text: "Manage…"
-                                onClicked: mediaMenu.open()
-                                Menu {
-                                    id: mediaMenu
-                                    MenuItem {
-                                        text: "Change source…"
-                                        enabled: window.selectedMedia !== null && !window.selectedMedia.replacing
-                                        onTriggered: window.openSourceEditor(window.selectedMedia.id)
-                                    }
-                                    MenuItem {
-                                        text: "Duplicate entry"
-                                        enabled: window.selectedMedia !== null && !window.selectedMedia.screen
-                                        onTriggered: window.chooseMedia(studio.duplicateMediaInput(window.selectedMedia.slot))
-                                    }
-                                    MenuItem {
-                                        text: "Move up"
-                                        enabled: window.selectedMediaRow > 0
-                                        onTriggered: studio.moveMediaInput(window.selectedMedia.slot, -1)
-                                    }
-                                    MenuItem {
-                                        text: "Move down"
-                                        enabled: window.selectedMediaRow >= 0 && window.selectedMediaRow + 1 < studio.mediaInputs.length
-                                        onTriggered: studio.moveMediaInput(window.selectedMedia.slot, 1)
-                                    }
-                                    MenuSeparator {}
-                                    MenuItem {
-                                        text: "Unload source"
-                                        enabled: window.selectedMedia !== null && window.selectedMedia.loaded
-                                        onTriggered: studio.setMediaInputLoaded(window.selectedMedia.slot, false)
-                                    }
-                                    MenuItem {
-                                        text: "Remove from library"
-                                        onTriggered: studio.removeMediaInput(window.selectedMedia.slot)
-                                    }
-                                }
-                            }
-                        }
-                        Item { Layout.fillHeight: true }
-                    }
                 }
             }
         }
@@ -1563,6 +1698,17 @@ ApplicationWindow {
                         onTriggered: { inputBankFiles.kind = "Video"; inputBankFiles.open() }
                     }
                     InputChoice {
+                        text: "Audio files…"
+                        onTriggered: { inputBankFiles.kind = "Audio"; inputBankFiles.open() }
+                    }
+                    InputChoice {
+                        text: "Audio device…"
+                        onTriggered: audioCaptureDialog.open()
+                    }
+                    InputChoice { text: "Image list…"; onTriggered: { inputSequenceFiles.appendSlot = -1; inputSequenceFiles.kind = "images"; inputSequenceFiles.open() } }
+                    InputChoice { text: "Audio playlist…"; onTriggered: { inputSequenceFiles.appendSlot = -1; inputSequenceFiles.kind = "audio"; inputSequenceFiles.open() } }
+                    InputChoice { text: "Video playlist…"; onTriggered: { inputSequenceFiles.appendSlot = -1; inputSequenceFiles.kind = "video"; inputSequenceFiles.open() } }
+                    InputChoice {
                         text: "Images…"
                         onTriggered: { inputBankFiles.kind = "Image"; inputBankFiles.open() }
                     }
@@ -1595,11 +1741,7 @@ ApplicationWindow {
                 compact: true
                 text: "Library"
                 accent: window.showLibrary
-                onClicked: {
-                    window.showLibrary = !window.showLibrary
-                    if (window.showLibrary)
-                        overlayDesk.visible = false
-                }
+                onClicked: window.showLibrary ? libraryPanel.close() : libraryPanel.open()
             }
             Item { Layout.fillWidth: true }
             ActionButton {
@@ -1662,6 +1804,7 @@ ApplicationWindow {
                 DeskMenu {
                     id: streamMenu
                     y: -height - 6
+                    InputChoice { text: "Streaming settings and status…"; onTriggered: streamDialog.open() }
                     InputChoice {
                         text: !studio.streaming ? "Start RTMP…" : studio.streamRetryCount > 0
                               && studio.streamState !== "Sending" ? "Cancel RTMP retry" : "Stop RTMP"
@@ -2126,15 +2269,16 @@ ApplicationWindow {
         fileMode: FileDialog.OpenFiles
         nameFilters: kind === "Image" ? ["Images (*.png *.jpg *.jpeg *.webp *.bmp)"] :
                      kind === "HTML" ? ["HTML documents (*.html *.htm)"] :
+                     kind === "Audio" ? ["Audio (*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.opus *.aiff *.wma)", "All files (*)"] :
                      ["Video (*.mp4 *.mov *.mkv *.webm *.avi *.m4v)", "All files (*)"]
         onAccepted: {
             window.showLibrary = true
             mediaSearch.clear()
             for (const file of selectedFiles) {
-                const slot = studio.addMediaInput(file, false)
+                const slot = kind === "Audio" ? studio.addAudioInput(file, false) : studio.addMediaInput(file, false)
                 if (slot >= 0) {
                     window.chooseMedia(slot)
-                    if (selectedFiles.length === 1 && window.loadedMediaCount < 4 &&
+                    if (selectedFiles.length === 1 && window.loadedMediaCount < studio.loadedInputLimit &&
                         studio.setMediaInputLoaded(slot, true) && window.selectedMedia.available)
                         studio.select(slot)
                 }
@@ -2250,7 +2394,7 @@ ApplicationWindow {
                 const added = studio.addMediaInput(address, false)
                 if (added >= 0) {
                     window.chooseMedia(added)
-                    if (window.loadedMediaCount < 4 && studio.setMediaInputLoaded(added, true)
+                    if (window.loadedMediaCount < studio.loadedInputLimit && studio.setMediaInputLoaded(added, true)
                         && window.selectedMedia.available)
                         studio.select(added)
                 }
@@ -2286,13 +2430,13 @@ ApplicationWindow {
             if (inputId) {
                 studio.changeMediaSource(inputId, address)
             } else {
-                const added = studio.addMediaInput(address, false)
+                const added = networkAudioOnly.checked ? studio.addAudioInput(address, false) : studio.addMediaInput(address, false)
                 if (added < 0)
                     return
                 window.showLibrary = true
                 mediaSearch.clear()
                 window.chooseMedia(added)
-                if (window.loadedMediaCount < 4)
+                if (window.loadedMediaCount < studio.loadedInputLimit)
                     studio.setMediaInputLoaded(added, true)
             }
         }
@@ -2308,6 +2452,11 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 placeholderText: "rtsp://host/path or srt://host:port"
                 Accessible.name: "Network stream address"
+            }
+            CheckBox {
+                id: networkAudioOnly
+                visible: !networkAddressDialog.inputId
+                text: "Receive audio only (keep Program video)"
             }
         }
     }
@@ -3147,13 +3296,11 @@ ApplicationWindow {
             wrapMode: Text.Wrap
         }
     }
-    Dialog {
+    ToolPanel {
         id: playlistDialog
-        anchors.centerIn: parent
+        objectName: "liveforgePlaylist"
         width: 610
         title: "Playlist"
-        modal: false
-        standardButtons: Dialog.Close
         function canEdit(row: int): bool {
             return row >= 0 && row < playlistList.count
                 && (!studio.playlistRunning || row > studio.playlistIndex)
@@ -3181,7 +3328,7 @@ ApplicationWindow {
             return minutes < 60 ? minutes + ":" + wholeSeconds
                                 : Math.floor(minutes / 60) + ":" + pad(minutes % 60) + ":" + wholeSeconds
         }
-        contentItem: ColumnLayout {
+        panelContent: ColumnLayout {
             spacing: 12
             ListView {
                 id: playlistList
@@ -3209,8 +3356,7 @@ ApplicationWindow {
                     onClicked: playlistList.currentIndex = index
                 }
                 Label {
-                    anchors.centerIn: parent
-                    text: "Add videos to start a playlist."
+                                text: "Add videos to start a playlist."
                     visible: playlistList.count === 0
                 }
             }
@@ -3316,15 +3462,13 @@ ApplicationWindow {
             }
         }
     }
-    Dialog {
+    ToolPanel {
         id: rundownDialog
         objectName: "liveforgeRundownSchedule"
-        anchors.centerIn: parent
         width: Math.min(740, window.width - 64)
         title: "Rundown schedule"
-        standardButtons: Dialog.Close
         readonly property var selected: studio.rundownStarts[rundownList.currentIndex] ?? null
-        contentItem: ColumnLayout {
+        panelContent: ColumnLayout {
             spacing: 12
             RowLayout {
                 Layout.fillWidth: true
@@ -3396,8 +3540,7 @@ ApplicationWindow {
                     }
                 }
                 Label {
-                    anchors.centerIn: parent
-                    visible: rundownList.count === 0
+                                visible: rundownList.count === 0
                     text: "No scheduled starts."
                 }
             }
@@ -3776,14 +3919,12 @@ ApplicationWindow {
         onAccepted: remoteDialog.privateKey = selectedFile
     }
 
-    Dialog {
+    ToolPanel {
         id: lumaScope
         objectName: "liveforgeLumaScope"
-        anchors.centerIn: parent
         width: Math.min(535, window.width - 40)
         title: "Luma histogram"
-        standardButtons: Dialog.Close
-        contentItem: ColumnLayout {
+        panelContent: ColumnLayout {
             spacing: 8
             ComboBox {
                 id: scopeSource
@@ -3815,20 +3956,365 @@ ApplicationWindow {
         }
     }
 
+    FileDialog {
+        id: inputSequenceFiles
+        property int appendSlot: -1
+        property string kind: "images"
+        title: "Add " + (kind === "images" ? "image list" : kind + " playlist")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: kind === "images" ? ["Images (*.png *.jpg *.jpeg *.webp *.bmp)"] :
+                     kind === "audio" ? ["Audio (*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.opus *.aiff *.wma)", "All files (*)"] :
+                     ["Video (*.mp4 *.mov *.mkv *.webm *.avi *.m4v)", "All files (*)"]
+        onAccepted: {
+            if (appendSlot >= 0) {
+                studio.appendSequenceFiles(appendSlot, selectedFiles)
+                return
+            }
+            const slot = studio.addSequenceInput(kind, selectedFiles)
+            if (slot >= 0) {
+                window.chooseMedia(slot)
+                studio.select(slot)
+                inputListPanel.slot = slot
+                inputListPanel.open()
+            }
+        }
+    }
+
+    ToolPanel {
+        id: inputListPanel
+        objectName: "liveforgeInputList"
+        title: input ? input.name : "Input playlist"
+        width: 860; height: 700
+        property int slot: -1
+        readonly property var input: studio.mediaInputs.find(entry => entry.slot === slot)
+        readonly property var transport: studio.inputTransports[String(slot)] || { available: false, items: [], count: 0, index: 0, loop: false, playing: false }
+        panelContent: ColumnLayout {
+            spacing: 10
+            Label { text: inputListPanel.input ? inputListPanel.input.state + " · " + (inputListPanel.transport.index + 1) + " / " + inputListPanel.transport.count : "Input removed" }
+            RowLayout {
+                enabled: inputListPanel.transport.available
+                ActionButton { text: "Previous"; enabled: inputListPanel.transport.index > 0 || inputListPanel.transport.loop; onClicked: studio.stepInput(inputListPanel.slot, -1) }
+                ActionButton { text: "Play"; accent: inputListPanel.transport.playing; onClicked: studio.playInput(inputListPanel.slot, true) }
+                ActionButton { text: "Pause"; onClicked: studio.playInput(inputListPanel.slot, false) }
+                ActionButton { text: "Stop"; onClicked: studio.stopInput(inputListPanel.slot) }
+                ActionButton { text: "Next"; enabled: inputListPanel.transport.index + 1 < inputListPanel.transport.count || inputListPanel.transport.loop; onClicked: studio.stepInput(inputListPanel.slot, 1) }
+                CheckBox { text: "Loop list"; checked: inputListPanel.transport.loop; onToggled: studio.setInputLoop(inputListPanel.slot, checked) }
+            }
+            ActionButton {
+                text: "Add files…"; enabled: !!inputListPanel.input
+                onClicked: { inputSequenceFiles.appendSlot = inputListPanel.slot; inputSequenceFiles.kind = inputListPanel.transport.kind; inputSequenceFiles.open() }
+            }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: inputListPanel.transport.kind === "images" ? "Choose an image and set how many seconds it stays on screen. Play advances automatically; pause holds the current image." : "Select the starting item. Play advances through the files. Loop repeats the complete list; Stop returns to the first item." }
+            InputTimeline { slot: inputListPanel.slot; Layout.fillWidth: true }
+            Label { text: "Playlist timeline · click to cue a clip; use the seek bar for its position"; color: window.dim }
+            Flickable {
+                id: listTimeline
+                Layout.fillWidth: true; Layout.preferredHeight: 74; clip: true
+                contentWidth: Math.max(width, timelineClips.width); contentHeight: height
+                ScrollBar.horizontal: ScrollBar {}
+                Row {
+                    id: timelineClips; spacing: 2
+                    Repeater {
+                        model: inputListPanel.transport.items || []
+                        delegate: Rectangle {
+                            required property var modelData
+                            required property int index
+                            width: Math.max(100, Math.min(1200, Math.max(0, modelData.durationMs) / 1000 * 12)); height: 56; radius: 4
+                            color: index === inputListPanel.transport.index ? "#315a48" : "#29332f"
+                            border.color: index === inputListPanel.transport.index ? window.green : window.edge
+                            Column {
+                                anchors.fill: parent; anchors.margins: 6
+                                Label { width: parent.width; elide: Text.ElideRight; text: (index + 1) + ". " + modelData.name; font.pixelSize: 11 }
+                                Label { text: window.timeLabel(modelData.durationMs); color: window.dim; font.pixelSize: 10 }
+                            }
+                            Rectangle { width: 2; height: parent.height; color: window.green; visible: index === inputListPanel.transport.index && modelData.durationMs > 0; x: Math.min(parent.width - 2, parent.width * (inputListPanel.transport.positionMs || 0) / Math.max(1, modelData.durationMs)) }
+                            MouseArea { anchors.fill: parent; onClicked: studio.seekInputItem(inputListPanel.slot, index) }
+                        }
+                    }
+                }
+            }
+            ListView {
+                Layout.fillWidth: true; Layout.preferredHeight: 340
+                clip: true; spacing: 4
+                model: inputListPanel.transport.items || []
+                ScrollBar.vertical: ScrollBar {}
+                delegate: RowLayout {
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    height: 44
+                    Button {
+                        Layout.fillWidth: true
+                        text: (index === inputListPanel.transport.index ? "▶ " : "") + (index + 1) + ". " + modelData.name
+                        highlighted: index === inputListPanel.transport.index
+                        onClicked: studio.seekInputItem(inputListPanel.slot, index)
+                    }
+                    SpinBox {
+                        visible: inputListPanel.transport.kind === "images"
+                        from: 1; to: 3600; editable: true; value: modelData.seconds
+                        Accessible.name: "Seconds for " + modelData.name
+                        onValueModified: studio.setImageSeconds(inputListPanel.slot, index, value)
+                    }
+                    Label { visible: inputListPanel.transport.kind === "images"; text: "s"; color: window.dim }
+                    InputButton { text: "↑"; hint: "Move up"; enabled: index > 0; onClicked: studio.moveSequenceItem(inputListPanel.slot, index, -1) }
+                    InputButton { text: "↓"; hint: "Move down"; enabled: index + 1 < inputListPanel.transport.count; onClicked: studio.moveSequenceItem(inputListPanel.slot, index, 1) }
+                    InputButton { text: "×"; hint: "Remove from list"; enabled: inputListPanel.transport.count > 1; onClicked: studio.removeSequenceItem(inputListPanel.slot, index) }
+                }
+            }
+        }
+    }
+
     Dialog {
+        id: audioCaptureDialog
+        anchors.centerIn: parent
+        title: "Add audio input"
+        width: 520
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: audioDeviceChoice.model = ["Default audio input"].concat(studio.cameraAudioDevices().slice(1))
+        onAccepted: {
+            const slot = studio.addAudioCapture(systemAudio.checked ? -1 : audioDeviceChoice.currentIndex)
+            if (slot >= 0) { window.chooseMedia(slot); micDialog.open() }
+        }
+        contentItem: ColumnLayout {
+            Label { text: "Microphone, line input or audio interface" }
+            ComboBox { id: audioDeviceChoice; Layout.fillWidth: true; enabled: !systemAudio.checked }
+            CheckBox { id: systemAudio; visible: Qt.platform.os === "windows"; text: "Capture system audio instead" }
+            Label {
+                Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim
+                text: "Audio plays independently of Preview / Program. Use its mixer channel to adjust or mute it."
+            }
+        }
+    }
+
+    ToolPanel {
+        id: inputCanvasPanel
+        objectName: "liveforgeInputCanvas"
+        title: "Input viewer and layers · " + studio.inputName(slot)
+        width: 1120; height: 790
+        minimumWidth: 860; minimumHeight: 600
+        property int slot: 0
+        property int selectedLayer: 0
+        property bool editing: true
+        readonly property var layers: studio.inputCanvases[String(slot)] || [{source: slot, x: 0, y: 0, scale: 100, opacity: 100, left: 0, right: 0, top: 0, bottom: 0, visible: true}]
+        readonly property var selected: layers[Math.min(selectedLayer, layers.length - 1)] || {}
+        readonly property var sources: window.switcherSources.filter(input => input.slot !== slot && !input.audioOnly && input.available !== false)
+        function change(key, value) { const patch = {}; patch[key] = value; studio.editInputLayer(slot, selectedLayer, patch) }
+        onVisibleChanged: { if (visible) { canvasPicture.clearThumbnail(); studio.watchInput(slot) } else studio.watchInput(-1) }
+        onSlotChanged: if (visible) { canvasPicture.clearThumbnail(); studio.watchInput(slot) }
+        Connections { target: studio; function onInputCanvasesChanged() { if (inputCanvasPanel.visible) studio.watchInput(inputCanvasPanel.slot) } }
+        panelContent: ColumnLayout {
+            spacing: 8
+            RowLayout {
+                Label { text: studio.inputName(inputCanvasPanel.slot); font.bold: true; Layout.fillWidth: true }
+                CheckBox { text: "Edit layers"; checked: inputCanvasPanel.editing; onToggled: inputCanvasPanel.editing = checked }
+                ActionButton { text: "Full screen"; onClicked: inputCanvasPanel.visibility === Window.FullScreen ? inputCanvasPanel.showNormal() : inputCanvasPanel.showFullScreen() }
+            }
+            Rectangle {
+                id: canvasStage
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: Math.min(inputCanvasPanel.width - 24, Math.max(300, inputCanvasPanel.height - (inputCanvasPanel.editing ? 310 : 90)) * 16 / 9)
+                Layout.preferredHeight: width * 9 / 16
+                color: "#080b0a"; clip: true
+                VideoMonitor { id: canvasPicture; thumbnail: true; anchors.fill: parent }
+                Timer { interval: 50; repeat: true; running: inputCanvasPanel.visible; onTriggered: canvasPicture.refreshInput(inputCanvasPanel.slot) }
+                Rectangle {
+                    id: selectedBounds
+                    visible: inputCanvasPanel.editing
+                    color: "transparent"; border.color: window.green; border.width: 2
+                    x: canvasStage.width * ((inputCanvasPanel.selected.x || 0) + (inputCanvasPanel.selected.left || 0) * (inputCanvasPanel.selected.scale || 100) / 100) / 100
+                    y: canvasStage.height * ((inputCanvasPanel.selected.y || 0) + (inputCanvasPanel.selected.top || 0) * (inputCanvasPanel.selected.scale || 100) / 100) / 100
+                    width: canvasStage.width * (inputCanvasPanel.selected.scale || 100) / 100 * (1 - ((inputCanvasPanel.selected.left || 0) + (inputCanvasPanel.selected.right || 0)) / 100)
+                    height: canvasStage.height * (inputCanvasPanel.selected.scale || 100) / 100 * (1 - ((inputCanvasPanel.selected.top || 0) + (inputCanvasPanel.selected.bottom || 0)) / 100)
+                    MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.SizeAllCursor
+                        property point origin; property real startX; property real startY
+                        onPressed: mouse => { origin = mapToItem(canvasStage, mouse.x, mouse.y); startX = inputCanvasPanel.selected.x || 0; startY = inputCanvasPanel.selected.y || 0 }
+                        onPositionChanged: mouse => {
+                            if (!pressed) return
+                            const p = mapToItem(canvasStage, mouse.x, mouse.y)
+                            studio.editInputLayer(inputCanvasPanel.slot, inputCanvasPanel.selectedLayer, {x: Math.max(-200, Math.min(400, startX + (p.x-origin.x) / canvasStage.width * 100)), y: Math.max(-200, Math.min(400, startY + (p.y-origin.y) / canvasStage.height * 100))})
+                        }
+                    }
+                    Rectangle {
+                        anchors.right: parent.right; anchors.bottom: parent.bottom; width: 18; height: 18; color: window.green
+                        MouseArea {
+                            anchors.fill: parent; cursorShape: Qt.SizeFDiagCursor
+                            property point origin; property real startScale
+                            onPressed: mouse => { origin = mapToItem(canvasStage, mouse.x, mouse.y); startScale = inputCanvasPanel.selected.scale || 100 }
+                            onPositionChanged: mouse => { if (pressed) { const p = mapToItem(canvasStage, mouse.x, mouse.y); inputCanvasPanel.change("scale", Math.max(1, Math.min(400, startScale + (p.x-origin.x) / canvasStage.width * 100))) } }
+                        }
+                    }
+                }
+            }
+            InputTimeline { slot: inputCanvasPanel.slot; Layout.fillWidth: true; visible: !!transport.available }
+            RowLayout {
+                visible: inputCanvasPanel.editing
+                ComboBox {
+                    id: layerChoice; Layout.preferredWidth: 240
+                    model: inputCanvasPanel.layers.map((layer, i) => i === 0 ? "Base · " + studio.inputName(inputCanvasPanel.slot) : "Layer " + i + " · " + studio.inputName(layer.source))
+                    currentIndex: inputCanvasPanel.selectedLayer
+                    onActivated: inputCanvasPanel.selectedLayer = currentIndex
+                }
+                ComboBox { id: canvasSourceChoice; Layout.fillWidth: true; model: inputCanvasPanel.sources; textRole: "name"; valueRole: "slot" }
+                ActionButton { text: "Add layer (" + (inputCanvasPanel.layers.length - 1) + "/10)"; enabled: inputCanvasPanel.layers.length < 11 && canvasSourceChoice.currentIndex >= 0; onClicked: { if (studio.editInputLayer(inputCanvasPanel.slot, -1, {source: canvasSourceChoice.currentValue, scale: 35, x: 60, y: 60})) inputCanvasPanel.selectedLayer = inputCanvasPanel.layers.length - 1 } }
+                ActionButton { text: "Remove layer"; enabled: inputCanvasPanel.selectedLayer > 0; onClicked: { studio.removeInputLayer(inputCanvasPanel.slot, inputCanvasPanel.selectedLayer); inputCanvasPanel.selectedLayer = Math.max(0, inputCanvasPanel.selectedLayer - 1) } }
+            }
+            GridLayout {
+                visible: inputCanvasPanel.editing; columns: inputCanvasPanel.width < 1020 ? 2 : 4; columnSpacing: 12
+                Repeater {
+                    model: [{key:"x",label:"X (%)",min:-2000,max:4000}, {key:"y",label:"Y (%)",min:-2000,max:4000}, {key:"scale",label:"Scale (%)",min:10,max:4000}, {key:"opacity",label:"Opacity (%)",min:0,max:1000}, {key:"left",label:"Crop left (%)",min:0,max:950}, {key:"right",label:"Crop right (%)",min:0,max:950}, {key:"top",label:"Crop top (%)",min:0,max:950}, {key:"bottom",label:"Crop bottom (%)",min:0,max:950}]
+                    delegate: RowLayout {
+                        required property var modelData
+                        Label { text: modelData.label; Layout.preferredWidth: 112; color: window.dim }
+                        SpinBox {
+                            Layout.preferredWidth: 134; from: modelData.min; to: modelData.max; editable: true
+                            value: Math.round((inputCanvasPanel.selected[modelData.key] || 0) * 10)
+                            textFromValue: (value, locale) => (value / 10).toLocaleString(locale, 'f', 1)
+                            valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * 10)
+                            validator: DoubleValidator { bottom: -200; top: 400; decimals: 1 }
+                            Accessible.name: modelData.label
+                            onValueModified: inputCanvasPanel.change(modelData.key, value / 10)
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                visible: inputCanvasPanel.editing
+                CheckBox { text: "Layer visible"; checked: inputCanvasPanel.selected.visible !== false; onToggled: inputCanvasPanel.change("visible", checked) }
+                ActionButton { text: "Reset selected transform"; onClicked: studio.editInputLayer(inputCanvasPanel.slot, inputCanvasPanel.selectedLayer, {x:0,y:0,scale:100,opacity:100,left:0,right:0,top:0,bottom:0,visible:true}) }
+                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Drag the outlined layer to move it; drag its corner to scale. Larger layer numbers appear on top. Changes apply live."; color: window.dim; font.pixelSize: 11 }
+            }
+        }
+    }
+
+    ToolPanel {
+        id: framingPanel
+        objectName: "liveforgeInputFraming"
+        title: "Zoom and framing"
+        width: 620
+        property int slot: 0
+        readonly property var settings: studio.inputFraming[String(slot)] || { zoom: 1, x: 0, y: 0 }
+        panelContent: ColumnLayout {
+            spacing: 12
+            Label { text: (window.switcherSources.find(input => input.slot === framingPanel.slot) || {}).name || "Input"; font.bold: true }
+            VideoMonitor {
+                id: framingPicture; thumbnail: true
+                Layout.fillWidth: true; Layout.preferredHeight: 260
+                Timer { interval: 150; running: framingPanel.visible; repeat: true; onTriggered: framingPicture.refreshThumbnail(framingPanel.slot) }
+            }
+            Label { text: "Applies to this source in Preview, Program and scenes."; color: window.dim }
+            RowLayout {
+                Label { text: "Zoom"; Layout.preferredWidth: 80 }
+                Slider {
+                    Layout.fillWidth: true; from: 1; to: 4; value: framingPanel.settings.zoom
+                    onMoved: studio.configureInputFraming(framingPanel.slot, value, framingPanel.settings.x, framingPanel.settings.y)
+                }
+                Label { text: Math.round(framingPanel.settings.zoom * 100) + "%"; Layout.preferredWidth: 45 }
+            }
+            RowLayout {
+                Label { text: "Horizontal"; Layout.preferredWidth: 80 }
+                Slider {
+                    Layout.fillWidth: true; from: -1; to: 1; value: framingPanel.settings.x; enabled: framingPanel.settings.zoom > 1
+                    onMoved: studio.configureInputFraming(framingPanel.slot, framingPanel.settings.zoom, value, framingPanel.settings.y)
+                }
+            }
+            RowLayout {
+                Label { text: "Vertical"; Layout.preferredWidth: 80 }
+                Slider {
+                    Layout.fillWidth: true; from: -1; to: 1; value: framingPanel.settings.y; enabled: framingPanel.settings.zoom > 1
+                    onMoved: studio.configureInputFraming(framingPanel.slot, framingPanel.settings.zoom, framingPanel.settings.x, value)
+                }
+                ActionButton { text: "Reset"; onClicked: studio.configureInputFraming(framingPanel.slot, 1, 0, 0) }
+            }
+        }
+    }
+
+    ToolPanel {
+        id: browserPanel
+        objectName: "liveforgeBrowserInteraction"
+        title: "Interact with page"
+        width: 1010; height: 710
+        property int slot: -1
+        readonly property var input: studio.mediaInputs.find(entry => entry.slot === slot)
+        onSlotChanged: { browserPicture.clearThumbnail(); pageZoom.currentIndex = 2 }
+        function send(event: var) { studio.browserInput(slot, event) }
+        function modifiers(value: int): int {
+            return ((value & Qt.AltModifier) ? 1 : 0) | ((value & Qt.ControlModifier) ? 2 : 0)
+                 | ((value & Qt.MetaModifier) ? 4 : 0) | ((value & Qt.ShiftModifier) ? 8 : 0)
+        }
+        function keyEvent(event: var, up: bool) {
+            const special = { [Qt.Key_Backspace]: ["Backspace", 8], [Qt.Key_Tab]: ["Tab", 9],
+                [Qt.Key_Return]: ["Enter", 13], [Qt.Key_Enter]: ["Enter", 13], [Qt.Key_Escape]: ["Escape", 27],
+                [Qt.Key_Left]: ["ArrowLeft", 37], [Qt.Key_Up]: ["ArrowUp", 38], [Qt.Key_Right]: ["ArrowRight", 39],
+                [Qt.Key_Down]: ["ArrowDown", 40], [Qt.Key_Delete]: ["Delete", 46], [Qt.Key_Home]: ["Home", 36],
+                [Qt.Key_End]: ["End", 35], [Qt.Key_PageUp]: ["PageUp", 33], [Qt.Key_PageDown]: ["PageDown", 34] }
+            const key = special[event.key]
+            if (key || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
+                send({ type: "key", key: key ? key[0] : event.text, code: key ? key[1] : event.key & 255,
+                       up: up, modifiers: modifiers(event.modifiers) })
+            else if (!up && event.text.length)
+                send({ type: "text", text: event.text })
+            event.accepted = true
+        }
+        panelContent: ColumnLayout {
+            spacing: 8
+            Label { Layout.fillWidth: true; elide: Text.ElideMiddle; text: browserPanel.input ? browserPanel.input.name + " · " + browserPanel.input.state : "Input removed" }
+            RowLayout {
+                Label { text: "Page zoom" }
+                ComboBox {
+                    id: pageZoom; model: ["50%", "75%", "100%", "125%", "150%", "200%", "300%"]
+                    currentIndex: 2
+                    onActivated: browserPanel.send({ type: "zoom", value: [0.5, 0.75, 1, 1.25, 1.5, 2, 3][currentIndex] })
+                }
+                ActionButton { text: "Reload"; enabled: !!browserPanel.input; onClicked: { pageZoom.currentIndex = 2; studio.reloadWebInput(browserPanel.slot) } }
+                ActionButton { text: "Frame output…"; onClicked: { framingPanel.slot = browserPanel.slot; framingPanel.open() } }
+                Item { Layout.fillWidth: true }
+            }
+            Item {
+                id: browserSurface
+                Layout.fillWidth: true; Layout.preferredHeight: width * 9 / 16
+                focus: true
+                enabled: !!browserPanel.input && browserPanel.input.loaded
+                Keys.onShortcutOverride: event => event.accepted = true
+                Keys.onPressed: event => browserPanel.keyEvent(event, false)
+                Keys.onReleased: event => browserPanel.keyEvent(event, true)
+                VideoMonitor { id: browserPicture; anchors.fill: parent; thumbnail: true }
+                Label { anchors.centerIn: parent; visible: !browserPicture.hasPicture; text: "Waiting for page…" }
+                MouseArea {
+                    anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                    function dispatch(kind: string, event: var) {
+                        browserPanel.send({ type: kind, x: event.x * 960 / width, y: event.y * 540 / height,
+                            button: event.button === Qt.RightButton ? "right" : event.button === Qt.MiddleButton ? "middle" : "left",
+                            buttons: event.buttons, modifiers: browserPanel.modifiers(event.modifiers) })
+                    }
+                    onPressed: mouse => { browserSurface.forceActiveFocus(); dispatch("mousePressed", mouse) }
+                    onReleased: mouse => dispatch("mouseReleased", mouse)
+                    onPositionChanged: mouse => dispatch("mouseMoved", mouse)
+                    onWheel: wheel => {
+                        browserPanel.send({ type: "mouseWheel", x: wheel.x * 960 / width, y: wheel.y * 540 / height,
+                            deltaX: -wheel.angleDelta.x, deltaY: -wheel.angleDelta.y, modifiers: browserPanel.modifiers(wheel.modifiers) })
+                        wheel.accepted = true
+                    }
+                }
+                Timer { interval: 125; running: browserPanel.visible; repeat: true; onTriggered: browserPicture.refreshBrowser(browserPanel.slot) }
+            }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "Click the page to type, drag or scroll. Changes also appear on air. Page zoom reflows the page; framing crops the output." }
+        }
+    }
+
+    ToolPanel {
         id: micDialog
         objectName: "liveforgeAudioMixer"
-        anchors.centerIn: parent
-        width: Math.min(800, window.width - 40)
+        width: 1080
         title: "Audio mixer"
-        standardButtons: Dialog.Close
+        minimumWidth: 1020
         readonly property var auxiliaryExclusions: {
             const channels = [{ name: "None", slot: -2 }].concat(studio.audioChannels)
             if (!channels.some(channel => channel.slot === studio.auxiliaryExcludedSource))
                 channels.push({ name: "Unavailable source", slot: studio.auxiliaryExcludedSource })
             return channels
         }
-        contentItem: ColumnLayout {
+        panelContent: ColumnLayout {
             spacing: 8
             RowLayout {
                 Label {
@@ -3845,9 +4331,15 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     from: 0
                     to: 1
-                    value: 1
+                    value: studio.masterGain
                     Accessible.name: "Master volume"
                     onMoved: studio.setGain(value)
+                }
+                Label { text: Math.round(studio.masterGain * 100) + "%"; Layout.preferredWidth: 42 }
+                ActionButton {
+                    text: studio.masterMuted ? "Master muted" : "Mute master"
+                    live: studio.masterMuted
+                    onClicked: studio.masterMuted = !studio.masterMuted
                 }
             }
             RowLayout {
@@ -3875,11 +4367,12 @@ ApplicationWindow {
                     id: channel
                     required property var modelData
                     Layout.fillWidth: true
+                    enabled: modelData.hasAudio !== false
                     readonly property string slotKey: String(modelData.slot)
                     readonly property var settings: studio.audioSettings[slotKey] || { gain: 1, muted: false, follow: true }
                     Label {
                         Layout.preferredWidth: 124
-                        text: channel.modelData.name
+                        text: channel.modelData.name + (channel.modelData.hasAudio === false ? " · No audio" : "")
                         elide: Text.ElideRight
                     }
                     LevelMeter {
@@ -3895,6 +4388,10 @@ ApplicationWindow {
                         Accessible.name: channel.modelData.name + " volume"
                         onMoved: studio.configureInputAudio(channel.modelData.slot, value,
                                                             channel.settings.muted, channel.settings.follow)
+                    }
+                    Label {
+                        Layout.preferredWidth: 42
+                        text: Math.round(channel.settings.gain * 100) + "%"
                     }
                     ActionButton {
                         compact: true
@@ -4018,17 +4515,14 @@ ApplicationWindow {
             }
         }
     }
-    Dialog {
+    ToolPanel {
         id: guestReturnsDialog
         objectName: "liveforgeGuestReturns"
-        anchors.centerIn: parent
         width: Math.min(790, window.width - 40)
         title: "Guest returns"
-        modal: false
-        standardButtons: Dialog.Close
         property var outputs: []
         onOpened: outputs = studio.guestReturnOutputs()
-        contentItem: ColumnLayout {
+        panelContent: ColumnLayout {
             spacing: 12
             RowLayout {
                 Layout.fillWidth: true
@@ -4378,27 +4872,42 @@ ApplicationWindow {
         nameFilters: ["Matroska video (*.mkv)"]
         onAccepted: studio.recordIsoTo(selectedFile, source, audio, profile)
     }
-    Dialog {
+    ToolPanel {
         id: streamDialog
-        anchors.centerIn: parent
-        width: 420
-        title: "RTMP destination"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        onAccepted: { studio.streamTo(destination.text.trim(), autoReconnect.checked); destination.clear() }
-        onRejected: destination.clear()
-        contentItem: ColumnLayout {
+        objectName: "liveforgeStreamSettings"
+        width: 580; height: 550
+        title: "Streaming · RTMP / RTMPS"
+        panelContent: ColumnLayout {
+            spacing: 12
+            Label { text: "Server URL"; font.bold: true }
             TextField {
-                id: destination
-                Layout.fillWidth: true
-                placeholderText: "RTMP or RTMPS URL"
-                echoMode: TextInput.Password
-                Accessible.name: "Destination URL and stream key"
+                id: destination; Layout.fillWidth: true
+                enabled: !studio.streaming
+                placeholderText: "rtmps://server.example/live"
+                Accessible.name: "Streaming server URL"
+                selectByMouse: true
             }
-            CheckBox {
-                id: autoReconnect
-                text: "Reconnect automatically"
-                checked: true
+            Label { text: "Stream key"; font.bold: true }
+            RowLayout {
+                TextField {
+                    id: streamKey; Layout.fillWidth: true; enabled: !studio.streaming
+                    placeholderText: "Paste the key from your streaming service"
+                    echoMode: showStreamKey.checked ? TextInput.Normal : TextInput.Password
+                    Accessible.name: "Stream key"; selectByMouse: true
+                }
+                CheckBox { id: showStreamKey; text: "Show" }
             }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "You can also paste a complete publish URL above and leave the key empty. The key is kept only for this session." }
+            CheckBox { id: autoReconnect; text: "Reconnect automatically"; checked: true; enabled: !studio.streaming }
+            RowLayout {
+                ActionButton { text: studio.streaming ? "Stop streaming" : "Start streaming"; accent: studio.streamState === "Sending"; enabled: studio.streaming || destination.text.trim().length > 0; onClicked: studio.streaming ? studio.stopStreaming() : studio.startStream(destination.text, streamKey.text, autoReconnect.checked) }
+                BusyIndicator { running: studio.streamState === "Starting" || studio.streamState === "Reconnecting"; visible: running; Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
+                Label { text: studio.streamState === "Sending" ? "Connected · Sending" : studio.streamState === "Starting" ? "Connecting…" : studio.streamState; color: studio.streamState === "Sending" ? window.green : studio.streamState === "Error" ? window.red : window.ink; font.bold: true }
+            }
+            Label { text: Math.round(studio.streamKbps) + " kb/s · " + (studio.streamBytes / 1048576).toFixed(1) + " MB sent"; color: window.dim }
+            Label { visible: studio.streamRetryCount > 0; text: "Reconnect attempt " + studio.streamRetryCount; color: window.dim }
+            Label { Layout.fillWidth: true; visible: !!studio.streamError; text: studio.streamError; textFormat: Text.PlainText; wrapMode: Text.Wrap; color: window.red }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "Connected means data is being sent to the server. Check the preview on your streaming service to confirm the public broadcast." }
         }
     }
     Dialog {

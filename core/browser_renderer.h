@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QImage>
+#include <QVariantMap>
 #include <QObject>
 #include <QTimer>
 #include <QUrl>
@@ -17,8 +18,10 @@ public:
     static bool available();
     void start(const QUrl &page);
     void stop(bool wait = false);
+    void input(const QVariantMap &event);
 
 signals:
+    void started(qint64 processId);
     void frameReady(const QImage &frame);
     void failed(const QString &reason);
 

@@ -1,10 +1,18 @@
 # Development checkpoint
 
-The 0.33.0 candidate adds SRT listener mode for Program and lets operators edit a pending rundown start while preserving its identity. On Ubuntu 24.04, the extracted DEB passed the recording smoke check. The rundown and six-output loopback checks passed when run separately. The latest verified public installers are 0.32.0. [Validation](validation.md) · [Release plan](../PLAN_EJECUCION.md)
+## Current source: 0.34.4
 
-Production acceptance still requires sustained testing and the two-camera desktop workflows on Windows 11 and Ubuntu 24.04.
+The current Windows development build includes input/runtime fixes, independent operator windows, Preview/Program swapping, source/master audio controls, audio-only inputs, interactive browser sources with isolated Windows audio, per-input transport, image/audio/video lists, duration/seek controls, a loading screen, enlarged viewers, ten overlay layers per visual input and RTMP connection/error diagnostics.
+
+The Windows package passed local composition/persistence, timeline/drag, transport/list, mixer PCM, browser interaction/audio isolation, switching/removal, HTTPS, display capture and HEVC checks. A real loopback RTMP receiver received video/audio again after restart while Program recording continued. Full commands, artifacts and limitations are in [validation](validation.md). These checks do not certify every device, real streaming-provider authorization or sustained production loads.
+
+The source and local Windows package are 0.34.4. Consult [Releases](https://github.com/diegodella1/LiveForge/releases) for actually published binaries; Ubuntu evidence from earlier candidates does not establish acceptance of this revision. The repository is maintained in English, including the [operator guide](operations.md), [PRD](../PRD_LiveForge.md), [requirement matrix](requirements.csv), [execution plan](../EXECUTION_PLAN.md) and [changelog](../CHANGELOG.md).
+
+Next gates: run the updated installer CI on both baselines, qualify native camera/window capture and audio devices, repeat sustained A/V measurements under production load, and rehearse two cameras, a shared screen and graphics on Windows 11 and Ubuntu 24.04. M0–M6 and the remaining PRD scope are not marked complete by these functional checks.
 
 ## Earlier checkpoints
+
+Historical entries below describe their original revisions; their pending items may have been implemented later. Use the current checkpoint and requirement matrix for present status.
 
 Milestone: M0 in progress, with early M1 and later workflow slices available for local testing. Product target remains PRD 1.2.
 

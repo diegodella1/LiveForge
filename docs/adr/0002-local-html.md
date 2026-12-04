@@ -1,5 +1,13 @@
 # ADR 0002 · Local HTML browser process
 
+## Current development status — 0.34.4
+
+The historical decisions below describe the original Linux slice. The current worker also runs on Windows using installed Edge/Chrome and bundled Python. Browser inputs accept click, drag, text, scroll and 50–300% page zoom, and render progressively. Windows process-loopback captures the actual browser process tree into an independent audio channel; local recorded gain/mute and isolation checks passed. Linux browser audio remains unavailable. The 960×540, up-to-eight-frames-per-second rendering path and local-directory/public-HTTPS restrictions remain in place.
+
+See the [operator guide](../operations.md#browser-inputs) and [validation](../validation.md) for current behavior and limits. CEF/GPU texture integration, configurable viewport/rate and sustained resource/security qualification remain open.
+
+## Original decision
+
 Status: provisional on Omarchy.
 
 The first animated graphic path uses sandboxed Chromium in a separate process. A Python worker uses Chromium's DevTools pipe and writes bounded PNG frames to the desktop. We show the graphic over Preview and composite it in Program after Take. PNG and browser graphics share the same alpha compositor path.

@@ -1,0 +1,37 @@
+# Changelog
+
+These entries describe source revisions. Check [Releases](https://github.com/diegodella1/LiveForge/releases) for published binaries and [validation](docs/validation.md) for test scope.
+
+## 0.34.4
+
+- Startup loading screen with initialization stages.
+- Full-resolution input viewers and up to ten overlay layers per visual input, with movement, scaling, cropping, opacity and visibility.
+- Persistent input compositions, circular-reference rejection and protection for referenced sources.
+- File duration discovery, elapsed-time displays, seek bars and playlist timelines. Seeking preserves playback state; live updates do not interrupt dragging.
+- Separate RTMP/RTMPS server and key fields, a persistent status panel, throughput, reconnect count and redacted errors.
+- Local RTMP recovery tested while Program recording continued, plus composition, playback, audio, browser and Windows capture checks.
+- Updated the README, operator guide, PRD, execution plan, requirement descriptions and examples in English, with current screenshots and explicit platform/test limits.
+
+## 0.34.3
+
+- Per-input Play, Pause, Stop, Loop, previous/next, mute and volume controls.
+- File restart on take; audio-only takes preserve the live picture.
+- Independent image lists and audio/video playlists, item ordering/removal and per-image intervals.
+- List order, intervals, selection and loop settings saved with projects.
+
+## 0.34.2
+
+- Master gain/mute and independent input audio channels, including audio-only files, devices, system capture and supported network audio.
+- Loaded-media limit increased to 16.
+- Browser click/drag/keyboard/scroll interaction, page zoom and progressive loading.
+- Isolated Windows browser audio and visual-input zoom/framing.
+
+## 0.34.1
+
+- Windows video, browser and screen-input fixes and required runtime packaging.
+- Input removal controls and independent operator windows.
+- Previous Program source moved to Preview after completed transitions.
+
+## 0.34.0 and earlier
+
+Earlier revisions introduced scene editing/nesting, color/key controls, libraries, monitoring, independent recording/ISO outputs, SRT/RTSP, scheduling, recovery, shortcuts, remote control and title data. See [development checkpoints](docs/progress.md), [historical validation](docs/validation.md) and Git history.

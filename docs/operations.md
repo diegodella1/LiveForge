@@ -1,0 +1,273 @@
+# Operating LiveForge
+
+This guide describes the 0.34.4 development source. See [validation](validation.md) for tested platforms and [Releases](https://github.com/diegodella1/LiveForge/releases) for published installers. The UI and repository are maintained in English.
+
+## First cut
+
+1. Launch LiveForge from the application menu or the built executable. A loading screen shows initialization stages.
+2. Select **Color bars** in **Preview**, then press **Cut** to put it on **Program**.
+3. Use **Add input…** to add a source. Select a visual input to prepare it in Preview, then use **Cut**, **Fade** or the **T-bar** to take it live.
+4. Open **Audio…** to check channel and master levels. Make a local recording with **Record → Record Program…** before relying on a new source.
+
+Completing Cut, Fade or the T-bar moves the previous Program source into Preview. Cancelling the T-bar preserves the original assignments. **Fade to black** covers Program, including live graphics, and can be reversed. **Tools → Transition settings…** sets fade duration and whether Program audio follows the blackout.
+
+Library, mixer, playlists, graphics, schedule, guest returns and histogram tools are independent windows. Move them to another monitor or keep several visible. Closing a tool window hides its controls; it does not stop its sources or outputs.
+
+## Sources and library
+
+**Add input…** offers cameras, video/audio files, audio devices, images, public HTTPS pages, local HTML, screen capture, network streams and lists. The project library stores up to 64 entries, with up to 16 media inputs loaded. Actual capacity depends on resolution, decoding cost and hardware.
+
+Source cards show thumbnails, names, state and Preview/Program indicators. Use **All**, **Cameras**, **Media**, **Audio**, **Scenes** and **Live sources** to filter the bank. A scene produces its thumbnail when active and retains its previous view when inactive.
+
+- Click **⋯** or right-click a card for its actions. Double-click opens its editor; screen sources open their action menu.
+- **Rename input…** or **F2** renames the focused source. Scene cards use **Rename scene…**.
+- **Input settings → Change source…** replaces supported file/image/web sources while retaining identity, name, ordering and layer references. Take an active source off Program first. Loaded replacements are prepared while the existing source remains available.
+- **Library → Manage…** exposes search, rename, duplicate, reorder, relink and load/unload actions.
+- **Remove input** or **Delete** on a focused card removes it from the project, not from disk. First take it off Program, remove scene/input-layer/overlay references, stop its ISO and stop or mute independent audio as required.
+
+**Project → Check media files…** lists missing/unreadable paths. **Relink from folder…** matches filenames while preserving references. Ambiguous duplicate filenames require individual relinking. Codec support is checked when media loads.
+
+PNG sources preserve alpha. Supported image/video/audio formats depend on installed decoders. Windows file decoding uses CPU-compatible frames; 4K/60 media can require substantial CPU time.
+
+## Playback and per-input controls
+
+Cards provide **Play**, **Pause**, **Stop**, **Loop**, previous/next and **≡** list editing where applicable. Audio controls include mute, volume −/+, a slider and percentage. Controls that do not apply to a source are disabled; live cameras do not have file-loop controls.
+
+**Pause** holds position. **Stop** rewinds the file; a list returns to its first item. Files start from the beginning when taken to Program, even without Loop. Lists start from the selected item. **Loop** repeats the file or complete list at the end.
+
+Audio-only files load paused. Selecting one cues audio separately; **Cut** or **Fade** starts it while keeping Program's picture. **Play** on its card starts it directly. Other independent channels keep playing until paused, stopped or muted.
+
+### Duration and seeking
+
+File cards show elapsed time and duration. Drag the seek bar and release to seek; pausing remains paused. Keyboard adjustments are also supported. Durations are discovered in the background; `--:--` means a duration is not yet available or cannot be determined. Seeking is available only for sources that support it.
+
+### Image, audio and video lists
+
+Choose **Image list…**, **Audio playlist…** or **Video playlist…** from **Add input…**, then select multiple files. Open **≡ / Edit input playlist…** for the list window.
+
+Add files, reorder with ↑/↓, remove with × and select the current item. Image intervals range from 1 to 3,600 seconds per image. Play advances automatically, Pause holds the current image, and previous/next allow manual operation. The timeline shows item durations and the active item's progress; click a block to cue it and use the seek bar to choose its position. The timeline is a playback/list arrangement view, not a multitrack video editor.
+
+Order, intervals, selected item and loop settings are saved. Reopened lists remain stopped.
+
+## Enlarged viewer and input layers
+
+Click **⛶** on a visual card to open its independent full-resolution viewer. **Full screen** expands the window. **Edit layers** shows the composition controls.
+
+- **Base** modifies the original source picture.
+- Choose another loaded visual source and click **Add layer** to overlay it. Each input supports up to ten overlay layers in addition to its base.
+- Select a layer, drag its outline to move it, or drag the bottom-right corner to scale it. Numeric controls set X/Y position, scale, opacity and cropping on each edge.
+- Cropping removes edges while preserving content scale/position; it does not stretch the cropped image back to the original frame.
+- Larger layer numbers appear above smaller ones. **Layer visible**, **Remove layer** and **Reset selected transform** control the selected layer.
+
+Input-level changes apply live to Preview, Program and outputs using that input. They are saved in the project. Cycles between inputs and scenes are rejected. Referenced sources cannot be deleted until references are removed. Audio from visible sources follows mixer and **Follow video** rules.
+
+**Zoom and framing…** in a visual source's menu provides the separate 100–400% zoom and horizontal/vertical framing controls. These apply throughout that source's uses and persist in the project; **Reset** restores the original framing.
+
+## Mixer and audio-only sources
+
+**Audio…** opens the mixer with per-source fader, mute and pre-fader meter. **Master** adjusts or mutes Program's mix. Channel/master settings persist. Sources without audio are marked **No audio**. Enable **Follow video** to follow Program transitions; disable it for independent playback.
+
+- **Audio files…** accepts supported WAV, MP3, FLAC, M4A, AAC, Ogg/Opus and other media formats.
+- **Audio device…** selects a microphone or interface. On Windows, **Capture system audio instead** captures the computer's combined output.
+- **Network stream… → Receive audio only** receives the audio from supported RTSP/SRT sources without changing Program's picture.
+- **Connect microphone** enables the default microphone; camera settings can associate an audio device with a camera.
+- **PFL** monitors before fader/mute; **AFL** monitors the result of fader, mute and Program-follow rules. **Output…** selects the monitoring device. **Monitor** affects listening volume only. Press the active monitor button again to stop listening.
+
+Avoid capturing the same audio twice through both system capture and a dedicated channel.
+
+### Aux 1 and Program audio delay
+
+Enable **Aux 1** on channels needed in the auxiliary mix. **Aux 1 excludes** removes one selected source regardless of its send setting. **Listen to Aux 1** monitors that mix. Recorder B can record Aux 1. The exclusion persists in the project.
+
+**Program audio delay** delays Program recording/streaming audio by 0–500 ms when audio arrives ahead of video. Adjust it with outputs stopped and verify a reference recording. The value persists; ISOs retain their source timing.
+
+### Guest returns
+
+1. Send the operator microphone and other guests' voices to Aux 1. If a meeting provides mixed audio, use one input for that mix.
+2. Open **Guest returns…** from Audio or Tools. Assign each guest's incoming source and a dedicated output device. With virtual devices, select the paired input in the meeting application.
+3. Press **Start** and check the return with the guest before broadcasting.
+
+Up to four returns can run independently. They honor source gains/mutes and exclude their assigned guest. Temporary disconnection preserves source identity; deleting the source stops its return. Recorder B's Aux 1 exclusion is separate. Verify routes and restart required outputs after reopening a project.
+
+## Browser inputs
+
+Windows uses installed Edge/Chrome with temporary profiles and bundled Python. Linux uses Chromium and Python. Remote pages accept public HTTPS on port 443; local HTML can use resources from its own directory. Both can provide alpha video.
+
+**Interact with page…** opens click, drag, keyboard and wheel controls. **Page zoom** ranges from 50% to 300%. Pages appear progressively rather than waiting for all resources. Interaction changes are visible on Program if the source is live.
+
+Windows browser audio captures the browser process tree and has its own volume, mute and Follow video controls. It requires Windows process-loopback support; unavailable capture is reported while video remains usable. Linux browser sources currently have no audio channel.
+
+The renderer uses a 960×540 viewport at up to eight updates per second. Site load times vary. Authentication, DRM and arbitrary private-network pages are not established capabilities of this build. See the [browser ADR](adr/0002-local-html.md) for the current implementation and restrictions.
+
+## Cameras, screen capture and network inputs
+
+**Add input… → Camera…**, a camera card's menu or **Tools → Camera assignments…** opens assignment settings. Stable device identifiers persist where the backend supports them; reconnection retries the same identity. Select the associated audio device before taking it live and check its mixer channel.
+
+**Screen or window…** opens the platform picker. Choose whether to show the cursor, prepare Preview and take it when ready. **Stop sharing** stops capture without stopping recording. Reopening a project requires a fresh screen/window selection.
+
+- Linux uses the desktop portal/PipeWire where available.
+- Windows uses DXGI for displays. Individual-window choices appear only with the required WGC runtime backend. The currently tested MSYS2 package provides full-screen capture.
+
+**Network stream…** supports RTSP over TCP and SRT. Wait for **Receiving**, check Preview/audio and then take it. Source loss produces black and **Reconnecting** while the receiver retries. SRT modes are expressed in the URL, for example `srt://host:7001?mode=rendezvous&localport=7002`. Input endpoints must satisfy the address/credential restrictions accepted by the application.
+
+## Scenes, Multiview and graphics
+
+Up to six scene slots are available. **Add input… → Scene** creates one; its menu renames, duplicates, reorders or removes it. Source references remain stable when scenes are reordered.
+
+### Scene editing in Preview
+
+**Edit scene** opens the scene inspector for **Base**, **PiP**, **Layer 3** and **Layer 4**. These four scene branches are distinct from an input's ten overlay layers. Select a branch in the inspector or click its Preview outline.
+
+- Drag the outline/corner for position/scale. Use alignment controls to center or align edges.
+- **Crop and rotate** exposes edge cropping and 90° rotations. **Reset transform** resets those properties.
+- **Color** adjusts brightness, contrast, saturation and hue. Bypass preserves settings; Reset restores defaults.
+- **Chroma/Key** supports green, blue and luma modes where the GStreamer `alpha` plugin is available. Tolerance, noise radius, dark/light sensitivity and luma threshold/softness adjust the matte.
+- Arrow keys move the focused outline; **+**/**−** scale it; **Shift** increases the step.
+- **Undo/Redo** applies to scene editing, with each drag grouped as one change. History is session-local; final composition persists.
+- Scene-source choices insert complete nested scenes. Cycles are blocked, and one shared audio source contributes only once to Program through Follow video.
+
+The scene inspector locks when its scene contributes to Program. Prepare scene changes in Preview and take them explicitly. This differs from the input-level viewer's clearly labeled live transforms.
+
+**Layouts… / Scene layouts…** applies compositions to chosen sources. **Save current layout…** stores a reusable local layout; Undo restores the previous scene composition.
+
+**Tools → Multiview…** shows Preview, Program and sources. Assign inputs to cells or Reset to automatic assignments; choices persist with the project. Clicking a source cues Preview. Fullscreen expands the view; Esc returns. **Program display…** opens Program on a chosen display.
+
+**Tools → Luma histogram…** analyzes Preview or Program.
+
+### Live graphics and title data
+
+**Graphics → Overlay channels…** manages eight independent channels. Prepare a title or source overlay, preview it, and take it live. Higher-numbered channels appear above lower ones; input overlays use video only and preserve available alpha.
+
+**Title** offers headline/detail text. **Apply on air** updates a live title after preparation; **Remove from air** removes that channel. **Open graphic…** loads a PNG or local HTML into the legacy direct graphic channel. Try the original [lower-third example](../assets/lower-third.html).
+
+**Data…** binds local JSON with `headline`/`detail`, or CSV with those columns and one data row. Incomplete rewrites/read failures retain the last valid value. **Update title on air** enables automatic changes to an already-live title. Bindings persist in projects.
+
+## Recording
+
+**Record Program…** and **Record backup…** write separate segmented MKV recordings. Use distinct base filenames. Start/stop each independently. Recorder B can use Aux 1; channel fader/mute affect both mixes, while Program master/follow/blackout policies affect Program.
+
+**Isolated recordings…** supports up to four sources at once. Choose a supported source, filename and whether to include its direct audio. Stopping one ISO leaves other ISOs and Program recording active.
+
+Choose 1080p30 or 720p30 per recorder. Matching Program profiles share video encoding; ISOs encode their own sources. **Check storage…** estimates available time for the selected profile and recorder count; calculate mixed profiles separately. **Tools → Prepare production…** combines missing-media checks, runtime availability and storage estimates.
+
+### Aligning Program and ISO recordings
+
+Each recorder writes `name.timeline.json` beside its MKVs. Compare recordings sharing `clock_id`. A frame's engine-clock position is `offset_ns` plus its original MKV timestamp. If an editor rebases each segment to zero, place its start at `offset_ns + start_ns`. Values are nanoseconds.
+
+The manifest identifies source, audio bus, closed segments, video profile, encoded frames and estimated missing frames. `requested_stop_ns` records the stop request in the file's local timeline; `video_tail_gap_ns` measures the finalized video's tail-to-request gap. These manifests support alignment and diagnostics; consult measured A/V limits before treating a profile as certified.
+
+## Streaming
+
+Open **Stream → Streaming settings and status…**. Enter **Server URL** and **Stream key** separately, or enter a complete publish URL with an empty key field. The key remains in session memory and is not stored in the project. The reveal control lets the operator inspect it deliberately.
+
+The panel remains available during streaming and shows Connecting, Sending, Reconnecting or Error, plus kb/s, MB sent, retry count and the engine's error with the key hidden. **Reconnect automatically** makes up to five attempts with increasing waits and jitter. **Stop streaming / Cancel RTMP retry** cancels pending attempts.
+
+Sending indicates media is being sent to the server. Confirm the public broadcast on the receiving platform. Invalid addresses, rejected credentials and unreachable receivers must be diagnosed from the returned error; receiving media locally does not validate a real service account.
+
+**Start SRT…** runs a separate H.264/AAC MPEG-TS output. Use Caller to connect to a receiver listening at `srt://host:port`, Listener to accept a receiver, or Rendezvous with the required `localport` URL parameter. **Waiting** means the listener is waiting for a receiver, including after disconnection. RTMP, SRT and recording can be controlled independently.
+
+## Global playlist and scheduling
+
+The global **Tools → Playlist…** differs from independent input playlists: **Play on Program** controls Program. Rehearse/select the first clip, reorder future clips and use **Next clip** to advance. Unreadable entries are skipped. **Stop to black** explicitly stops playback on black.
+
+**Trim…** sets in/out seconds with up to three decimals; an empty out value uses file end. Duration displays show the selected segment. **Dry run…** lists readable/missing items, trims and expected ending without starting real outputs. Codec validation still happens during playback.
+
+The next clip shows Preparing, Ready or Unavailable. Ready clips use preload on transition. Editing the upcoming item/trim rebuilds its preload. **Return to Program** restores the previously live source on normal completion; use black if that source is unavailable or depends on the playlist clip.
+
+**Fallback still** selects a loaded, receiving library image. If the list exhausts after failure, the still remains on Program until the next take. Normal completion uses the configured black/return behavior. Video fallback and broader channel retry policies remain roadmap work.
+
+### Scheduled starts and recovery
+
+Open **Schedule…** and choose the starting clip, local date/time and IANA zone. For repeated times choose the occurrence; nonexistent times need a different selection. Stored UTC instants remain stable when the computer's timezone changes.
+
+**Edit start…** modifies pending starts while preserving their identity. Save the project to update an armed schedule. Consumed starts cannot be edited. **Soft** waits for current playback; **Hard** may interrupt it. Both respect active transitions, clip ISO and **Hold starts**. Expired lateness windows become Missed; simultaneous Hard starts take priority, with list order breaking ties.
+
+When playback is stopped, a scheduled first clip may preload up to four seconds before its start. Preparation keeps audio/video off Program. A Hard start can reuse a matching prepared clip.
+
+Enable **Arm schedule** and save to authorize execution. Opening that armed project can resume valid schedules and continue from the next saved clip. `liveforge --project /path/to/show.lfproject` opens it at startup. Save As copies and previous revisions open disarmed.
+
+The `.rundown` file beside the project records consumed starts and the next clip. Progress is saved before the take; an interruption between saving and output resumes at the following clip. Keep project and execution record together.
+
+## Projects, recovery and shortcuts
+
+Projects save the library, loaded sources, ordered scenes, clip/graphic references, overlay settings, Preview selection, input transforms/layers, lists and audio settings. **Ctrl+S** saves in place. **Open previous revision** opens the preceding changed save; use Save As to preserve it separately. Loading starts Program on black, prepares overlays off air and leaves outputs stopped, subject to explicitly armed schedule behavior above.
+
+Unsaved changes are copied locally every five seconds. On startup, restore a recovery copy as a separate project, discard it or leave it pending under **Project → Recover unsaved project…**. Recovery leaves Program black and outputs stopped. Save As preserves the recovered project. The first application instance owns recovery until it closes.
+
+**Tools → Keyboard shortcuts…** assigns Cut, Fade, Fade to black, Next playlist clip and Hold/Resume starts. Assign a combination; conflicts are reported and preferences persist locally. Shortcuts apply with the production window focused. Global shortcuts remain roadmap work.
+
+Project format additions include playlist trims (2), scheduling (3), fallback stills (4), scene color (5), chroma (6) and luma key (7). Open projects with a build supporting their features; the illustrative PRD schema is not the development application's schema.
+
+## Remote control
+
+**Tools → Remote control…** starts a loopback panel or explicitly configured LAN HTTPS service. LAN mode requires a trusted PEM certificate and RSA/EC private key. Open the displayed address and enter the access code; it rotates each time the service starts.
+
+The panel selects Preview, cuts/fades, controls blackout, advances clips and holds/resumes scheduling. In browsers supporting Web MIDI, choose **MIDI control → Enable MIDI**, grant device access, select an action and Learn a note/control. Bindings are stored in that browser and can be removed there.
+
+Current API: `GET /v1/state` and `POST /v1/action`, with `Authorization: Bearer <token>`. Actions include `preview` with an input `id`, `cut`, `fade`, `nextClip`, and `blackout`/`scheduleHeld` with boolean `enabled` values. These endpoints are the current implementation, separate from the PRD's proposed future API.
+
+## Installation
+
+Download only assets attached to the selected [release](https://github.com/diegodella1/LiveForge/releases). Windows setup bundles Qt, GStreamer and Python; installed Edge/Chrome supplies browser rendering. Development installers are unsigned. SPDX inventories identify dependencies and available third-party notices.
+
+On Ubuntu 24.04:
+
+```sh
+cpack --config build/CPackConfig.cmake -B dist
+sudo apt install ./dist/liveforge_0.34.4_amd64.deb
+```
+
+These commands build/install your local source version; they do not assert that a public 0.34.4 DEB exists. APT resolves Qt/GStreamer dependencies. Install Chromium and Python for browser inputs.
+
+On Arch/Omarchy, build the native package locally:
+
+```sh
+(cd packaging/linux && makepkg)
+sudo pacman -U ./packaging/linux/liveforge-0.34.4-1-x86_64.pkg.tar.zst
+```
+
+Use the application menu or `liveforge` to launch. Optional runtime/hardware dependencies must be installed and verified on the target machine.
+
+## Build and verification
+
+**Tools → System check…** lists required/optional components for media, recording, network, browser and capture. `liveforge --system-check` emits JSON; exit code 31 means a required component is missing. Check event devices/destinations in Preview and with a real test recording.
+
+Install CMake, Ninja, a C++20 compiler, Qt 6 Core/Concurrent/Gui/Network/Quick/QuickControls2, GStreamer development headers and required plugins, then:
+
+```sh
+cmake --preset release
+cmake --build --preset release
+python3 tools/verify_av.py build/liveforge
+python3 tools/verify_clip.py build/liveforge build/test-clip
+python3 tools/verify_sync.py build/liveforge build/test-sync
+python3 tools/verify_dual_record.py build/liveforge build/test-dual-record
+python3 tools/verify_scene.py build/liveforge build/test-scene
+python3 tools/verify_input_bank.py build/liveforge build/test-input-bank --layers --dual-scene
+python3 tools/verify_media_library.py build/liveforge build/test-media-library
+python3 tools/verify_source_change.py build/liveforge build/test-source-change
+python3 tools/verify_browser_input.py build/liveforge build/test-browser-input
+python3 tools/verify_playlist.py build/liveforge build/test-playlist
+python3 tools/verify_rundown.py build/liveforge build/test-rundown
+python3 tools/verify_iso.py build/liveforge build/test-iso
+python3 tools/verify_switcher.py build/liveforge build/test-switcher
+python3 tools/verify_html.py build/liveforge build/test-html
+python3 tools/verify_html_failure.py build/liveforge build/test-html-failure
+python3 tools/verify_rtmp.py build/liveforge build/test-rtmp
+python3 tools/verify_rtmp.py build/liveforge build/test-rtmp-srt --with-srt
+python3 tools/verify_rtmp.py build/liveforge build/test-production-full --production
+python3 tools/verify_rtmp.py build/liveforge build/test-production-hd --production --secondary-hd
+python3 tools/verify_network_input.py build/liveforge build/test-srt-input
+python3 tools/verify_rtmp_reconnect.py build/liveforge build/test-rtmp-reconnect
+python3 tools/verify_rtmp_reconnect.py build/liveforge build/test-rtmp-cancel --cancel
+python3 tools/verify_input_audio.py build/liveforge build/test-input-audio
+python3 tools/verify_guest_returns.py build/liveforge build/test-guest-returns
+python3 tools/verify_overlays.py build/liveforge build/test-overlays
+```
+
+These checks require FFmpeg and fresh output directories. Network tests use local sockets. RTSP fixtures also require Python GI and the GStreamer RTSP server bindings; pass `--rtsp` to the network-input checker.
+
+For sustained sync, use `--seconds 1800 --period 30`; `--first-pulse` places pulses near segment boundaries and `--compare-iso` adds a source reference. Inspect offsets/unmatched events in `sync-report.json`.
+
+Windows package checks are documented in the [README](../README.md#verification). `--transport`, `--extended`, `--canvas-only`, `--stream-only` and `--desktop-only` select relevant scenarios. The last option accepts a local `--sample`, public `--web-url` and `--screen`. Browser audio/capture need an appropriate Windows desktop session. Stream fixtures need FFmpeg native RTMP listening; `--receiver-ffmpeg` selects a separate build if the media-analysis FFmpeg uses librtmp.
+
+Consult [validation](validation.md) and the [requirement matrix](requirements.csv) for what was actually run. Short functional checks do not certify long production sessions or untested hardware.

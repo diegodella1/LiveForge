@@ -3,6 +3,13 @@
 #include <array>
 
 namespace LiveForgeMedia {
+#if defined(_WIN32)
+// The compositor consumes CPU frames; hardware decoders can expose D3D memory
+// before downstream negotiation, leaving the CPU-only decode branches unlinked.
+inline constexpr auto decoder = "uridecodebin force-sw-decoders=true";
+#else
+inline constexpr auto decoder = "uridecodebin";
+#endif
 inline constexpr auto video =
     "video/x-raw,format=I420,width=1920,height=1080,framerate=30/1,pixel-aspect-ratio=1/1,colorimetry=bt709";
 inline constexpr auto audio = "audio/x-raw,rate=48000,channels=2,layout=interleaved";

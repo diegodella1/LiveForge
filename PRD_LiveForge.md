@@ -1,379 +1,375 @@
-# LiveForge — PRD y especificación de ejecución para Codex
+# LiveForge — Product requirements and implementation specification
 
-Versión 1.2 · 3 de diciembre de 2026
+Version 1.2 · December 3, 2026. English documentation revision: December 4, 2026.
 
-Nombre provisional. Documento en español; código, identificadores y documentación técnica del repositorio en inglés. No se ha implementado software como parte de este entregable.
+LiveForge is a working name. Code, identifiers, documentation and user-facing text are maintained in English. This document specifies the full product target; it does not claim that every requirement is implemented. Consult [progress](docs/progress.md), the [requirement matrix](docs/requirements.csv) and [validation](docs/validation.md) for current evidence.
 
-## 1. Decisión de producto
+## 1. Product decision
 
-Construir una aplicación de producción audiovisual en vivo para Windows y Linux. Debe permitir operar manualmente un vivo multicámara y automatizar un canal lineal. Las entrevistas remotas se realizarán mediante Zoom, Teams o Google Meet, con niveles de integración diferentes.
+Build a live audiovisual production application for Windows and Linux. It must support manually operated multicamera shows and automated linear channels. Remote interviews use Zoom, Teams or Google Meet with different levels of integration.
 
-Cada flujo del alcance debe contar con pruebas funcionales reproducibles. Preview, Program y el mezclador conservan su significado operativo. LiveForge tendrá identidad visual, jerarquía y distribución de controles propias, según §9.
+Every in-scope workflow needs reproducible functional tests. Preview, Program and the mixer retain their operational meanings. LiveForge must have its own visual identity, hierarchy and control layout, as described in §9.
 
-Windows y Linux son objetivos de primera clase para el núcleo. No se exige que todas las tarjetas, plugins o servicios externos tengan idéntico soporte en ambos. Cada capacidad debe declarar su disponibilidad y sus limitaciones. Ninguna limitación de plataforma puede presentarse como función terminada.
+Windows and Linux are first-class targets for the core. Cards, plugins and external services need not have identical support on both. Every capability must declare availability and limitations; a platform limitation must never be presented as a completed feature.
 
-### Resultado final de producto
+### Final product outcome
 
-Una versión general instalable y operable en Windows 11 y Ubuntu 24.04, para cuatro flujos definidos en este documento: producción multicámara, entrevistas remotas, eventos con grabación ISO y canal lineal automatizado. El alcance completo incluye P0, P1 y P2. Las exclusiones expresas de §4.2 y las condiciones documentadas de §4.3 delimitan el alcance. Las etapas M0–M6 son entregas internas hasta superar la aceptación de release.
+An installable general release for Windows 11 and Ubuntu 24.04 supporting four workflows: multicamera production, remote interviews, events with ISO recording, and automated linear channels. Full scope includes P0, P1 and P2. Explicit exclusions in §4.2 and documented conditions in §4.3 define the boundaries. M0–M6 are internal deliveries until release acceptance passes.
 
-Cada requisito aplicable debe tener evidencia reproducible por plataforma. Si una dependencia impide una función comprometida, el release necesita recuperar esa capacidad mediante un backend o flujo que supere la misma aceptación, o una decisión explícita de producto que actualice la alcance aprobado. Registrar el bloqueo en la matriz sirve para seguimiento. La aprobación final requiere una instalación limpia por plataforma, operación con hardware real, un ensayo con los cuatro flujos de producción y conformidad del responsable de producto.
+Each applicable requirement needs reproducible platform-specific evidence. If a dependency prevents a committed capability, release requires an alternative backend/workflow meeting the same acceptance criteria or an explicit product decision changing approved scope. Recording a blocker is tracking, not acceptance. Final approval requires clean installations, real hardware, rehearsals of all four workflows, and product-owner sign-off.
 
-## 2. Viabilidad y límites
+## 2. Feasibility and limits
 
-El proyecto es técnicamente viable, pero constituye un producto de broadcast, no una aplicación CRUD. El reto principal es mantener reloj audiovisual, composición, codificación y recuperación de fallos simultáneamente. Codex puede desarrollar y verificar iteraciones; la validación de capturadoras, drivers, GPU, Zoom y sesiones largas requiere entornos reales.
+This is technically feasible broadcast software. The main challenge is maintaining audiovisual clocking, composition, encoding and failure recovery simultaneously. Codex can implement and verify iterations; capture cards, drivers, GPUs, provider integrations and long sessions require real environments.
 
-Fijar plazos a partir de las pruebas de arquitectura. No interpretar esta especificación como garantía de rendimiento en cualquier computadora. La capacidad de guardar 1.000 entradas no significa decodificar 1.000 cámaras 4K simultáneas. Toda cifra de rendimiento de este documento es objetivo propuesto y debe convertirse en medición reproducible.
+Estimate schedules from architecture experiments. This specification is not a performance guarantee for arbitrary computers. Storing 1,000 configured inputs does not imply decoding 1,000 simultaneous 4K cameras. Every performance figure below is a proposed target requiring reproducible measurement.
 
-El motor mezcla medios locales en la propia máquina. El proyecto puede usar tecnologías con licencias compatibles.
+The engine mixes media locally. Technologies with compatible licenses may be used.
 
-## 3. Usuarios y tareas
+## 3. Users and tasks
 
-| Usuario | Necesidad | Resultado observable |
-|---|---|---|
-| Operador en vivo | Cortar cámaras, videos y gráficas sin perder control de audio | Program continuo y acciones predecibles |
-| Productor | Preparar escenas, invitados y rundown | Producción lista antes de salir al aire |
-| Operador de canal | Ejecutar playlists y contingencias | Continuidad cuando falta contenido o una fuente |
-| Técnico | Configurar interfaces, buses y destinos | Diagnóstico de toda la cadena |
-| Desarrollador de overlays | Cargar HTML y datos | Gráfica transparente actualizable |
+| User | Need | Observable outcome |
+| --- | --- | --- |
+| Live operator | Switch cameras, videos and graphics while controlling audio | Continuous Program and predictable actions |
+| Producer | Prepare scenes, guests and rundown | A show ready before going on air |
+| Channel operator | Run playlists and contingencies | Continuity when content or sources fail |
+| Technician | Configure interfaces, buses and destinations | Diagnostics across the complete chain |
+| Overlay developer | Load HTML and data | Updatable transparent graphics |
 
-Casos prioritarios: programa de entrevistas con cámaras e invitados; canal lineal con videos y bloques; evento con salida local y streaming; producción con ISO para edición; gráficas HTML de datos para operaciones de TV.
+Priority use cases: interviews with cameras and guests; linear channels with videos and scheduled blocks; local-output/streaming events; ISO recording for editing; and data-driven HTML graphics for television operations.
 
-## 4. Alcance y reglas de cobertura
+## 4. Scope and coverage rules
 
-### 4.1 Incluido en el producto completo
+### 4.1 Included in the complete product
 
-Entradas audiovisuales; preview/program; transiciones; overlays; escenas por capas; mezclas auxiliares; corrección de color y chroma; audio por buses; grabación doble; ISO; streaming múltiple; salidas físicas, NDI, SRT y fullscreen; virtual camera; PTZ; tally; MIDI; atajos; activadores; automatización; programación; API; proyectos portables; multiview; medición; telestrator; adaptadores de reuniones; herramientas equivalentes de datos y comentarios públicos donde sus proveedores permitan acceso.
+Audiovisual inputs; Preview/Program; transitions; overlays; layered scenes; auxiliary mixes; color correction and chroma; audio buses; dual recording; ISO; multiple streaming destinations; physical, NDI, SRT and fullscreen outputs; virtual camera; PTZ; tally; MIDI; shortcuts; activators; automation; scheduling; API; portable projects; multiview; measurement; telestrator; meeting adapters; and data/public-comment tools where providers authorize access.
 
-### 4.2 Excluido por decisión explícita
+### 4.2 Explicit exclusions
 
-- Sistema propio de llamadas.
-- Instant Replay: ingesta circular deportiva, cámara lenta, eventos y operación de repeticiones.
-- Editor de animaciones e importación de archivos de diseño editables.
+- A proprietary calling system.
+- Instant Replay: sports-oriented circular ingest, slow motion, events and replay operation.
+- An animation editor and editable design-file import.
 
-No confundir replay con reproducción normal de videos ni con retardo de una fuente: estos últimos siguen en alcance. El editor de composición de escenas sigue incluido aunque no exista diseñador de títulos.
+Normal video playback and source delay remain in scope. The scene composition editor remains included even without a title-design application.
 
-### 4.3 Dependiente de proveedor o investigación
+### 4.3 Provider-dependent or research-dependent capabilities
 
-SDK de Zoom, Teams vía NDI, tarjetas SDI, key/fill, OMT, formatos legacy, interlazado, plugins de audio, PowerPoint editable y hardware de control específico. Estas funciones permanecen en la matriz con estado de investigación o integración condicionada. Registrar su estado en la matriz de capacidades.
+Zoom SDK, Teams through NDI, SDI cards, key/fill, OMT, legacy formats, interlacing, audio plugins, editable PowerPoint and specific control hardware. Keep these capabilities in the matrix as research or conditional integrations, with their actual status recorded.
 
-### 4.4 Estados permitidos por requisito
+### 4.4 Allowed requirement states
 
 `planned`, `spike`, `in_progress`, `implemented_unverified`, `verified`, `blocked_external`, `unsupported`, `excluded`.
 
-Una demostración simulada solo prueba UI y contratos; jamás cambia una integración real a `verified`. La cobertura final debe listar por plataforma: requisito, versión, backend, prueba, evidencia, restricciones y estado.
+A simulation tests UI/contracts only and cannot establish a real integration as `verified`. Final coverage lists requirement, version, backend, test, evidence, restrictions and state per platform.
 
-## 5. Plataformas y matriz de capacidades
+## 5. Platforms and capability matrix
 
-Baseline propuesto: Windows 11 x86-64; Ubuntu 24.04 LTS x86-64. Validar dependencias actuales en el inicio del repositorio. Linux debe probarse en Wayland y X11. ARM, otras distribuciones, macOS y contenedores de producción no son baseline.
+Proposed baseline: Windows 11 x86-64 and Ubuntu 24.04 LTS x86-64. Validate dependency versions when establishing the repository. Linux must be tested on Wayland and X11. ARM, other distributions, macOS and production containers are outside the baseline.
 
-| Capacidad | Windows | Linux | Política |
-|---|---|---|---|
-| Mezcla, escenas, archivos, audio, grabación | Nativa | Nativa | Requerido en ambas plataformas |
-| GPU | D3D11 primero | Vulkan/OpenGL según prueba | Contrato compartido, backends distintos |
-| Webcam | Media Foundation o backend verificado | V4L2 | Enumerar formatos reales |
-| Audio | WASAPI; ASIO opcional | PipeWire; ALSA donde corresponda | Validar reloj y canales |
-| Captura de pantalla | API nativa Windows | Portal PipeWire en Wayland; X11 | Respetar selección del usuario |
-| HTML | CEF offscreen | CEF offscreen | Validar alpha y coste de copias |
-| NDI entrada/salida | SDK NDI | SDK NDI | Distribución condicionada a licencia |
-| SRT/RTMP | Sí | Sí | Misma API de producto |
-| Zoom | Worker SDK a validar | Worker SDK a validar | Alcance sujeto a la prueba técnica |
-| Teams | Cliente externo → NDI | Receptor NDI local; emisor Teams externo | No prometer cliente Linux con salida NDI |
-| Meet | Captura de ventana/audio | Captura con portal/audio | No integración de medios por participante |
-| Cámara virtual | Driver o componente específico | v4l2loopback u opción verificada | Instalación separada y explícita |
-| SDI | SDK del fabricante | SDK del fabricante donde exista | Certificar modelo, driver y firmware |
-| Plugins de audio | Según formato/licencia | Según formato/licencia | No equivalencia de binarios |
+| Capability | Windows | Linux | Policy |
+| --- | --- | --- | --- |
+| Mixing, scenes, files, audio, recording | Native | Native | Required on both platforms |
+| GPU | D3D11 first | Vulkan/OpenGL based on experiments | Shared contract, separate backends |
+| Webcam | Media Foundation or verified backend | V4L2 | Enumerate actual formats |
+| Audio | WASAPI; optional ASIO | PipeWire; ALSA where appropriate | Validate clock and channels |
+| Screen capture | Native Windows API | PipeWire portal on Wayland; X11 | Respect user selection |
+| HTML | Offscreen CEF target | Offscreen CEF target | Validate alpha and copy cost |
+| NDI input/output | NDI SDK | NDI SDK | Redistribution subject to license |
+| SRT/RTMP | Yes | Yes | Same product API |
+| Zoom | SDK worker to validate | SDK worker to validate | Scope depends on technical validation |
+| Teams | External client → NDI | Local NDI receiver; external Teams sender | Do not promise a Linux Teams NDI sender |
+| Meet | Window/audio capture | Portal/audio capture | No guaranteed per-participant media integration |
+| Virtual camera | Driver or dedicated component | v4l2loopback or verified alternative | Separate, explicit installation |
+| SDI | Manufacturer SDK | Manufacturer SDK where available | Certify model, driver and firmware |
+| Audio plugins | Subject to format/license | Subject to format/license | No binary equivalence assumed |
 
-La UI consultará `CapabilityRegistry`. Para cada función: `supported`, `available`, `configured`, `reason`, `backendVersion`. La ausencia de un SDK no debe impedir compilar el núcleo. Feature flags y carga dinámica para componentes opcionales.
+The UI queries a proposed `CapabilityRegistry`: `supported`, `available`, `configured`, `reason`, `backendVersion`. Missing optional SDKs must not prevent building the core. Use feature flags and dynamic loading for optional components. These are architecture targets; current deviations are recorded in ADRs.
 
-## 6. Metas de escala y perfiles
+## 6. Scale targets and acceptance profiles
 
-Techos funcionales propuestos a contrastar con el inventario de referencia: 1.000 entradas configuradas; 8 canales de overlays; 2 grabadores de programa; 5 destinos de streaming; 4 rutas externas; 4 rutas virtuales de medios; 4 SRT; 2 fullscreen. Una ruta externa no equivale automáticamente a un encoder ni a una cámara virtual del sistema operativo.
+Proposed functional ceilings, subject to reference-product inventory: 1,000 configured inputs; eight overlay channels; two Program recorders; five streaming destinations; four external routes; four virtual media routes; four SRT routes; two fullscreen outputs. An external route does not automatically equal an encoder or an OS virtual-camera device.
 
-Los adaptadores deben anunciar límites reales. Un recurso compartido no puede multiplicarse cambiando nombres en la interfaz. Separar resolución del proyecto, de cada entrada, de cada salida y del encoder.
+Adapters announce real limits. Renaming a shared resource in the UI does not multiply it. Distinguish project, input, output and encoder resolutions.
 
-| Perfil de aceptación | Carga propuesta | Evidencia requerida |
-|---|---|---|
-| Corte M1 | 1080p30, cámara, clip, imagen/color de respaldo, audio, 1 HTML, 1 grabador, 1 stream a receptor local | 2 h continuas y ensayo de fallos |
-| Base | 1080p30, 4 entradas activas, 2 HTML, 1 grabador, 1 stream | 2 h continuas en M2 |
-| Producción | 1080p60, 8 entradas activas, 4 HTML, 2 grabadores, 3 streams | 8 h continuas |
-| Canal | 1080p30, playlist, overlays, 1 grabador y stream con reconexiones | 72 h continuas |
-| UHD | 3840×2160p30, 4 entradas activas, 2 overlays, 1 grabador y stream | 2 h en hardware documentado |
-| DCI | 4096×2160 | Prueba de formato y rutas compatibles |
-| Catálogo | 1.000 entradas configuradas, mayoría suspendida | Apertura, búsqueda y edición sin bloquear UI |
+| Profile | Proposed load | Required evidence |
+| --- | --- | --- |
+| M1 switching | 1080p30, camera, clip, fallback image/color, audio, one HTML source, recorder and local stream | Two continuous hours and fault injection |
+| Base | 1080p30, four active inputs, two HTML sources, recorder and stream | Two continuous hours in M2 |
+| Production | 1080p60, eight active inputs, four HTML sources, two recorders, three streams | Eight continuous hours |
+| Channel | 1080p30, playlist, overlays, recorder and stream with reconnects | 72 continuous hours |
+| UHD | 3840×2160p30, four active inputs, two overlays, recorder and stream | Two hours on documented hardware |
+| DCI | 4096×2160 | Format and compatible-route test |
+| Catalog | 1,000 configured inputs, mostly suspended | Opening, search and editing without blocking the UI |
 
-Definir hardware de referencia antes de declarar perfiles aprobados: CPU, GPU, VRAM, RAM, SSD, NIC, SO, driver y versiones. Punto de partida de laboratorio, no mínimo garantizado: CPU moderna de 8 núcleos, 32 GB RAM, GPU con 8 GB VRAM y encoder compatible, NVMe y red cableada. Medir antes de recomendar compras.
+Before approving a profile, record CPU, GPU, VRAM, RAM, SSD, NIC, OS, drivers and versions. An initial laboratory configuration—not a guaranteed minimum—is a modern eight-core CPU, 32 GB RAM, GPU with 8 GB VRAM and compatible encoder, NVMe storage and wired networking. Measure before recommending purchases.
 
-## 7. Arquitectura propuesta y puertas de decisión
+## 7. Proposed architecture and decision gates
 
-### 7.1 Stack inicial
+### 7.1 Initial stack
 
-- C++20 y CMake para núcleo, adaptadores y desktop.
-- Qt 6/QML para UI; revisar modalidad de licencia y obligaciones de distribución.
-- GStreamer para ingesta, decodificación, conversión, codificación y transporte donde resulte adecuado.
-- Compositor GPU propio detrás de interfaz pequeña. Validar Qt RHI u otra abstracción antes de comprometer el renderer completo.
-- CEF offscreen en proceso separado para HTML. No mezclar control web privilegiado con páginas externas.
-- SQLite para preferencias e índice local; proyecto JSON versionado y assets en carpeta o paquete ZIP.
-- Protocolo de comandos JSON con JSON Schema; HTTP local y WebSocket para control y eventos.
-- TypeScript solo para panel remoto, herramientas HTML y esquemas generados cuando resulte útil.
+- C++20 and CMake for the core, adapters and desktop.
+- Qt 6/QML for UI; review licensing and distribution obligations.
+- GStreamer for ingest, decode, conversion, encoding and transport where appropriate.
+- A GPU compositor behind a small interface. Validate Qt RHI or another abstraction before committing to a complete renderer.
+- Offscreen CEF in a separate process for HTML. Keep privileged web control separate from external pages.
+- SQLite for preferences/local indexing; versioned JSON projects with folder or ZIP assets.
+- JSON commands with JSON Schema; local HTTP and WebSocket control/events.
+- TypeScript only for the remote panel, HTML tools and generated schemas where useful.
 
-No implementar simultáneamente dos motores completos. Primero probar flujo real cámara → textura → composición → encoder en ambos sistemas. El uso de GStreamer no garantiza por sí solo compartir texturas entre D3D11, Vulkan y CEF; se requiere medir cada cruce y documentar copias CPU/GPU.
+Do not implement two complete engines simultaneously. First test camera → texture → composition → encoder on both systems. GStreamer alone does not guarantee texture sharing between D3D11, Vulkan and CEF: measure each boundary and document CPU/GPU copies.
 
-### 7.2 Procesos
+### 7.2 Processes
 
-1. `liveforge-engine`: estado autoritativo, reloj, grafo audiovisual, composición, buses y rutas.
-2. `liveforge-desktop`: controles, monitorización y presentación. Una caída de UI no debe parar el engine.
-3. `liveforge-browser-worker`: páginas HTML aisladas, con watchdog y cuotas.
-4. `liveforge-meeting-worker`: integración Zoom; credenciales y fallos aislados.
-5. `liveforge-plugin-host`: audio de terceros y scripting no confiable según fase.
+1. `liveforge-engine`: authoritative state, clock, media graph, composition, buses and routes.
+2. `liveforge-desktop`: controls, monitoring and presentation; a UI crash must not stop the engine in the target architecture.
+3. `liveforge-browser-worker`: isolated HTML pages, watchdog and quotas.
+4. `liveforge-meeting-worker`: Zoom integration with isolated credentials and failures.
+5. `liveforge-plugin-host`: third-party audio and untrusted scripting as milestones require.
 
-Salidas/grabadores pueden tener workers propios cuando las pruebas justifiquen el coste. No afirmar aislamiento si un error en un worker aún detiene el reloj principal.
+Outputs/recorders may have workers when experiments justify the cost. Do not claim isolation while a worker error can still stop the main clock.
 
-### 7.3 Contratos de medios
+### 7.3 Media contracts
 
-`VideoFrame`: identificador de fuente, PTS, duración racional, dominio de reloj, tamaño, pixel format, primarias, transferencia, matriz, rango, alpha, tipo de memoria, handle, stride, ownership y señal de sincronización.
+`VideoFrame`: source ID, PTS, rational duration, clock domain, dimensions, pixel format, primaries, transfer function, matrix, range, alpha, memory type, handle, stride, ownership and synchronization signal.
 
-`AudioBlock`: fuente, PTS, sample rate, canales y layout explícito, número de muestras, formato float32 interno, buffers, dominio de reloj y discontinuidad.
+`AudioBlock`: source, PTS, sample rate, explicit channels/layout, sample count, internal float32 format, buffers, clock domain and discontinuity.
 
-`Source`: enumerate, probe, open, start, pause, seek si aplica, stop, close; capacidades; eventos; estadísticas; estado. `Output`: configure, validate, start, drain, stop, recover. `GpuBackend`: upload, import, composite, convert, export, fence y capabilities.
+`Source`: enumerate, probe, open, start, pause, applicable seek, stop, close, capabilities, events, statistics and state. `Output`: configure, validate, start, drain, stop, recover. `GpuBackend`: upload, import, composite, convert, export, fence and capabilities.
 
-Buffers acotados, ownership explícito y backpressure por rama. No colas infinitas. Una salida lenta nunca bloquea todas las demás. Reutilizar memoria; evitar asignaciones, acceso a disco y logging sincrónico en callbacks de audio/video.
+Use bounded buffers, explicit ownership and per-branch backpressure. A slow output must not block every output. Reuse memory; avoid allocation, disk access and synchronous logging in media callbacks.
 
-### 7.4 Reloj y sincronización
+### 7.4 Clock and synchronization
 
-Usar reloj monotónico. Audio marca continuidad de muestras; el scheduler de video alinea PTS al reloj de producción. Reloj de pared solo para programación y metadatos. Conservar frame rates racionales, incluyendo 30000/1001 y 60000/1001.
+Use a monotonic clock. Audio maintains sample continuity; video scheduling aligns PTS to the production clock. Wall time is for schedules and metadata only. Preserve rational frame rates, including 30000/1001 and 60000/1001.
 
-Resamplear fuentes con deriva; limitar corrección y emitir métricas. Definir política de frame atrasado, ausente y discontinuo. No resolver deriva reiniciando periódicamente todo el pipeline. Ajustes de delay deben declarar rango, consumo y efecto al cambiar en vivo.
+Resample drifting sources with bounded correction and metrics. Define late-frame, missing-frame and discontinuity policies. Do not fix drift by periodically restarting the entire pipeline. Delay controls declare their range, resource cost and effect when changed live.
 
-### 7.5 Puertas de arquitectura
+### 7.5 Architecture gates
 
-G0: compilar y reproducir test pattern con audio en ambos SO.
+- **G0:** build and play a video test pattern with audio on both OSes.
+- **G1:** real camera + file + composition + 30-minute recording with measured A/V.
+- **G2:** texture transfers, hardware encoding, HTML alpha and copy measurements.
+- **G3:** NDI/SRT ingest with loss/reconnect without blocking Program.
+- **G4:** authorized Zoom integration and separately verified return paths on Windows/Linux.
 
-G1: cámara real + archivo + composición + grabación de 30 minutos, A/V medido.
+Each gate produces an ADR, minimal runnable code, results, limits and a decision. Resolve or adapt a failed backend before building extensive UI on top of it.
 
-G2: transferencia de texturas, encoder hardware, HTML alpha y medición de copias.
+## 8. Detailed functional requirements
 
-G3: entrada NDI y SRT con pérdida/reconexión sin bloquear program.
+P0 means operational foundations; P1 advanced production; P2 complete scope. Priorities order implementation; all remain in scope. The execution matrix assigns milestones according to dependencies.
 
-G4: integración Zoom autorizada y retorno verificado por separado en Windows/Linux.
+### 8.1 Projects and assets — PRJ
 
-Cada puerta produce ADR, código mínimo ejecutable, resultados, limitaciones y decisión. Si falla un backend, resolver o adaptar la arquitectura antes de construir UI extensa encima.
+- PRJ-001 [P0]: Create, open, save and Save As; versioned format with stable UUIDs, atomic writes, previous-save backup and autosave recovery.
+- PRJ-002 [P0]: Project resolution, rational FPS, audio rate, bus names and routes. Validate changes requiring an output restart.
+- PRJ-003 [P0]: Asset catalog with relative/original paths, optional hash and state. Relink individually or by folder without losing in/out points or layers.
+- PRJ-004 [P1]: Portable package with manifest and selected assets; exclude keys and tokens.
+- PRJ-005 [P1]: Import/export device and shortcut settings separately from projects; migrations and missing-device detection.
+- PRJ-006 [P1]: Edit undo/redo must not silently reverse streaming or recording actions. Keep live-action history separate.
+- PRJ-007 [P1]: Recover after abrupt termination without automatically resuming public broadcasts by default. Unattended mode requires a previously configured policy.
 
-## 8. Requisitos funcionales detallados
+Acceptance: a Windows project opens on Linux using relative paths. Unavailable assets remain identified and configured without preventing the rest of the project from loading.
 
-Prioridades: P0 = fundamentos de operación; P1 = producción avanzada; P2 = cobertura completa del alcance. Las prioridades ordenan el trabajo y todas forman parte del alcance. La asignación de cada requisito a un hito se registra en la matriz de ejecución según sus dependencias.
+### 8.2 Inputs — IN
 
-### 8.1 Proyectos y recursos — PRJ
+- IN-001 [P0]: Supported USB cameras/capture cards; enumerate resolutions, FPS, pixel formats and associated audio. Explain busy or disconnected devices.
+- IN-002 [P0]: Video/audio files through codecs actually available. Target MP4/MOV/MKV containers and build-dependent H.264/PCM/AAC; do not promise every profile based on extension.
+- IN-003 [P0]: Play/pause/stop, seek, loop, in/out, backend-supported playback speed, elapsed/remaining time and end-of-media actions.
+- IN-004 [P0]: PNG/JPEG, solid color, black, bars and test audio. Preserve PNG alpha.
+- IN-005 [P0]: Screen/window capture with configurable cursor and resize handling; visible Wayland permission state.
+- IN-006 [P1]: NDI discovery, source selection, audio, metadata/tally and loss/reconnect. Distinguish HX reception from HX transmission capability.
+- IN-007 [P1]: Library-supported SRT caller/listener/rendezvous, latency, stream ID, passphrase stored as a secret and network metrics.
+- IN-008 [P1]: RTSP and HTTP/HLS reception; RTMP through an explicit listener/ingest service. An RTMP output URL is not a working receiver.
+- IN-009 [P0]: Local/remote HTML with alpha, viewport, FPS, refresh, reload, mute, zoom and interactive input in edit mode.
+- IN-010 [P1]: Image sequences and alpha stingers; slideshows with duration and transitions.
+- IN-011 [P1]: Device, file and network audio inputs and audio extraction from audiovisual sources; channel remapping.
+- IN-012 [P1]: Derived inputs from Preview, Program and internal outputs; prevent graph cycles.
+- IN-013 [P2]: Documents/presentations: native PDF/images; PPTX through conversion or capture. Editable PowerPoint animation playback is not guaranteed on Linux.
+- IN-014 [P2]: Configurable video delay with bounded memory/disk; visible discontinuities and lost history. This is not Instant Replay.
+- IN-015 [P2]: Track DVD/legacy formats with explicit feasibility and limits; do not bypass protections or depend on nonredistributable libraries.
+- IN-016 [P2]: Research OMT SDK, platforms and license; implement an adapter if viable or retain a documented blocker.
+- IN-017 [P0]: Lifecycle `offline → opening → ready → playing/paused → reconnecting/error`; configurable source placeholders.
+- IN-018 [P1]: Suspend unused sources, prewarm and limit thumbnails. Program, ISO and referenced sources retain resources according to dependencies.
 
-- PRJ-001 [P0]: crear, abrir, guardar y guardar como; formato versionado con UUID estables. Guardado atómico, backup anterior y recuperación de autosave.
-- PRJ-002 [P0]: resolución, FPS racional, frecuencia de audio, nombres de buses y rutas por proyecto. Validar cambios que requieren reiniciar una salida.
-- PRJ-003 [P0]: catálogo de assets con ruta relativa, ruta original, hash opcional y estado. Relink individual y por carpeta, sin perder in/out ni capas.
-- PRJ-004 [P1]: paquete portable con manifest y assets seleccionados; no incluir claves ni tokens.
-- PRJ-005 [P1]: importar/exportar configuraciones de dispositivos y atajos separadas del proyecto; migraciones y detección de dispositivo faltante.
-- PRJ-006 [P1]: undo/redo de edición; no revertir transmisiones o grabaciones mediante un undo silencioso. Historial de acciones en vivo separado.
-- PRJ-007 [P1]: recuperación tras cierre abrupto; no reanudar emisiones públicas automáticamente por defecto. Modo unattended requiere política configurada previamente.
+Acceptance: disconnecting a camera during streaming preserves the rest of the mix. Reconnection restores its identity without duplicating the input. A failed HTML source must not freeze the engine.
 
-Aceptación: proyecto creado en Windows abre en Linux con rutas relativas; recursos no disponibles quedan identificados, conservan configuración y no impiden cargar el resto.
+### 8.3 Mixer and transitions — MIX
 
-### 8.2 Entradas — IN
+- MIX-001 [P0]: Preview is independent of Program; selecting Preview does not change the broadcast.
+- MIX-002 [P0]: Cut and automatic fade with duration in frames/milliseconds; manual T-bar with continuous progress.
+- MIX-003 [P1]: Individually specified wipe, slide, zoom, fly and equivalent motion transitions, with easing and direction.
+- MIX-004 [P1]: Stinger with cut point and audio; prewarm before enabling TAKE.
+- MIX-005 [P1]: Merge scenes using layer UUID correspondence; specify position, scale and alpha interpolation.
+- MIX-006 [P0]: Fade to black with independent audio policy, unambiguous indication and controlled reversal.
+- MIX-007 [P0]: Define cancellation/completion of an active transition; a second TAKE must not create undefined state.
+- MIX-008 [P1]: Configurable Quick Play: transition, playback and restart policy without unexpected jumps.
+- MIX-009 [P1]: Auxiliary Preview/Program mixes with their own transitions and routing.
 
-- IN-001 [P0]: cámara USB y capturadora soportada; listar resolución, FPS, pixel formats y audio asociado. Mensajes claros ante dispositivo ocupado o desconectado.
-- IN-002 [P0]: archivos de video/audio mediante lista de codecs realmente disponibles. MP4/MOV/MKV como contenedores objetivo; H.264 y PCM/AAC según build. No prometer todos los perfiles por extensión.
-- IN-003 [P0]: play/pause/stop, seek, loop, in/out, velocidad de reproducción donde backend lo soporte, tiempo transcurrido/restante y acción al final.
-- IN-004 [P0]: imagen PNG/JPEG, color, negro, barras y audio de prueba. PNG conserva alpha.
-- IN-005 [P0]: captura de pantalla/ventana con cursor configurable y manejo de cambios de tamaño; permisos Wayland visibles.
-- IN-006 [P1]: NDI discovery, selección de fuente, audio, metadata/tally y pérdida/reconexión. Distinguir recepción HX de capacidad de emitir HX.
-- IN-007 [P1]: SRT caller/listener/rendezvous según biblioteca, latencia, stream ID, passphrase guardada como secreto, métricas de red.
-- IN-008 [P1]: recepción RTSP y HTTP/HLS; RTMP mediante listener/servicio de ingesta explícito. No presentar una URL RTMP de salida como receptor funcional.
-- IN-009 [P0]: HTML local/remoto con alpha, viewport, FPS, refresh, reload, mute, zoom y entrada interactiva en modo edición.
-- IN-010 [P1]: secuencias de imágenes y stinger con alpha; slideshow con duración y transición.
-- IN-011 [P1]: entrada de audio de dispositivo, archivo, red y extracción de fuente audiovisual; remapeo de canales.
-- IN-012 [P1]: entrada derivada de preview, program y salida interna; prevenir ciclos de grafo.
-- IN-013 [P2]: documentos y presentaciones: PDF/imágenes nativos; PPTX mediante conversión o captura. La reproducción editable de animaciones PowerPoint no se garantiza en Linux.
-- IN-014 [P2]: video delay configurable, memoria/disco acotados; discontinuidad y pérdida de historial visibles. No es Instant Replay.
-- IN-015 [P2]: DVD y formatos legacy en matriz, con viabilidad y limitaciones explícitas; no saltar protecciones ni depender de librerías no distribuibles.
-- IN-016 [P2]: OMT: investigar SDK, plataformas y licencia; implementar adaptador si viable, o mantener bloqueo documentado.
-- IN-017 [P0]: lifecycle `offline → opening → ready → playing/paused → reconnecting/error`; placeholder configurable por fuente.
-- IN-018 [P1]: suspensión de fuentes no utilizadas, prewarm y miniaturas limitadas. Program, grabación ISO y fuentes referenciadas mantienen recursos según dependencia.
+Acceptance: a prewarmed cut takes effect within two production frames at p95 on reference hardware. This excludes network and external-display latency.
 
-Aceptación: desconectar una cámara durante un stream conserva el resto de la mezcla; reconectar permite recuperar su identidad sin duplicar la entrada. HTML fallido no congela el engine.
+### 8.4 Layers, composition and effects — COMP
 
-### 8.3 Mezclador y transiciones — MIX
+- COMP-001 [P0]: Scenes with input-referencing layers; z-order, position, scale, crop, 2D rotation, alpha, anchor and aspect fit/fill/stretch.
+- COMP-002 [P0]: Visual editor with selection, guides, safe areas, alignment and numeric values; safe Preview editing.
+- COMP-003 [P1]: Eight independent overlays with order, input, duration and transitions; activation does not change Program selection.
+- COMP-004 [P1]: Nested scenes and layer flattening with explicit audio/transform contracts; validate a DAG and document maximum depth.
+- COMP-005 [P1]: Chroma/luma key, tolerance, softness, despill, masks and matte preview.
+- COMP-006 [P1]: Exposure/gain, contrast, saturation, balance, lift/gamma/gain and supported 3D LUTs; per-effect bypass.
+- COMP-007 [P1]: Waveform, vectorscope and histogram with bounded analysis cost.
+- COMP-008 [P2]: Masks, borders, shadows and 2.5D virtual layouts with virtual-camera motion. Proprietary set import is not implied.
+- COMP-009 [P1]: Basic text, clock, countdown, ticker and scoreboard through HTML or native components; API/data updates.
+- COMP-010 [P2]: Telestrator with stroke, color, thickness, erase and clear; independent output layer and optional authenticated remote control.
+- COMP-011 [P0]: Initial SDI/HD/SDR Rec.709 pipeline with explicit range/matrix; Rec.601 where appropriate. HDR/advanced management requires ADRs and tests; no silently incorrect conversion.
+- COMP-012 [P2]: Adapter-specific interlacing/deinterlacing with field dominance; acceptance uses test patterns, not metadata alone.
 
-- MIX-001 [P0]: preview independiente de program; seleccionar preview no cambia la emisión.
-- MIX-002 [P0]: cut y auto fade con duración configurable en frames y milisegundos; T-bar manual con progreso continuo.
-- MIX-003 [P1]: wipe, slide, zoom, fly y transiciones de movimiento equivalentes definidas individualmente en el catálogo; easing y dirección.
-- MIX-004 [P1]: stinger con punto de corte y audio; prewarm antes de permitir TAKE.
-- MIX-005 [P1]: merge entre escenas con correspondencia por UUID de capa; especificar interpolación de posición, escala y alpha.
-- MIX-006 [P0]: fade to black con política independiente para audio; indicador inequívoco y reversión controlada.
-- MIX-007 [P0]: definir si una transición en curso puede cancelarse o completarse; segundo TAKE no debe producir estado indefinido.
-- MIX-008 [P1]: Quick Play configurable: transición + reproducción + política de reinicio sin saltos inesperados.
-- MIX-009 [P1]: mezclas auxiliares preview/program con transiciones propias y ruteo independiente.
-
-Aceptación: cut ejecutado sobre grafo prewarm toma efecto dentro de dos frames de producción p95 en equipo de referencia. Esto no mide la latencia de red ni la del monitor externo.
-
-### 8.4 Capas, composición y efectos — COMP
-
-- COMP-001 [P0]: escenas con capas referenciando entradas; z-order, posición, escala, crop, rotación 2D, alpha, anchor y aspect fit/fill/stretch.
-- COMP-002 [P0]: editor visual con selección, guías, safe areas, alineación y valores numéricos; edición de preview segura.
-- COMP-003 [P1]: 8 overlays independientes con orden, entrada, duración y transiciones; activar overlay no altera la selección de program.
-- COMP-004 [P1]: escenas anidadas y flatten layers con contrato explícito de audio y transformación; validar DAG y profundidad máxima documentada.
-- COMP-005 [P1]: chroma/luma key, tolerancia, suavizado, despill, máscara y preview de matte.
-- COMP-006 [P1]: exposición/ganancia, contraste, saturación, balance, lift/gamma/gain y LUT 3D en formato soportado; bypass por efecto.
-- COMP-007 [P1]: scopes: waveform, vectorscope e histograma; coste de análisis limitado.
-- COMP-008 [P2]: máscaras, bordes, sombra y layouts virtuales 2.5D; movimientos de cámara virtual. Importar sets propietarios no está implícito.
-- COMP-009 [P1]: textos básicos, reloj, countdown, ticker y scoreboard por HTML o componente propio; actualización por API/datos.
-- COMP-010 [P2]: telestrator con trazo, color, grosor, borrar y limpiar; salida como capa independiente; control remoto autenticado opcional.
-- COMP-011 [P0]: SDI/HD/SDR Rec.709 como pipeline inicial; rango y matriz explícitos. Soportar Rec.601 cuando corresponda. HDR y gestión avanzada requieren ADR y pruebas; no conversión silenciosa incorrecta.
-- COMP-012 [P2]: interlazado y desentrelazado por adaptador; declarar dominancia de campo. Aceptación por patrones de prueba, no solo lectura de metadata.
-
-Aceptación: bordes con alpha sin halos en imagen de prueba, chroma sin contaminar capas inferiores y escena anidada sin feedback recursivo.
+Acceptance: alpha edges without halos, chroma without contaminating lower layers, and nested scenes without recursive feedback.
 
 ### 8.5 Audio — AUD
 
-- AUD-001 [P0]: float32 interno, 48 kHz baseline; resampleo de entradas con sample rates diferentes.
-- AUD-002 [P0]: gain, fader, mute, solo de monitorización, pan/balance, phase invert, medidores peak/RMS y clipping.
-- AUD-003 [P0]: master, monitor y buses auxiliares nombrables. Objetivo inicial de producto: al menos siete auxiliares; validar contra auditoría de referencia.
-- AUD-004 [P1]: matriz por fuente y canal; buses mono, estéreo y multicanal según salida; pre/post fader explícito.
-- AUD-005 [P0]: audio-follow-video opcional por fuente, fade y reglas para escenas que comparten una misma entrada.
-- AUD-006 [P1]: delay positivo para sincronización; compensación negativa solo mediante buffering del video o de otras rutas, nunca como valor ficticio.
-- AUD-007 [P1]: EQ paramétrico, compresor, limiter y gate con bypass, parámetros persistentes y medición de reducción.
-- AUD-008 [P1]: loudness integrado/short-term y true peak mediante implementación validada; objetivos configurables.
-- AUD-009 [P0, M2/M4]: mix-minus por destino remoto. Verificar el ruteo con señales identificables en M2 y el retorno con participantes reales en M4. Ruteo que impida devolver audio de una reunión al mismo enlace; no sumar audio mixto y por participante duplicando voces.
-- AUD-010 [P1]: PFL/AFL, selección de dispositivo monitor y alertas de pérdida. Solo no debe silenciar program salvo modo explícito.
-- AUD-011 [P2]: plugins de terceros en host aislado, formatos soportados por plataforma y lista de compatibilidad; bypass automático ante crash.
-- AUD-012 [P1]: audio multitrack en grabaciones e ISO; manifest que relacione pistas, buses y fuentes.
+- AUD-001 [P0]: Internal float32, 48 kHz baseline and resampling of other input rates.
+- AUD-002 [P0]: Gain, fader, mute, monitoring solo, pan/balance, phase inversion, peak/RMS meters and clipping indication.
+- AUD-003 [P0]: Master, monitor and nameable auxiliary buses. Initial product target: at least seven auxiliaries, checked against the reference audit.
+- AUD-004 [P1]: Per-source/channel matrix; mono, stereo and output-supported multichannel buses with explicit pre/post-fader routing.
+- AUD-005 [P0]: Optional audio-follow-video, fades and rules for scenes sharing an input.
+- AUD-006 [P1]: Positive synchronization delay; negative compensation only by buffering video or other routes, never a fictitious negative delay.
+- AUD-007 [P1]: Parametric EQ, compressor, limiter and gate with bypass, persistent settings and gain-reduction measurement.
+- AUD-008 [P1]: Validated integrated/short-term loudness and true peak with configurable targets.
+- AUD-009 [P0, M2/M4]: Per-remote-destination mix-minus. Verify identifiable routing signals in M2 and real participant returns in M4. Prevent sending meeting audio back to its own link or duplicating voices by mixing combined and individual feeds.
+- AUD-010 [P1]: PFL/AFL, monitor-device selection and loss alerts. Solo must not mute Program without an explicit mode.
+- AUD-011 [P2]: Isolated third-party plugin host, platform-specific formats and compatibility list; automatic bypass on crash.
+- AUD-012 [P1]: Multitrack audio in recordings/ISOs with a manifest relating tracks, buses and sources.
 
-Aceptación: ensayo de 2 h con patrón flash/beep mantiene A/V dentro de ±40 ms en perfil certificado; mix-minus se verifica con tonos exclusivos por participante, no solo escuchando un programa casual.
+Acceptance: a two-hour flash/beep test stays within ±40 ms A/V on a certified profile. Verify mix-minus with participant-specific tones, not casual listening alone.
 
-### 8.6 Grabación y MultiCorder — REC
+### 8.6 Recording and MultiCorder — REC
 
-- REC-001 [P0]: grabar program en ruta elegida, con preset de codec, bitrate/calidad, FPS, resolución y bus de audio.
-- REC-002 [P1]: dos grabadores independientes de programa; detener uno no detiene el otro.
-- REC-003 [P1]: ISO por fuentes seleccionadas, pre/post procesamiento configurable y coste estimado.
-- REC-004 [P0]: contenedor tolerante a fallos, segmentación y cierre seguro. MKV o fragmented MP4 según validación; remux posterior opcional sin recodificar.
-- REC-005 [P0]: disco lleno, ruta inválida o encoder fallido generan error por grabador; preservan stream y medios ya escritos.
-- REC-006 [P1]: límites por tamaño/duración, continuidad entre segmentos y nombres con UTC más offset local en manifest.
-- REC-007 [P1]: preflight de espacio, throughput y encoder; mostrar GB/h calculados por bitrate y margen.
-- REC-008 [P1]: PCM/WAV separado, multitrack, timecode o timeline común en metadata/manifest.
-- REC-009 [P2]: presets mezzanine compatibles con las licencias de los códecs disponibles.
+- REC-001 [P0]: Record Program to a selected path with codec, bitrate/quality, FPS, resolution and audio-bus presets.
+- REC-002 [P1]: Two independent Program recorders; stopping one does not stop the other.
+- REC-003 [P1]: Selected-source ISO recording with configurable pre/post processing and estimated cost.
+- REC-004 [P0]: Fault-tolerant container, segmentation and safe finalization. Validate MKV or fragmented MP4; optional later remux without re-encoding.
+- REC-005 [P0]: Disk-full, invalid-path and encoder errors affect only their recorder; preserve streaming and already-written media.
+- REC-006 [P1]: Size/duration limits, segment continuity and names with UTC plus local offset in the manifest.
+- REC-007 [P1]: Storage, throughput and encoder preflight; calculated GB/hour with margin.
+- REC-008 [P1]: Separate PCM/WAV, multitrack, timecode or a common metadata/manifest timeline.
+- REC-009 [P2]: Mezzanine presets compatible with available codec licenses.
 
-Aceptación: interrupción forzada del proceso deja segmentos anteriores reproducibles y pérdida acotada al segmento activo según contenedor; evidencia mediante reproducción y análisis de timestamps.
+Acceptance: forced termination leaves earlier segments playable, with loss bounded to the active segment according to container behavior. Verify by playback and timestamps.
 
-### 8.7 Streaming y salidas — OUT
+### 8.7 Streaming and outputs — OUT
 
-- OUT-001 [P0]: RTMP/RTMPS genérico con URL/key; secretos redactados en UI, logs y exports.
-- OUT-002 [P1]: hasta cinco destinos independientes con start/stop, estado, bitrate, frames y reintentos por destino.
-- OUT-003 [P1]: cuatro rutas SRT con configuración independiente y métricas. Relación entre ruta, encoder y destino visible.
-- OUT-004 [P1]: cuatro rutas externas de video ruteables desde program, preview, mix, entrada o multiview; elegir bus de audio.
-- OUT-005 [P1]: dos fullscreen en monitores seleccionados; hotplug y cambio de resolución manejados sin parar program.
-- OUT-006 [P1]: salidas NDI con nombre y tally; alpha/multicanal cuando backend lo permita.
-- OUT-007 [P1]: cuatro rutas virtuales internas publicables a adaptadores; distinguirlas de dispositivos webcam virtuales del SO.
-- OUT-008 [P2]: cámara virtual y audio virtual para apps de reuniones. Instalador explica requisitos de driver y permisos; no prometer soporte sin instalación real.
-- OUT-009 [P2]: SDI/HDMI vía tarjetas certificadas; selección de modo, audio embebido, key/fill y referencia externa cuando hardware/SDK lo soporte.
-- OUT-010 [P1]: salida LAN monitorizable con endpoint documentado y clientes probados; latencia declarada. No usar término de producto ajeno como garantía de compatibilidad.
-- OUT-011 [P1]: múltiples bitrates mediante encoders explícitos y preflight de sesiones hardware; compartir bitstream solo si parámetros son iguales.
-- OUT-012 [P0]: reconexión con backoff acotado, jitter, cancelación y conteo; fallo de destino no bloquea compositor ni grabador.
+- OUT-001 [P0]: Generic RTMP/RTMPS URL/key configuration; redact secrets in UI, logs and exports.
+- OUT-002 [P1]: Up to five independent destinations with start/stop, state, bitrate, frames and per-destination retries.
+- OUT-003 [P1]: Four independently configured SRT routes with metrics. Expose route/encoder/destination relationships.
+- OUT-004 [P1]: Four external video routes from Program, Preview, mix, input or multiview, with selectable audio bus.
+- OUT-005 [P1]: Two fullscreen outputs on selected displays; hotplug/resolution changes must not stop Program.
+- OUT-006 [P1]: Named NDI outputs with tally and backend-supported alpha/multichannel audio.
+- OUT-007 [P1]: Four internal virtual routes publishable to adapters, distinguished from OS virtual webcams.
+- OUT-008 [P2]: Virtual camera/audio for meeting applications. Explain driver/permission requirements and verify a real installation before claiming support.
+- OUT-009 [P2]: SDI/HDMI through certified cards, modes, embedded audio, key/fill and external reference where hardware/SDK support them.
+- OUT-010 [P1]: Monitorable LAN output with documented endpoint, tested clients and stated latency. Third-party product names are not compatibility guarantees.
+- OUT-011 [P1]: Multiple bitrates through explicit encoders and hardware-session preflight; share a bitstream only when parameters match.
+- OUT-012 [P0]: Bounded reconnect backoff, jitter, cancellation and count; destination failures must not block composition or recording.
 
-Aceptación: cortar red de un destino 60 s y recuperarla; otros destinos continúan. Error de autenticación no entra en reintento infinito sin feedback. Redundancia entre dos máquinas no se afirma por contar con dos destinos.
+Acceptance: disconnect one destination for 60 seconds and recover it while others continue. Authentication errors must not cause indefinite retries without feedback. Two destinations alone do not establish two-machine redundancy.
 
-### 8.8 Invitados y reuniones — MTG
+### 8.8 Guests and meetings — MTG
 
-Modelo común: `MeetingSession`, `Participant`, `MediaTrack`, `ReturnRoute`, `PermissionState`. Identidad estable separada del nombre visible; reasignar entrada cuando el participante reconecta. La resolución recibida depende del proveedor, cuenta, red y sesión; no garantizar 1080p individual.
+Common model: `MeetingSession`, `Participant`, `MediaTrack`, `ReturnRoute`, `PermissionState`. Separate stable identity from display name; rebind inputs on reconnect. Received resolution depends on provider, account, network and session; do not guarantee individual 1080p feeds.
 
-- MTG-001 [P1]: Zoom como integración prioritaria. Spike separado Windows/Linux de unión operada por una persona, permisos de medios, selección de participantes, pantalla compartida y lifecycle.
-- MTG-002 [P1]: no confundir Meeting SDK con Video SDK; este último no implica acceso a reuniones Zoom existentes.
-- MTG-003 [P1]: evaluar SDK/RTMS según uso permitido y coste. Meeting SDK para aplicación operada; RTMS para ingesta autorizada donde corresponda. No suponer que RTMS permite enviar retorno audiovisual.
-- MTG-004 [P1]: retorno de video mediante capacidad SDK probada o dispositivo virtual. Retorno de audio por ruta mix-minus validada; la recepción de raw media por sí sola no completa este requisito.
-- MTG-005 [P1]: permisos denegados o revocados conservan placeholders y explican solución; el producto no evita avisos de captura ni controles del anfitrión.
-- MTG-006 [P1]: Teams vía NDI generado por cliente/configuración compatible; selección de feeds, etiquetas e ingestión de audio real disponible. No afirmar audio aislado si el emisor solo entrega mezcla.
-- MTG-007 [P1]: Linux recibe NDI de una máquina Teams compatible en la red; documentar la dependencia de ese emisor externo.
-- MTG-008 [P1]: Meet mediante captura de ventana y audio; seleccionar ventana, crop y retorno. Esta ruta recibe la composición visible, no feeds individuales garantizados.
-- MTG-009 [P0]: captura genérica sirve también de fallback explícito para Zoom/Teams; debe mostrarse como captura, no integración nativa.
-- MTG-010 [P1]: checklist de permisos, audio de retorno, eco, pantalla compartida, nombres, conectividad y consentimiento antes de emitir.
-- MTG-011 [P1]: credenciales fuera del proyecto; tokens de corta duración, OAuth donde corresponda y firma de credenciales en servicio seguro cuando proveedor lo requiera. No incluir client secrets en binario distribuido.
+- MTG-001 [P1]: Prioritize Zoom. Run separate Windows/Linux spikes for human-operated joining, media permissions, participant selection, screen sharing and lifecycle.
+- MTG-002 [P1]: Distinguish Meeting SDK from Video SDK; the latter does not imply access to existing Zoom meetings.
+- MTG-003 [P1]: Evaluate SDK/RTMS permitted use and cost. Use Meeting SDK for operated applications and RTMS for authorized ingest where applicable; do not assume RTMS supports audiovisual returns.
+- MTG-004 [P1]: Video return through a verified SDK capability or virtual device; audio through validated mix-minus. Raw-media reception alone is insufficient.
+- MTG-005 [P1]: Denied/revoked permissions preserve placeholders and explain recovery; do not bypass capture notices or host controls.
+- MTG-006 [P1]: Teams through NDI from a supported client/configuration; select feeds/labels and ingest actual available audio. Do not claim isolated audio when the sender provides only a mix.
+- MTG-007 [P1]: Linux receives NDI from a compatible Teams machine on the network; document the external-sender dependency.
+- MTG-008 [P1]: Meet through window/audio capture, window selection, crop and return. This receives the visible composition, not guaranteed individual feeds.
+- MTG-009 [P0]: Generic capture is an explicit Zoom/Teams fallback; label it as capture rather than native integration.
+- MTG-010 [P1]: Before broadcast, check permissions, return audio, echo, screen sharing, names, connectivity and consent.
+- MTG-011 [P1]: Keep credentials outside projects; short-lived tokens, OAuth where appropriate and secure credential signing where required. Never ship client secrets in the binary.
 
-Aceptación específica: cuatro invitados reales, reconexión de uno, mute, cámara apagada y pantalla compartida; rutas sin duplicación ni eco. Validar ruta de audio y retorno independientemente del video. Zoom ocho invitados se convierte en perfil ampliado sujeto a límites medidos.
+Acceptance: four real guests, one reconnect, mute, camera-off and screen sharing, without duplicated audio or echo. Validate audio/returns independently of video. Eight Zoom guests are an extended profile subject to measured limits.
 
-Meet Media API no se usará como dependencia: Google anunció apagado el 15 de enero de 2027. La API REST de reuniones no es sustituto del acceso a medios en tiempo real.
+The December 3, 2026 source review recorded an announced January 15, 2027 shutdown of Meet Media API, so this design does not depend on it. Recheck provider documentation before implementation. The meeting REST API is not a substitute for real-time media access.
 
-### 8.9 Playlists, rundown y canal — AUTO
+### 8.9 Playlists, rundown and channel operation — AUTO
 
-- AUTO-001 [P0]: lista ordenada de clips, duración, in/out, loop, siguiente y acciones al terminar. Fuente faltante no bloquea toda la lista.
-- AUTO-002 [P1]: rundown con eventos de transición, overlay, clip, audio y espera; estado por elemento y edición del futuro sin alterar el actual.
-- AUTO-003 [P1]: programación por hora local y zona IANA; almacenar instante UTC y regla original. Política explícita ante horario inexistente/repetido, cambio de zona y salto de reloj.
-- AUTO-004 [P1]: hard start, soft start, manual hold y fallback; prioridades y conflictos visibles antes de activar.
-- AUTO-005 [P1]: triggers por fin de clip, transición, cambio de estado y hora. Debounce, límite de recursión y protección frente a loops.
-- AUTO-006 [P1]: macros compuestas por comandos validados, pausa, condición, timeout y error; cancelación segura.
-- AUTO-007 [P2]: scripting con API restringida en proceso aislado y presupuesto CPU/memoria. No ejecutar scripts arbitrarios en callback realtime.
-- AUTO-008 [P1]: modo canal unattended con slate/video de respaldo precargado, watchdog de fuentes, reintentos y política de arranque autorizada por configuración.
-- AUTO-009 [P1]: ensayo en seco que liste acciones sin emitir ni modificar destinos reales.
-- AUTO-010 [P1]: persistir cursor y ejecución; después de restart no disparar nuevamente acciones ya confirmadas. Idempotencia para evitar doble grabación o doble TAKE.
+- AUTO-001 [P0]: Ordered clips, duration, in/out, loop, next and completion actions. Missing media must not block the whole list.
+- AUTO-002 [P1]: Rundown events for transitions, overlays, clips, audio and waits; per-item state and future editing without changing the active event.
+- AUTO-003 [P1]: Local-time/IANA-zone scheduling with stored UTC instant and original rule; explicit nonexistent/repeated-time, timezone-change and clock-jump policies.
+- AUTO-004 [P1]: Hard/soft starts, manual hold and fallback; visible priorities/conflicts before activation.
+- AUTO-005 [P1]: Clip-end, transition, state-change and time triggers; debounce, recursion limits and loop protection.
+- AUTO-006 [P1]: Macros of validated commands, pause, conditions, timeout and error handling; safe cancellation.
+- AUTO-007 [P2]: Restricted scripting API in an isolated process with CPU/memory budgets; no arbitrary scripts in real-time callbacks.
+- AUTO-008 [P1]: Unattended channel mode with preloaded slate/video fallback, source watchdog, retries and explicitly configured startup policy.
+- AUTO-009 [P1]: Dry runs list actions without broadcasting or changing real destinations.
+- AUTO-010 [P1]: Persist execution/cursor; do not replay confirmed actions after restart. Idempotence prevents duplicate recordings or TAKEs.
 
-Aceptación: programación de 24 h con archivos faltantes, fuente caída y evento tardío; emitir respaldo y registrar decisiones. Un watcher de proceso no constituye failover broadcast entre máquinas.
+Acceptance: a 24-hour schedule with missing media, failed sources and late events uses fallback and logs decisions. A process watcher is not broadcast failover between machines.
 
-### 8.10 Datos, HTML y contenido social — DATA
+### 8.10 Data, HTML and social content — DATA
 
-- DATA-001 [P1]: fuentes JSON/CSV locales o HTTP con refresh, timeout, esquema y último valor válido; mapeo a textos y propiedades.
-- DATA-002 [P1]: datos externos nunca pueden ejecutar comandos del engine por contener texto especial.
-- DATA-003 [P1]: gráficos HTML reciben datos por canal seguro con namespace por fuente; hot reload de página en preview y promoción a program.
-- DATA-004 [P2]: ingestión de comentarios públicos donde exista API autorizada, cola de moderación, aprobar/quitar y mostrar en overlay. No prometer acceso universal a redes.
-- DATA-005 [P1]: template HTML original de lower third, ticker, reloj y scoreboard básico; documentación para incorporar widgets existentes.
+- DATA-001 [P1]: Local/HTTP JSON/CSV with refresh, timeout, schema and last-valid-value handling; map values to text/properties.
+- DATA-002 [P1]: Special text in external data must never execute engine commands.
+- DATA-003 [P1]: HTML graphics receive data through a secure per-source namespace; hot reload in Preview and promotion to Program.
+- DATA-004 [P2]: Public-comment ingest through authorized APIs, moderation queue, approve/remove and overlay display; no universal social-network access promise.
+- DATA-005 [P1]: Original HTML templates for lower third, ticker, clock and basic scoreboard, with existing-widget integration documentation.
 
-### 8.11 Control, PTZ y tally — CTRL
+### 8.11 Control, PTZ and tally — CTRL
 
-- CTRL-001 [P0]: atajos locales y globales donde SO lo permita, conflictos, asignación por UUID y modo aprendizaje.
-- CTRL-002 [P1]: MIDI input/output, feedback y debounce; perfiles importables.
-- CTRL-003 [P1]: HTTP/WebSocket con comandos estables, auth y eventos versionados; panel remoto responsive.
-- CTRL-004 [P1]: PTZ mediante VISCA over IP y ONVIF según equipo certificado; pan/tilt/zoom, velocidad, presets y estado. Validar variantes del protocolo.
-- CTRL-005 [P1]: inhibit de movimiento de cámara al aire configurable; advertencia antes de recall.
-- CTRL-006 [P1]: tally program/preview consistente para fuentes compartidas y escenas; NDI y adaptador de hardware configurable.
-- CTRL-007 [P2]: integración de Stream Deck/controladores mediante protocolo público, MIDI o plugin específico; no depender de DLL Windows para Linux.
-- CTRL-008 [P1]: activadores: actualizar luces/faders/controladores al cambiar estado; reconexión recupera estado actual, no solo futuros eventos.
+- CTRL-001 [P0]: Local/global shortcuts where the OS permits, conflict handling, UUID assignments and learning mode.
+- CTRL-002 [P1]: MIDI input/output, feedback, debounce and importable profiles.
+- CTRL-003 [P1]: HTTP/WebSocket with stable commands, authentication, versioned events and responsive remote panel.
+- CTRL-004 [P1]: Certified VISCA-over-IP/ONVIF PTZ: pan/tilt/zoom, speed, presets and state; validate protocol variants.
+- CTRL-005 [P1]: Configurable movement inhibition for on-air cameras and warning before preset recall.
+- CTRL-006 [P1]: Consistent Program/Preview tally for shared sources/scenes, NDI and configurable hardware adapters.
+- CTRL-007 [P2]: Stream Deck/controller integration through public protocols, MIDI or dedicated plugins; do not depend on Windows DLLs for Linux.
+- CTRL-008 [P1]: Activators update lights/faders/controllers on state changes; reconnect restores current state, not only future events.
 
-## 9. Experiencia de operación
+## 9. Operator experience
 
-Apple y Dieter Rams son referencias de claridad, precisión y sobriedad. LiveForge debe sentirse como un producto cuidado desde la instalación hasta la operación al aire. El diseño visual, los iconos y la organización de la interfaz serán originales.
+Apple and Dieter Rams are references for clarity, precision and restraint. LiveForge should feel carefully designed from installation through on-air operation. Visual design, icons and interface organization must be original.
 
-- **Jerarquía.** Program y el estado de emisión tienen prioridad visual. Preview, audio y controles de transición se encuentran siempre en posiciones previsibles. Los acentos de color se reservan para estados y acciones que requieren atención. Cada estado crítico tiene también texto o icono distinguible.
-- **Claridad.** Cada control tiene un nombre reconocible y muestra su efecto o estado. Las pantallas de configuración anticipan qué ajustes requieren reiniciar una fuente o interrumpir una salida. Las alertas identifican el problema, su alcance y la acción disponible.
-- **Densidad gradual.** La vista inicial ofrece lo necesario para preparar y operar un vivo. Ruteo, efectos, automatización y diagnósticos se abren en paneles contextuales que pueden fijarse. Teclado, atajos configurables y layouts guardables permiten operar con rapidez sin cambiar la ubicación de los controles al aire.
-- **Sistema visual propio.** Definir tipografía, espaciado, iconografía, contraste, foco, estados y movimiento con componentes Qt/QML reutilizables. Aplicarlos también al instalador, la primera apertura, estados vacíos, errores y recuperación. Usar movimiento breve para orientar al operador. La interfaz debe seguir siendo legible con pantallas pequeñas y escalado del sistema.
+- **Hierarchy:** prioritize Program and broadcast state. Keep Preview, audio and transitions in predictable positions. Reserve accent colors for meaningful states/actions; critical states also need distinguishable text or icons.
+- **Clarity:** recognizable control names with visible effects/states. Explain settings that restart a source or interrupt an output. Alerts identify the problem, affected scope and available action.
+- **Progressive density:** the initial view supports preparation and live operation. Routing, effects, automation and diagnostics open in contextual panels that can remain visible. Keyboard operation, configurable shortcuts and saved layouts must not move critical controls during a show.
+- **Original visual system:** reusable Qt/QML typography, spacing, icons, contrast, focus, states and motion. Apply them to installation, first launch, empty states, errors and recovery. Use brief orienting motion and support small displays and OS scaling.
 
-### 9.1 Ventana principal
+### 9.1 Main window
 
-El espacio principal se organiza alrededor de Program, Preview y el banco de fuentes. CUT, AUTO, duración, T-bar y FTB están disponibles durante el vivo. Audio master, grabación, transmisión y estado general permanecen visibles. El inspector, la mezcla avanzada, el rundown, las salidas y los invitados se abren según la tarea. Las métricas detalladas se consultan desde el estado general y una alerta crítica sigue visible con el panel cerrado.
+Organize around Program, Preview and the source bank. CUT, AUTO, duration, T-bar and FTB remain available live. Master audio, recording, streaming and overall state stay visible. Open the inspector, advanced mixer, rundown, outputs and guests as needed. Detailed metrics are accessible from overall status; critical alerts remain visible when their panel closes.
 
-### 9.2 Reglas de interacción
+### 9.2 Interaction rules
 
-- Acciones de preview y edición no cambian program sin TAKE o control explícito.
-- Indicadores de emisión/grabación siempre visibles; fallo y actividad nunca comparten el mismo aspecto.
-- Confirmar operaciones que cortan una emisión activa o reemplazan un proyecto, salvo modo operador configurado.
-- Acción de emergencia: cortar a respaldo/negro y silenciar según perfil, accesible por atajo.
-- Sin diálogos modales que capturen teclado durante operación normal.
-- Escala UI, navegación por teclado, foco visible y estados distinguibles además del color.
-- Layouts guardables y restaurables; mínimo de pantalla objetivo 1920×1080, UI utilizable a 1366×768 mediante paneles.
-- UI en inglés inicialmente con estructura de traducción a español; no bloquear arquitectura por localización.
+- Preview/preparation must not change Program without TAKE or an explicit live-edit control. Input-level live edits must be clearly identified as affecting every use of that source.
+- Keep recording/broadcast indicators visible; failure and activity must not look alike.
+- Confirm actions that interrupt an active broadcast or replace a project, except in an explicitly configured operator mode.
+- Provide an emergency fallback/black and profile-dependent mute shortcut.
+- Avoid keyboard-capturing modal dialogs during normal operation.
+- Support UI scaling, keyboard navigation, visible focus and non-color-only state cues.
+- Save/restore layouts. Target a full 1920×1080 workspace and usable 1366×768 operation through panels.
+- Maintain the current UI and repository in English. Keep localization structurally possible without blocking architecture on it.
 
-### 9.3 Configuración de entrada
+### 9.3 Input configuration
 
-Pestañas: General, Playback, Transform, Layers, Color/Key, Audio, Triggers, PTZ, Diagnostics. Separar propiedades editables en vivo de las que reinician la fuente. Mostrar costo estimado y formatos negociados, no solo valores solicitados.
+Target tabs: General, Playback, Transform, Layers, Color/Key, Audio, Triggers, PTZ, Diagnostics. Separate live-editable properties from source-restarting changes. Show estimated cost and negotiated formats, not only requested values.
 
-### 9.4 Aceptación de UX
+### 9.4 UX acceptance
 
-En cada SO, probar el candidato con al menos una persona familiarizada con producción en vivo y otra nueva en LiveForge. Darles objetivos de trabajo y material de prueba. Registrar éxito, pedidos de ayuda, errores, tiempo y bloqueos. Verificar estos recorridos:
+On each OS, test with at least one experienced production operator and one person new to LiveForge. Supply work objectives and fixtures; record success, help requests, mistakes, time and blockers:
 
-1. Instalar, abrir un proyecto de ejemplo y ubicar Program, Preview, grabación y transmisión.
-2. Agregar cámara, clip y gráfica. Preparar una toma, hacer un corte, ajustar audio y grabar. La preparación no puede alterar Program.
-3. Detectar una cámara desconectada y un stream caído. Identificar qué sigue al aire y recuperar la operación.
-4. Abrir ruteo o rundown y volver a la vista de operación. Repetir las acciones críticas por teclado y con escalado del SO.
+1. Install, open an example project and locate Program, Preview, recording and streaming.
+2. Add a camera, clip and graphic; prepare/take a shot, adjust audio and record. Preparation must not alter Program.
+3. Identify a disconnected camera and failed stream, determine what remains on air, and recover.
+4. Open routing/rundown and return to operation; repeat critical actions by keyboard and with OS scaling.
 
-Para aprobar la versión instalable, ambos perfiles deben completar las tareas críticas sin asistencia durante el ensayo final. Corregir y repetir cualquier paso con un cambio accidental al aire, un estado crítico ambiguo o un bloqueo de teclado. Revisar legibilidad a 1366×768 y la vista completa a 1920×1080.
+Both user profiles must complete critical tasks without assistance in the final rehearsal. Fix and repeat any accidental on-air change, ambiguous critical state or keyboard lock. Check 1366×768 legibility and the full 1920×1080 workspace.
 
-## 10. Modelo de datos y API
+## 10. Data model and API
 
-Entidades: Project, Asset, Source, Scene, Layer, Mix, OverlayChannel, AudioBus, AudioRoute, OutputRoute, EncoderProfile, Recorder, StreamDestination, MeetingSession, ScheduleEvent, Macro, Shortcut, DeviceBinding y Capability.
+Entities: Project, Asset, Source, Scene, Layer, Mix, OverlayChannel, AudioBus, AudioRoute, OutputRoute, EncoderProfile, Recorder, StreamDestination, MeetingSession, ScheduleEvent, Macro, Shortcut, DeviceBinding and Capability.
 
-Ejemplo mínimo de proyecto, ilustrativo y no esquema final:
+Illustrative project example, not the current on-disk schema:
 
 ```json
 {
@@ -389,153 +385,141 @@ Ejemplo mínimo de proyecto, ilustrativo y no esquema final:
 }
 ```
 
-UUIDs reales en producción; ejemplos breves solo para legibilidad. Referencias a secretos almacenan identificadores, jamás valores.
+Use real UUIDs in production; short example IDs improve readability only. Secret references contain identifiers, never values.
 
-Comando:
+Illustrative command:
 
 ```json
 {"protocolVersion":1,"requestId":"uuid","command":"mix.transition","params":{"mixId":"main","targetId":"scene-1","type":"fade","durationFrames":15},"expectedRevision":42}
 ```
 
-Respuesta distingue `accepted` de `completed`; incluir requestId, revisión y error estructurado. Eventos contienen sequence, engineInstanceId, monotonic timestamp y revision. Cliente que pierde secuencia solicita snapshot. Comandos repetidos con mismo requestId no se ejecutan dos veces dentro de ventana de idempotencia documentada.
+Responses distinguish `accepted` and `completed` and include request ID, revision and structured errors. Events include sequence, engine instance ID, monotonic timestamp and revision. Clients request a snapshot after sequence loss. Repeated request IDs are deduplicated within a documented idempotency window.
 
-Errores mínimos: DEVICE_UNAVAILABLE, FORMAT_UNSUPPORTED, PERMISSION_DENIED, PROVIDER_PERMISSION_REQUIRED, RESOURCE_EXHAUSTED, OUTPUT_AUTH_FAILED, DISK_FULL, GRAPH_CYCLE, REVISION_CONFLICT, TIMEOUT y CAPABILITY_UNAVAILABLE.
+Minimum errors: DEVICE_UNAVAILABLE, FORMAT_UNSUPPORTED, PERMISSION_DENIED, PROVIDER_PERMISSION_REQUIRED, RESOURCE_EXHAUSTED, OUTPUT_AUTH_FAILED, DISK_FULL, GRAPH_CYCLE, REVISION_CONFLICT, TIMEOUT and CAPABILITY_UNAVAILABLE.
 
-REST propuesto: `/api/v1/state`, `/capabilities`, `/devices`, `/projects`, `/commands`, `/health`; WebSocket `/api/v1/events`. Engine local usa named pipe o Unix domain socket cuando sea posible; API de red desactivada por defecto y limitada a loopback si se habilita sin configuración remota.
+Proposed REST: `/api/v1/state`, `/capabilities`, `/devices`, `/projects`, `/commands`, `/health`; WebSocket `/api/v1/events`. Prefer named pipes or Unix-domain sockets for the local engine. Network control is disabled by default and limited to loopback unless remote operation is explicitly configured. The development panel's current `/v1/state` and `/v1/action` endpoints are documented in the operator guide.
 
-## 11. Seguridad y aislamiento
+## 11. Security and isolation
 
-Tokens de control, roles operador/solo lectura y allowlist de orígenes. No exponer servidor en todas las interfaces por defecto. Para control LAN, exigir configuración explícita, autenticación y TLS o proxy documentado.
+Use control tokens, operator/read-only roles and origin allowlists. Do not bind every interface by default. LAN control requires explicit configuration, authentication and TLS or a documented proxy.
 
-HTML externo no recibe acceso a sistema de archivos, secretos, comandos ni red privilegiada del engine. URLs y assets se validan. Permitir sitios locales para overlays es una opción explícita con políticas de origen. Limitar tamaño, FPS, memoria y reinicios por página.
+External HTML must not access engine files, secrets, commands or privileged networking. Validate URLs/assets. Local overlay sites require explicit origin policies. Limit page size, FPS, memory and restart count.
 
-Validar paquetes de proyecto contra path traversal, ZIP bombs y assets maliciosos. Secretos en almacén del SO donde exista; alternativa cifrada documentada. Logs redactados. No persistir passwords de reuniones en bundles.
+Validate project packages against path traversal, ZIP bombs and malicious assets. Use OS secret storage where available or a documented encrypted alternative. Redact logs and exclude meeting passwords from bundles.
 
-Scripts y plugins aislados, con permisos claros y cancelación. No incorporar telemetría cloud por defecto. Reporte diagnóstico exportable revisable antes de compartir, sin claves ni medios personales.
+Isolate scripts/plugins with clear permissions and cancellation. No cloud telemetry by default. Diagnostic exports must be reviewable before sharing and exclude keys and personal media.
 
-## 12. Rendimiento, confiabilidad y observabilidad
+## 12. Performance, reliability and observability
 
-Objetivos iniciales a confirmar en equipos certificados:
+Initial targets to confirm on certified hardware:
 
-- Frame budget de 16,67 ms para 60 fps; compositor p95 objetivo inferior al 70% del presupuesto en perfil Producción.
-- Cut y comandos prewarm aplicados dentro de dos frames p95; UI responde a comandos locales en menos de 100 ms p95 sin incluir carga de assets.
-- Medición de late, dropped y duplicated frames por rama y por razón; no ocultar duplicados para reportar cero pérdidas.
-- Desfase A/V ±40 ms en prueba continua; discontinuidades reportadas separadamente.
-- Colas con límite y métricas de ocupación; ningún destino tiene backpressure no acotado sobre program.
-- Memoria estable tras warm-up: evaluar crecimiento neto en ventanas de varias horas y rechazar crecimiento sostenido sin causa; fijar umbral absoluto tras baseline.
-- Reinicio de browser/meeting worker sin reiniciar engine. Engine caído implica interrupción; recuperación no equivale a salida sin cortes.
-- Guardado de proyecto no bloquea hilo audiovisual.
+- 16.67 ms frame budget at 60 fps; compositor p95 below 70% of the Production-profile budget.
+- Prewarmed cuts/commands within two frames p95; local UI responses below 100 ms p95, excluding asset loading.
+- Measure late, dropped and duplicated frames per branch/reason. Do not hide duplicates to report zero loss.
+- Continuous A/V offset within ±40 ms; report discontinuities separately.
+- Bounded queues with occupancy metrics; no destination imposes unbounded backpressure on Program.
+- Stable memory after warm-up: assess multi-hour net growth, reject unexplained sustained growth and set absolute thresholds after establishing a baseline.
+- Browser/meeting-worker restart without engine restart. Engine failure interrupts output; recovery is not seamless continuity.
+- Project saving must not block the audiovisual thread.
 
-Logs estructurados con UTC, reloj monotónico, process, source/output y requestId. Métricas: frame time CPU/GPU, encode time, queue depth, underruns, resampling ratio, red, reconexiones, espacio y velocidad de disco. Ring buffer de eventos para diagnóstico, cuotas y rotación. Panel con explicación y acción sugerida.
+Structured logs include UTC, monotonic time, process, source/output and request ID. Metrics include CPU/GPU frame time, encode time, queue depth, underruns, resampling ratio, networking, reconnects, storage space and write speed. Provide a bounded diagnostic event history, quotas, rotation and actionable explanations.
 
-## 13. Fallos y comportamiento esperado
+## 13. Failures and expected behavior
 
-| Evento | Acción esperada | Qué preservar |
-|---|---|---|
-| Cámara desconectada | Placeholder y reconexión | Identidad, escena y audio de otras fuentes |
-| HTML bloqueado | Reiniciar worker con límite | Program y demás overlays |
-| Red de un destino caída | Reconectar rama | Grabación y otros destinos |
-| Disco lleno | Parar grabador afectado y alertar | Emisión y archivos cerrados |
-| Plugin de audio caído | Bypass o silencio de ruta según política | Engine y otros buses |
-| GPU device lost | Intentar recuperar; informar interrupción | Proyecto y logs |
-| UI caída | Engine continúa; UI reconecta | Emisión y grabación |
-| Zoom revoca permiso | Silenciar/congelar según política y explicar | Producción local |
-| Clip faltante | Saltar o fallback configurado | Continuidad del rundown |
-| Mismo comando repetido | Deduplicar | Una sola acción real |
+| Event | Expected action | Preserve |
+| --- | --- | --- |
+| Camera disconnected | Placeholder and reconnect | Identity, scene and other sources' audio |
+| HTML blocked | Bounded worker restart | Program and other overlays |
+| Destination network lost | Reconnect that branch | Recording and other destinations |
+| Disk full | Stop affected recorder and alert | Broadcast and finalized files |
+| Audio plugin crash | Policy-controlled bypass or route mute | Engine and other buses |
+| GPU device lost | Attempt recovery; report interruption | Project and logs |
+| UI crash | Engine continues; UI reconnects in target architecture | Broadcast and recording |
+| Zoom permission revoked | Policy-controlled mute/freeze and explanation | Local production |
+| Missing clip | Skip or configured fallback | Rundown continuity |
+| Duplicate command | Deduplicate | Exactly one real action |
 
-No cortar automáticamente a una cámara inesperada por fallar otra. Política de fallback por fuente y por producción, con prioridad explícita.
+Do not automatically cut to an unexpected camera when another fails. Define per-source and per-production fallback priorities explicitly.
 
-## 14. Pruebas y criterios de aceptación
+## 14. Tests and acceptance criteria
 
-### 14.1 Capas de verificación
+### 14.1 Verification layers
 
-Unitarias para matemáticas de mezcla, transformaciones, grafo, reloj, ruteo, idempotencia y migraciones. Integración para pipelines reales y recuperación. End-to-end para operación completa con archivos de referencia. Hardware-in-loop para capturadoras, PTZ, tally, GPU y SDI. Pruebas de proveedor con cuentas autorizadas, separadas de CI público.
+Unit tests cover mixing math, transforms, graphs, clocks, routing, idempotency and migrations. Integration tests exercise real pipelines/recovery. End-to-end checks operate reference files. Hardware-in-loop covers capture, PTZ, tally, GPU and SDI. Provider tests use authorized accounts separately from public CI.
 
-Fixtures originales: barras con contador de frames, flash/beep sincronizado, alpha premultiplicado/no premultiplicado, clips VFR y CFR, distintas matrices de color, multicanal con tonos identificables, archivo corrupto y redes degradadas. Guardar seeds y configuración para reproducibilidad.
+Original fixtures include frame-counter bars, synchronized flash/beep, premultiplied/nonpremultiplied alpha, VFR/CFR clips, different color matrices, identifiable multichannel tones, corrupt files and degraded networks. Preserve seeds/configuration for reproducibility.
 
-### 14.2 Escenarios obligatorios
+### 14.2 Mandatory scenarios
 
-AT-001: producción 1080p con cámara, archivo, HTML transparente y audio; cortar, fundir, grabar y emitir a receptor local real.
-
-AT-002: cambiar preview sin afectar program; verificar por hash/contador de captura de salida.
-
-AT-003: overlays simultáneos y escena anidada sin ciclos; frame final comparado con tolerancia definida.
-
-AT-004: 2 h A/V y deriva con fuente de reloj diferente.
-
-AT-005: dos grabadores, múltiples destinos e ISO; detener una rama conserva otras.
-
-AT-006: fallos de red, disco, fuente, browser y UI según tabla de fallos.
-
-AT-007: mix-minus con señal exclusiva por participante y retorno de programa comprobado.
-
-AT-008: apertura del mismo paquete Windows/Linux y migración de esquema anterior.
-
-AT-009: carga de 1.000 entradas configuradas sin activarlas todas; medir tiempo y recursos.
-
-AT-010: 8 h perfil Producción y 72 h perfil Canal; reporte con máximos, percentiles, pérdidas y discontinuidades.
-
-AT-011: Wayland/X11: permiso de captura, cancelación, cambio de ventana y reinicio.
-
-AT-012: secretos ausentes de export, logs y crash report; API no autenticada rechazada.
-
-AT-013: teclado/MIDI generan una sola acción; feedback recuperado al reconectar.
-
-AT-014: schedule con eventos atrasados, reinicio y cambio de zona; sin duplicar acciones.
-
-AT-015: instalación en máquina limpia por SO, sin herramientas de desarrollo ni SDK opcionales; capacidades faltantes explicadas.
+- **AT-001:** 1080p camera, file, transparent HTML and audio; cut, fade, record and stream to a real local receiver.
+- **AT-002:** change Preview without affecting Program; verify output hashes/frame counters.
+- **AT-003:** simultaneous overlays and acyclic nested scenes; compare final frames with a defined tolerance.
+- **AT-004:** two-hour A/V/drift measurement with a source using another clock.
+- **AT-005:** dual recording, multiple destinations and ISO; stopping one branch preserves others.
+- **AT-006:** network, disk, source, browser and UI failures according to §13.
+- **AT-007:** mix-minus with participant-specific signals and verified Program returns.
+- **AT-008:** open the same package on Windows/Linux and migrate earlier schemas.
+- **AT-009:** load 1,000 configured inputs without activating them all; measure time/resources.
+- **AT-010:** eight-hour Production and 72-hour Channel profiles, reporting maxima, percentiles, losses and discontinuities.
+- **AT-011:** Wayland/X11 capture permissions, cancellation, window changes and restart.
+- **AT-012:** secrets absent from exports, logs and crash reports; reject unauthenticated API requests.
+- **AT-013:** keyboard/MIDI cause exactly one action and restore feedback on reconnect.
+- **AT-014:** late schedule events, restart and timezone changes without duplicate actions.
+- **AT-015:** clean-machine installation on each OS without development tools or optional SDKs; explain unavailable capabilities.
 
 ### 14.3 Definition of Done
 
-Cada requisito necesita implementación real, manejo de error, persistencia si aplica, prueba pertinente, documentación y estado por SO. Código que solo compila no está validado. CI Linux no certifica Windows ni hardware. No marcar una prueba manual como aprobada si no se ejecutó; registrar `not_run` y motivo.
+Each requirement needs real implementation, error handling, applicable persistence, relevant tests, documentation and per-OS status. Compilation alone is not validation. Linux CI does not certify Windows or hardware. Mark unexecuted manual checks `not_run` with a reason.
 
-Cada release adjunta manifest de versiones, SBOM, instaladores, changelog, matriz de capacidades, resultados y límites conocidos. La aceptación del producto completo requiere auditar todo el alcance.
+Every release includes versions, SBOM, installers, changelog, capability matrix, results and known limits. Complete-product acceptance requires auditing the full scope.
 
-## 15. Inventario de capacidades y trazabilidad
+## 15. Capability inventory and traceability
 
-Crear `docs/requirements.csv` con columnas `id,behavior,priority,windows_status,linux_status,test_id,evidence,dependency,notes,milestone`.
+Maintain `docs/requirements.csv` with `id,behavior,priority,windows_status,linux_status,test_id,evidence,dependency,notes,milestone`.
 
-Auditar manual oficial v29 y pantallas accesibles de una instalación autorizada. Registrar diferencias entre v29 y tabla comercial actual. Si la compra actual agrega funciones posteriores, no incorporarlas automáticamente a v29. Capturar nombres y comportamiento, no copiar recursos gráficos.
+Audit the reference product's official v29 manual and accessible screens in an authorized installation. Record differences between v29 and the current commercial comparison; do not silently add later features to the v29 reference. Record names/behavior without copying visual assets.
 
-Áreas a auditar: presets, controles de video, clocks, categorías, pause inputs, overlays, opciones de rendimiento y decoders, todas las variantes de entradas, layers, triggers, audio plugins y buses, tolerancia a fallos de grabación, salidas/key-fill, streaming por destino, LAN, shortcuts/activators, PTZ/tally, scripting, datos, multiview, social y telestrator. Exclusiones se marcan, no desaparecen.
+Audit presets, video controls, clocks, categories, input pause, overlays, performance/decoder options, every input type, layers, triggers, audio plugins/buses, recording fault tolerance, outputs/key-fill, per-destination streaming, LAN, shortcuts/activators, PTZ/tally, scripting, data, multiview, social tools and telestrator. Mark exclusions rather than removing them.
 
-La auditoría es primera tarea del proyecto; impide afirmar que una lista resumida de la página de compra es una especificación exhaustiva.
+This audit is the first product task; a summarized purchase-page feature list is not an exhaustive specification.
 
-## 16. Plan de implementación con entregas ejecutables
+## 16. Implementation milestones
 
-El [plan de ejecución](PLAN_EJECUCION.md) define dependencias, pruebas por hito y la aprobación del producto instalable.
+The [execution plan](EXECUTION_PLAN.md) defines dependencies, milestone tests and installable-product approval.
 
-### M0 — Inventario y spikes
+### M0 — Inventory and spikes
 
-Entregables: matriz, ADRs, probe de dependencias, test pattern audiovisual, benchmarks GPU/HTML, plan Zoom y hardware. Aceptación: G0/G1 en ambos SO y riesgos medidos. No invertir esta fase solo en mockups.
+Deliver the matrix, ADRs, dependency probes, audiovisual test pattern, GPU/HTML benchmarks and Zoom/hardware plans. Acceptance: G0/G1 on both OSes and measured risks. This phase must produce more than mockups.
 
-### M1 — Corte vertical operativo
+### M1 — Operational vertical slice
 
-Cámara + archivo + imagen/color + audio, preview/program, cut/fade, una escena con capas, un HTML, grabación y RTMP a receptor de prueba. Proyecto persistente, UI y diagnóstico básico. Aceptación: AT-001/002, prueba de 2 h del perfil Corte M1 y ensayos separados de desconexión de cámara y destino RTMP en ambos SO. Verificar continuidad de program y grabación y medir el desfase A/V.
+Camera, file, image/color, audio, Preview/Program, cut/fade, layered scene, HTML, persistent project, basic UI/diagnostics, recording and test-receiver RTMP. Pass AT-001/002, the two-hour M1 switching profile and separate camera/RTMP disconnection tests on both OSes. Measure A/V and recording/Program continuity.
 
-### M2 — Composición y audio de producción
+### M2 — Production composition and audio
 
-Ocho overlays, escenas anidadas, chroma/color, stinger/merge, buses, DSP, audio-follow-video y mix-minus. Aceptación: perfil Base de 2 h, AT-003/004, ruteo de mix-minus con señales identificables, alpha y ausencia de audio duplicado por escenas.
+Eight overlays, nested scenes, chroma/color, stinger/merge, buses, DSP, audio-follow-video and mix-minus. Pass the two-hour Base profile, AT-003/004, identifiable mix-minus routing, alpha checks and shared-source audio deduplication.
 
-### M3 — Transporte y salidas múltiples
+### M3 — Transport and multiple outputs
 
-NDI/SRT/RTSP, rutas externas, fullscreen, encoders/destinos independientes, segundo grabador e ISO. Fallos aislados y preflight de recursos. Validación de perfiles por backend.
+NDI/SRT/RTSP, external routes, fullscreen, independent encoders/destinations, second recorder and ISO. Isolate failures, provide resource preflight and validate profiles per backend.
 
-### M4 — Reuniones
+### M4 — Meetings
 
-Zoom validado por SO, Teams NDI y Meet captura, identidad de participantes, pantalla compartida y retorno. Sin prometer controles que el proveedor no expone. AT-007 y casos de permisos/reconexión.
+Platform-verified Zoom, Teams NDI and Meet capture; participant identity, screen sharing and returns. Do not promise controls providers do not expose. Pass AT-007 and permission/reconnect scenarios.
 
-### M5 — Operación de canal y control
+### M5 — Channel operation and control
 
-Rundown, programación, fallback, macros, datos, control remoto, MIDI, PTZ, tally y monitor LAN. Prueba Canal 72 h.
+Rundown, scheduling, fallback, macros, data, remote control, MIDI, PTZ, tally and LAN monitoring. Pass the 72-hour Channel profile.
 
-### M6 — Cobertura avanzada y certificación
+### M6 — Advanced coverage and certification
 
-Telestrator, virtual sets, cámara virtual, SDI/key-fill, plugins, legacy y adaptadores restantes. Certificación Windows/Linux y hardware acordado, cierre de matriz de requisitos, instalación limpia, guía de operación y ensayo de los cuatro flujos de producción. El responsable de producto aprueba la versión final contra §1 y el plan de ejecución.
+Telestrator, virtual sets, virtual camera, SDI/key-fill, plugins, legacy and remaining adapters. Certify Windows/Linux and agreed hardware, close the requirement matrix, verify clean installs, supply operations documentation and rehearse all four production workflows. Product-owner approval follows §1 and the execution plan.
 
-El orden puede ajustarse mediante ADR por dependencias; nunca declarar funciones futuras como completadas. No existe una estimación temporal confiable antes de M0. Tras cada milestone, recalcular alcance restante por complejidad y evidencia.
+Dependencies may change the sequence through ADRs; never mark future features complete. Estimates are unreliable before M0. Reassess remaining work from complexity/evidence after each milestone.
 
-## 17. Organización del repositorio
+## 17. Target repository organization
+
+This is the target architecture, not a statement that all directories already exist:
 
 ```text
 apps/desktop/
@@ -573,111 +557,110 @@ AGENTS.md
 README.md
 ```
 
-Builds de desarrollo y release, presets por SO y compiladores. Dependencias fijadas por versión/hash; no descargar SDK propietarios sin autorización o términos aceptados. Instalar extras por rutas documentadas y detectarlos sin hardcodear carpetas personales.
+Provide development/release builds and OS/compiler presets. Pin dependencies by version/hash. Do not download proprietary SDKs without authorization or accepted terms. Document optional installation and detect components without hardcoded personal folders.
 
-CI: format/lint, compile y unitarias en Windows/Linux; integración software con fixtures; sanitizers en jobs compatibles. GPU/SDK/hardware en runners dedicados y con artefactos de diagnóstico. Instalar en máquina limpia antes de release. No presentar fallback de software como benchmark del backend GPU.
+CI targets formatting/lint, compilation and unit tests on Windows/Linux, software integration fixtures, and supported sanitizer jobs. GPU/SDK/hardware jobs use dedicated runners with diagnostic artifacts. Test clean installation before release. A software fallback is not a GPU benchmark.
 
-## 18. Distribución y licencias
+## 18. Distribution and licensing
 
-Instalador Windows y paquete Linux nativo objetivo; AppImage/Flatpak solo después de comprobar acceso a GPU, dispositivos, SDK y permisos. Motor headless opcional no implica que la captura de escritorio funcione sin sesión gráfica.
+Target a Windows installer and native Linux package. Consider AppImage/Flatpak only after validating GPU, device, SDK and permission access. Optional headless engine operation does not imply desktop capture without a graphical session.
 
-Inventario de licencias para Qt, GStreamer/plugins, FFmpeg si se utiliza, CEF, NDI, Zoom, codecs y SDK de fabricantes. Fijar política de linking y redistribución por componente. ASIO, drivers de cámara virtual y plugins no se incluyen por mera disponibilidad técnica. SBOM y avisos de terceros en release.
+Inventory licenses for Qt, GStreamer/plugins, any FFmpeg use, CEF, NDI, Zoom, codecs and manufacturer SDKs. Define linking/redistribution policy per component. Technical availability alone does not authorize bundling ASIO, virtual-camera drivers or plugins. Include SBOM and third-party notices.
 
-No firmar binarios con certificados inexistentes; documentar distribución de desarrollo y ruta para firma real. Actualizaciones nunca reinician aplicación durante emisión sin decisión explícita del operador.
+Do not claim signing without a real certificate. Document unsigned development distribution and a real signing plan. Updates must not restart an on-air application without an explicit operator decision.
 
-## 19. Riesgos y decisiones pendientes
+## 19. Risks and pending decisions
 
-| Riesgo | Impacto | Resolución requerida |
-|---|---|---|
-| Copias CPU/GPU excesivas | Frames tardíos y calor | Benchmark G2 antes de escalar |
-| SDK Zoom y políticas | Integración bloqueada/costosa | Spike y ruta SDK/RTMS validada |
-| Drivers distintos | Capacidad variable por entorno | Matriz por equipo y backend |
-| HTML pesado | Consumo o crash | Aislamiento, cuotas y fallback |
-| Deriva de audio | Programa desincronizado | Reloj, resampling y pruebas largas |
-| Sesiones de encoder | Salidas no inician | Preflight y fallback explícito |
-| UI extensa sin motor | Producto aparente | Cortes verticales reales |
-| Alcance legacy no auditado | Cobertura incompleta | Inventario trazable |
-| Licencias | Distribución inviable | ADR por dependencia |
-| Automatización inesperada | Cambio erróneo al aire | Dry-run, idempotencia y permisos |
+| Risk | Impact | Required resolution |
+| --- | --- | --- |
+| Excess CPU/GPU copies | Late frames and heat | G2 benchmark before scaling |
+| Zoom SDK/policies | Blocked or costly integration | Validated SDK/RTMS spike |
+| Driver differences | Environment-dependent support | Device/backend matrix |
+| Heavy HTML | Resource use or crashes | Isolation, quotas and fallback |
+| Audio drift | Unsynchronized Program | Clocking, resampling and long tests |
+| Encoder-session limits | Outputs fail to start | Preflight and explicit fallback |
+| Extensive UI without an engine | Apparent rather than real functionality | Runnable vertical slices |
+| Unaudited legacy scope | Incomplete coverage | Traceable inventory |
+| Licensing | Distribution blocked | Per-dependency ADR |
+| Unexpected automation | Incorrect on-air changes | Dry-run, idempotency and permissions |
 
-Pendientes que no bloquean M0: nombre definitivo, GPU principal, capturadoras a certificar, cantidad habitual de fuentes activas y resolución prioritaria. Defaults: app de escritorio local, Windows/Linux x86-64, 1080p primero, datos locales, sin cuenta obligatoria ni telemetría.
+Final name, primary GPU, certified capture devices, typical active-source count and priority resolution do not block M0. Defaults: local desktop application, Windows/Linux x86-64, 1080p first, local data, no mandatory account and no telemetry.
 
-## 20. Instrucciones obligatorias para Codex
+## 20. Instructions for Codex contributors
 
-1. Leer este documento completo y cualquier AGENTS.md existente antes de modificar el repositorio.
-2. Inspeccionar archivos existentes y conservar cambios del usuario. Si el repo está vacío, crear esqueleto mínimo; no reescribir un proyecto existente sin necesidad.
-3. Crear `docs/progress.md`, `docs/requirements.csv` y ADRs. Separar hechos verificados, objetivos e hipótesis.
-4. Empezar por M0 y después M1. No intentar implementar todo en una sola respuesta ni resolver el PRD con una maqueta.
-5. Entregar funcionalidad audiovisual real en cada corte vertical. Las pruebas de stream usan un receptor local; no emitir públicamente por defecto.
-6. No fabricar métricas ni estados de conexión. Usar fixtures solo en modo de prueba identificado.
-7. Conservar interfaz compartida y adaptadores por SO; no contaminar núcleo con includes Windows no protegidos.
-8. No inventar APIs de proveedores. Consultar documentación oficial actual cuando se implemente cada integración.
-9. No incluir credenciales ni SDK restringidos en git. Si falta dependencia externa, producir probe y mensaje accionable; continuar con trabajo independiente.
-10. Mantener build y pruebas pertinentes; registrar plataforma no ejecutada. No afirmar prueba Windows por ejecutar cross-compilation Linux.
-11. Documentar comportamiento de errores y recuperación al implementar, no como tarea final.
-12. Final de cada sesión: qué cambió, cómo ejecutarlo, qué se probó, limitaciones y siguiente tarea concreta. Actualizar progreso sin marcar pendientes como hechos.
-13. Cuando el contexto se agote, dejar checkpoint del repo y estado reproducible. Reanudar por el primer requisito incompleto, sin rehacer todo.
-14. No rebajar alcance por comodidad. Proponer cambios mediante ADR y dejar la matriz actualizada si aparecen bloqueos técnicos.
+1. Read this specification and any applicable AGENTS.md before modifying the repository.
+2. Inspect existing files and preserve user changes. Create a minimal skeleton only for an empty repository; do not unnecessarily replace an existing project.
+3. Maintain progress, requirements and ADRs, separating verified facts, targets and hypotheses.
+4. Begin with M0 and M1. Do not attempt the entire PRD in one response or substitute a mockup for implementation.
+5. Deliver real media functionality in each vertical slice. Use local stream receivers; do not broadcast publicly by default.
+6. Never fabricate metrics or connection states. Identify fixture/test modes explicitly.
+7. Keep shared interfaces and OS adapters; guard platform-specific includes.
+8. Do not invent provider APIs. Consult current official documentation when implementing integrations.
+9. Keep credentials and restricted SDKs out of Git. For missing dependencies, provide a probe and actionable message while continuing independent work.
+10. Maintain the build and relevant tests. Record untested platforms; Linux cross-compilation does not prove Windows execution.
+11. Document failure/recovery behavior during implementation.
+12. At handoff, state changes, execution steps, tests, limits and the next concrete task. Update progress without turning pending work into claimed results.
+13. Leave a reproducible checkpoint when context runs low; resume from the first incomplete requirement without restarting completed work.
+14. Do not reduce scope for convenience. Record technical changes in ADRs and update the matrix when blockers arise.
 
-### Prompt inicial sugerido
-
-```text
-Implementa el proyecto definido en PRD_LiveForge.md.
-Primero inspecciona el workspace y lee instrucciones existentes.
-Trabaja en M0 y el primer corte vertical de M1; el objetivo es un
-motor audiovisual real multiplataforma, no una maqueta.
-Documenta arquitectura y matriz de capacidades; prueba test pattern,
-audio, compositor y grabación en la plataforma disponible.
-Configura build/CI para Windows 11 y Ubuntu 24.04 x86-64.
-Declara con precisión qué plataforma y hardware pudiste probar.
-Continúa por tareas implementables hasta dejar un corte ejecutable.
-No uses emisiones públicas ni credenciales reales como defaults.
-Actualiza docs/progress.md con comandos, evidencia y próximo paso.
-```
-
-### Prompt de continuación
+### Suggested initial prompt
 
 ```text
-Lee PRD_LiveForge.md, AGENTS.md, docs/progress.md y los ADRs.
-Revisa el estado real del repositorio. Continúa con el primer
-requisito incompleto del milestone actual. Mantén el alcance y
-los contratos existentes; implementa, ejecuta pruebas pertinentes
-y actualiza evidencia. No reemplaces integraciones reales por mocks.
+Implement the project in PRD_LiveForge.md.
+Inspect the workspace and read existing instructions first.
+Work on M0 and the first M1 vertical slice: a real cross-platform
+audiovisual engine, not a mockup. Document architecture and capabilities.
+Test a pattern, audio, composition and recording on the available platform.
+Configure Windows 11 and Ubuntu 24.04 x86-64 builds/CI.
+State exactly which platforms and hardware were tested.
+Continue implementable tasks until there is a runnable slice.
+Do not use public broadcasts or real credentials as defaults.
+Update docs/progress.md with commands, evidence and next steps.
 ```
 
-## 21. Backlog inicial concreto
+### Suggested continuation prompt
 
-| ID | Tarea | Dependencia | Cierre observable |
-|---|---|---|---|
-| BOOT-01 | Inventario del repo y toolchain | Ninguna | Informe reproducible |
-| BOOT-02 | Presets CMake y CI dos SO | BOOT-01 | Build en ambos runners |
-| BOOT-03 | Esquemas Project/Command | BOOT-01 | Validación y casos inválidos |
-| ENG-01 | Reloj monotónico y FPS racional | BOOT-02 | Pruebas de scheduler |
-| ENG-02 | Test pattern y tono PCM | ENG-01 | Archivo real verificable |
-| ENG-03 | Source lifecycle y bounded queues | ENG-01 | Fallo aislado de fuente |
-| GPU-01 | Renderer baseline ambos SO | ENG-02 | Frame compuesto real |
-| IO-01 | Cámara y archivo | ENG-03 | Captura y reproducción reales |
-| AUD-01 | Mixer master y resampleo | ENG-02 | Tonos y medición A/V |
-| REC-01 | Grabación tolerante a fallos | GPU-01/AUD-01 | Segmentos reproducibles |
-| UI-01 | Preview/program y CUT/FADE | GPU-01 | Salida cambia por comando |
-| WEB-01 | CEF alpha aislado | GPU-01 | Overlay real y crash aislado |
-| NET-01 | RTMP a receptor local | REC-01 | Stream recibido y analizado |
-| PROJ-01 | Guardado/load y relink | BOOT-03 | Roundtrip y rutas cruzadas |
-| QA-01 | Ensayo Corte M1 y diagnóstico | M1 integrado | Reporte por SO con 2 h, sincronía y aislamiento de fallos |
+```text
+Read PRD_LiveForge.md, applicable AGENTS.md files, docs/progress.md and ADRs.
+Inspect the actual repository state. Continue the first incomplete
+requirement in the current milestone. Preserve scope and contracts;
+implement, run relevant tests and update evidence.
+Do not replace real integrations with mocks.
+```
 
-## 22. Fuentes y control de vigencia
+## 21. Initial concrete backlog
 
-Consultadas el 3 de diciembre de 2026. Los requisitos propuestos de arquitectura, UX, rendimiento y etapas son decisiones de este proyecto; no deben atribuirse a estos proveedores.
+| ID | Task | Dependency | Observable completion |
+| --- | --- | --- | --- |
+| BOOT-01 | Repository/toolchain inventory | None | Reproducible report |
+| BOOT-02 | CMake presets and two-OS CI | BOOT-01 | Builds on both runners |
+| BOOT-03 | Project/Command schemas | BOOT-01 | Valid/invalid case checks |
+| ENG-01 | Monotonic clock and rational FPS | BOOT-02 | Scheduler tests |
+| ENG-02 | Video pattern and PCM tone | ENG-01 | Verifiable real file |
+| ENG-03 | Source lifecycle and bounded queues | ENG-01 | Isolated source failure |
+| GPU-01 | Baseline renderer on both OSes | ENG-02 | Real composited frame |
+| IO-01 | Camera and file ingest | ENG-03 | Real capture/playback |
+| AUD-01 | Master mixer and resampling | ENG-02 | Tones and measured A/V |
+| REC-01 | Fault-tolerant recording | GPU-01/AUD-01 | Playable segments |
+| UI-01 | Preview/Program and CUT/FADE | GPU-01 | Commands change output |
+| WEB-01 | Isolated CEF alpha | GPU-01 | Real overlay and isolated crash |
+| NET-01 | Local-receiver RTMP | REC-01 | Received/analyzed stream |
+| PROJ-01 | Save/load and relink | BOOT-03 | Round trip and cross-platform paths |
+| QA-01 | M1 switching rehearsal/diagnostics | Integrated M1 | Two-hour per-OS sync/fault report |
 
-- NDI, plataformas y dependencias: https://docs.ndi.video/all/developing-with-ndi/sdk/platform-considerations
-- NDI, SDK y diferencia entre formatos recibidos/emitidos: https://ndi.video/for-developers/ndi-sdk/
-- GStreamer, plugin Vulkan: https://gstreamer.freedesktop.org/documentation/vulkan/index.html
-- Zoom, Meeting SDK: https://developers.zoom.us/docs/meeting-sdk/
-- Zoom, raw media Windows: https://developers.zoom.us/docs/meeting-sdk/windows/default-ui/advanced-features/raw-data/
-- Zoom, raw media Linux: https://developers.zoom.us/docs/meeting-sdk/linux/default-ui/advanced-features/raw-data/
-- Zoom, Linux y políticas de uso: https://developers.zoom.us/docs/meeting-sdk/linux/
-- Zoom, RTMS y coste/limitaciones: https://developers.zoom.us/docs/rtms/
-- Teams, producción NDI/SDI: https://learn.microsoft.com/en-us/microsoftteams/use-ndi-in-meetings
-- Google, anuncio de discontinuación de Meet Media API: https://developers.google.com/workspace/meet/release-notes
+## 22. Sources and currency
 
-Revalidar documentación de SDK y permisos al implementar; no asumir que su comportamiento permanecerá igual. La combinación exacta Qt/GStreamer/CEF/GPU y sus licencias aún requiere los ADRs de M0.
+The original specification records a December 3, 2026 source review. Architecture, UX, performance and milestone proposals are project decisions, not vendor promises. The English revision preserves that dated record rather than asserting a new provider audit.
+
+- [NDI platform considerations](https://docs.ndi.video/all/developing-with-ndi/sdk/platform-considerations)
+- [NDI SDK and supported formats](https://ndi.video/for-developers/ndi-sdk/)
+- [GStreamer Vulkan plugin](https://gstreamer.freedesktop.org/documentation/vulkan/index.html)
+- [Zoom Meeting SDK](https://developers.zoom.us/docs/meeting-sdk/)
+- [Zoom Windows raw media](https://developers.zoom.us/docs/meeting-sdk/windows/default-ui/advanced-features/raw-data/)
+- [Zoom Linux raw media](https://developers.zoom.us/docs/meeting-sdk/linux/default-ui/advanced-features/raw-data/)
+- [Zoom Linux SDK and policies](https://developers.zoom.us/docs/meeting-sdk/linux/)
+- [Zoom RTMS](https://developers.zoom.us/docs/rtms/)
+- [Teams NDI/SDI production](https://learn.microsoft.com/en-us/microsoftteams/use-ndi-in-meetings)
+- [Google Meet release notes](https://developers.google.com/workspace/meet/release-notes)
+
+Revalidate SDK documentation and permissions when implementing integrations. The exact Qt/GStreamer/CEF/GPU combination and licensing still require M0 ADRs.

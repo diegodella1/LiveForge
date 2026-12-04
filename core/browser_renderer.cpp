@@ -1,9 +1,59 @@
 #include "browser_renderer.h"
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+
+void BrowserRenderer::input(const QVariantMap &event)
+{
+    if (process_ && process_->state() == QProcess::Running)
+        process_->write(QJsonDocument(QJsonObject::fromVariantMap(event)).toJson(QJsonDocument::Compact) + '\n');
+}
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QDir>
+#include <QFileInfo>
 #include <QProcess>
 #include <QStandardPaths>
+
+namespace {
+QString browserExecutable()
+{
+#if defined(Q_OS_WIN)
+    for (const auto &root : {qEnvironmentVariable("ProgramFiles(x86)"), qEnvironmentVariable("ProgramFiles"),
+                             qEnvironmentVariable("LOCALAPPDATA")}) {
+        for (const auto &name : {QStringLiteral("Microsoft/Edge/Application/msedge.exe"),
+                                 QStringLiteral("Google/Chrome/Application/chrome.exe")}) {
+            const auto path = QDir(root).filePath(name);
+            if (!root.isEmpty() && QFileInfo::exists(path))
+                return path;
+        }
+    }
+#endif
+    for (const auto &name : {QStringLiteral("chromium"), QStringLiteral("google-chrome"),
+                             QStringLiteral("msedge"), QStringLiteral("chrome")}) {
+        const auto path = QStandardPaths::findExecutable(name);
+        if (!path.isEmpty())
+            return path;
+    }
+    return {};
+}
+
+QString pythonExecutable()
+{
+#if defined(Q_OS_WIN)
+    const auto bundled = QCoreApplication::applicationDirPath() + QStringLiteral("/python.exe");
+    if (QFileInfo::exists(bundled))
+        return bundled;
+#endif
+    for (const auto &name : {QStringLiteral("python3"), QStringLiteral("python")}) {
+        const auto path = QStandardPaths::findExecutable(name);
+        if (!path.isEmpty())
+            return path;
+    }
+    return {};
+}
+}
 
 BrowserRenderer::BrowserRenderer(QObject *parent) : QObject(parent)
 {
@@ -20,13 +70,7 @@ BrowserRenderer::~BrowserRenderer()
 
 bool BrowserRenderer::available()
 {
-#if defined(Q_OS_LINUX)
-    return !QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty()
-        && (!QStandardPaths::findExecutable(QStringLiteral("chromium")).isEmpty()
-            || !QStandardPaths::findExecutable(QStringLiteral("google-chrome")).isEmpty());
-#else
-    return false;
-#endif
+    return !pythonExecutable().isEmpty() && !browserExecutable().isEmpty();
 }
 
 void BrowserRenderer::start(const QUrl &page)
@@ -34,7 +78,7 @@ void BrowserRenderer::start(const QUrl &page)
     stop();
     QFile script(QStringLiteral(":/workers/browser/render.py"));
     if (!available() || !script.open(QIODevice::ReadOnly)) {
-        emit failed(tr("Browser sources require Chromium and Python 3 on Linux."));
+        emit failed(tr("Browser sources require Edge or Chrome/Chromium and the Python browser runtime."));
         return;
     }
 
@@ -42,7 +86,10 @@ void BrowserRenderer::start(const QUrl &page)
     QProcessEnvironment environment;
     const auto system = QProcessEnvironment::systemEnvironment();
     for (const auto &key : {QStringLiteral("PATH"), QStringLiteral("LANG"), QStringLiteral("LC_ALL"),
-                            QStringLiteral("HOME"), QStringLiteral("XDG_RUNTIME_DIR")}) {
+                            QStringLiteral("HOME"), QStringLiteral("XDG_RUNTIME_DIR"),
+                            QStringLiteral("SystemRoot"), QStringLiteral("WINDIR"),
+                            QStringLiteral("TEMP"), QStringLiteral("TMP"), QStringLiteral("USERPROFILE"),
+                            QStringLiteral("LOCALAPPDATA"), QStringLiteral("APPDATA")}) {
         if (system.contains(key))
             environment.insert(key, system.value(key));
     }
@@ -55,9 +102,10 @@ void BrowserRenderer::start(const QUrl &page)
         const auto error = QString::fromUtf8(process_->readAllStandardError().trimmed().left(300));
         fail(error.isEmpty() ? tr("The browser renderer stopped.") : error);
     });
-    watchdog_.start(12000);
-    process_->start(QStandardPaths::findExecutable(QStringLiteral("python3")),
-        {QStringLiteral("-c"), QString::fromUtf8(script.readAll()), page.isLocalFile() ? page.toLocalFile() : QString::fromUtf8(page.toEncoded())});
+    watchdog_.start(30000);
+    process_->start(pythonExecutable(),
+        {QStringLiteral("-u"), QStringLiteral("-c"), QString::fromUtf8(script.readAll()),
+         page.isLocalFile() ? page.toLocalFile() : QString::fromUtf8(page.toEncoded()), browserExecutable()});
 }
 
 void BrowserRenderer::stop(bool wait)
@@ -75,7 +123,12 @@ void BrowserRenderer::stop(bool wait)
     }
     if (!wait)
         connect(process, &QProcess::finished, process, &QObject::deleteLater);
+#if defined(Q_OS_WIN)
+    process->write("quit\n");
+    process->closeWriteChannel();
+#else
     process->terminate();
+#endif
     if (wait) {
         if (!process->waitForFinished(2500)) {
             process->kill();
@@ -103,13 +156,24 @@ void BrowserRenderer::readFrames()
             fail(tr("The browser exceeded the frame size limit."));
         return;
     }
-    const auto start = end == 0 ? 0 : data_.lastIndexOf('\n', end - 1) + 1;
-    if (end - start > limit) {
+    if (data_.size() > limit) {
         fail(tr("The browser exceeded the frame size limit."));
         return;
     }
-    const auto image = QImage::fromData(QByteArray::fromBase64(data_.sliced(start, end - start)), "PNG");
+    QByteArray latest;
+    for (const auto &line : data_.first(end).split('\n')) {
+        if (line.startsWith('{')) {
+            const auto event = QJsonDocument::fromJson(line).object();
+            if (event.value("event") == "browser-started")
+                emit started(event.value("pid").toInteger());
+        } else if (!line.isEmpty()) {
+            latest = line;
+        }
+    }
     data_.remove(0, end + 1);
+    if (latest.isEmpty())
+        return;
+    const auto image = QImage::fromData(QByteArray::fromBase64(latest), "PNG");
     if (image.size() != QSize(960, 540)) {
         fail(tr("The browser returned an invalid frame."));
         return;
