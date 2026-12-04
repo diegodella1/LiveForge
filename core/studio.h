@@ -52,6 +52,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantMap audioLevels READ audioLevels NOTIFY meterChanged)
     Q_PROPERTY(QVariantList extraLayers READ extraLayers NOTIFY sceneChanged)
     Q_PROPERTY(QVariantList layerTransforms READ layerTransforms NOTIFY sceneChanged)
+    Q_PROPERTY(QVariantList layerColors READ layerColors NOTIFY sceneChanged)
     Q_PROPERTY(QVariantMap scene READ scene NOTIFY sceneChanged)
     Q_PROPERTY(int sceneEditorIndex READ sceneEditorIndex NOTIFY sceneChanged)
     Q_PROPERTY(int sceneEditorSlot READ sceneEditorSlot NOTIFY sceneChanged)
@@ -125,6 +126,7 @@ public:
     QVariantMap scene() const;
     QVariantList extraLayers() const;
     QVariantList layerTransforms() const;
+    QVariantList layerColors() const;
     bool sceneEditable() const;
     int sceneEditorIndex() const { return sceneEditorIndex_; }
     int sceneEditorSlot() const { return sceneSlots[sceneEditorIndex_]; }
@@ -203,6 +205,7 @@ public:
     Q_INVOKABLE void removeScene(int slot);
     Q_INVOKABLE void configureLayer(int row, int source, int size, int x, int y, int opacity, bool visible);
     Q_INVOKABLE void transformLayer(int layer, int left, int top, int right, int bottom, int rotation);
+    Q_INVOKABLE void adjustLayerColor(int layer, int brightness, int contrast, int saturation, int hue, bool bypass);
     Q_INVOKABLE void swapLayers();
     Q_INVOKABLE void beginSceneEdit();
     Q_INVOKABLE void endSceneEdit();
@@ -365,10 +368,22 @@ private:
         bool operator==(const LayerTransform &) const = default;
     };
 
+    struct LayerColor {
+        int brightness = 0;
+        int contrast = 100;
+        int saturation = 100;
+        int hue = 0;
+        bool bypass = false;
+        bool valid() const;
+        QVariantMap values() const;
+        bool operator==(const LayerColor &) const = default;
+    };
+
     struct SceneLayout {
         Scene composition;
         std::array<Layer, 2> layers{};
         std::array<LayerTransform, sceneBranchCount> transforms{};
+        std::array<LayerColor, sceneBranchCount> colors{};
         bool references(int source) const;
         Layer layerAt(int branch) const;
         bool operator==(const SceneLayout &) const = default;

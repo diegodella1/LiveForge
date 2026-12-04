@@ -1,0 +1,40 @@
+name: Measure sustained Program and ISO sync
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/sustained-sync.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu-software:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools and media runtime
+        run: |
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y \
+            ninja-build qt6-base-dev qt6-declarative-dev ffmpeg \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+      - name: Compile release binary
+        run: cmake --preset release && cmake --build --preset release
+      - name: Compare synthetic pulses for 30 minutes
+        run: |
+          set -o pipefail
+          python3 tools/verify_sync.py build/liveforge build/sustained-sync \
+            --seconds 1800 --period 30 --compare-iso 2>&1 | tee build/sustained-sync.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-program-iso-sync
+          path: |
+            build/sustained-sync.log
+            build/sustained-sync/sync-report.json
+            build/sustained-sync/*.timeline.json

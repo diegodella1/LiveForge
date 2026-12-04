@@ -77,7 +77,9 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 
 La lista admite una imagen de reemplazo cargada de antemano. Si se agota tras un fallo, la imagen pasa a Program y se conserva hasta la próxima toma. Quedan los respaldos de video y los reintentos del perfil Canal. [Prueba de programación y recuperación](tools/verify_rundown.py)
 
-Después de la 0.30, los atajos de la mesa se pueden asignar y guardar desde **Tools**. La prueba local acciona Program desde el teclado, detecta conflictos, recupera las asignaciones y comprueba que abrir el editor suspenda las acciones al aire. Quedan los atajos globales, las asignaciones a fuentes y el ensayo con MIDI.
+**Candidato 0.31.** Los atajos de la mesa se pueden asignar y guardar desde **Tools**. La prueba local acciona Program desde el teclado, detecta conflictos, recupera las asignaciones y comprueba que abrir el editor suspenda las acciones al aire. Quedan los atajos globales, las asignaciones a fuentes y el ensayo con MIDI.
+
+El editor de capas incorpora brillo, contraste, saturación y tono en Preview, con bypass y deshacer por capa. El ensayo comprueba la transparencia en Program y la recuperación de los ajustes al reabrir el proyecto. Quedan chroma/luma key, scopes y LUT. [Prueba de composición](tools/verify_scene.py)
 
 **Ensayos pendientes.** Repetir el ensayo combinado bajo carga sostenida, medir sincronía y probar la ruta multicámara con pantalla en ambos escritorios. Verificar los dispositivos dedicados para los retornos y completar las rutas de transporte del perfil Producción.
 

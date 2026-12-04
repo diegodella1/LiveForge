@@ -226,7 +226,7 @@ bool Studio::attachMediaInput(MediaInput &input)
                 const auto gate = outlet + "_gate";
                 graph += QStringLiteral(
                     "image. ! valve name=%1 drop=true drop-mode=transform-to-gap "
-                    "! videocrop name=%2_crop ! videoflip name=%2_rotate "
+                    "! videocrop name=%2_crop ! videoflip name=%2_rotate ! videobalance name=%2_color "
                     "! videoscale ! video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1 "
                     "! queue name=%2 max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
                 ).arg(gate, outlet);

@@ -50,6 +50,7 @@ constexpr int legacyProjectVersion = 1;
 constexpr int trimProjectVersion = 2;
 constexpr int rundownProjectVersion = 3;
 constexpr int fallbackProjectVersion = 4;
+constexpr int colorProjectVersion = 5;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
@@ -324,7 +325,7 @@ bool Studio::start()
             graph += QStringLiteral(
                 "input-selector name=%1 sync-streams=false "
                 "! valve name=%1_gate drop=true drop-mode=forward-sticky-events "
-                "! videocrop name=%1_crop ! videoflip name=%1_rotate "
+                "! videocrop name=%1_crop ! videoflip name=%1_rotate ! videobalance name=%1_color "
                 "! videoscale ! video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1 "
                 "! queue max-size-buffers=3 leaky=downstream ! %2.sink_%3 "
                 "queue name=%1_nested max-size-buffers=3 max-size-bytes=0 max-size-time=0 leaky=downstream "
@@ -844,6 +845,38 @@ void Studio::transformLayer(int layer, int left, int top, int right, int bottom,
     applySceneEdit(layout);
 }
 
+bool Studio::LayerColor::valid() const
+{
+    return brightness >= -100 && brightness <= 100 && contrast >= 0 && contrast <= 200
+        && saturation >= 0 && saturation <= 200 && hue >= -100 && hue <= 100;
+}
+
+QVariantMap Studio::LayerColor::values() const
+{
+    return {{"brightness", brightness}, {"contrast", contrast}, {"saturation", saturation},
+            {"hue", hue}, {"bypass", bypass}};
+}
+
+QVariantList Studio::layerColors() const
+{
+    QVariantList values;
+    for (const auto &color : scenes_[sceneEditorIndex_].colors)
+        values.append(color.values());
+    return values;
+}
+
+void Studio::adjustLayerColor(int layer, int brightness, int contrast, int saturation, int hue, bool bypass)
+{
+    if (!sceneEditable() || layer < 0 || layer >= sceneBranchCount)
+        return;
+    const LayerColor color{brightness, contrast, saturation, hue, bypass};
+    if (!color.valid())
+        return;
+    SceneLayout layout = scenes_[sceneEditorIndex_];
+    layout.colors[layer] = color;
+    applySceneEdit(layout);
+}
+
 QVariantList Studio::layerValues(const std::array<Layer, 2> &layers)
 {
     QVariantList values;
@@ -874,6 +907,7 @@ void Studio::swapLayers()
     SceneLayout layout = scenes_[sceneEditorIndex_];
     std::swap(layout.layers[0], layout.layers[1]);
     std::swap(layout.transforms[2], layout.transforms[3]);
+    std::swap(layout.colors[2], layout.colors[3]);
     applySceneEdit(layout);
 }
 
@@ -1161,6 +1195,18 @@ bool Studio::applyScene(int index)
             g_object_set(rotate, "video-direction", transform.rotation, nullptr);
         gst_object_unref(rotate);
     };
+    const auto configureColor = [](GstElement *container, const QByteArray &name, const LayerColor &settings) {
+        const auto color = settings.bypass ? LayerColor{} : settings;
+        auto *filter = element(container, (name + "_color").constData());
+        for (const auto &[property, value] : {std::pair{"brightness", color.brightness}, {"contrast", color.contrast},
+                                              {"saturation", color.saturation}, {"hue", color.hue}}) {
+            double previous = 0;
+            g_object_get(filter, property, &previous, nullptr);
+            if (previous != value / 100.0)
+                g_object_set(filter, property, value / 100.0, nullptr);
+        }
+        gst_object_unref(filter);
+    };
     for (int branch = 0; branch < sceneBranchCount; ++branch) {
         const auto layer = entry.layerAt(branch);
         activate(layer.source < 0 ? blackSource : layer.source, branch);
@@ -1168,8 +1214,10 @@ bool Studio::applyScene(int index)
         const bool still = selected && selected->hasAlpha() && selected->bin;
         const bool visible = layer.source >= 0 && layer.visible;
         const auto &transform = entry.transforms[branch];
+        const auto &color = entry.colors[branch];
         const auto name = sceneInputName(index, branch).toLatin1();
         configureTransform(pipeline_, name, transform);
+        configureColor(pipeline_, name, color);
         const auto padName = QByteArray("sink_") + QByteArray::number(branch);
         auto *pad = gst_element_get_static_pad(compositor, padName.constData());
         place(pad, layer, branch, visible && !still, transform);
@@ -1180,8 +1228,10 @@ bool Studio::applyScene(int index)
             if (link.gate)
                 place(link.pad, layer, branch, visible && input.get() == selected, transform);
         }
-        if (still)
+        if (still) {
             configureTransform(selected->bin, name + "_out", transform);
+            configureColor(selected->bin, name + "_out", color);
+        }
     }
     gst_object_unref(compositor);
     updateSceneActivity(true);
@@ -3062,9 +3112,16 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     };
     QJsonArray playlist;
     const bool hasFallback = !playlistFallbackId_.isEmpty();
-    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback;
+    const bool hasColor = std::any_of(scenes_.cbegin(), scenes_.cend(), [](const auto &scene) {
+        return !scene.id.isEmpty() && std::any_of(scene.colors.cbegin(), scene.colors.cend(), [](const auto &color) {
+            return color != LayerColor{};
+        });
+    });
+    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor;
     int projectVersion = planned ? rundownProjectVersion : legacyProjectVersion;
-    if (hasFallback)
+    if (hasColor)
+        projectVersion = colorProjectVersion;
+    else if (hasFallback)
         projectVersion = fallbackProjectVersion;
     for (const auto &entry : playlist_) {
         const auto path = relative(entry.path);
@@ -3116,7 +3173,14 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         QJsonArray transforms;
         for (const auto &transform : entry.transforms)
             transforms.append(QJsonObject::fromVariantMap(transform.values()));
-        return QJsonObject{{"scene", settings}, {"extraLayers", layers}, {"transforms", transforms}};
+        QJsonObject serialized{{"scene", settings}, {"extraLayers", layers}, {"transforms", transforms}};
+        if (std::any_of(entry.colors.cbegin(), entry.colors.cend(), [](const auto &color) { return color != LayerColor{}; })) {
+            QJsonArray colors;
+            for (const auto &color : entry.colors)
+                colors.append(QJsonObject::fromVariantMap(color.values()));
+            serialized.insert("colors", colors);
+        }
+        return serialized;
     };
     const auto first = serializeScene(scenes_[0]);
     QJsonArray sceneCollection;
@@ -3216,7 +3280,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= fallbackProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= colorProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -3277,7 +3341,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > fallbackProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > colorProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -3440,8 +3504,10 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     }
     QList<Rundown::Start> restoredStarts;
     bool restoredArmed = false;
-    const auto restoredFallback = project.value("playlistFallbackId").toString();
-    if (projectVersion == fallbackProjectVersion && (restoredFallback.size() != 36 || QUuid(restoredFallback).isNull())) {
+    const auto fallbackValue = project.value("playlistFallbackId");
+    const auto restoredFallback = fallbackValue.toString();
+    if ((projectVersion == fallbackProjectVersion || (projectVersion > fallbackProjectVersion && !fallbackValue.isUndefined()))
+        && (restoredFallback.size() != 36 || QUuid(restoredFallback).isNull())) {
         report(tr("Invalid playlist fallback."));
         return false;
     }
@@ -3533,6 +3599,21 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
                 if (!transform.valid())
                     return false;
                 entry.transforms[i] = transform;
+            }
+        }
+        const auto savedColors = record.value("colors");
+        if (projectVersion >= colorProjectVersion && !savedColors.isUndefined()) {
+            const auto colors = savedColors.toArray();
+            if (colors.size() != sceneBranchCount)
+                return false;
+            for (int index = 0; index < sceneBranchCount; ++index) {
+                const auto fields = colors[index].toObject();
+                const auto bypass = fields.value("bypass");
+                const LayerColor color{fields.value("brightness").toInt(-101), fields.value("contrast").toInt(-1),
+                                       fields.value("saturation").toInt(-1), fields.value("hue").toInt(-101), bypass.toBool()};
+                if (!color.valid() || !bypass.isBool())
+                    return false;
+                entry.colors[index] = color;
             }
         }
         return true;
@@ -3854,7 +3935,7 @@ QVariantList Studio::runtimeChecks() const
     components("studio", tr("Switcher and mixer"), true,
                {"compositor", "input-selector", "audiomixer", "intervideosrc", "interaudiosrc",
                 "videoconvert", "videoscale", "videorate", "audioconvert", "audioresample", "level",
-                "valve", "videocrop", "videoflip", "appsrc", "appsink", "uridecodebin"});
+                "valve", "videocrop", "videoflip", "videobalance", "appsrc", "appsink", "uridecodebin"});
     components("recording", tr("H.264 / AAC recording"), true,
                {"x264enc", "h264parse", "avenc_aac", "aacparse", "splitmuxsink", "matroskamux"});
     components("rtmp", tr("RTMP output"), false, {"rtmp2sink", "flvmux"});

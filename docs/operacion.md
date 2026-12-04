@@ -57,7 +57,7 @@ Desde la 0.30, cuando la playlist está detenida, la agenda puede preparar el pr
 
 Activá **Arm schedule** y guardá el proyecto para autorizar la ejecución. Al abrir ese proyecto armado, LiveForge puede disparar los horarios vigentes y continuar desde el siguiente clip guardado. El comando `liveforge --project /ruta/al/show.lfproject` abre un proyecto al arrancar. Las copias creadas con **Save as…** y las revisiones anteriores se abren con la agenda desarmada.
 
-Después de la 0.30, **Tools → Keyboard shortcuts…** permite asignar Cut, Fade, Fade to black, Next playlist clip y Hold / Resume scheduled starts. Pulsá **Assign…** y presioná la combinación. La mesa señala los conflictos y guarda los cambios en la configuración local. Los atajos actúan con la ventana de producción enfocada. El estado de la agenda queda a la vista en la franja inferior.
+Desde la 0.31, **Tools → Keyboard shortcuts…** permite asignar Cut, Fade, Fade to black, Next playlist clip y Hold / Resume scheduled starts. Pulsá **Assign…** y presioná la combinación. La mesa señala los conflictos y guarda los cambios en la configuración local. Los atajos actúan con la ventana de producción enfocada. El estado de la agenda queda a la vista en la franja inferior.
 
 El proyecto con una agenda usa el formato 3. El archivo `.rundown` al lado del proyecto registra los inicios consumidos y el próximo clip. LiveForge guarda el avance antes de la toma. Si hay un corte entre la escritura y la salida al aire, la recuperación sigue desde el próximo clip. Conservá juntos el proyecto y su registro para mantener esa continuidad.
 
@@ -73,6 +73,7 @@ LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos.
 
 - Abrí **Edit scene** desde el monitor Preview o desde los ajustes de la escena. Elegí **Base**, **PiP**, **Layer 3** o **Layer 4** en el inspector, o hacé clic en una capa visible de Preview. Arrastrá el contorno sobre la imagen para mover la capa o su esquina inferior derecha para ajustar el tamaño. **Horizontal align** y **Vertical align** permiten centrarla o ajustarla a un borde.
 - **Crop and rotate** cambia los controles a recorte y giros de 90°. Arrastrá los tiradores de los bordes en Preview o ajustá el porcentaje de cada lado. La imagen conserva su proporción dentro del recuadro. **Reset transform** restablece el recorte y la rotación de esa capa.
+- Desde la 0.31, **Color** cambia al ajuste de brillo, contraste, saturación y tono de la capa seleccionada. **Bypass color** muestra la imagen original y conserva los ajustes. **Reset color** vuelve a los valores iniciales. Los cambios se ven en Preview y se incorporan al aire con la próxima toma. Guardar una corrección usa el formato 5 de proyecto.
 - Con foco en el contorno, las flechas mueven la capa y **+** y **−** ajustan el tamaño. **Shift** aumenta el paso. El inspector se bloquea si la escena pasa a Program. En la franja inferior podés ver qué grabadores están activos y si la transmisión está enviando, reconectando o en error.
 - **Undo** y **Redo** recuperan los cambios de capas de la escena seleccionada. Cada arrastre cuenta como un cambio. También podés usar los atajos de deshacer y rehacer con el contorno enfocado. El historial vive en la sesión y la composición final se guarda en el proyecto.
 - En el selector de fuente de cualquier capa, las entradas **Scene · …** insertan otra escena con su composición completa. Se pueden encadenar hasta las seis escenas del proyecto. LiveForge bloquea las referencias circulares y protege la edición de las escenas que aportan imagen a Program. Una fuente compartida entre varias capas con **Follow video** tiene un solo aporte de audio a Program.
@@ -97,7 +98,7 @@ Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.30.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.31.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.

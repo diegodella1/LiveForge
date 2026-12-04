@@ -73,6 +73,31 @@ def verify(binary, directory):
     assert parent["scene"]["backgroundSceneId"] == middle["id"], saved
     print("PASS three-level nested scene, cycle rejection and a single copy of the shared audio")
 
+    color_clip = directory / "color.mp4"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=640x360:r=30",
+        "-c:v", "libx264", "-t", "12", str(color_clip))
+    upper = directory / "half-blue.png"
+    pattern = "nullsrc=s=640x360:r=1,format=rgba,geq=r=0:g=0:b=255:a='if(lt(X,W/2),0,255)'"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", pattern, "-frames:v", "1", str(upper))
+    color_project = directory / "color.lfproject"
+    run(str(binary.resolve()), "--scene-color-test", str(color_project), "--clip", str(color_clip),
+        "--library-image", str(upper), "--record", str(directory / "color-program.mkv"), env=env, timeout=28)
+    color_recording = directory / "color-program-00000.mkv"
+    corrected = frame(color_recording, 1.4)
+    base_gray = sample(corrected, 60, 80)
+    alpha_gray = sample(corrected, 250, 80)
+    for gray in (base_gray, alpha_gray):
+        assert min(gray) >= 12 and max(gray) - min(gray) < 9, gray
+    assert min(base_gray) - max(alpha_gray) > 12, (base_gray, alpha_gray)
+    bypassed = frame(color_recording, 3.7)
+    red = sample(bypassed, 60, 80)
+    blue = sample(bypassed, 250, 80)
+    assert red[0] > 180 and max(red[1:]) < 32, red
+    assert blue[2] > 180 and max(blue[:2]) < 32, blue
+    saved = json.loads(color_project.read_text())
+    assert saved["schemaVersion"] == 5 and saved["scenes"][0]["colors"][2]["saturation"] == 0, saved
+    print("PASS color correction and alpha preservation, bypass undo, project reload and Program protection")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

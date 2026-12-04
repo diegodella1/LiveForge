@@ -284,6 +284,7 @@ ApplicationWindow {
         required property string title
         default property alias fields: fieldLayout.data
         property bool cropping: false
+        property bool colorMode: false
         property bool cropAvailable: false
         Layout.preferredWidth: Math.min(425, window.width * 0.36)
         Layout.fillHeight: true
@@ -319,6 +320,7 @@ ApplicationWindow {
                              && studio.preview === studio.sceneEditorSlot
                     onClicked: {
                         studio.endSceneEdit()
+                        inspector.colorMode = false
                         inspector.cropping = !inspector.cropping
                     }
                 }
@@ -349,6 +351,19 @@ ApplicationWindow {
                     text: "Redo"
                     enabled: studio.sceneCanRedo
                     onClicked: studio.redoSceneEdit()
+                }
+                ActionButton {
+                    objectName: "liveforgeLayerColorMode"
+                    compact: true
+                    text: "Color"
+                    Accessible.name: "Adjust layer color"
+                    accent: inspector.colorMode
+                    enabled: inspector.cropAvailable || inspector.colorMode
+                    onClicked: {
+                        studio.endSceneEdit()
+                        inspector.cropping = false
+                        inspector.colorMode = !inspector.colorMode
+                    }
                 }
             }
             ScrollView {
@@ -2035,6 +2050,7 @@ ApplicationWindow {
                                             : [{ name: "None", slot: -1 }].concat(window.layerSources)
         readonly property bool canTransform: selectedLayer > 0 && settings.source >= 0
         readonly property var transformSettings: studio.layerTransforms[selectedLayer]
+        readonly property var colorSettings: studio.layerColors[selectedLayer]
 
         function updateTransform(index, changes) {
             if (!studio.sceneEditable || studio.preview !== studio.sceneEditorSlot)
@@ -2057,6 +2073,13 @@ ApplicationWindow {
             }
         }
 
+        function updateColor(changes) {
+            if (!studio.sceneEditable || studio.preview !== studio.sceneEditorSlot || settings.source < 0)
+                return
+            const color = Object.assign({}, colorSettings, changes)
+            studio.adjustLayerColor(selectedLayer, color.brightness, color.contrast, color.saturation, color.hue, color.bypass)
+        }
+
         TabBar {
             Layout.fillWidth: true
             currentIndex: sceneInspector.selectedLayer
@@ -2075,6 +2098,7 @@ ApplicationWindow {
             spacing: 6
             RowLayout {
                 Layout.fillWidth: true
+                visible: !sceneInspector.colorMode
                 ComboBox {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -2108,7 +2132,7 @@ ApplicationWindow {
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
-                visible: sceneInspector.canTransform && !sceneInspector.cropping
+                visible: sceneInspector.canTransform && !sceneInspector.cropping && !sceneInspector.colorMode
                 Repeater {
                     model: [
                         { label: "Horizontal (%)", key: "x", minimum: 0 },
@@ -2136,7 +2160,7 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
-                visible: sceneInspector.canTransform && !sceneInspector.cropping
+                visible: sceneInspector.canTransform && !sceneInspector.cropping && !sceneInspector.colorMode
                 ComboBox {
                     Layout.fillWidth: true
                     implicitHeight: 34
@@ -2197,6 +2221,73 @@ ApplicationWindow {
                     onClicked: sceneInspector.updateTransform(sceneInspector.selectedLayer,
                                                                {left: 0, top: 0, right: 0, bottom: 0, rotation: 0})
                 }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: sceneInspector.colorMode && sceneInspector.settings.source >= 0
+                RowLayout {
+                    Layout.fillWidth: true
+                    CheckBox {
+                        text: "Bypass color"
+                        checked: sceneInspector.colorSettings.bypass
+                        onToggled: sceneInspector.updateColor({bypass: checked})
+                    }
+                    Item { Layout.fillWidth: true }
+                    ActionButton {
+                        compact: true
+                        text: "Reset color"
+                        onClicked: sceneInspector.updateColor({brightness: 0, contrast: 100, saturation: 100, hue: 0, bypass: false})
+                    }
+                }
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 2
+                    columnSpacing: 12
+                    rowSpacing: 6
+                    Repeater {
+                        model: [
+                            {label: "Brightness", key: "brightness", from: -100, to: 100},
+                            {label: "Contrast", key: "contrast", from: 0, to: 200},
+                            {label: "Saturation", key: "saturation", from: 0, to: 200},
+                            {label: "Hue", key: "hue", from: -100, to: 100}
+                        ]
+                        delegate: ColumnLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            spacing: 0
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label { text: modelData.label; color: window.dim }
+                                Item { Layout.fillWidth: true }
+                                Label {
+                                    readonly property int level: sceneInspector.colorSettings[modelData.key]
+                                    text: modelData.key === "hue" ? Math.round(level * 1.8) + "°" : level + "%"
+                                    color: window.dim
+                                }
+                            }
+                            Slider {
+                                Layout.fillWidth: true
+                                implicitHeight: 30
+                                Accessible.name: modelData.label
+                                from: modelData.from
+                                to: modelData.to
+                                stepSize: 1
+                                value: sceneInspector.colorSettings[modelData.key]
+                                enabled: !sceneInspector.colorSettings.bypass
+                                onPressedChanged: pressed ? studio.beginSceneEdit() : studio.endSceneEdit()
+                                onMoved: sceneInspector.updateColor({[modelData.key]: Math.round(value)})
+                            }
+                        }
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: sceneInspector.colorMode && sceneInspector.settings.source < 0
+                text: "Choose a layer with a source."
+                wrapMode: Text.Wrap
+                color: window.dim
             }
         }
     }
