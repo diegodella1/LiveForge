@@ -40,6 +40,7 @@ jobs:
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --ui-snapshot build/installed.png
           test -s build/installed.png
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
+          python3 -c 'import json; from pathlib import Path; data = json.loads(Path("build/installed-av/session.timeline.json").read_text()); assert data["state"] == "closed" and data["segments"][0]["file"] == "session-00000.mkv", data'
       - uses: actions/upload-artifact@v4
         with:
           name: ubuntu-installer

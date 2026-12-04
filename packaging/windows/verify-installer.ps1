@@ -62,6 +62,11 @@ Invoke-LiveForge '--smoke 6 --record program.mkv'
 if ((Get-Item "$work/program-00000.mkv").Length -lt 10000) {
     throw 'The installed app did not produce a Program recording.'
 }
+$timeline = Get-Content "$work/program.timeline.json" -Raw | ConvertFrom-Json
+if ($timeline.version -ne 1 -or $timeline.state -ne 'closed' -or !$timeline.clock_id -or
+        $timeline.segments.Count -ne 1 -or $timeline.segments[0].file -ne 'program-00000.mkv') {
+    throw 'The installed app did not finalize the Program timeline.'
+}
 
 Write-Host 'Uninstalling LiveForge'
 $uninstall = Start-Process (Join-Path $installRoot 'Uninstall.exe') -ArgumentList '/S' -PassThru
