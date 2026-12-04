@@ -42,8 +42,22 @@ constexpr int blackSource = 1;
 constexpr int playlistLimit = 256;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
-constexpr int outputVideoKbps = 4500;
 constexpr int outputAudioBps = 128000;
+constexpr int outputFramesPerSecond = 30;
+struct RecordingProfile {
+    int width;
+    int height;
+    int videoKbps;
+};
+constexpr std::array recordingProfiles{
+    RecordingProfile{1920, 1080, 4500},
+    RecordingProfile{1280, 720, 2500},
+};
+
+bool validRecordingProfile(int profile)
+{
+    return profile >= 0 && profile < int(recordingProfiles.size());
+}
 using LiveForgeMedia::audio;
 
 GstElement *parse(const QString &description, QString &error)
@@ -1143,6 +1157,16 @@ void Studio::setAuxiliarySend(int slot, bool enabled)
     emit statusChanged();
 }
 
+void Studio::setAuxiliaryExcludedSource(int slot)
+{
+    if (slot == auxiliaryExcludedSource_ || (slot != noAuxiliaryExclusion && !inputAudio(slot)))
+        return;
+    const int previous = std::exchange(auxiliaryExcludedSource_, slot);
+    applyInputAudio(slot);
+    applyInputAudio(previous);
+    emit auxiliaryExcludedSourceChanged();
+}
+
 void Studio::setAuxiliaryClip(bool enabled)
 {
     setAuxiliarySend(clipSource, enabled);
@@ -1263,6 +1287,11 @@ Studio::InputAudio *Studio::inputAudio(int slot)
     return input ? &input->audio : nullptr;
 }
 
+bool Studio::sendsAuxiliary(int slot, const InputAudio &settings) const
+{
+    return settings.auxiliary && slot != auxiliaryExcludedSource_;
+}
+
 void Studio::applyInputAudio(int slot)
 {
     if (!pipeline_)
@@ -1275,7 +1304,7 @@ void Studio::applyInputAudio(int slot)
                      "mute", settings.muted || (mic && micState_ != tr("Live")), nullptr);
         gst_object_unref(volume);
         auto *aux = element(pipeline_, mic ? "aux_mic" : "aux_clip");
-        g_object_set(aux, "mute", !settings.auxiliary, nullptr);
+        g_object_set(aux, "mute", !sendsAuxiliary(slot, settings), nullptr);
         gst_object_unref(aux);
     } else if (slot >= firstCamera && slot < sceneSource) {
         auto *trim = element(pipeline_, qPrintable(QStringLiteral("camera_audio_trim_%1").arg(slot - firstCamera)));
@@ -1283,11 +1312,11 @@ void Studio::applyInputAudio(int slot)
         g_object_set(trim, "volume", audio.gain, "mute", audio.muted, nullptr);
         gst_object_unref(trim);
         auto *aux = element(pipeline_, qPrintable(QStringLiteral("camera_audio_aux_%1").arg(slot - firstCamera)));
-        g_object_set(aux, "mute", !audio.auxiliary, nullptr);
+        g_object_set(aux, "mute", !sendsAuxiliary(slot, audio), nullptr);
         gst_object_unref(aux);
     } else if (const auto *input = mediaInput(slot); input && input->audioTrim) {
         g_object_set(input->audioTrim, "volume", input->audio.gain, "mute", input->audio.muted, nullptr);
-        g_object_set(input->auxiliaryGain, "mute", !input->audio.auxiliary, nullptr);
+        g_object_set(input->auxiliaryGain, "mute", !sendsAuxiliary(slot, input->audio), nullptr);
     }
 }
 
@@ -1311,6 +1340,8 @@ GstElement *Studio::monitorTap(int slot, bool afterFader) const
 {
     if (!pipeline_)
         return nullptr;
+    if (slot == auxiliaryMonitorSlot)
+        return element(pipeline_, "aux_mix");
     if (slot == microphoneAudioSlot && mic_ && micState_ == tr("Live"))
         return element(pipeline_, afterFader ? "mic_volume" : "mic_meter");
     if (slot == clipSource && clip_)
@@ -1329,6 +1360,11 @@ void Studio::listenTo(int slot, bool afterFader)
         stopListening();
     else
         startMonitor(slot, afterFader, false);
+}
+
+void Studio::listenToAuxiliary()
+{
+    listenTo(auxiliaryMonitorSlot);
 }
 
 QString Studio::monitorOutputName() const
@@ -1359,6 +1395,11 @@ void Studio::selectMonitorOutput(int index)
 bool Studio::probeMonitor(int slot, bool afterFader)
 {
     return startMonitor(slot, afterFader, true);
+}
+
+bool Studio::probeAuxiliaryMonitor()
+{
+    return probeMonitor(auxiliaryMonitorSlot);
 }
 
 bool Studio::startMonitor(int slot, bool afterFader, bool probe)
@@ -1697,7 +1738,8 @@ void Studio::loadClip(const QUrl &url)
         return;
     }
     if (sourceOnAir(clipSource) || (clip_ && !clipAudio_.muted && clipAudio_.gain > 0.0
-        && (!clipAudio_.follow || (backupRecord_.pipeline && backupRecord_.auxiliary && clipAudio_.auxiliary)))) {
+        && (!clipAudio_.follow || (backupRecord_.pipeline && backupRecord_.auxiliary
+                                  && sendsAuxiliary(clipSource, clipAudio_))))) {
         report(tr("Remove the clip from Program and recording audio before replacing it."));
         return;
     }
@@ -1736,10 +1778,31 @@ QStringList Studio::playlistNames() const
     return names;
 }
 
+QVariantList Studio::rehearsePlaylist(int index) const
+{
+    QVariantList actions;
+    if (index < 0 || index >= playlist_.size())
+        return actions;
+    bool hasReadableFile = false;
+    const qsizetype first = playlistRepeat_ ? 0 : index;
+    for (qsizetype row = first; row < playlist_.size(); ++row) {
+        const QFileInfo file(playlist_.at(row));
+        const bool available = file.isFile() && file.isReadable();
+        hasReadableFile |= available;
+        if (row < index)
+            continue;
+        actions.append(QVariantMap{
+            {"action", available ? tr("Play clip") : tr("Skip unreadable file")},
+            {"name", file.fileName()}, {"path", file.absoluteFilePath()}, {"skipped", !available}
+        });
+    }
+    actions.append(QVariantMap{{"action", playlistRepeat_ && hasReadableFile ? tr("Repeat from the first clip")
+                                                                             : tr("End on black")}});
+    return actions;
+}
+
 void Studio::appendPlaylist(const QList<QUrl> &urls)
 {
-    if (playlistRunning_)
-        return;
     for (const auto &url : urls) {
         if (playlist_.size() >= playlistLimit) {
             report(tr("A playlist can contain up to %1 clips.").arg(playlistLimit));
@@ -1751,9 +1814,14 @@ void Studio::appendPlaylist(const QList<QUrl> &urls)
     emit playlistChanged();
 }
 
+bool Studio::canEditPlaylistClip(int index) const
+{
+    return index >= 0 && index < playlist_.size() && (!playlistRunning_ || index > playlistIndex_);
+}
+
 void Studio::movePlaylistClip(int from, int to)
 {
-    if (playlistRunning_ || from < 0 || to < 0 || from >= playlist_.size() || to >= playlist_.size())
+    if (!canEditPlaylistClip(from) || !canEditPlaylistClip(to))
         return;
     playlist_.move(from, to);
     emit playlistChanged();
@@ -1761,7 +1829,7 @@ void Studio::movePlaylistClip(int from, int to)
 
 void Studio::removePlaylistClip(int index)
 {
-    if (playlistRunning_ || index < 0 || index >= playlist_.size())
+    if (!canEditPlaylistClip(index))
         return;
     playlist_.removeAt(index);
     emit playlistChanged();
@@ -1821,9 +1889,9 @@ void Studio::advancePlaylist()
             playlistIndex_ = 0;
         }
 
-        const auto &path = playlist_.at(playlistIndex_);
-        if (QFileInfo(path).isFile()) {
-            openClip(QUrl::fromLocalFile(path));
+        const QFileInfo file(playlist_.at(playlistIndex_));
+        if (file.isFile() && file.isReadable()) {
+            openClip(QUrl::fromLocalFile(file.filePath()));
             if (clip_) {
                 if (playlistSkipped_ > 0)
                     report(tr("Playlist skipped %1 unavailable clips.").arg(playlistSkipped_));
@@ -2071,7 +2139,8 @@ bool Studio::checkCameraEdit(int slot)
         return false;
     }
     if (sourceOnAir(firstCamera + slot)
-        || (backupRecord_.pipeline && backupRecord_.auxiliary && camera_[slot].sound && camera_[slot].audio.auxiliary)) {
+        || (backupRecord_.pipeline && backupRecord_.auxiliary && camera_[slot].sound
+            && sendsAuxiliary(firstCamera + slot, camera_[slot].audio))) {
         report(tr("Remove the camera from Program and recording audio before changing the assignment."));
         return false;
     }
@@ -2472,6 +2541,10 @@ QByteArray Studio::serializeProject(const QDir *projectFolder) const
                         {"preview", previewScene > 1 ? blackSource : preview_},
                         {"clip", relative(clipPath_)},
                         {"graphic", relative(overlayPath_)}};
+    if (const auto *excluded = mediaInput(auxiliaryExcludedSource_))
+        project.insert("auxiliaryExcludedSource", excluded->id);
+    else if (auxiliaryExcludedSource_ != noAuxiliaryExclusion)
+        project.insert("auxiliaryExcludedSource", auxiliaryExcludedSource_);
     if (const auto *input = mediaInput(preview_))
         project.insert("previewInputId", input->id);
     if (previewScene >= 0)
@@ -2660,6 +2733,24 @@ bool Studio::readProject(const QUrl &url, bool recover)
         return -2;
     };
     selection = resolveSource(project.value("previewInputId"), selection);
+    int restoredExclusion = noAuxiliaryExclusion;
+    const auto excluded = project.value("auxiliaryExcludedSource");
+    if (!excluded.isUndefined()) {
+        if (excluded.isString()) {
+            restoredExclusion = resolveSource(excluded, noAuxiliaryExclusion);
+            if (restoredExclusion == noAuxiliaryExclusion) {
+                report(tr("The excluded source is missing from this project."));
+                return false;
+            }
+        } else {
+            restoredExclusion = excluded.toInt(-3);
+            if (restoredExclusion != microphoneAudioSlot
+                && (restoredExclusion < clipSource || restoredExclusion >= sceneSource)) {
+                report(tr("Invalid Aux 1 exclusion."));
+                return false;
+            }
+        }
+    }
     const auto playlistValue = project.value("playlist");
     const auto playlist = playlistValue.toArray();
     if ((!playlistValue.isUndefined() && !playlistValue.isArray()) || playlist.size() > playlistLimit) {
@@ -2814,6 +2905,7 @@ bool Studio::readProject(const QUrl &url, bool recover)
     stopPlaylist();
     stopListening();
     setMicrophone(false);
+    auxiliaryExcludedSource_ = restoredExclusion;
     clipAudio_ = restoredClip;
     microphoneAudio_ = restoredMicrophone;
     applyInputAudio(clipSource);
@@ -2876,6 +2968,7 @@ bool Studio::readProject(const QUrl &url, bool recover)
         }
     }
     emit mediaInputsChanged();
+    emit auxiliaryExcludedSourceChanged();
     resetOverlayChannels(restoredOverlays);
     for (int index = 0; index < int(scenes_.size()); ++index) {
         for (int branch = 0; branch < sceneBranchCount; ++branch)
@@ -3019,12 +3112,23 @@ void Studio::relinkMissingFiles(const QUrl &folder)
                    : tr("No missing references could be relinked from this folder."));
 }
 
-void Studio::recordTo(const QUrl &url)
+QStringList Studio::recordingProfiles() const
 {
-    recordVideoTo(record_, url);
+    QStringList labels;
+    for (const auto &profile : ::recordingProfiles) {
+        labels.append(tr("%1 × %2 · %3 fps · %4 Mb/s")
+                          .arg(profile.width).arg(profile.height).arg(outputFramesPerSecond)
+                          .arg(QLocale().toString(profile.videoKbps / 1000.0, 'f', 1)));
+    }
+    return labels;
 }
 
-QVariantMap Studio::recordingStorage(const QUrl &folder, int recordings) const
+void Studio::recordTo(const QUrl &url, int profile)
+{
+    recordVideoTo(record_, url, {}, false, {}, -1, profile);
+}
+
+QVariantMap Studio::recordingStorage(const QUrl &folder, int recordings, int profile) const
 {
     const QFileInfo directory(folder.toLocalFile());
     if (!folder.isLocalFile() || !directory.isDir())
@@ -3034,7 +3138,9 @@ QVariantMap Studio::recordingStorage(const QUrl &folder, int recordings) const
         return {{"error", tr("Free space for this folder could not be determined.")}};
     if (storage.isReadOnly() || !directory.isWritable())
         return {{"error", tr("The recording folder is read-only or unavailable for writing.")}};
-    const qint64 bytesPerHour = qint64(outputVideoKbps * 1000 + outputAudioBps) * 3600 / 8
+    if (!validRecordingProfile(profile))
+        return {{"error", tr("Choose a recording profile.")}};
+    const qint64 bytesPerHour = qint64(::recordingProfiles[profile].videoKbps * 1000 + outputAudioBps) * 3600 / 8
                                * std::clamp(recordings, 1, recorderLimit());
     const auto available = storage.bytesAvailable();
     const auto minutes = qint64(available / (bytesPerHour / 60.0));
@@ -3045,12 +3151,12 @@ QVariantMap Studio::recordingStorage(const QUrl &folder, int recordings) const
             {"hours", locale.toString(minutes / 60)}, {"minutes", locale.toString(minutes % 60)}};
 }
 
-void Studio::recordBackupTo(const QUrl &url, bool auxiliary)
+void Studio::recordBackupTo(const QUrl &url, bool auxiliary, int profile)
 {
-    recordVideoTo(backupRecord_, url, {}, auxiliary);
+    recordVideoTo(backupRecord_, url, {}, auxiliary, {}, -1, profile);
 }
 
-void Studio::recordIsoTo(const QUrl &url, int source, bool includeAudio)
+void Studio::recordIsoTo(const QUrl &url, int source, bool includeAudio, int profile)
 {
     if (source < clipSource || isoActive(source)) {
         report(tr("This source already has an active ISO, or cannot be recorded in isolation."));
@@ -3085,7 +3191,7 @@ void Studio::recordIsoTo(const QUrl &url, int source, bool includeAudio)
         report(tr("Load the selected video or camera before recording ISO."));
         return;
     }
-    recordVideoTo(*available, url, videoChannel, false, includeAudio ? audioChannel : QString{}, source);
+    recordVideoTo(*available, url, videoChannel, false, includeAudio ? audioChannel : QString{}, source, profile);
 }
 
 bool Studio::isoActive(int source) const
@@ -3116,6 +3222,7 @@ QVariantList Studio::isolatedRecordings() const
         path.chop(QStringLiteral("-%05d.mkv").size());
         path.replace(QStringLiteral("%%"), QStringLiteral("%"));
         recordings.append(QVariantMap{{"source", output.source}, {"audio", output.sourceAudio},
+                                      {"height", ::recordingProfiles[output.recordingProfile].height},
                                       {"state", output.state}, {"path", QDir::toNativeSeparators(path)}});
     }
     return recordings;
@@ -3131,10 +3238,14 @@ bool Studio::isRecordingPathInUse(const QString &location) const
 }
 
 void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel, bool auxiliary,
-                           const QString &isoAudioChannel, int source)
+                           const QString &isoAudioChannel, int source, int profile)
 {
     if (!pipeline_ || output.pipeline || !url.isLocalFile() || url.toLocalFile().isEmpty())
         return;
+    if (!validRecordingProfile(profile)) {
+        report(tr("Choose a recording profile."));
+        return;
+    }
     QFileInfo target(url.toLocalFile());
     const auto base = target.completeBaseName();
     const auto directoryPath = target.dir().canonicalPath();
@@ -3167,6 +3278,8 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.source = source;
     output.sourceAudio = !isoAudioChannel.isEmpty();
     output.auxiliary = auxiliary;
+    output.recordingProfile = profile;
+    output.videoStats = std::make_unique<RecordingVideoStats>();
     output.timelinePath = directory.absoluteFilePath(timelineFile);
     output.timelineSource = source >= 0 ? inputName(source) : tr("Program");
     output.timelineOrigin = GST_CLOCK_TIME_NONE;
@@ -3230,11 +3343,16 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         ? QStringLiteral("appsrc name=program_video_in format=time is-live=true block=false emit-signals=false "
                          "max-bytes=0 max-buffers=8 leaky-type=downstream")
         : QStringLiteral("intervideosrc channel=%1").arg(isoChannel);
-    QString graph = QStringLiteral(
-        "%1 ! %2 "
-        "! x264enc tune=zerolatency speed-preset=ultrafast key-int-max=60 bitrate=%3 "
-        "! h264parse config-interval=-1 ! queue max-size-time=1000000000 ! %4 "
-    ).arg(input, video, QString::number(outputVideoKbps), srt ? QStringLiteral("mux.") : QStringLiteral("mux.video"));
+    const auto &profile = ::recordingProfiles[output.recordingProfile];
+    QString graph = QStringLiteral("%1 ! %2 ").arg(input, video);
+    if (profile.width != frameWidth || profile.height != frameHeight) {
+        graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ")
+                     .arg(profile.width).arg(profile.height);
+    }
+    graph += QStringLiteral(
+        "! x264enc tune=zerolatency speed-preset=ultrafast key-int-max=60 bitrate=%1 "
+        "! h264parse name=output_video config-interval=-1 ! queue max-size-time=1000000000 ! %2 "
+    ).arg(QString::number(profile.videoKbps), srt ? QStringLiteral("mux.") : QStringLiteral("mux.video"));
     if (isoChannel.isEmpty() || !isoAudioChannel.isEmpty()) {
         if (isoChannel.isEmpty()) {
             graph += QStringLiteral(
@@ -3284,6 +3402,26 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     if (!configured) {
         srtFailed();
         return;
+    }
+    if (recording) {
+        auto *parser = element(output.pipeline, "output_video");
+        auto *pad = gst_element_get_static_pad(parser, "src");
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
+            +[](GstPad *, GstPadProbeInfo *info, gpointer data) {
+                auto &stats = *static_cast<RecordingVideoStats *>(data);
+                stats.encodedFrames.fetch_add(1, std::memory_order_relaxed);
+                const auto pts = GST_BUFFER_PTS(gst_pad_probe_info_get_buffer(info));
+                if (GST_CLOCK_TIME_IS_VALID(pts) && GST_CLOCK_TIME_IS_VALID(stats.lastPts) && pts > stats.lastPts) {
+                    const auto interval = gst_util_uint64_scale_round(pts - stats.lastPts, outputFramesPerSecond, GST_SECOND);
+                    if (interval > 1)
+                        stats.estimatedMissingFrames.fetch_add(interval - 1, std::memory_order_relaxed);
+                }
+                if (GST_CLOCK_TIME_IS_VALID(pts))
+                    stats.lastPts = pts;
+                return GST_PAD_PROBE_OK;
+            }, output.videoStats.get(), nullptr);
+        gst_object_unref(pad);
+        gst_object_unref(parser);
     }
     output.state = tr("Starting");
     const auto route = programRoute(output);
@@ -3661,10 +3799,17 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
     const auto audioRoute = output.source >= 0
         ? (output.sourceAudio ? QStringLiteral("source") : QStringLiteral("none"))
         : (output.auxiliary ? QStringLiteral("aux1") : QStringLiteral("program"));
+    const auto &profile = ::recordingProfiles[output.recordingProfile];
+    const QJsonObject videoInfo{
+        {"width", profile.width}, {"height", profile.height}, {"fps", outputFramesPerSecond},
+        {"kbps", profile.videoKbps},
+        {"encoded_frames", qint64(output.videoStats->encodedFrames.load(std::memory_order_relaxed))},
+        {"estimated_missing_frames", qint64(output.videoStats->estimatedMissingFrames.load(std::memory_order_relaxed))},
+    };
     const QJsonObject metadata{{"version", 1}, {"clock_id", recordingClockId_},
                                {"clock_utc", recordingClockUtc_}, {"offset_ns", qint64(output.timelineOrigin)},
                                {"source", output.timelineSource}, {"source_slot", output.source}, {"audio", audioRoute},
-                               {"state", state}, {"segments", output.timelineSegments}};
+                               {"state", state}, {"video", videoInfo}, {"segments", output.timelineSegments}};
     if (!writeProjectFile(output.timelinePath, QJsonDocument(metadata).toJson()) && !output.timelineWarning) {
         output.timelineWarning = true;
         report(tr("The recording timeline could not be saved. Check the destination folder."));

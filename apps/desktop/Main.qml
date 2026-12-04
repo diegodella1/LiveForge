@@ -738,7 +738,7 @@ ApplicationWindow {
             ActionButton {
                 compact: true
                 text: studio.monitorState === "Listening" || studio.monitorState === "Starting"
-                      ? (studio.monitorAfterFader ? "Audio · AFL" : "Audio · PFL") :
+                      ? (studio.monitorAuxiliary ? "Audio · Aux 1" : studio.monitorAfterFader ? "Audio · AFL" : "Audio · PFL") :
                       studio.microphoneState === "Live" ? "Audio · Mic live" :
                       studio.microphoneState === "Starting" ? "Audio · Starting" : "Audio…"
                 accent: studio.microphoneState === "Live"
@@ -1295,7 +1295,7 @@ ApplicationWindow {
                         text: studio.recordState === "Finalizing" ? "Finalizing recorder A" :
                               window.programRecording ? "Stop recorder A" : "Record Program…"
                         enabled: studio.recordState !== "Finalizing"
-                        onTriggered: window.programRecording ? studio.stopRecording() : recordDialog.open()
+                        onTriggered: window.programRecording ? studio.stopRecording() : programRecordOptions.open()
                     }
                     InputChoice {
                         text: studio.backupRecordState === "Finalizing" ? "Finalizing recorder B" :
@@ -2119,6 +2119,10 @@ ApplicationWindow {
         title: "Playlist"
         modal: false
         standardButtons: Dialog.Close
+        function canEdit(row: int): bool {
+            return row >= 0 && row < playlistList.count
+                && (!studio.playlistRunning || row > studio.playlistIndex)
+        }
         contentItem: ColumnLayout {
             spacing: 12
             ListView {
@@ -2133,7 +2137,8 @@ ApplicationWindow {
                     required property int index
                     required property string modelData
                     width: ListView.view.width
-                    text: modelData + (studio.playlistRunning && studio.playlistIndex === index ? " · On schedule" : "")
+                    text: modelData + (studio.playlistRunning && studio.playlistIndex === index
+                                       ? (studio.program === 2 ? " · On Program" : " · Loading") : "")
                     highlighted: ListView.isCurrentItem
                     onClicked: playlistList.currentIndex = index
                 }
@@ -2144,10 +2149,11 @@ ApplicationWindow {
                 }
             }
             RowLayout {
-                ActionButton { text: "Add clips…"; enabled: !studio.playlistRunning; onClicked: playlistFiles.open() }
+                ActionButton { text: "Add clips…"; onClicked: playlistFiles.open() }
                 ActionButton {
                     text: "Move up"
-                    enabled: !studio.playlistRunning && playlistList.currentIndex > 0
+                    enabled: playlistDialog.canEdit(playlistList.currentIndex)
+                             && playlistDialog.canEdit(playlistList.currentIndex - 1)
                     onClicked: {
                         const row = playlistList.currentIndex
                         studio.movePlaylistClip(row, row - 1)
@@ -2156,8 +2162,8 @@ ApplicationWindow {
                 }
                 ActionButton {
                     text: "Move down"
-                    enabled: !studio.playlistRunning && playlistList.currentIndex >= 0 &&
-                             playlistList.currentIndex < playlistList.count - 1
+                    enabled: playlistDialog.canEdit(playlistList.currentIndex)
+                             && playlistDialog.canEdit(playlistList.currentIndex + 1)
                     onClicked: {
                         const row = playlistList.currentIndex
                         studio.movePlaylistClip(row, row + 1)
@@ -2166,7 +2172,7 @@ ApplicationWindow {
                 }
                 ActionButton {
                     text: "Remove"
-                    enabled: !studio.playlistRunning && playlistList.currentIndex >= 0
+                    enabled: playlistDialog.canEdit(playlistList.currentIndex)
                     onClicked: studio.removePlaylistClip(playlistList.currentIndex)
                 }
             }
@@ -2178,6 +2184,14 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {
+                    text: "Dry run…"
+                    enabled: playlistList.count > 0 && !studio.playlistRunning
+                    onClicked: {
+                        rehearsalDialog.actions = studio.rehearsePlaylist(Math.max(0, playlistList.currentIndex))
+                        rehearsalDialog.open()
+                    }
+                }
+                ActionButton {
                     text: studio.playlistRunning ? "Stop to black" : "Play on Program"
                     accent: true
                     enabled: studio.playlistRunning || (playlistList.count > 0 && !studio.transitioning)
@@ -2187,6 +2201,36 @@ ApplicationWindow {
                         else
                             studio.startPlaylist(Math.max(0, playlistList.currentIndex))
                     }
+                }
+            }
+        }
+    }
+    Dialog {
+        id: rehearsalDialog
+        anchors.centerIn: parent
+        width: 560
+        title: "Playlist dry run"
+        standardButtons: Dialog.Close
+        property var actions: []
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "File access is checked here. Codecs are checked during playback."
+                color: window.dim
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(280, rehearsalDialog.actions.length * 46)
+                clip: true
+                model: rehearsalDialog.actions
+                ScrollBar.vertical: ScrollBar {}
+                delegate: ItemDelegate {
+                    required property var modelData
+                    width: ListView.view.width
+                    text: modelData.name ? modelData.action + " · " + modelData.name : modelData.action
+                    ToolTip.visible: hovered && !!modelData.path
+                    ToolTip.text: modelData.path || ""
                 }
             }
         }
@@ -2205,7 +2249,31 @@ ApplicationWindow {
         fileMode: FileDialog.SaveFile
         defaultSuffix: "mkv"
         nameFilters: ["Matroska video (*.mkv)"]
-        onAccepted: studio.recordTo(selectedFile)
+        onAccepted: studio.recordTo(selectedFile, programRecordProfile.currentIndex)
+    }
+    Dialog {
+        id: programRecordOptions
+        objectName: "liveforgeProgramRecordOptions"
+        anchors.centerIn: parent
+        width: 420
+        title: "Recorder A"
+        footer: DialogButtonBox {
+            ActionButton {
+                text: "Cancel"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            ActionButton {
+                text: "Choose file…"
+                accent: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+        onAccepted: recordDialog.open()
+        contentItem: ComboBox {
+            id: programRecordProfile
+            model: studio.recordingProfiles
+            Accessible.name: "Recorder A video profile"
+        }
     }
     Dialog {
         id: micDialog
@@ -2214,6 +2282,12 @@ ApplicationWindow {
         width: Math.min(800, window.width - 40)
         title: "Audio mixer"
         standardButtons: Dialog.Close
+        readonly property var auxiliaryExclusions: {
+            const channels = [{ name: "None", slot: -2 }].concat(studio.audioChannels)
+            if (!channels.some(channel => channel.slot === studio.auxiliaryExcludedSource))
+                channels.push({ name: "Unavailable source", slot: studio.auxiliaryExcludedSource })
+            return channels
+        }
         contentItem: ColumnLayout {
             spacing: 8
             RowLayout {
@@ -2307,6 +2381,27 @@ ApplicationWindow {
                     }
                 }
             }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "Aux 1 excludes"; Layout.preferredWidth: 124 }
+                ComboBox {
+                    Layout.preferredWidth: 220
+                    model: micDialog.auxiliaryExclusions
+                    textRole: "name"
+                    valueRole: "slot"
+                    currentIndex: micDialog.auxiliaryExclusions.findIndex(
+                        channel => channel.slot === studio.auxiliaryExcludedSource)
+                    Accessible.name: "Source excluded from Aux 1"
+                    onActivated: studio.setAuxiliaryExcludedSource(currentValue)
+                }
+                ActionButton {
+                    compact: true
+                    accent: studio.monitorAuxiliary
+                    text: accent ? "Stop Aux 1 monitor" : "Listen to Aux 1"
+                    onClicked: studio.listenToAuxiliary()
+                }
+                Item { Layout.fillWidth: true }
+            }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: window.edge }
             RowLayout {
                 Layout.fillWidth: true
@@ -2386,18 +2481,30 @@ ApplicationWindow {
         id: backupAudioDialog
         anchors.centerIn: parent
         width: 440
-        title: "Recorder B audio"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        onAccepted: {
-            studio.auxiliaryClip = backupClip.checked
-            studio.auxiliaryMic = backupMic.checked
-            backupRecordDialog.open()
+        title: "Recorder B"
+        footer: DialogButtonBox {
+            ActionButton {
+                text: "Cancel"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            ActionButton {
+                text: "Choose file…"
+                accent: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
         }
+        onAccepted: backupRecordDialog.open()
         onOpened: {
             backupClip.checked = studio.auxiliaryClip
             backupMic.checked = studio.auxiliaryMic
         }
         contentItem: ColumnLayout {
+            ComboBox {
+                id: backupProfile
+                Layout.fillWidth: true
+                model: studio.recordingProfiles
+                Accessible.name: "Recorder B video profile"
+            }
             ComboBox {
                 id: backupAudio
                 Layout.fillWidth: true
@@ -2428,7 +2535,11 @@ ApplicationWindow {
         fileMode: FileDialog.SaveFile
         defaultSuffix: "mkv"
         nameFilters: ["Matroska video (*.mkv)"]
-        onAccepted: studio.recordBackupTo(selectedFile, backupAudio.currentIndex === 1)
+        onAccepted: {
+            studio.auxiliaryClip = backupClip.checked
+            studio.auxiliaryMic = backupMic.checked
+            studio.recordBackupTo(selectedFile, backupAudio.currentIndex === 1, backupProfile.currentIndex)
+        }
     }
     Dialog {
         id: recordingStorageDialog
@@ -2441,10 +2552,17 @@ ApplicationWindow {
 
         function refresh() {
             if (folder.toString().length)
-                storageInfo = studio.recordingStorage(folder, estimatedRecorders.value)
+                storageInfo = studio.recordingStorage(folder, estimatedRecorders.value, estimatedProfile.currentIndex)
         }
         onOpened: refresh()
         contentItem: ColumnLayout {
+            ComboBox {
+                id: estimatedProfile
+                Layout.fillWidth: true
+                model: studio.recordingProfiles
+                Accessible.name: "Video profile used for the storage estimate"
+                onActivated: recordingStorageDialog.refresh()
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Label { text: "Simultaneous recordings"; Layout.fillWidth: true }
@@ -2520,7 +2638,8 @@ ApplicationWindow {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: (modelData.audio ? "Source audio · " : "Video only · ") + modelData.path
+                            text: modelData.height + "p · " +
+                                  (modelData.audio ? "Source audio · " : "Video only · ") + modelData.path
                             textFormat: Text.PlainText
                             color: window.dim
                             elide: Text.ElideMiddle
@@ -2554,9 +2673,16 @@ ApplicationWindow {
                     onClicked: {
                         isoFileDialog.source = isoSource.currentValue
                         isoFileDialog.audio = isoAudio.checked
+                        isoFileDialog.profile = isoProfile.currentIndex
                         isoFileDialog.open()
                     }
                 }
+            }
+            ComboBox {
+                id: isoProfile
+                Layout.fillWidth: true
+                model: studio.recordingProfiles
+                Accessible.name: "ISO video profile"
             }
             CheckBox {
                 id: isoAudio
@@ -2574,11 +2700,12 @@ ApplicationWindow {
         id: isoFileDialog
         property int source: -1
         property bool audio: false
+        property int profile: 0
         title: "Save the isolated recording"
         fileMode: FileDialog.SaveFile
         defaultSuffix: "mkv"
         nameFilters: ["Matroska video (*.mkv)"]
-        onAccepted: studio.recordIsoTo(selectedFile, source, audio)
+        onAccepted: studio.recordIsoTo(selectedFile, source, audio, profile)
     }
     Dialog {
         id: streamDialog

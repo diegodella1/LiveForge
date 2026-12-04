@@ -2,9 +2,23 @@
 
 El proyecto termina con una versión general instalable y aprobada en Windows 11 y Ubuntu 24.04. La cobertura se mide contra el [PRD](PRD_LiveForge.md), la matriz de capacidades y los cuatro flujos de aprobación. M0–M6 entregan incrementos ejecutables y evidencia acumulada. Las validaciones con hardware y cuentas autorizadas forman parte de la ejecución.
 
-## Orden de trabajo desde la 0.18
+## Plan de cierre desde la 0.24
 
-El próximo candidato reúne el editor de escenas, el estado de las salidas y la captura de pantalla en los dos sistemas. La 0.18 de desarrollo ya tiene dos escenas reutilizables, ocho overlays y dos grabadores de Program. Los instaladores públicos documentados corresponden al corte anterior. El candidato nuevo se identifica por versión y commit en las pruebas de instalación y en la evidencia de operación.
+La 0.24 tiene instaladores de desarrollo verificados en CI. En la prueba combinada, Program A mantuvo alrededor de 30 fps y las grabaciones secundarias perdieron cuadros. El ensayo A/V de 92 segundos pasó el límite de 40 ms y el de 130 segundos lo superó. Estas dos comprobaciones abren el trabajo de rendimiento y siguen en el ciclo de aceptación hasta validar los perfiles del PRD.
+
+| Hito | Próximo trabajo verificable | Cierre |
+|---|---|---|
+| M0 | Registrar capacidades de los equipos de referencia. Medir por separado reloj, compositor, navegador y codificación por software o GPU. | G0–G2 con 30 min de cámara y archivo, hardware identificado y evidencia en Windows 11 y Ubuntu 24.04. |
+| M1 | Completar captura nativa y recuperación por dispositivo. Validar dos cámaras, pantalla y gráficas durante una transmisión y una grabación. | AT-001/002/006/008/011 y 2 h del perfil Corte. Repetir el recorrido operativo a 1366×768 y 1920×1080. |
+| M2 | Completar matriz de audio y retornos, medición de nivel y sincronización. Añadir efectos, key, color y transiciones pendientes en la matriz. | AT-003/004 y perfil Base de 2 h. Verificar señales únicas por bus, capas compartidas y exclusión de la voz propia en el retorno. |
+| M3 | Reproducir la caída de fps con dos Program, dos ISO y dos envíos. Incorporar perfiles por grabador y medir cada rama. Completar NDI y los modos de transporte, destinos y preflight restantes. | AT-005/006/009 y perfil Producción de 8 h. Validar archivos, continuidad, desfase, pérdidas y recuperación con fallos de red y disco. |
+| M4 | Cerrar el retorno de cada invitado y verificar las rutas autorizadas de Zoom, Teams y Meet. | G4 y AT-007 con cuatro invitados reales, pantalla compartida, mute, pérdida y reconexión. |
+| M5 | Sobre el ensayo en seco ya probado, agregar in/out, precarga, eventos de rundown y horarios. Implementar persistencia del cursor y de acciones confirmadas, datos, control remoto y hardware de control. | AT-012/013/014 y perfil Canal de 72 h. Validar medios faltantes, eventos tardíos, reinicio y reconexión sin repetir acciones confirmadas. |
+| M6 | Cerrar los requisitos avanzados de la matriz, generar instaladores, guías, migraciones, licencias y SBOM. Revalidar los cuatro escenarios con los mismos binarios que se van a distribuir. | AT-010/015, UX del §9.4, instalación/actualización/desinstalación por SO y aprobación de producto. |
+
+Primero se ejecuta el perfil combinado con los archivos de prueba y se comparan los mismos destinos con cada configuración de grabación. Las sesiones con GPU, dos cámaras y escritorios nativos, los servicios de invitados y los controladores físicos requieren acceso a los equipos y cuentas de referencia. Mientras se habilitan, pueden avanzar el motor de composición, la automatización, los instaladores y las pruebas reproducibles de sus contratos.
+
+### Alcance de las entregas
 
 | Entrega | Implementación en orden | Condición de cierre |
 |---|---|---|
@@ -41,18 +55,7 @@ Cada entrega se cierra con resultados enlazados a los IDs de [la matriz](docs/re
 
 G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware pueden investigarse desde M0. Las decisiones de backend se registran como ADR. Al cerrar M0, estimar M1 y los hitos restantes por bloques según resultados, capacidad y acceso a equipos. Revisar la estimación al cerrar cada hito.
 
-## Trabajo pendiente después del prototipo en Omarchy
-
-El prototipo ya permite operar un vivo básico, grabar, emitir por RTMP, usar una escena PiP, manejar una gráfica HTML local y reproducir una playlist. Las pruebas cortas locales son evidencia de esas funciones. Los hitos M0–M6 se cierran con las pruebas del PRD en Windows 11 y Ubuntu 24.04.
-
-| Orden | Frente | Trabajo pendiente | Evidencia de cierre |
-|---|---|---|---|
-| 1 | Plataformas, reloj y recuperación | Ejecutar CI y probar instalación limpia de desarrollo por SO. Medir cámara real, reloj, codificación por GPU y latencia del compositor/HTML. Implementar reloj común, recuperación de fuentes y separación de motor e interfaz antes de ampliar el ruteo | G0–G2, 30 min con cámara y medición de deriva por SO. Captura con pérdida y reconexión. Perfil Corte M1 de 2 h, AT-001/002/006/011 |
-| 2 | Escenas, medios y UX | Generalizar la escena PiP a capas editables, presets, transiciones, key y corrección. Completar fuentes de pantalla/captura, catálogo y relink. Ampliar HTML y overlays con límites, fallo aislado y controles. Revisar flujo y teclado en ambos SO | AT-003/008/009 y §9.4 del PRD. Proyecto portátil con medios faltantes, edición segura en Preview y capas reproducibles |
-| 3 | Audio y salidas | Incorporar selección de dispositivos, buses, medidores por fuente, seguimiento, DSP y mix-minus. Completar grabación A/B, ISO con audio y referencia temporal, salidas múltiples, NDI/SRT/RTSP, reconexión y preflight de recursos | G3 y AT-004/005/006. Detener o romper una rama con las otras activas. Perfil Producción de 8 h. Verificar señales exclusivas en retornos |
-| 4 | Canal y control | Pasar de playlist a rundown con precarga, in/out, horarios, prioridades y retorno de contingencia. Persistir cursor y acciones confirmadas. Completar datos, macros, API y controles físicos | AT-012/013/014, ensayo con archivos faltantes, evento atrasado, cambio de zona y reinicio. Perfil Canal de 72 h |
-| 5 | Invitados y hardware | Validar primero las rutas autorizadas de Zoom, Teams y Meet. Completar retorno A/V, mix-minus, permisos y reconexión. Certificar salidas y dispositivos de control con la matriz de hardware | G4 y AT-007 con cuatro invitados reales. Registrar versiones y condiciones de cada proveedor |
-| 6 | Certificación y entrega | Auditar cobertura P0/P1/P2, resolver brechas por escenario, instalar y actualizar en máquinas limpias. Preparar guías, proyectos de ejemplo, licencias y reporte de los límites certificados | AT-010/015, UX §9.4 y ensayo de producción en los cuatro escenarios de aprobación |
+## Cortes de desarrollo y próximos ensayos
 
 **Corte 0.22.** El editor incorpora deshacer y rehacer por escena, Aux 1 acepta envíos de todas las fuentes de audio y se pueden operar varias ISO desde el mismo panel. Una prueba local grabó dos ISO de archivos con audio distinto mientras Program seguía grabando. Otra recibió RTMP y SRT a la vez y comprobó que Program finalizaba su archivo tras perder RTMP. Los ensayos de sincronía con pulsos sintéticos, el equipo físico y las pruebas por plataforma se registran en [validación](docs/validation.md).
 
@@ -60,7 +63,9 @@ El prototipo ya permite operar un vivo básico, grabar, emitir por RTMP, usar un
 
 **Corte 0.24.** Las escenas pueden incluir otras escenas como capas, con protección contra ciclos y un solo aporte de audio por fuente. El mezclador incorpora escucha AFL. El banco de medios incorpora recepción SRT caller y RTSP sobre TCP con reconexión. El ensayo de sincronía compara los mismos pulsos en Program e ISO usando sus manifiestos.
 
-**Siguiente corte técnico.** Completar la prueba multicámara con pantalla en ambos escritorios y verificar los manifiestos con fuentes físicas y sesiones largas. Priorizar el desfase A/V sostenido, los retornos mix-minus y las rutas de entrada y salida que requiere el perfil Producción. La [matriz de capacidades](docs/requirements.csv) conserva los criterios y los pendientes por requisito.
+**Candidato 0.25.** Los grabadores tienen perfiles independientes de 1080p30 y 720p30. El manifiesto y el ensayo combinado miden los cuadros de cada grabación. Aux 1 permite excluir una fuente y escuchar la mezcla en un dispositivo elegido. La playlist permite ensayar y editar los clips posteriores al actual.
+
+**Ensayos pendientes.** Usar el ensayo combinado para separar el costo de escalar, componer y codificar el mismo Program para varios destinos. Repetir la medición A/V prolongada y la prueba multicámara con pantalla en ambos escritorios. Ampliar Aux 1 a retornos independientes por invitado y completar las rutas de transporte del perfil Producción.
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.
 

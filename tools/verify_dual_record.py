@@ -13,17 +13,29 @@ from verify_av import pixel, run
 
 def inspect(path):
     return json.loads(run(
-        "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time:format=duration",
+        "ffprobe", "-v", "error", "-count_packets",
+        "-show_entries", "stream=codec_type,start_time,width,height,nb_read_packets:format=duration",
         "-of", "json", str(path), stdout=subprocess.PIPE,
     ).stdout)
 
 
 def peak(path, second):
     data = run(
-        "ffmpeg", "-v", "error", "-ss", str(second), "-i", str(path),
+        "ffmpeg", "-v", "error", "-i", str(path), "-ss", str(second),
         "-vn", "-t", "0.4", "-ac", "1", "-f", "s16le", "-", stdout=subprocess.PIPE,
     ).stdout
     return max((abs(sample) for sample in array("h", data)), default=0)
+
+
+def check_recording_profile(path, width, height, kbps):
+    video = next(stream for stream in inspect(path)["streams"] if stream["codec_type"] == "video")
+    assert (video["width"], video["height"]) == (width, height), (path, video)
+    timeline = path.with_name(path.name.removesuffix("-00000.mkv") + ".timeline.json")
+    data = json.loads(timeline.read_text())
+    metrics = data["video"]
+    assert (metrics["width"], metrics["height"], metrics["fps"], metrics["kbps"]) == (width, height, 30, kbps), metrics
+    assert metrics["encoded_frames"] >= int(video["nb_read_packets"]) > 0, (video, metrics)
+    assert metrics["estimated_missing_frames"] >= 0 and data["state"] == "closed", data
 
 
 def verify(binary, directory):
@@ -33,8 +45,10 @@ def verify(binary, directory):
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     run(str(binary.resolve()), "--smoke", "8", "--record", str(directory / "a.mkv"),
-        "--record-backup", str(directory / "b.mkv"), env=env, timeout=28)
+        "--record-backup", str(directory / "b.mkv"), "--secondary-hd", env=env, timeout=28)
     primary, secondary = [directory / f"{name}-00000.mkv" for name in ("a", "b")]
+    check_recording_profile(primary, 1920, 1080, 4500)
+    check_recording_profile(secondary, 1280, 720, 2500)
     for media in (primary, secondary):
         info = inspect(media)
         tracks = {stream["codec_type"]: float(stream["start_time"]) for stream in info["streams"]}
@@ -68,7 +82,7 @@ def verify(binary, directory):
         env=env, timeout=27)
     assert peak(directory / "program-only-00000.mkv", 2) < 100, "Aux clip leaked into Program"
     assert peak(directory / "aux-00000.mkv", 2) > 250, "Aux did not contain the clip"
-    print("PASS independent recorders, sink failure recovery, and an isolated Aux 1 audio route")
+    print("PASS independent 1080p and 720p recorders, video metrics, sink failure recovery and Aux 1")
 
 
 if __name__ == "__main__":

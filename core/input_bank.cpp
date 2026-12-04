@@ -160,7 +160,7 @@ bool Studio::mediaInputOnAir(const MediaInput &input) const
 {
     return sourceOnAir(input.slot) || (input.decoder && input.hasAudio() && !input.audio.follow
         && !input.audio.muted && input.audio.gain > 0.0)
-        || (input.decoder && input.hasAudio() && input.audio.auxiliary && backupRecord_.pipeline
+        || (input.decoder && input.hasAudio() && sendsAuxiliary(input.slot, input.audio) && backupRecord_.pipeline
             && backupRecord_.auxiliary);
 }
 
@@ -297,7 +297,7 @@ bool Studio::attachMediaInput(MediaInput &input)
     input.audioMeter = gst_bin_get_by_name(GST_BIN(bin), "input_meter");
     input.auxiliaryGain = gst_bin_get_by_name(GST_BIN(bin), "auxiliary_gain");
     g_object_set(input.audioTrim, "volume", input.audio.gain, "mute", input.audio.muted, nullptr);
-    g_object_set(input.auxiliaryGain, "mute", !input.audio.auxiliary, nullptr);
+    g_object_set(input.auxiliaryGain, "mute", !sendsAuxiliary(input.slot, input.audio), nullptr);
     if (!gst_element_sync_state_with_parent(bin)) {
         detachMediaInput(input);
         return false;
@@ -995,6 +995,8 @@ void Studio::removeMediaInput(int slot)
     discardSceneHistoryForSource(slot);
     detachMediaInput(**found);
     mediaInputs_.erase(found);
+    if (auxiliaryExcludedSource_ == slot)
+        setAuxiliaryExcludedSource(noAuxiliaryExclusion);
     report({});
     emit mediaInputsChanged();
 }

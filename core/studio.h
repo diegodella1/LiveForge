@@ -65,12 +65,14 @@ class Studio final : public QObject {
     Q_PROPERTY(QString monitorState READ monitorState NOTIFY monitorChanged)
     Q_PROPERTY(int monitorSource READ monitorSource NOTIFY monitorChanged)
     Q_PROPERTY(bool monitorAfterFader READ monitorAfterFader NOTIFY monitorChanged)
+    Q_PROPERTY(bool monitorAuxiliary READ monitorAuxiliary NOTIFY monitorChanged)
     Q_PROPERTY(qreal monitorPeak READ monitorPeak NOTIFY monitorLevelChanged)
     Q_PROPERTY(double monitorVolume READ monitorVolume NOTIFY monitorChanged)
     Q_PROPERTY(QString monitorOutputName READ monitorOutputName NOTIFY monitorChanged)
     Q_PROPERTY(QString isoState READ isoState NOTIFY statusChanged)
     Q_PROPERTY(QVariantList isolatedRecordings READ isolatedRecordings NOTIFY statusChanged)
     Q_PROPERTY(int recorderLimit READ recorderLimit CONSTANT)
+    Q_PROPERTY(QStringList recordingProfiles READ recordingProfiles CONSTANT)
     Q_PROPERTY(QString streamState READ streamState NOTIFY statusChanged)
     Q_PROPERTY(QString srtState READ srtState NOTIFY statusChanged)
     Q_PROPERTY(bool srtAvailable READ srtAvailable CONSTANT)
@@ -81,6 +83,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList overlayChannels READ overlayChannels NOTIFY overlayChannelsChanged)
     Q_PROPERTY(bool auxiliaryClip READ auxiliaryClip WRITE setAuxiliaryClip NOTIFY statusChanged)
     Q_PROPERTY(bool auxiliaryMic READ auxiliaryMic WRITE setAuxiliaryMic NOTIFY statusChanged)
+    Q_PROPERTY(int auxiliaryExcludedSource READ auxiliaryExcludedSource NOTIFY auxiliaryExcludedSourceChanged)
     Q_PROPERTY(qreal peak READ peak NOTIFY meterChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY playlistChanged)
     Q_PROPERTY(int playlistIndex READ playlistIndex NOTIFY playlistChanged)
@@ -125,12 +128,14 @@ public:
     QString monitorState() const { return monitorState_; }
     int monitorSource() const { return monitorSource_; }
     bool monitorAfterFader() const { return monitorAfterFader_; }
+    bool monitorAuxiliary() const { return monitorSource_ == auxiliaryMonitorSlot; }
     qreal monitorPeak() const { return monitorPeak_; }
     double monitorVolume() const { return monitorVolume_; }
     QString monitorOutputName() const;
     QString isoState() const;
     QVariantList isolatedRecordings() const;
     int recorderLimit() const { return int(isolated_.size()) + 2; }
+    QStringList recordingProfiles() const;
     QString streamState() const { return stream_.state; }
     QString srtState() const { return srt_.state; }
     bool srtAvailable() const;
@@ -141,6 +146,7 @@ public:
     QVariantList overlayChannels() const;
     bool auxiliaryClip() const { return clipAudio_.auxiliary; }
     bool auxiliaryMic() const { return microphoneAudio_.auxiliary; }
+    int auxiliaryExcludedSource() const { return auxiliaryExcludedSource_; }
     void setAuxiliaryClip(bool enabled);
     void setAuxiliaryMic(bool enabled);
     qreal peak() const { return peak_; }
@@ -199,6 +205,7 @@ public:
     Q_INVOKABLE void appendPlaylist(const QList<QUrl> &urls);
     Q_INVOKABLE void movePlaylistClip(int from, int to);
     Q_INVOKABLE void removePlaylistClip(int index);
+    Q_INVOKABLE QVariantList rehearsePlaylist(int index) const;
     Q_INVOKABLE void startPlaylist(int index = 0);
     Q_INVOKABLE void stopPlaylist();
     Q_INVOKABLE QStringList cameras();
@@ -223,15 +230,18 @@ public:
     Q_INVOKABLE void setMicrophoneGain(double gain);
     Q_INVOKABLE void configureInputAudio(int slot, double gain, bool muted, bool follow);
     Q_INVOKABLE void setAuxiliarySend(int slot, bool enabled);
+    Q_INVOKABLE void setAuxiliaryExcludedSource(int slot);
     Q_INVOKABLE void listenTo(int slot, bool afterFader = false);
+    Q_INVOKABLE void listenToAuxiliary();
     Q_INVOKABLE void stopListening();
     Q_INVOKABLE void setMonitorVolume(double gain);
     Q_INVOKABLE QStringList monitorOutputs();
     Q_INVOKABLE void selectMonitorOutput(int index);
     bool probeMonitor(int slot, bool afterFader = false);
-    Q_INVOKABLE void recordTo(const QUrl &url);
-    Q_INVOKABLE void recordBackupTo(const QUrl &url, bool auxiliary = false);
-    Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false);
+    bool probeAuxiliaryMonitor();
+    Q_INVOKABLE void recordTo(const QUrl &url, int profile = 0);
+    Q_INVOKABLE void recordBackupTo(const QUrl &url, bool auxiliary = false, int profile = 0);
+    Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false, int profile = 0);
     Q_INVOKABLE void stopIso(int source = -1);
     Q_INVOKABLE void streamTo(const QString &url, bool reconnect = true);
     Q_INVOKABLE void sendSrt(const QString &url);
@@ -248,7 +258,7 @@ public:
     Q_INVOKABLE bool projectHasChanges() const;
     Q_INVOKABLE QVariantList checkMediaFiles() const;
     Q_INVOKABLE void relinkMissingFiles(const QUrl &folder);
-    Q_INVOKABLE QVariantMap recordingStorage(const QUrl &folder, int recordings) const;
+    Q_INVOKABLE QVariantMap recordingStorage(const QUrl &folder, int recordings, int profile = 0) const;
 
 signals:
     void selectionChanged();
@@ -263,6 +273,7 @@ signals:
     void statusChanged();
     void meterChanged();
     void audioSettingsChanged();
+    void auxiliaryExcludedSourceChanged();
     void monitorChanged();
     void monitorLevelChanged();
     void playlistChanged();
@@ -392,9 +403,13 @@ private:
     };
 
     static constexpr int microphoneAudioSlot = -1;
+    static constexpr int noAuxiliaryExclusion = -2;
+    static constexpr int auxiliaryMonitorSlot = -3;
+    int auxiliaryExcludedSource_ = noAuxiliaryExclusion;
     static QVariantMap audioValues(const InputAudio &settings);
     static bool readAudioValues(const QJsonValue &value, InputAudio &settings);
     InputAudio *inputAudio(int slot);
+    bool sendsAuxiliary(int slot, const InputAudio &settings) const;
     void applyInputAudio(int slot);
     double audioFollowGain(int slot, bool follow, double amount) const;
     void updateLevel(GstMessage *message, const GstStructure *data);
@@ -465,6 +480,12 @@ private:
     void clearMediaInputs();
     void updateMediaMix(double amount);
 
+    struct RecordingVideoStats {
+        std::atomic<quint64> encodedFrames{0};
+        std::atomic<quint64> estimatedMissingFrames{0};
+        GstClockTime lastPts = GST_CLOCK_TIME_NONE;
+    };
+
     struct Output {
         GstElement *pipeline = nullptr;
         QString state = QStringLiteral("Idle");
@@ -474,6 +495,8 @@ private:
         int source = -1;
         bool sourceAudio = false;
         bool auxiliary = false;
+        int recordingProfile = 0;
+        std::unique_ptr<RecordingVideoStats> videoStats;
         QString timelinePath;
         QString timelineSource;
         GstClockTime timelineOrigin = GST_CLOCK_TIME_NONE;
@@ -488,7 +511,7 @@ private:
     void updateMix(double amount);
     void report(const QString &notice);
     void recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel = {},
-                       bool auxiliary = false, const QString &isoAudioChannel = {}, int source = -1);
+                       bool auxiliary = false, const QString &isoAudioChannel = {}, int source = -1, int profile = 0);
     void startOutput(Output &output, bool recording, const QString &destination,
                      const QString &isoChannel = {}, bool auxiliary = false, const QString &isoAudioChannel = {});
     void pollRecording(Output &output);
@@ -530,6 +553,7 @@ private:
     bool usesSource(int input, int source) const;
     bool sourceOnAir(int source) const;
     void openClip(const QUrl &url);
+    bool canEditPlaylistClip(int index) const;
     void advancePlaylist();
     void finishPlaylistClip(bool success);
     void takePlaylistSource(int index);

@@ -8,7 +8,7 @@ import re
 import subprocess
 
 from verify_av import pixel, run
-from verify_dual_record import peak
+from verify_dual_record import check_recording_profile, peak
 from verify_input_audio import levels
 
 
@@ -54,13 +54,16 @@ def verify(binary, directory):
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-    audio_options = ["--iso-audio", "--second-iso", str(directory / "library.mkv"), "--bank-file", str(bank)]
+    audio_options = ["--iso-audio", "--second-iso", str(directory / "library.mkv"),
+                     "--bank-file", str(bank), "--secondary-hd"]
     for mode, options in (("video", []), ("audio", audio_options)):
         run(str(binary.resolve()), "--smoke", "8", "--record", str(directory / f"program-{mode}.mkv"),
             "--clip", str(clip), "--iso", str(directory / f"isolated-{mode}.mkv"),
             *options, env=env, timeout=28)
         program = directory / f"program-{mode}-00000.mkv"
         isolated = directory / f"isolated-{mode}-00000.mkv"
+        expected_profile = (1280, 720, 2500) if options else (1920, 1080, 4500)
+        check_recording_profile(isolated, *expected_profile)
         main = inspect(program)
         iso = inspect(isolated)
         assert float(main["format"]["duration"]) >= 6.5, main
@@ -84,6 +87,7 @@ def verify(binary, directory):
             assert peak(program, 4.7) > 250, "Program audio stopped with the ISO"
             assert peak(program, 6) < 100, "Source tone stayed on Program after cutting to black"
             library = directory / "library-00000.mkv"
+            check_recording_profile(library, 1280, 720, 2500)
             library_time = timeline(directory / "library.mkv", "source")
             assert library_time["clock_id"] == main_time["clock_id"], library_time
             assert library_time["offset_ns"] > iso_time["offset_ns"], library_time

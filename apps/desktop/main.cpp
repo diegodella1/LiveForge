@@ -426,6 +426,9 @@ int main(int argc, char **argv)
     parser.addVersionOption();
     const QCommandLineOption smoke("smoke", "Record a test output for the given number of seconds.", "seconds");
     const QCommandLineOption recording("record", "Recording base path for the development smoke test.", "path");
+    const QCommandLineOption programHd("program-hd", "Use the 720p profile for Recorder A in the smoke test.");
+    const QCommandLineOption secondaryHd("secondary-hd", "Use the 720p profile for Recorder B and ISO in the smoke test.");
+    const QCommandLineOption overlappingOutputs("overlapping-outputs", "Keep the production probe outputs running together.");
     const QCommandLineOption stream("local-rtmp", "Optional loopback RTMP receiver for the smoke test.", "url");
     const QCommandLineOption srt("local-srt", "Optional loopback SRT receiver for the smoke test.", "url");
     const QCommandLineOption clip("clip", "Optional local video for the smoke test.", "path");
@@ -450,6 +453,7 @@ int main(int argc, char **argv)
     const QCommandLineOption playlistClip("playlist-clip", "Append a file or missing path to the development playlist.", "path");
     const QCommandLineOption repeatPlaylist("playlist-repeat", "Loop the development playlist.");
     const QCommandLineOption playlistProject("playlist-project", "Apply playlist project round trip in the smoke test.", "path");
+    const QCommandLineOption playlistLiveEdit("playlist-live-edit", "Reorder three playlist clips while the first plays.");
     const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
     const QCommandLineOption isoAudio("iso-audio", "Include source audio in the isolated recording.");
     const QCommandLineOption isoThroughout("iso-throughout", "Keep the isolated clip recording until Program stops.");
@@ -484,7 +488,8 @@ int main(int argc, char **argv)
     parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, micProbe, screenProbe, iso, smoke, recording, stream, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
-                       monitorProbe, nestedSceneTest, networkInputTest});
+                       monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
+                       overlappingOutputs});
     parser.process(app);
 
     Studio studio;
@@ -686,9 +691,12 @@ int main(int argc, char **argv)
         return app.exec();
     }
     if (parser.isSet(smoke)) {
+        const int primaryProfile = parser.isSet(programHd) ? 1 : 0;
+        const int secondaryProfile = parser.isSet(secondaryHd) ? 1 : 0;
+        const bool overlapping = parser.isSet(overlappingOutputs);
         bool valid = false;
         const int seconds = parser.value(smoke).toInt(&valid);
-        if (!valid || seconds < 4 || seconds > 7200 || !parser.isSet(recording)
+        if (!valid || seconds < 4 || (overlapping && seconds < 20) || seconds > 7200 || !parser.isSet(recording)
             || !studio.notice().isEmpty())
             return 2;
         const auto receiver = QUrl(parser.value(stream));
@@ -761,6 +769,8 @@ int main(int argc, char **argv)
                     || (expectBackupFailure && !backupFailed) ? 6 : 0);
         });
         const auto playlist = parser.values(playlistClip);
+        if (parser.isSet(playlistLiveEdit) && playlist.size() != 3)
+            return 2;
         const bool isoTest = parser.isSet(iso);
         const bool isoWithAudio = parser.isSet(isoAudio);
         const bool dualIso = parser.isSet(secondIso);
@@ -791,14 +801,20 @@ int main(int argc, char **argv)
             if (first < 0 || second < 0)
                 return 24;
             studio.configureInputAudio(second, 0.5, false, false);
-            if (parser.isSet(backupAux))
+            if (parser.isSet(backupAux)) {
+                studio.setAuxiliarySend(first, true);
                 studio.setAuxiliarySend(second, true);
+                studio.setAuxiliaryExcludedSource(first);
+            }
             const auto project = QUrl::fromLocalFile(parser.value(audioMixTest));
             studio.saveProject(project);
             studio.openProject(project);
             const auto settings = studio.audioSettings().value(QString::number(second)).toMap();
             if (settings.value("gain").toDouble() != 0.5 || settings.value("follow").toBool()
                 || settings.value("auxiliary").toBool() != parser.isSet(backupAux))
+                return 24;
+            if (parser.isSet(backupAux) && (studio.auxiliaryExcludedSource() != first
+                || !studio.audioSettings().value(QString::number(first)).toMap().value("auxiliary").toBool()))
                 return 24;
             studio.select(first);
             QTimer::singleShot(1900, &app, [&, first, second] {
@@ -835,8 +851,21 @@ int main(int argc, char **argv)
                         qWarning("AFL did not receive the unmuted source");
                         app.exit(24);
                     }
-                    studio.stopListening();
+                    if (!parser.isSet(backupAux))
+                        studio.stopListening();
+                    else if (!studio.probeAuxiliaryMonitor())
+                        app.exit(24);
                 });
+                if (parser.isSet(backupAux)) {
+                    QTimer::singleShot(6400, &app, [&] {
+                        if (!studio.monitorAuxiliary() || studio.monitorState() != "Listening"
+                            || studio.monitorPeak() < 0.2) {
+                            qWarning("Aux 1 did not reach the monitor");
+                            app.exit(24);
+                        }
+                        studio.stopListening();
+                    });
+                }
             }
             QTimer::singleShot(4300, &app, [&, first, second] {
                 studio.configureInputAudio(first, 0.25, false, true);
@@ -1032,14 +1061,14 @@ int main(int argc, char **argv)
             studio.setTone(playlist.isEmpty() && !parser.isSet(clip) && !bankScenario && !libraryScenario && !audioScenario);
             if (playlist.isEmpty())
                 studio.take();
-            studio.recordTo(QUrl::fromLocalFile(parser.value(recording)));
+            studio.recordTo(QUrl::fromLocalFile(parser.value(recording)), primaryProfile);
             if (parser.isSet(stream))
                 studio.streamTo(parser.value(stream), !expectStreamLoss);
             if (parser.isSet(srt))
                 studio.sendSrt(parser.value(srt));
         });
         if (parser.isSet(srt))
-            QTimer::singleShot(5000, &app, [&] { studio.stopSrt(); });
+            QTimer::singleShot(overlapping ? 16000 : 5000, &app, [&] { studio.stopSrt(); });
         if (!playlist.isEmpty()) {
             QTimer::singleShot(100, &app, [&] {
                 QList<QUrl> entries;
@@ -1066,8 +1095,49 @@ int main(int argc, char **argv)
                         }
                     }
                 }
+                const int previewBeforeRehearsal = studio.preview();
+                const int programBeforeRehearsal = studio.program();
+                const auto rehearsal = studio.rehearsePlaylist(0);
+                if (rehearsal.size() != entries.size() + 1 || studio.playlistRunning()
+                    || studio.preview() != previewBeforeRehearsal || studio.program() != programBeforeRehearsal
+                    || studio.recordState() != "Idle" || studio.streaming()) {
+                    app.exit(11);
+                    return;
+                }
+                for (qsizetype row = 0; row < entries.size(); ++row) {
+                    const auto action = rehearsal.at(row).toMap();
+                    const QFileInfo file(entries.at(row).toLocalFile());
+                    if (action.value("name").toString() != file.fileName()
+                        || action.value("skipped").toBool() != !(file.isFile() && file.isReadable())) {
+                        app.exit(11);
+                        return;
+                    }
+                }
                 studio.startPlaylist();
             });
+            if (parser.isSet(playlistLiveEdit)) {
+                QTimer::singleShot(550, &app, [&] {
+                    if (!studio.playlistRunning() || studio.playlistIndex() != 0) {
+                        app.exit(11);
+                        return;
+                    }
+                    const auto initial = studio.playlistNames();
+                    const int onAir = studio.program();
+                    studio.removePlaylistClip(0);
+                    studio.movePlaylistClip(0, 1);
+                    studio.movePlaylistClip(1, 0);
+                    if (studio.playlistNames() != initial) {
+                        app.exit(11);
+                        return;
+                    }
+                    studio.movePlaylistClip(2, 1);
+                    studio.removePlaylistClip(2);
+                    studio.appendPlaylist({QUrl::fromLocalFile(playlist[1])});
+                    const QStringList expected{initial[0], initial[2], initial[1]};
+                    if (studio.playlistNames() != expected || studio.program() != onAir || studio.playlistIndex() != 0)
+                        app.exit(11);
+                });
+            }
         } else if (!browserScenario && !audioScenario) {
             QTimer::singleShot(1200, &app, [&] {
                 if (parser.isSet(clip) && !libraryScenario)
@@ -1081,17 +1151,17 @@ int main(int argc, char **argv)
                     studio.select(parser.isSet(clip) && (!isoTest || isoWithAudio || keepIso) && !parser.isSet(backupAux) ? 2 : 1);
                 }
                 if (isoTest)
-                    studio.recordIsoTo(QUrl::fromLocalFile(parser.value(iso)), 2, isoWithAudio);
+                    studio.recordIsoTo(QUrl::fromLocalFile(parser.value(iso)), 2, isoWithAudio, secondaryProfile);
             });
             if (isoTest && !keepIso)
-                QTimer::singleShot(4300, &app, [&] { studio.stopIso(2); });
+                QTimer::singleShot(overlapping ? 15500 : 4300, &app, [&] { studio.stopIso(2); });
             if (dualIso) {
                 QTimer::singleShot(2300, &app, [&, otherIsoSource] {
-                    studio.recordIsoTo(QUrl::fromLocalFile(parser.value(secondIso)), otherIsoSource, true);
+                    studio.recordIsoTo(QUrl::fromLocalFile(parser.value(secondIso)), otherIsoSource, true, secondaryProfile);
                     if (studio.isolatedRecordings().size() != 2)
                         app.exit(27);
                 });
-                QTimer::singleShot(6500, &app, [&, otherIsoSource] {
+                QTimer::singleShot(overlapping ? 17500 : 6500, &app, [&, otherIsoSource] {
                     const auto recordings = studio.isolatedRecordings();
                     if (recordings.size() != 1 || recordings.first().toMap().value("source").toInt() != otherIsoSource) {
                         app.exit(27);
@@ -1101,7 +1171,7 @@ int main(int argc, char **argv)
                 });
             }
             if (isoWithAudio) {
-                QTimer::singleShot(5400, &app, [&] {
+                QTimer::singleShot(overlapping ? 19000 : 5400, &app, [&] {
                     studio.select(1);
                     studio.take();
                 });
@@ -1197,9 +1267,10 @@ int main(int argc, char **argv)
             QTimer::singleShot(700, &app, [&] {
                 if (parser.isSet(backupAux) && !audioScenario)
                     studio.setAuxiliaryClip(true);
-                studio.recordBackupTo(QUrl::fromLocalFile(parser.value(backupRecord)), parser.isSet(backupAux));
+                studio.recordBackupTo(QUrl::fromLocalFile(parser.value(backupRecord)),
+                                      parser.isSet(backupAux), secondaryProfile);
             });
-            QTimer::singleShot(4400, &app, [&] { studio.stopBackupRecording(); });
+            QTimer::singleShot(overlapping ? 18000 : 4400, &app, [&] { studio.stopBackupRecording(); });
         }
         QTimer::singleShot(seconds * 1000, &app, [&] {
             finalizing = true;

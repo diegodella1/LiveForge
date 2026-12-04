@@ -54,9 +54,10 @@ def verify(binary, directory):
     assert 0.18 < reduced / first < 0.32 and restored > second * 0.85, (reduced, restored)
     assert faded < first * 0.05 and still_on > second * 0.85, (faded, still_on)
     isolated_first, isolated_second = levels(directory / "aux-00000.mkv", 1)
-    assert isolated_first < first * 0.05 and isolated_second > second * 0.85, (isolated_first, isolated_second)
+    assert isolated_first < first * 0.05 and isolated_second > second * 0.85, (
+        "Aux 1 did not exclude its assigned source while retaining the other source", isolated_first, isolated_second)
     assert max(levels(directory / "aux-00000.mkv", 2.9)) < second * 0.05
-    print(f"PASS independent gain, mute, meters, follow, PFL/AFL and project reload; 600/1000 Hz "
+    print(f"PASS independent gain, mute, meters, follow, PFL/AFL, Aux 1 mix-minus and project reload; 600/1000 Hz "
           f"amplitudes: {first:.1f}/{second:.1f}, {red_only:.1f}/{muted:.1f}, "
           f"{reduced:.1f}/{restored:.1f}, {faded:.1f}/{still_on:.1f}")
 

@@ -157,3 +157,11 @@ The development build covers a small portion of P0. Complete source lifecycle an
 - A 92-second Ubuntu package repeat captured nine events in Program and ISO. Audio led video by 26.6 to 29.5 ms. The 130-second result above remains outside the 40 ms limit.
 - A combined loopback exercise ran Program A and B, two source ISOs, RTMP and SRT. The loss of RTMP left both Program recordings and both ISOs finalized. Program B and one ISO fell below 30 fps during the combined load.
 - The Ubuntu and Windows installer checks passed in GitHub Actions. Both installers and their checksum manifest are available from the same release. [0.24.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.24.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47244770938)
+
+## 0.25.0 development checks
+
+- The Ubuntu development recording checks used 1080p30 on Program A, 720p30 on Recorder B and both profiles on separate ISO runs. Each recording manifest includes resolution, target bitrate, encoded-frame count and an estimate of gaps between encoded timestamps.
+- A loopback recording test ran four recorders alongside RTMP and SRT and cut RTMP during the session. All four recordings finalized. The runs with all recorders at 1080p and with 720p on the secondary recorders both showed frame loss on Program A or B. This comparison did not establish a consistent throughput improvement.
+- Two identifiable audio sources stayed audible on Program. Aux 1 excluded one source after project reload, and the remaining signal reached the monitoring pipeline. The per-guest conference returns are still open.
+- The playlist rehearsal left the live state unchanged. A separate playback test protected the current clip from changes and verified the revised sequence of future clips in the recorded picture.
+- The local Ubuntu DEB opened the updated mixer and passed the packaged Program recording check.

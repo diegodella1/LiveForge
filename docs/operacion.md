@@ -17,11 +17,13 @@ Abrí LiveForge desde el menú de aplicaciones, o iniciá el ejecutable compilad
 11. **Tools → Program display…** abre una salida de Program de pantalla completa en el monitor elegido. Cerrala con **Esc** o desde la ventana principal.
 12. **Project → Check media files…** muestra qué archivos referenciados faltan o no se pueden leer. **Relink from folder…** busca esos nombres en la carpeta elegida y conserva las referencias de escena y playlist. Si dos rutas originales faltantes comparten el mismo nombre, podés relocalizarlas individualmente. Los códecs se comprueban al cargar el medio.
 
-En la compilación de desarrollo, **Record → Check storage…** calcula cuánto tiempo podrías grabar en la carpeta elegida. Indicá cuántos grabadores van a compartir ese disco. La estimación usa los bitrates configurados de video y audio. El consumo efectivo depende de la escena y de cuánto ocupen otros procesos durante la grabación.
+En 0.25, elegí 1080p30 o 720p30 al preparar Recorder A, Recorder B o una ISO. Podés combinar perfiles. **Record → Check storage…** estima cuánto tiempo permite la carpeta para el perfil y la cantidad de grabadores que elijas. Calculá por separado los grabadores que usan perfiles diferentes.
+
+En **Audio… → Aux 1 excludes**, seleccioná la entrada que querés retirar de esa mezcla. El selector prevalece sobre el envío Aux 1 de la entrada elegida. **Listen to Aux 1** lleva la mezcla al dispositivo de monitoreo. La exclusión se guarda en el proyecto. Recorder B puede grabar Aux 1 para comprobar el retorno.
 
 ### Alinear Program e ISO después del vivo
 
-Cada grabador guarda un archivo `nombre.timeline.json` junto a los MKV. Compará grabaciones con el mismo `clock_id`. La posición de cada cuadro en ese reloj es `offset_ns` más su marca de tiempo original en el MKV. Si tu editor reinicia cada segmento en cero al importarlo, ubicá el comienzo usando `offset_ns + start_ns`. Los valores son nanosegundos. El archivo también identifica la fuente y el bus de audio, y registra qué segmentos se llegaron a cerrar.
+Cada grabador guarda un archivo `nombre.timeline.json` junto a los MKV. Compará grabaciones con el mismo `clock_id`. La posición de cada cuadro en ese reloj es `offset_ns` más su marca de tiempo original en el MKV. Si tu editor reinicia cada segmento en cero al importarlo, ubicá el comienzo usando `offset_ns + start_ns`. Los valores son nanosegundos. El archivo también identifica la fuente, el bus de audio y los segmentos cerrados. Desde 0.25, `video` indica el perfil, los cuadros codificados y los estimados como faltantes entre marcas de tiempo del codificador.
 
 ### Fuentes y biblioteca
 
@@ -34,6 +36,8 @@ Cada grabador guarda un archivo `nombre.timeline.json` junto a los MKV. Compará
 7. **Add input… → Network stream…** abre una fuente con video y audio por RTSP sobre TCP o SRT en modo caller. El endpoint debe admitir una conexión sin credenciales. Esperá a que la entrada muestre **Receiving**, llevala a Preview y comprobá el audio antes de tomarla. Si se pierde el emisor, el video pasa a negro y el estado cambia a **Reconnecting** mientras LiveForge intenta recuperarla.
 
 **Project** guarda la biblioteca, las fuentes cargadas, las escenas en su orden, las referencias al clip y a la gráfica, las configuraciones de los ocho canales de overlay, la selección de Preview y la playlist. **Ctrl+S** guarda en el proyecto que figura en la barra superior. **Open previous revision** abre el guardado anterior cuando hubo cambios. Para conservar esa revisión como otro proyecto, usá **Save as…**. Al abrir un proyecto, Program arranca en negro, los overlays quedan preparados fuera del aire y las salidas se controlan manualmente.
+
+En **Tools → Playlist…**, seleccioná un clip y usá **Dry run…** para revisar qué clips se podrían abrir, cuáles saltaría la lista y si terminaría en negro o volvería al comienzo. Los códecs se comprueban al reproducir. Durante la reproducción podés agregar, reordenar o quitar clips posteriores al que está activo.
 
 LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos. Si encuentra una copia al arrancar, podés restaurarla como proyecto separado, descartarla o dejarla pendiente desde **Project → Recover unsaved project…**. Al restaurar, Program arranca en negro y las salidas quedan detenidas. Usá **Save as…** para guardar la copia recuperada. La primera ventana que abre LiveForge se reserva el autoguardado hasta que se cierra.
 
@@ -63,7 +67,7 @@ Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.24.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.25.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.
@@ -74,7 +78,7 @@ Descargá el paquete x86-64 o compilalo con CMake y generalo con CPack desde la 
 
 ```sh
 cpack --config build/CPackConfig.cmake -B dist
-sudo apt install ./dist/liveforge_0.24.0_amd64.deb
+sudo apt install ./dist/liveforge_0.25.0_amd64.deb
 ```
 
 Si ya tenés el paquete, usá el segundo comando desde su carpeta y ajustá la ruta. APT instala las dependencias de Qt y GStreamer. Para abrir páginas como entradas, instalá Chromium y Python 3.
@@ -102,6 +106,8 @@ python3 tools/verify_html.py build/liveforge build/test-html
 python3 tools/verify_html_failure.py build/liveforge build/test-html-failure
 python3 tools/verify_rtmp.py build/liveforge build/test-rtmp
 python3 tools/verify_rtmp.py build/liveforge build/test-rtmp-srt --with-srt
+python3 tools/verify_rtmp.py build/liveforge build/test-production-full --production
+python3 tools/verify_rtmp.py build/liveforge build/test-production-hd --production --secondary-hd
 python3 tools/verify_network_input.py build/liveforge build/test-srt-input
 python3 tools/verify_rtmp_reconnect.py build/liveforge build/test-rtmp-reconnect
 python3 tools/verify_rtmp_reconnect.py build/liveforge build/test-rtmp-cancel --cancel

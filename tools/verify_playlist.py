@@ -32,6 +32,8 @@ def classes(recording):
             result.append("red")
         elif b > 180 and g < 35 and r < 35:
             result.append("blue")
+        elif g > 180 and r < 35 and b < 35:
+            result.append("lime")
         elif max(r, g, b) < 15:
             result.append("black")
         else:
@@ -80,7 +82,10 @@ def verify(binary, directory):
     assert repeated.index("blue", second_red) > second_red, repeated
     unavailable = classes(record(binary, directory, "unavailable", [missing, corrupt], "--playlist-repeat"))
     assert len(unavailable) >= 60 and set(unavailable) == {"black"}, unavailable
-    print("PASS ordered and repeated playback, missing/corrupt fallbacks, black end, project round trip")
+    lime = fixture(directory, "lime", sound=False)
+    edited = classes(record(binary, directory, "live-edit", [red, blue, lime], "--playlist-live-edit"))
+    assert edited.index("red") < edited.index("lime") < edited.index("blue"), edited
+    print("PASS rehearsal, live edit of upcoming clips, ordered and repeated playback, fallback and project round trip")
 
 
 if __name__ == "__main__":
