@@ -66,8 +66,8 @@ def verify(binary, directory):
     assert frames.index("red") < frames.index("blue"), frames
     assert set(frames[-10:]) == {"black"}, frames
     audio = run(
-        "ffmpeg", "-v", "error", "-ss", str(frames.index("blue") / 10 + 0.3),
-        "-i", str(ordered), "-vn", "-t", "0.45", "-ac", "1", "-f", "s16le", "-",
+        "ffmpeg", "-v", "error", "-i", str(ordered), "-ss", str(frames.index("blue") / 10 + 0.3),
+        "-vn", "-t", "0.45", "-ac", "1", "-f", "s16le", "-",
         stdout=subprocess.PIPE,
     ).stdout
     assert max(abs(sample) for sample in array("h", audio)) > 200, "Missing audio in blue clip"

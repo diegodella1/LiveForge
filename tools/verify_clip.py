@@ -10,7 +10,7 @@ from verify_av import run
 
 def frame(file, seconds):
     return run(
-        "ffmpeg", "-v", "error", "-ss", str(seconds), "-i", str(file),
+        "ffmpeg", "-v", "error", "-i", str(file), "-ss", str(seconds),
         "-frames:v", "1", "-vf", "scale=320:180", "-pix_fmt", "rgb24",
         "-f", "rawvideo", "-", stdout=subprocess.PIPE,
     ).stdout
@@ -38,7 +38,7 @@ def verify(binary, directory):
         rgb = image[index:index + 3]
         assert len(rgb) == 3 and all(abs(a - b) < 20 for a, b in zip(rgb, expected)), rgb
     import array
-    pcm = run("ffmpeg", "-v", "error", "-ss", "4", "-i", str(media),
+    pcm = run("ffmpeg", "-v", "error", "-i", str(media), "-ss", "4",
               "-t", "1", "-vn", "-ar", "48000", "-ac", "1", "-f", "s16le", "-",
               stdout=subprocess.PIPE).stdout
     samples = array.array("h", pcm)
