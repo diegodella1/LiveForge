@@ -41,6 +41,7 @@ jobs:
       - name: Install and launch the Ubuntu package
         run: |
           sudo apt-get install -y ./dist/*.deb
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --system-check > build/system-check.json
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --ui-snapshot build/installed.png
           test -s build/installed.png
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av

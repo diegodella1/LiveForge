@@ -259,6 +259,7 @@ public:
     Q_INVOKABLE QVariantList checkMediaFiles() const;
     Q_INVOKABLE void relinkMissingFiles(const QUrl &folder);
     Q_INVOKABLE QVariantMap recordingStorage(const QUrl &folder, int recordings, int profile = 0) const;
+    Q_INVOKABLE QVariantList runtimeChecks() const;
 
 signals:
     void selectionChanged();

@@ -168,3 +168,9 @@ The development build covers a small portion of P0. Complete source lifecycle an
 - A 130-second recording from the extracted Ubuntu package matched all 13 synthetic flashes and beeps in Program and ISO. The Program audio led video by 22.0 to 25.3 ms. This fixture met the 40 ms criterion. The six-output runs still showed frame loss.
 - An isolated Ubuntu upgrade from 0.24.0 launched the 0.25.0 workspace, exercised project history and uninstalled. A previously saved project kept the same SHA-256 before and after the package changes.
 - GitHub completed the Ubuntu suite and Windows Server installer verification and published the installers with SHA-256 checksums. [0.25.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.25.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47251224256)
+
+## 0.26.0 shared Program video
+
+- Matching Program output profiles share H.264 video encoding, with separate audio mixes and bounded per-destination queues. Linux recording checks exercised late joins, independent recorder shutdown and a simulated recorder write failure. A separate RTMP loopback reconnect produced a decodable stream while Program kept recording.
+- In a short 1080p loopback run with six outputs, the 0.25.0 package recorded Program A and B at 26.30 and 23.92 fps. An initial shared-encoder run recorded 28.08 and 27.28 fps. A later shared-encoder trial reached about 30 fps for all four recordings with no estimated frame gaps. Host load varied, and the sustained Production profile remains open.
+- The Ubuntu development package launched, ran the media runtime check and recorded Program with its test tone. The runtime check reports missing components separately from the availability of actual devices and destinations.

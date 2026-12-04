@@ -17,7 +17,7 @@ Abrí LiveForge desde el menú de aplicaciones, o iniciá el ejecutable compilad
 11. **Tools → Program display…** abre una salida de Program de pantalla completa en el monitor elegido. Cerrala con **Esc** o desde la ventana principal.
 12. **Project → Check media files…** muestra qué archivos referenciados faltan o no se pueden leer. **Relink from folder…** busca esos nombres en la carpeta elegida y conserva las referencias de escena y playlist. Si dos rutas originales faltantes comparten el mismo nombre, podés relocalizarlas individualmente. Los códecs se comprueban al cargar el medio.
 
-En 0.25, elegí 1080p30 o 720p30 al preparar Recorder A, Recorder B o una ISO. Podés combinar perfiles. **Record → Check storage…** estima cuánto tiempo permite la carpeta para el perfil y la cantidad de grabadores que elijas. Calculá por separado los grabadores que usan perfiles diferentes.
+Elegí 1080p30 o 720p30 al preparar Recorder A, Recorder B o una ISO. Podés combinar perfiles. Las salidas de Program que usan el mismo perfil comparten la codificación de video. Cada destino puede iniciarse o cerrarse por separado. Las ISO codifican su propia fuente. **Record → Check storage…** estima cuánto tiempo permite la carpeta para el perfil y la cantidad de grabadores que elijas. Calculá por separado los grabadores que usan perfiles diferentes.
 
 En **Audio… → Aux 1 excludes**, seleccioná la entrada que querés retirar de esa mezcla. El selector prevalece sobre el envío Aux 1 de la entrada elegida. **Listen to Aux 1** lleva la mezcla al dispositivo de monitoreo. La exclusión se guarda en el proyecto. Recorder B puede grabar Aux 1 para comprobar el retorno.
 
@@ -67,7 +67,7 @@ Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.25.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.26.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.
@@ -78,12 +78,14 @@ Descargá el paquete x86-64 o compilalo con CMake y generalo con CPack desde la 
 
 ```sh
 cpack --config build/CPackConfig.cmake -B dist
-sudo apt install ./dist/liveforge_0.25.0_amd64.deb
+sudo apt install ./dist/liveforge_0.26.0_amd64.deb
 ```
 
 Si ya tenés el paquete, usá el segundo comando desde su carpeta y ajustá la ruta. APT instala las dependencias de Qt y GStreamer. Para abrir páginas como entradas, instalá Chromium y Python 3.
 
 ## Compilar y verificar
+
+**Tools → System check…** muestra los componentes detectados y los faltantes para el mezclador, grabación, red, navegador y captura de pantalla. Para guardar el mismo diagnóstico como JSON, ejecutá `liveforge --system-check`. El código de salida 31 indica que falta un componente obligatorio. Los dispositivos y destinos del evento se comprueban en Preview y con una grabación de prueba.
 
 Con CMake, Ninja, C++20, Qt 6 Core/Gui/Quick/QuickControls2 y los headers de GStreamer:
 

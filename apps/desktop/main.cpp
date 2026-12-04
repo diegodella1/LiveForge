@@ -15,6 +15,7 @@
 #include <QQuickWindow>
 #include <QPainter>
 #include <QFileInfo>
+#include <algorithm>
 #include <cstdio>
 
 class VideoMonitor : public QQuickPaintedItem {
@@ -424,6 +425,7 @@ int main(int argc, char **argv)
     parser.setApplicationDescription(QStringLiteral("LiveForge live production"));
     parser.addHelpOption();
     parser.addVersionOption();
+    const QCommandLineOption systemCheck("system-check", "Report installed media components without opening an output.");
     const QCommandLineOption smoke("smoke", "Record a test output for the given number of seconds.", "seconds");
     const QCommandLineOption recording("record", "Recording base path for the development smoke test.", "path");
     const QCommandLineOption programHd("program-hd", "Use the 720p profile for Recorder A in the smoke test.");
@@ -436,7 +438,7 @@ int main(int argc, char **argv)
     const QCommandLineOption recoverStream("expect-stream-recovery", "Require a loopback reconnect while recording continues.");
     const QCommandLineOption cancelRetry("cancel-stream-retry", "Cancel the first RTMP retry while recording continues.");
     const QCommandLineOption audioMixTest("audio-mix-test", "Verify input faders, mute and follow-video in a recording.", "project");
-    const QCommandLineOption monitorProbe("monitor-probe", "Verify pre-fader listening without using an audio device.");
+    const QCommandLineOption monitorProbe("monitor-probe", "Verify monitor audio without using an audio device.");
     const QCommandLineOption showAudioMixer("show-audio-mixer", "Open Audio mixer for desktop inspection.");
     const QCommandLineOption overlay("overlay", "Optional PNG or local HTML graphic for the smoke test.", "path");
     const QCommandLineOption snapshot("ui-snapshot", "Capture the desktop after the monitors start.", "path");
@@ -489,10 +491,25 @@ int main(int argc, char **argv)
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
-                       overlappingOutputs});
+                       overlappingOutputs, systemCheck});
     parser.process(app);
 
     Studio studio;
+    if (parser.isSet(systemCheck)) {
+        const auto checks = studio.runtimeChecks();
+        const bool missing = std::any_of(checks.begin(), checks.end(), [](const auto &entry) {
+            const auto check = entry.toMap();
+            return check.value("required").toBool() && !check.value("available").toBool();
+        });
+        auto *gstVersion = gst_version_string();
+        const QJsonObject report{{"liveforge", app.applicationVersion()}, {"qt", qVersion()},
+                                 {"gstreamer", QString::fromUtf8(gstVersion)},
+                                 {"checks", QJsonArray::fromVariantList(checks)}};
+        g_free(gstVersion);
+        const auto json = QJsonDocument(report).toJson();
+        std::fputs(json.constData(), stdout);
+        return missing ? 31 : 0;
+    }
     if (!studio.start())
         qWarning().noquote() << studio.notice();
     if (parser.isSet(overlayTest)) {

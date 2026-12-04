@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <utility>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
@@ -44,15 +45,7 @@ constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
 constexpr int outputFramesPerSecond = 30;
-struct RecordingProfile {
-    int width;
-    int height;
-    int videoKbps;
-};
-constexpr std::array recordingProfiles{
-    RecordingProfile{1920, 1080, 4500},
-    RecordingProfile{1280, 720, 2500},
-};
+using LiveForgeMedia::recordingProfiles;
 
 bool validRecordingProfile(int profile)
 {
@@ -3123,6 +3116,43 @@ QStringList Studio::recordingProfiles() const
     return labels;
 }
 
+QVariantList Studio::runtimeChecks() const
+{
+    QVariantList checks;
+    const auto components = [&checks, this](const char *id, const QString &name, bool required,
+                                            std::initializer_list<const char *> names) {
+        QStringList missing;
+        for (const auto *name : names) {
+            if (auto *factory = gst_element_factory_find(name))
+                gst_object_unref(factory);
+            else
+                missing.append(QString::fromLatin1(name));
+        }
+        const auto detail = missing.isEmpty() ? tr("Components detected") : tr("Missing %1").arg(missing.join(", "));
+        checks.append(QVariantMap{{"id", QString::fromLatin1(id)}, {"name", name}, {"available", missing.isEmpty()},
+                                  {"required", required}, {"detail", detail}});
+    };
+    components("studio", tr("Switcher and mixer"), true,
+               {"compositor", "input-selector", "audiomixer", "intervideosrc", "interaudiosrc",
+                "videoconvert", "videoscale", "videorate", "audioconvert", "audioresample", "level",
+                "valve", "videocrop", "videoflip", "appsrc", "appsink", "uridecodebin"});
+    components("recording", tr("H.264 / AAC recording"), true,
+               {"x264enc", "h264parse", "avenc_aac", "aacparse", "splitmuxsink", "matroskamux"});
+    components("rtmp", tr("RTMP output"), false, {"rtmp2sink", "flvmux"});
+    components("srt", tr("SRT input and output"), false, {"srtsrc", "srtsink", "mpegtsmux", "tsdemux"});
+    components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
+
+    const bool screen = screenCaptureAvailable();
+    checks.append(QVariantMap{{"id", "screen"}, {"name", tr("Screen and window capture")}, {"available", screen},
+                              {"required", false}, {"detail", screen ? tr("Capture backend detected")
+                                                                  : tr("Requires the capture backend and a desktop session")}});
+    const bool browser = htmlAvailable();
+    checks.append(QVariantMap{{"id", "browser"}, {"name", tr("Browser sources")}, {"available", browser},
+                              {"required", false}, {"detail", browser ? tr("Browser worker detected")
+                                                                    : tr("Browser worker dependencies unavailable")}});
+    return checks;
+}
+
 void Studio::recordTo(const QUrl &url, int profile)
 {
     recordVideoTo(record_, url, {}, false, {}, -1, profile);
@@ -3339,20 +3369,24 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                          const QString &isoChannel, bool auxiliary, const QString &isoAudioChannel)
 {
     const bool srt = &output == &srt_;
-    const auto input = isoChannel.isEmpty()
-        ? QStringLiteral("appsrc name=program_video_in format=time is-live=true block=false emit-signals=false "
-                         "max-bytes=0 max-buffers=8 leaky-type=downstream")
-        : QStringLiteral("intervideosrc channel=%1").arg(isoChannel);
-    const auto &profile = ::recordingProfiles[output.recordingProfile];
-    QString graph = QStringLiteral("%1 ! %2 ").arg(input, video);
-    if (profile.width != frameWidth || profile.height != frameHeight) {
-        graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ")
-                     .arg(profile.width).arg(profile.height);
+    const int route = programRoute(output);
+    QString graph;
+    if (route >= 0) {
+        graph = QStringLiteral("appsrc name=program_video_in format=time is-live=true block=false emit-signals=false "
+                               "max-bytes=0 ");
+    } else {
+        const auto &profile = ::recordingProfiles[output.recordingProfile];
+        graph = QStringLiteral("intervideosrc channel=%1 ! %2 ").arg(isoChannel, video);
+        if (profile.width != frameWidth || profile.height != frameHeight) {
+            graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ")
+                         .arg(profile.width).arg(profile.height);
+        }
+        graph += QStringLiteral("! %1%2 ")
+                     .arg(QString::fromLatin1(LiveForgeMedia::h264Encoder), QString::number(profile.videoKbps));
     }
-    graph += QStringLiteral(
-        "! x264enc tune=zerolatency speed-preset=ultrafast key-int-max=60 bitrate=%1 "
-        "! h264parse name=output_video config-interval=-1 ! queue max-size-time=1000000000 ! %2 "
-    ).arg(QString::number(profile.videoKbps), srt ? QStringLiteral("mux.") : QStringLiteral("mux.video"));
+    graph += QStringLiteral("! h264parse name=output_video config-interval=-1 "
+                            "! queue max-size-time=1000000000 ! %1 ")
+                 .arg(srt ? QStringLiteral("mux.") : QStringLiteral("mux.video"));
     if (isoChannel.isEmpty() || !isoAudioChannel.isEmpty()) {
         if (isoChannel.isEmpty()) {
             graph += QStringLiteral(
@@ -3424,7 +3458,6 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         gst_object_unref(parser);
     }
     output.state = tr("Starting");
-    const auto route = programRoute(output);
     if (recording && route < 0) {
         // ISO timestamps are relative to a fixed base on the engine clock.
         if (auto *clock = gst_element_get_clock(pipeline_)) {
@@ -3442,7 +3475,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     if (route >= 0) {
         auto *videoIn = element(output.pipeline, "program_video_in");
         auto *audioIn = element(output.pipeline, "program_audio_in");
-        auto *videoCaps = gst_caps_from_string(video);
+        auto *videoCaps = gst_caps_from_string(LiveForgeMedia::h264Caps);
         auto *audioCaps = gst_caps_from_string((QString::fromLatin1(audio) + ",format=F32LE").toLatin1().constData());
         gst_app_src_set_caps(GST_APP_SRC(videoIn), videoCaps);
         gst_app_src_set_caps(GST_APP_SRC(audioIn), audioCaps);
@@ -3487,7 +3520,16 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         const auto now = gst_element_get_current_running_time(pipeline_);
         if (recording)
             output.timelineOrigin = now;
-        relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0, auxiliary);
+        if (!relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
+                          auxiliary, output.recordingProfile)) {
+            releaseOutput(output);
+            if (&output == &stream_)
+                streamUrl_.clear();
+            output.state = tr("Error");
+            report(tr("The Program video encoder could not start."));
+            emit outputError();
+            return;
+        }
     }
     if (&output == &stream_) {
         streamProgress_.start();
@@ -3803,6 +3845,7 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
     const QJsonObject videoInfo{
         {"width", profile.width}, {"height", profile.height}, {"fps", outputFramesPerSecond},
         {"kbps", profile.videoKbps},
+        {"encoder", output.source >= 0 ? QStringLiteral("source") : QStringLiteral("shared_program")},
         {"encoded_frames", qint64(output.videoStats->encodedFrames.load(std::memory_order_relaxed))},
         {"estimated_missing_frames", qint64(output.videoStats->estimatedMissingFrames.load(std::memory_order_relaxed))},
     };
@@ -4021,6 +4064,7 @@ void Studio::tick()
     }
     retryCameraConnections();
     pollOverlayChannels();
+    relay_.poll();
     pollRecording(record_);
     pollRecording(backupRecord_);
     pollIsolatedRecordings();

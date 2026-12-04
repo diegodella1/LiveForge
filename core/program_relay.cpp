@@ -1,5 +1,24 @@
 #include "program_relay.h"
 
+#include <QString>
+#include <algorithm>
+#include <cstddef>
+#include <utility>
+#include <gst/video/video-event.h>
+
+namespace {
+constexpr guint64 videoQueueLimit = 32;
+constexpr std::size_t startupAudioLimit = 32;
+
+GstBuffer *withRunningTime(GstBuffer *buffer, GstClockTime pts, GstClockTime dts, GstClockTime origin)
+{
+    auto *copy = gst_buffer_copy(buffer);
+    GST_BUFFER_PTS(copy) = pts - origin;
+    GST_BUFFER_DTS(copy) = GST_CLOCK_TIME_IS_VALID(dts) && dts >= origin ? dts - origin : GST_CLOCK_TIME_NONE;
+    return copy;
+}
+}
+
 void ProgramRelay::attach(GstElement *program)
 {
     const auto attachTap = [this, program](const char *name,
@@ -11,7 +30,7 @@ void ProgramRelay::attach(GstElement *program)
         gst_object_unref(sink);
     };
     attachTap("program_video_tap", +[](GstAppSink *sink, gpointer data) {
-        return static_cast<ProgramRelay *>(data)->forward(sink, Track::Video);
+        return static_cast<ProgramRelay *>(data)->forward(sink, Track::RawVideo);
     });
     attachTap("program_audio_tap", +[](GstAppSink *sink, gpointer data) {
         return static_cast<ProgramRelay *>(data)->forward(sink, Track::ProgramAudio);
@@ -21,31 +40,198 @@ void ProgramRelay::attach(GstElement *program)
     });
 }
 
-void ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin, bool auxiliary)
+bool ProgramRelay::prepareEncoder(int profile)
 {
-    std::lock_guard lock(mutex_);
-    routes_[slot] = {
-        GST_APP_SRC(gst_bin_get_by_name(GST_BIN(destination), "program_video_in")),
-        GST_APP_SRC(gst_bin_get_by_name(GST_BIN(destination), "program_audio_in")),
-        origin, auxiliary
+    auto &encoder = encoders_[profile];
+    if (encoder.pipeline)
+        return true;
+
+    const auto &format = LiveForgeMedia::recordingProfiles[profile];
+    QString graph = QStringLiteral("appsrc name=raw format=time is-live=true block=false emit-signals=false "
+                                   "max-bytes=0 max-buffers=8 leaky-type=downstream ");
+    if (profile != 0)
+        graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ").arg(format.width).arg(format.height);
+    graph += QStringLiteral("! %1%2 ! h264parse config-interval=-1 ! %3 "
+                            "! appsink name=encoded sync=false async=false")
+                 .arg(QString::fromLatin1(LiveForgeMedia::h264Encoder), QString::number(format.videoKbps),
+                      QString::fromLatin1(LiveForgeMedia::h264Caps));
+    GError *error = nullptr;
+    auto *pipeline = gst_parse_launch(graph.toUtf8().constData(), &error);
+    if (error || !pipeline) {
+        g_clear_error(&error);
+        if (pipeline)
+            gst_object_unref(pipeline);
+        return false;
+    }
+
+    auto *input = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline), "raw"));
+    auto *caps = gst_caps_from_string(LiveForgeMedia::video);
+    gst_app_src_set_caps(input, caps);
+    gst_caps_unref(caps);
+    auto *sink = GST_APP_SINK(gst_bin_get_by_name(GST_BIN(pipeline), "encoded"));
+    encoder.relay = this;
+    encoder.profile = profile;
+    GstAppSinkCallbacks callbacks{};
+    callbacks.new_sample = +[](GstAppSink *sink, gpointer data) {
+        auto &encoder = *static_cast<Encoder *>(data);
+        return encoder.relay->forward(sink, Track::EncodedVideo, encoder.profile);
     };
+    gst_app_sink_set_callbacks(sink, &callbacks, &encoder, nullptr);
+    gst_object_unref(sink);
+    if (gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        gst_element_set_state(pipeline, GST_STATE_NULL);
+        gst_object_unref(input);
+        gst_object_unref(pipeline);
+        return false;
+    }
+    std::lock_guard lock(mutex_);
+    encoder.pipeline = pipeline;
+    encoder.input = input;
+    return true;
+}
+
+bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin, bool auxiliary, int profile)
+{
+    if (!prepareEncoder(profile))
+        return false;
+
+    auto *video = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(destination), "program_video_in"));
+    auto *audio = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(destination), "program_audio_in"));
+    gst_app_src_set_max_buffers(video, videoQueueLimit);
+    {
+        std::lock_guard lock(mutex_);
+        routes_[slot] = {video, audio, origin, GST_CLOCK_TIME_NONE, profile, auxiliary};
+        auto &encoder = encoders_[profile];
+        if (!GST_CLOCK_TIME_IS_VALID(encoder.startPts))
+            encoder.startPts = origin;
+    }
+    return true;
 }
 
 void ProgramRelay::stop(int slot, bool drain)
 {
-    std::lock_guard lock(mutex_);
-    auto &route = routes_[slot];
+    Route route;
+    GstElement *pipeline = nullptr;
+    GstAppSrc *input = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        route = std::exchange(routes_[slot], {});
+        if (route.profile < 0)
+            return;
+        const auto stillUsing = [&route](const Route &other) { return other.profile == route.profile; };
+        if (std::none_of(routes_.begin(), routes_.end(), stillUsing)) {
+            auto &encoder = encoders_[route.profile];
+            pipeline = std::exchange(encoder.pipeline, nullptr);
+            input = std::exchange(encoder.input, nullptr);
+            encoder.startPts = GST_CLOCK_TIME_NONE;
+            encoder.requestKeyframe = false;
+        }
+    }
     for (auto *source : {route.video, route.audio}) {
-        if (!source)
-            continue;
         if (drain)
             gst_app_src_end_of_stream(source);
         gst_object_unref(source);
     }
-    route = {};
+    for (auto *buffer : route.audioBeforeVideo)
+        gst_buffer_unref(buffer);
+    if (pipeline) {
+        gst_element_set_state(pipeline, GST_STATE_NULL);
+        gst_object_unref(input);
+        gst_object_unref(pipeline);
+    }
 }
 
-GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track)
+void ProgramRelay::poll()
+{
+    for (auto &encoder : encoders_) {
+        if (!encoder.pipeline)
+            continue;
+        bool requestKeyframe;
+        {
+            std::lock_guard lock(mutex_);
+            requestKeyframe = std::exchange(encoder.requestKeyframe, false);
+        }
+        if (requestKeyframe) {
+            auto *videoEncoder = gst_bin_get_by_name(GST_BIN(encoder.pipeline), "video_encoder");
+            auto *pad = gst_element_get_static_pad(videoEncoder, "src");
+            gst_pad_send_event(pad, gst_video_event_new_upstream_force_key_unit(GST_CLOCK_TIME_NONE, TRUE, 0));
+            gst_object_unref(pad);
+            gst_object_unref(videoEncoder);
+        }
+        auto *bus = gst_element_get_bus(encoder.pipeline);
+        auto *failure = gst_bus_pop_filtered(bus, GstMessageType(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
+        gst_object_unref(bus);
+        if (!failure)
+            continue;
+
+        GError *error = nullptr;
+        if (GST_MESSAGE_TYPE(failure) == GST_MESSAGE_ERROR)
+            gst_message_parse_error(failure, &error, nullptr);
+        if (!error)
+            error = g_error_new_literal(GST_STREAM_ERROR, GST_STREAM_ERROR_FAILED, "Program video encoder stopped.");
+        for (const auto &route : routes_) {
+            if (route.profile == encoder.profile) {
+                auto *source = GST_ELEMENT(route.video);
+                gst_element_post_message(source, gst_message_new_error(GST_OBJECT(source), error, nullptr));
+            }
+        }
+        g_error_free(error);
+        gst_message_unref(failure);
+    }
+}
+
+void ProgramRelay::forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts)
+{
+    // Bound each destination independently. After a gap, resume on a keyframe with headers.
+    if (gst_app_src_get_current_level_buffers(route.video) >= videoQueueLimit) {
+        route.needsKeyframe = true;
+        return;
+    }
+    if (route.needsKeyframe && GST_BUFFER_FLAG_IS_SET(buffer, GST_BUFFER_FLAG_DELTA_UNIT)) {
+        // Request a keyframe only once the shared stream has passed the destination's start time.
+        if (!GST_CLOCK_TIME_IS_VALID(route.firstVideoPts) && !route.requestedKeyframe) {
+            encoders_[route.profile].requestKeyframe = true;
+            route.requestedKeyframe = true;
+        }
+        return;
+    }
+
+    auto *copy = withRunningTime(buffer, pts, dts, route.origin);
+    if (route.needsKeyframe)
+        GST_BUFFER_FLAG_SET(copy, GST_BUFFER_FLAG_DISCONT);
+    if (gst_app_src_push_buffer(route.video, copy) == GST_FLOW_OK) {
+        if (!GST_CLOCK_TIME_IS_VALID(route.firstVideoPts)) {
+            route.firstVideoPts = pts;
+            for (auto *audio : route.audioBeforeVideo) {
+                if (GST_BUFFER_PTS(audio) >= pts - route.origin)
+                    gst_app_src_push_buffer(route.audio, audio);
+                else
+                    gst_buffer_unref(audio);
+            }
+            route.audioBeforeVideo.clear();
+        }
+        route.needsKeyframe = false;
+    } else {
+        route.needsKeyframe = true;
+    }
+}
+
+void ProgramRelay::forwardAudio(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts)
+{
+    if (GST_CLOCK_TIME_IS_VALID(route.firstVideoPts)) {
+        if (pts >= route.firstVideoPts)
+            gst_app_src_push_buffer(route.audio, withRunningTime(buffer, pts, dts, route.origin));
+        return;
+    }
+    // The audio mix can reach the relay before the encoder delivers the opening keyframe.
+    if (route.audioBeforeVideo.size() >= startupAudioLimit) {
+        gst_buffer_unref(route.audioBeforeVideo.front());
+        route.audioBeforeVideo.pop_front();
+    }
+    route.audioBeforeVideo.push_back(withRunningTime(buffer, pts, dts, route.origin));
+}
+
+GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
 {
     auto *sample = gst_app_sink_pull_sample(sink);
     if (!sample)
@@ -57,17 +243,22 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track)
         const auto dts = gst_segment_to_running_time(segment, GST_FORMAT_TIME, GST_BUFFER_DTS(buffer));
         if (GST_CLOCK_TIME_IS_VALID(pts)) {
             std::lock_guard lock(mutex_);
-            for (const auto &route : routes_) {
-                const bool video = track == Track::Video;
-                auto *source = video ? route.video : route.audio;
-                if (!source || pts < route.origin
-                    || (!video && route.auxiliary != (track == Track::AuxiliaryAudio)))
-                    continue;
-                auto *copy = gst_buffer_copy(buffer);
-                GST_BUFFER_PTS(copy) = pts - route.origin;
-                GST_BUFFER_DTS(copy) = GST_CLOCK_TIME_IS_VALID(dts) && dts >= route.origin
-                    ? dts - route.origin : GST_CLOCK_TIME_NONE;
-                gst_app_src_push_buffer(source, copy);
+            if (track == Track::RawVideo) {
+                for (const auto &encoder : encoders_) {
+                    if (encoder.input && GST_CLOCK_TIME_IS_VALID(encoder.startPts) && pts >= encoder.startPts)
+                        gst_app_src_push_buffer(encoder.input, withRunningTime(buffer, pts, dts, 0));
+                }
+            } else {
+                for (auto &route : routes_) {
+                    if (!route.video || pts < route.origin)
+                        continue;
+                    if (track == Track::EncodedVideo) {
+                        if (route.profile == profile)
+                            forwardEncoded(route, buffer, pts, dts);
+                    } else if (route.auxiliary == (track == Track::AuxiliaryAudio)) {
+                        forwardAudio(route, buffer, pts, dts);
+                    }
+                }
             }
         }
     }

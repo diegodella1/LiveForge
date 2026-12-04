@@ -53,6 +53,11 @@ function Invoke-LiveForge([string] $Arguments) {
 }
 
 Invoke-LiveForge '--version'
+Invoke-LiveForge '--system-check'
+$systemCheck = Get-Content "$work/liveforge-out.log" -Raw | ConvertFrom-Json
+if (!$systemCheck.gstreamer -or !$systemCheck.checks) {
+    throw 'The installed app did not report its media components.'
+}
 Invoke-LiveForge '--ui-snapshot workspace.png'
 if ((Get-Item "$work/workspace.png").Length -lt 1024) {
     throw 'The installed app did not render the workspace.'

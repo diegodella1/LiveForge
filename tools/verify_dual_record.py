@@ -27,13 +27,14 @@ def peak(path, second):
     return max((abs(sample) for sample in array("h", data)), default=0)
 
 
-def check_recording_profile(path, width, height, kbps):
+def check_recording_profile(path, width, height, kbps, encoder="shared_program"):
     video = next(stream for stream in inspect(path)["streams"] if stream["codec_type"] == "video")
     assert (video["width"], video["height"]) == (width, height), (path, video)
     timeline = path.with_name(path.name.removesuffix("-00000.mkv") + ".timeline.json")
     data = json.loads(timeline.read_text())
     metrics = data["video"]
     assert (metrics["width"], metrics["height"], metrics["fps"], metrics["kbps"]) == (width, height, 30, kbps), metrics
+    assert metrics["encoder"] == encoder, metrics
     assert metrics["encoded_frames"] >= int(video["nb_read_packets"]) > 0, (video, metrics)
     assert metrics["estimated_missing_frames"] >= 0 and data["state"] == "closed", data
 
@@ -81,7 +82,15 @@ def verify(binary, directory):
         "--record-backup", str(directory / "aux.mkv"), "--clip", str(clip), "--backup-aux",
         env=env, timeout=27)
     assert peak(directory / "program-only-00000.mkv", 2) < 100, "Aux clip leaked into Program"
-    assert peak(directory / "aux-00000.mkv", 2) > 250, "Aux did not contain the clip"
+    auxiliary = directory / "aux-00000.mkv"
+    assert peak(auxiliary, 2) > 250, "Aux did not contain the clip"
+    check_recording_profile(auxiliary, 1920, 1080, 4500)
+    first_video_packet = json.loads(run(
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
+        "-show_entries", "packet=pts_time,flags", "-of", "json",
+        str(auxiliary), stdout=subprocess.PIPE,
+    ).stdout)["packets"][0]
+    assert "K" in first_video_packet["flags"] and float(first_video_packet["pts_time"]) < 0.5, first_video_packet
     print("PASS independent 1080p and 720p recorders, video metrics, sink failure recovery and Aux 1")
 
 

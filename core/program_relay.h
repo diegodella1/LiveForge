@@ -1,28 +1,51 @@
 #pragma once
 
+#include "media_caps.h"
+
 #include <array>
+#include <deque>
 #include <mutex>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 
-// Moves Program samples between independent pipelines without replacing their clock times.
+// Shares Program video per profile and routes audio to each destination on the Program clock.
+// Studio owns encoder lifetime on its control thread. Streaming callbacks acquire the relay mutex.
 class ProgramRelay {
 public:
     void attach(GstElement *program);
-    void start(int slot, GstElement *destination, GstClockTime origin, bool auxiliary);
+    bool start(int slot, GstElement *destination, GstClockTime origin, bool auxiliary, int profile);
     void stop(int slot, bool drain);
+    void poll();
 
 private:
     struct Route {
         GstAppSrc *video = nullptr;
         GstAppSrc *audio = nullptr;
         GstClockTime origin = 0;
+        GstClockTime firstVideoPts = GST_CLOCK_TIME_NONE;
+        int profile = -1;
         bool auxiliary = false;
+        bool needsKeyframe = true;
+        bool requestedKeyframe = false;
+        std::deque<GstBuffer *> audioBeforeVideo;
     };
 
-    enum class Track { Video, ProgramAudio, AuxiliaryAudio };
-    GstFlowReturn forward(GstAppSink *sink, Track track);
+    struct Encoder {
+        GstElement *pipeline = nullptr;
+        GstAppSrc *input = nullptr;
+        ProgramRelay *relay = nullptr;
+        GstClockTime startPts = GST_CLOCK_TIME_NONE;
+        int profile = -1;
+        bool requestKeyframe = false;
+    };
+
+    enum class Track { RawVideo, EncodedVideo, ProgramAudio, AuxiliaryAudio };
+    bool prepareEncoder(int profile);
+    GstFlowReturn forward(GstAppSink *sink, Track track, int profile = -1);
+    void forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts);
+    void forwardAudio(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts);
 
     std::mutex mutex_;
     std::array<Route, 4> routes_{};
+    std::array<Encoder, LiveForgeMedia::recordingProfiles.size()> encoders_{};
 };

@@ -664,6 +664,7 @@ ApplicationWindow {
                         onTriggered: playlistDialog.open()
                     }
                     InputChoice { text: "Transition settings…"; onTriggered: transitionDialog.open() }
+                    InputChoice { text: "System check…"; onTriggered: systemCheckDialog.open() }
                 }
             }
         }
@@ -2473,7 +2474,7 @@ ApplicationWindow {
         }
         contentItem: ComboBox {
             id: monitorOutputChoice
-            displayText: currentIndex >= 0 ? currentText : "Select the audio output for PFL"
+            displayText: currentIndex >= 0 ? currentText : "Select a monitor output"
             Accessible.name: "Monitor audio output"
         }
     }
@@ -2746,6 +2747,42 @@ ApplicationWindow {
             placeholderText: "srt://host:port"
             echoMode: TextInput.Password
             Accessible.name: "SRT caller destination URL"
+        }
+    }
+    Dialog {
+        id: systemCheckDialog
+        anchors.centerIn: parent
+        width: Math.min(650, window.width - 40)
+        title: "System check"
+        standardButtons: Dialog.Close
+        property var checks: []
+        onOpened: checks = studio.runtimeChecks()
+        contentItem: ColumnLayout {
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                text: "Use Preview and a short recording to test the devices and destinations for this show."
+                color: window.dim
+                wrapMode: Text.WordWrap
+            }
+            Repeater {
+                model: systemCheckDialog.checks
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.preferredWidth: 208
+                        text: modelData.name
+                        wrapMode: Text.WordWrap
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: modelData.detail
+                        color: !modelData.available && modelData.required ? window.red : window.dim
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
         }
     }
     Dialog {

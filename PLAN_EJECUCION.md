@@ -65,7 +65,9 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 
 **Corte 0.25.** Los grabadores tienen perfiles independientes de 1080p30 y 720p30. El manifiesto y el ensayo combinado miden los cuadros de cada grabación. Aux 1 permite excluir una fuente y escuchar la mezcla en un dispositivo elegido. La playlist permite ensayar y editar los clips posteriores al actual.
 
-**Ensayos pendientes.** Usar el ensayo combinado para separar el costo de escalar, componer y codificar el mismo Program para varios destinos. Repetir la medición A/V prolongada y la prueba multicámara con pantalla en ambos escritorios. Ampliar Aux 1 a retornos independientes por invitado y completar las rutas de transporte del perfil Producción.
+**Candidato 0.26.** Las salidas de Program del mismo perfil comparten codificación. En una prueba corta de seis salidas, los cuatro grabadores se acercaron a 30 fps y finalizaron después del corte de RTMP. El diagnóstico de instalación detecta dependencias multimedia obligatorias y opcionales.
+
+**Ensayos pendientes.** Repetir el ensayo combinado bajo carga controlada, medir sincronía sostenida y probar la ruta multicámara con pantalla en ambos escritorios. Ampliar Aux 1 a retornos independientes por invitado y completar las rutas de transporte del perfil Producción.
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.
 
