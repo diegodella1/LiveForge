@@ -35,6 +35,7 @@ jobs:
           python3 tools/verify_media_library.py build/liveforge build/media-library-check
           python3 tools/verify_playlist.py build/liveforge build/playlist-check
           python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
+          python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
           python3 tools/verify_overlays.py build/liveforge build/overlay-check
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
       - run: cpack --config build/CPackConfig.cmake -B dist

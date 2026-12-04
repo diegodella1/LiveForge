@@ -12,7 +12,7 @@ La 0.26 tiene instaladores de desarrollo verificados en CI. En la última prueba
 | M1 | Completar captura nativa y recuperación por dispositivo. Validar dos cámaras, pantalla y gráficas durante una transmisión y una grabación. | AT-001/002/006/008/011 y 2 h del perfil Corte. Repetir el recorrido operativo a 1366×768 y 1920×1080. |
 | M2 | Completar matriz de audio y retornos, medición de nivel y sincronización. Añadir efectos, key, color y transiciones pendientes en la matriz. | AT-003/004 y perfil Base de 2 h. Verificar señales únicas por bus, capas compartidas y exclusión de la voz propia en el retorno. |
 | M3 | Medir pérdidas hasta el cierre de cada grabador. Repetir el ensayo de seis salidas bajo carga sostenida y con perfiles diferentes. Completar NDI y los modos de transporte, destinos y preflight restantes. | AT-005/006/009 y perfil Producción de 8 h. Validar archivos, continuidad, desfase, pérdidas y recuperación con fallos de red y disco. |
-| M4 | Cerrar el retorno de cada invitado y verificar las rutas autorizadas de Zoom, Teams y Meet. | G4 y AT-007 con cuatro invitados reales, pantalla compartida, mute, pérdida y reconexión. |
+| M4 | Probar los cuatro retornos independientes con dispositivos y verificar las rutas autorizadas de Zoom, Teams y Meet. Resolver el ruteo cuando la plataforma entrega audio mixto y feeds individuales. | G4 y AT-007 con cuatro invitados reales, pantalla compartida, mute, pérdida y reconexión. |
 | M5 | Sobre el ensayo en seco ya probado, agregar in/out, precarga, eventos de rundown y horarios. Implementar persistencia del cursor y de acciones confirmadas, datos, control remoto y hardware de control. | AT-012/013/014 y perfil Canal de 72 h. Validar medios faltantes, eventos tardíos, reinicio y reconexión sin repetir acciones confirmadas. |
 | M6 | Cerrar los requisitos avanzados de la matriz, generar instaladores, guías, migraciones, licencias y SBOM. Revalidar los cuatro escenarios con los mismos binarios que se van a distribuir. | AT-010/015, UX del §9.4, instalación/actualización/desinstalación por SO y aprobación de producto. |
 
@@ -66,6 +66,8 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 **Corte 0.25.** Los grabadores tienen perfiles independientes de 1080p30 y 720p30. El manifiesto y el ensayo combinado miden los cuadros de cada grabación. Aux 1 permite excluir una fuente y escuchar la mezcla en un dispositivo elegido. La playlist permite ensayar y editar los clips posteriores al actual.
 
 **Corte 0.26.** Las salidas de Program del mismo perfil comparten codificación. El diagnóstico de instalación detecta dependencias multimedia obligatorias y opcionales. En Ubuntu se probó la actualización desde 0.25, el arranque y la desinstalación con un proyecto conservado.
+
+**Candidato 0.27.** La mesa permite operar cuatro retornos de audio con exclusiones independientes, adelantar el clip al aire desde la playlist y medir el tiempo de video que falta al final de cada grabación. Los retornos requieren una salida de audio por destino.
 
 **Ensayos pendientes.** Repetir el ensayo combinado bajo carga controlada, medir sincronía sostenida y probar la ruta multicámara con pantalla en ambos escritorios. Ampliar Aux 1 a retornos independientes por invitado y completar las rutas de transporte del perfil Producción.
 

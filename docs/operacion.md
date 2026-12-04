@@ -39,7 +39,7 @@ En el desarrollo posterior a 0.26, `requested_stop_ns` registra la orden de cier
 
 **Project** guarda la biblioteca, las fuentes cargadas, las escenas en su orden, las referencias al clip y a la gráfica, las configuraciones de los ocho canales de overlay, la selección de Preview y la playlist. **Ctrl+S** guarda en el proyecto que figura en la barra superior. **Open previous revision** abre el guardado anterior cuando hubo cambios. Para conservar esa revisión como otro proyecto, usá **Save as…**. Al abrir un proyecto, Program arranca en negro, los overlays quedan preparados fuera del aire y las salidas se controlan manualmente.
 
-En **Tools → Playlist…**, seleccioná un clip y usá **Dry run…** para revisar qué clips se podrían abrir, cuáles saltaría la lista y si terminaría en negro o volvería al comienzo. Los códecs se comprueban al reproducir. Durante la reproducción podés agregar, reordenar o quitar clips posteriores al que está activo. En el desarrollo posterior a 0.26, **Up next** marca la próxima fila y **Next clip** permite avanzar antes de que termine el clip actual. Si el siguiente medio falta, la lista busca el próximo disponible.
+En **Tools → Playlist…**, seleccioná un clip y usá **Dry run…** para revisar qué clips se podrían abrir, cuáles saltaría la lista y si terminaría en negro o volvería al comienzo. Los códecs se comprueban al reproducir. Durante la reproducción podés agregar, reordenar o quitar clips posteriores al que está activo. **Up next** marca la próxima fila y **Next clip** permite avanzar antes de que termine el clip actual. Si el siguiente medio falta, la lista busca el próximo disponible.
 
 LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos. Si encuentra una copia al arrancar, podés restaurarla como proyecto separado, descartarla o dejarla pendiente desde **Project → Recover unsaved project…**. Al restaurar, Program arranca en negro y las salidas quedan detenidas. Usá **Save as…** para guardar la copia recuperada. La primera ventana que abre LiveForge se reserva el autoguardado hasta que se cierra.
 
@@ -63,13 +63,21 @@ LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos.
 - En el candidato para Windows, elegí el monitor o la ventana en el selector de LiveForge y confirmá para comenzar la captura. El proyecto guarda la entrada y la preferencia del puntero. Al volver a abrirlo, confirmá una nueva selección.
 - En **Camera settings…**, asigná una cámara y elegí su dispositivo de audio. Canal y medidor aparecen en **Audio…**, con fader, mute y **Follow video**. Al reabrir un proyecto se recuperan los ajustes del mezclador. Volvé a elegir el dispositivo antes de incorporar su audio.
 
+### Retornos de audio para invitados
+
+1. En **Audio…**, activá **Aux 1** en cada fuente que deba oírse en los retornos, como el micrófono del operador y las voces de otros invitados. Para una reunión que entrega una mezcla, usá una sola entrada para esa mezcla.
+2. Abrí **Guest returns…** desde el mezclador o **Tools**. En cada fila, elegí la fuente que recibe a ese invitado y un dispositivo de salida dedicado. Con un dispositivo virtual, elegí en la aplicación remota la entrada enlazada a esa salida.
+3. Pulsá **Start** y verificá el audio con el invitado antes de emitir. Cada retorno respeta los niveles y silencios de las fuentes. La exclusión de **Aux 1** para el grabador B se configura por separado.
+
+Podés operar hasta cuatro retornos a la vez. Una desconexión temporal mantiene la exclusión de la misma fuente. Si borrás esa entrada, su retorno se detiene. Al abrir un proyecto, volvé a verificar los ruteos y activar las salidas que necesites.
+
 ## Instalar la versión de desarrollo en Arch u Omarchy
 
 Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.26.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.27.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.
@@ -80,7 +88,7 @@ Descargá el paquete x86-64 o compilalo con CMake y generalo con CPack desde la 
 
 ```sh
 cpack --config build/CPackConfig.cmake -B dist
-sudo apt install ./dist/liveforge_0.26.0_amd64.deb
+sudo apt install ./dist/liveforge_0.27.0_amd64.deb
 ```
 
 Si ya tenés el paquete, usá el segundo comando desde su carpeta y ajustá la ruta. APT instala las dependencias de Qt y GStreamer. Para abrir páginas como entradas, instalá Chromium y Python 3.
@@ -116,6 +124,7 @@ python3 tools/verify_network_input.py build/liveforge build/test-srt-input
 python3 tools/verify_rtmp_reconnect.py build/liveforge build/test-rtmp-reconnect
 python3 tools/verify_rtmp_reconnect.py build/liveforge build/test-rtmp-cancel --cancel
 python3 tools/verify_input_audio.py build/liveforge build/test-input-audio
+python3 tools/verify_guest_returns.py build/liveforge build/test-guest-returns
 python3 tools/verify_overlays.py build/liveforge build/test-overlays
 ```
 

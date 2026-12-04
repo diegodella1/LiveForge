@@ -663,6 +663,11 @@ ApplicationWindow {
                         text: studio.playlistRunning ? "Playlist · " + (studio.playlistIndex + 1) : "Playlist…"
                         onTriggered: playlistDialog.open()
                     }
+                    InputChoice {
+                        readonly property int activeReturns: studio.guestReturns.filter(route => route.active).length
+                        text: activeReturns ? "Guest returns · " + activeReturns : "Guest returns…"
+                        onTriggered: guestReturnsDialog.open()
+                    }
                     InputChoice { text: "Transition settings…"; onTriggered: transitionDialog.open() }
                     InputChoice { text: "System check…"; onTriggered: systemCheckDialog.open() }
                 }
@@ -2462,9 +2467,122 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 ActionButton {
                     compact: true
+                    text: "Guest returns…"
+                    onClicked: guestReturnsDialog.open()
+                }
+                ActionButton {
+                    compact: true
                     text: studio.tone ? "Mute test tone" : "Enable test tone"
                     onClicked: studio.setTone(!studio.tone)
                 }
+            }
+        }
+    }
+    Dialog {
+        id: guestReturnsDialog
+        objectName: "liveforgeGuestReturns"
+        anchors.centerIn: parent
+        width: Math.min(790, window.width - 40)
+        title: "Guest returns"
+        modal: false
+        standardButtons: Dialog.Close
+        property var outputs: []
+        onOpened: outputs = studio.guestReturnOutputs()
+        contentItem: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    text: "Returns use the sources sent to Aux 1. Exclude each guest’s own source and choose a separate audio output."
+                    color: window.dim
+                    wrapMode: Text.WordWrap
+                }
+                ActionButton {
+                    compact: true
+                    text: "Refresh outputs"
+                    onClicked: guestReturnsDialog.outputs = studio.guestReturnOutputs()
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: guestReturnsDialog.outputs.length === 0
+                text: "No audio outputs found."
+                color: window.red
+                wrapMode: Text.WordWrap
+            }
+            Repeater {
+                model: studio.guestReturns.length
+                delegate: RowLayout {
+                    id: guestRow
+                    required property int index
+                    readonly property var route: studio.guestReturns[index]
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Label {
+                        Layout.preferredWidth: 58
+                        text: "Guest " + (guestRow.index + 1)
+                        font.weight: Font.DemiBold
+                    }
+                    ComboBox {
+                        id: guestSource
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 210
+                        visible: !guestRow.route.active
+                        textRole: "name"
+                        valueRole: "slot"
+                        model: [{ name: "Source to exclude…", slot: -2 }].concat(studio.audioChannels)
+                        onModelChanged: currentIndex = 0
+                        Accessible.name: "Source excluded from guest " + (guestRow.index + 1)
+                    }
+                    ComboBox {
+                        id: guestOutput
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 210
+                        visible: !guestRow.route.active
+                        model: ["Audio output…"].concat(guestReturnsDialog.outputs)
+                        onModelChanged: currentIndex = 0
+                        Accessible.name: "Audio output for guest " + (guestRow.index + 1)
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: guestRow.route.active
+                        text: "Excludes " + guestRow.route.source
+                        elide: Text.ElideRight
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: guestRow.route.active
+                        text: guestRow.route.output
+                        elide: Text.ElideRight
+                    }
+                    Label {
+                        Layout.preferredWidth: 72
+                        text: guestRow.route.state
+                        color: guestRow.route.error ? window.red : guestRow.route.active ? window.green : window.dim
+                    }
+                    ActionButton {
+                        compact: true
+                        Layout.preferredWidth: 72
+                        text: guestRow.route.active ? "Stop" : "Start"
+                        enabled: guestRow.route.active || (guestSource.currentIndex > 0 && guestOutput.currentIndex > 0)
+                        Accessible.name: text + " guest return " + (guestRow.index + 1)
+                        onClicked: {
+                            if (guestRow.route.active)
+                                studio.stopGuestReturn(guestRow.index)
+                            else
+                                studio.startGuestReturn(guestRow.index, guestSource.currentValue,
+                                                        guestOutput.currentIndex - 1)
+                        }
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: studio.notice
+                visible: text.length > 0
+                color: window.dim
+                wrapMode: Text.WordWrap
             }
         }
     }

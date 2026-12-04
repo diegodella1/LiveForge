@@ -185,3 +185,8 @@ The development build covers a small portion of P0. Complete source lifecycle an
 ## Manual playlist advance
 
 - The Ubuntu development build marked the next playlist row and allowed the operator to advance before the active clip ended. In the automated Program recording, a 4.8-second red clip played for 1.2 seconds of sampled output. The playlist skipped a missing file, aired the blue clip at 1.4 seconds and finished on black. The suite also passed rehearsal, repeat, live edits, corrupt-file fallback and project reload.
+
+## 0.27 guest return routing
+
+- On Ubuntu 24.04, the headless fixture sent four different audio tones through four simultaneous returns and a Program recording. The returns used the production mixers with PCM file sinks. The first sample window measured a self-tone below 0.7 PCM amplitude units on every return. Every other intended tone exceeded 4,000. With only the excluded source enabled, its return produced silence.
+- Muting one participant removed that tone from the relevant mixes. Removing a different participant stopped its own return and preserved the three healthy returns and Program recording. LiveForge rejected opening two returns to the same endpoint. The guest panel was also rendered with no audio output devices available. Hardware outputs, virtual device pairing and conferencing provider calls still require separate acceptance.

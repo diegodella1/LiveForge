@@ -20,6 +20,10 @@ def levels(file, second, frequencies=(600, 1000)):
     pcm = run("ffmpeg", "-v", "error", "-i", str(file), "-ss", str(second), "-t", "0.2",
               "-vn", "-ar", "48000", "-ac", "1", "-f", "s16le", "-",
               stdout=subprocess.PIPE).stdout
+    return tone_levels(pcm, frequencies)
+
+
+def tone_levels(pcm, frequencies):
     samples = array("h", pcm)
     assert len(samples) == 9600, len(samples)
     result = []

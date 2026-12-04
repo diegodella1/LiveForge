@@ -20,6 +20,7 @@
 #include <QVariantList>
 #include <gst/gst.h>
 #include "browser_renderer.h"
+#include "guest_return.h"
 #include "program_relay.h"
 #if defined(Q_OS_LINUX)
 #include "screen_portal.h"
@@ -69,6 +70,7 @@ class Studio final : public QObject {
     Q_PROPERTY(qreal monitorPeak READ monitorPeak NOTIFY monitorLevelChanged)
     Q_PROPERTY(double monitorVolume READ monitorVolume NOTIFY monitorChanged)
     Q_PROPERTY(QString monitorOutputName READ monitorOutputName NOTIFY monitorChanged)
+    Q_PROPERTY(QVariantList guestReturns READ guestReturns NOTIFY guestReturnsChanged)
     Q_PROPERTY(QString isoState READ isoState NOTIFY statusChanged)
     Q_PROPERTY(QVariantList isolatedRecordings READ isolatedRecordings NOTIFY statusChanged)
     Q_PROPERTY(int recorderLimit READ recorderLimit CONSTANT)
@@ -133,6 +135,7 @@ public:
     qreal monitorPeak() const { return monitorPeak_; }
     double monitorVolume() const { return monitorVolume_; }
     QString monitorOutputName() const;
+    QVariantList guestReturns() const;
     QString isoState() const;
     QVariantList isolatedRecordings() const;
     int recorderLimit() const { return int(isolated_.size()) + 2; }
@@ -240,6 +243,10 @@ public:
     Q_INVOKABLE void setMonitorVolume(double gain);
     Q_INVOKABLE QStringList monitorOutputs();
     Q_INVOKABLE void selectMonitorOutput(int index);
+    Q_INVOKABLE QStringList guestReturnOutputs();
+    Q_INVOKABLE void startGuestReturn(int route, int exclude, int device);
+    Q_INVOKABLE void stopGuestReturn(int route);
+    bool probeGuestReturn(int route, int exclude, const QString &path);
     bool probeMonitor(int slot, bool afterFader = false);
     bool probeAuxiliaryMonitor();
     Q_INVOKABLE void recordTo(const QUrl &url, int profile = 0);
@@ -280,6 +287,7 @@ signals:
     void auxiliaryExcludedSourceChanged();
     void monitorChanged();
     void monitorLevelChanged();
+    void guestReturnsChanged();
     void playlistChanged();
     void monitorFrame(bool program, const QImage &frame);
     void graphicPreview(const QImage &frame);
@@ -417,6 +425,18 @@ private:
     void applyInputAudio(int slot);
     double audioFollowGain(int slot, bool follow, double amount) const;
     void updateLevel(GstMessage *message, const GstStructure *data);
+    bool startGuestReturn(int route, int exclude, GstDevice *device, const QString &probePath);
+    void closeGuestReturns();
+    void refreshGuestReturns();
+    void pollGuestReturns();
+    struct GuestRoute {
+        GuestReturn output;
+        int exclude = noAuxiliaryExclusion;
+        QString mediaId;
+        QString deviceName;
+    };
+    std::array<GuestRoute, 4> guestRoutes_;
+    QList<GstDevice *> guestOutputs_;
 
     struct MediaInput {
         int slot = -1;

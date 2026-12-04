@@ -97,6 +97,71 @@ static bool waitFor(const auto &condition, int timeout)
     return condition();
 }
 
+static bool probeGuestReturns(Studio &studio, const QStringList &files, const QDir &directory)
+{
+    if (files.size() != 4 || !directory.exists())
+        return false;
+    QList<int> inputs;
+    for (const auto &path : files) {
+        const int slot = studio.addMediaInput(QUrl::fromLocalFile(path));
+        if (slot < 0)
+            return false;
+        studio.configureInputAudio(slot, 1.0, false, false);
+        inputs.append(slot);
+    }
+    if (!waitFor([&] {
+        const auto levels = studio.audioLevels();
+        return std::all_of(inputs.cbegin(), inputs.cend(), [&levels](int slot) {
+            return levels.value(QString::number(slot)).toDouble() > 0.025;
+        });
+    }, 6000))
+        return false;
+    constexpr qint64 bytesPerSecond = 48000 * 2 * sizeof(qint16);
+    const auto silence = directory.filePath(QStringLiteral("self-only.pcm"));
+    studio.setAuxiliarySend(inputs[0], true);
+    if (!studio.probeGuestReturn(0, inputs[0], silence)
+        || !waitFor([&] { return QFileInfo(silence).size() >= bytesPerSecond / 2; }, 3500))
+        return false;
+    studio.stopGuestReturn(0);
+    for (const auto slot : inputs)
+        studio.setAuxiliarySend(slot, true);
+
+    const auto output = [&directory](int i) { return directory.filePath(QStringLiteral("guest-%1.pcm").arg(i)); };
+    if (!studio.probeGuestReturn(0, inputs[0], output(0)) || studio.probeGuestReturn(1, inputs[1], output(0)))
+        return false;
+    for (int i = 1; i < inputs.size(); ++i) {
+        if (!studio.probeGuestReturn(i, inputs[i], output(i)))
+            return false;
+    }
+    studio.recordTo(QUrl::fromLocalFile(directory.filePath(QStringLiteral("program.mkv"))));
+    const auto sending = [&studio](int i) {
+        return studio.guestReturns().at(i).toMap().value("state").toString() == "Sending";
+    };
+    if (!waitFor([&] {
+        return sending(0) && sending(1) && sending(2) && sending(3) && studio.recordState() == "Recording";
+    }, 3500))
+        return false;
+    const auto waitSamples = [&](int i, qint64 bytes) {
+        return waitFor([&] { return QFileInfo(output(i)).size() >= bytes; }, 4500);
+    };
+    if (!waitSamples(0, 2 * bytesPerSecond))
+        return false;
+    studio.configureInputAudio(inputs[1], 1.0, true, false);
+    studio.moveMediaInput(inputs[3], -1);
+    if (!waitSamples(0, 4 * bytesPerSecond))
+        return false;
+    studio.configureInputAudio(inputs[2], 1.0, true, false);
+    studio.removeMediaInput(inputs[2]);
+    const auto removed = studio.guestReturns().at(2).toMap();
+    if (!removed.value("error").toBool() || !sending(0) || !sending(1) || !sending(3)
+        || studio.recordState() != "Recording" || !waitSamples(0, 6 * bytesPerSecond))
+        return false;
+    for (int i = 0; i < inputs.size(); ++i)
+        studio.stopGuestReturn(i);
+    studio.stopRecording();
+    return waitFor([&] { return studio.recordState() == "Idle"; }, 4000);
+}
+
 static bool probeNestedScenes(Studio &studio, const QString &clip, const QString &project,
                               const QString &recording)
 {
@@ -440,6 +505,8 @@ int main(int argc, char **argv)
     const QCommandLineOption audioMixTest("audio-mix-test", "Verify input faders, mute and follow-video in a recording.", "project");
     const QCommandLineOption monitorProbe("monitor-probe", "Verify monitor audio without using an audio device.");
     const QCommandLineOption showAudioMixer("show-audio-mixer", "Open Audio mixer for desktop inspection.");
+    const QCommandLineOption showGuestReturns("show-guest-returns", "Open Guest returns for desktop inspection.");
+    const QCommandLineOption guestReturnsTest("guest-returns-test", "Verify four returns using audio files and isolated captures.", "directory");
     const QCommandLineOption overlay("overlay", "Optional PNG or local HTML graphic for the smoke test.", "path");
     const QCommandLineOption snapshot("ui-snapshot", "Capture the desktop after the monitors start.", "path");
     const QCommandLineOption projectHistory("project-history", "Verify in-place save and recovery of the preceding revision.", "new project path");
@@ -492,7 +559,7 @@ int main(int argc, char **argv)
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
-                       overlappingOutputs, systemCheck, playlistNext});
+                       overlappingOutputs, systemCheck, playlistNext, showGuestReturns, guestReturnsTest});
     parser.process(app);
 
     Studio studio;
@@ -513,6 +580,12 @@ int main(int argc, char **argv)
     }
     if (!studio.start())
         qWarning().noquote() << studio.notice();
+    if (parser.isSet(guestReturnsTest)) {
+        const bool passed = probeGuestReturns(studio, parser.values(bankFile), QDir(parser.value(guestReturnsTest)));
+        std::fprintf(stderr, "Four independent guest returns: %s (%s)\n",
+                     passed ? "PASS" : "FAIL", qPrintable(studio.notice()));
+        return passed ? 0 : 32;
+    }
     if (parser.isSet(overlayTest)) {
         const bool passed = probeOverlays(studio, parser.value(bankFile), parser.value(overlayTest),
                                           parser.value(recording));
@@ -1360,6 +1433,11 @@ int main(int argc, char **argv)
         auto *mixer = engine.rootObjects().constFirst()->findChild<QObject *>(QStringLiteral("liveforgeAudioMixer"));
         if (!mixer || !QMetaObject::invokeMethod(mixer, "open"))
             return 24;
+    }
+    if (parser.isSet(showGuestReturns)) {
+        auto *dialog = engine.rootObjects().constFirst()->findChild<QObject *>(QStringLiteral("liveforgeGuestReturns"));
+        if (!dialog || !QMetaObject::invokeMethod(dialog, "open"))
+            return 32;
     }
     if (parser.isSet(showSourceChange)) {
         auto *root = engine.rootObjects().constFirst();

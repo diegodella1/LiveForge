@@ -149,6 +149,8 @@ Studio::Studio(QObject *parent) : QObject(parent)
     connect(this, &Studio::mediaInputsChanged, this, &Studio::audioSettingsChanged);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::audioChannelsChanged);
     connect(this, &Studio::cameraInputsChanged, this, &Studio::audioChannelsChanged);
+    connect(this, &Studio::audioChannelsChanged, this, &Studio::refreshGuestReturns);
+    connect(this, &Studio::audioSettingsChanged, this, &Studio::refreshGuestReturns);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::overlayChannelsChanged);
     connect(this, &Studio::cameraInputsChanged, this, &Studio::overlayChannelsChanged);
     streamRetry_.setSingleShot(true);
@@ -171,6 +173,7 @@ Studio::Studio(QObject *parent) : QObject(parent)
 
 Studio::~Studio()
 {
+    closeGuestReturns();
     closeMonitor(QStringLiteral("Idle"));
     timer_.stop();
     streamRetry_.stop();
@@ -200,6 +203,8 @@ Studio::~Studio()
     for (auto *device : audioDevices_)
         gst_object_unref(device);
     for (auto *device : monitorOutputs_)
+        gst_object_unref(device);
+    for (auto *device : guestOutputs_)
         gst_object_unref(device);
     if (monitorOutput_)
         gst_object_unref(monitorOutput_);
@@ -1383,6 +1388,144 @@ void Studio::selectMonitorOutput(int index)
     monitorOutput_ = device ? GST_DEVICE(gst_object_ref(device)) : nullptr;
     monitorOutputName_ = device ? gstDeviceLabel(device) : QString{};
     emit monitorChanged();
+}
+
+QStringList Studio::guestReturnOutputs()
+{
+    return audioDeviceLabels("Audio/Sink", guestOutputs_, {}).mid(1);
+}
+
+QVariantList Studio::guestReturns() const
+{
+    QVariantList results;
+    for (const auto &route : guestRoutes_) {
+        QString state;
+        switch (route.output.state()) {
+        case GuestReturn::State::Idle: state = tr("Idle"); break;
+        case GuestReturn::State::Starting: state = tr("Starting"); break;
+        case GuestReturn::State::Sending: state = tr("Sending"); break;
+        case GuestReturn::State::Error: state = tr("Error"); break;
+        }
+        results.append(QVariantMap{{"active", route.output.active()}, {"state", state},
+                                   {"error", route.output.state() == GuestReturn::State::Error},
+                                   {"source", route.exclude == microphoneAudioSlot ? tr("Microphone")
+                                                                                  : inputName(route.exclude)},
+                                   {"output", route.deviceName}});
+    }
+    return results;
+}
+
+void Studio::startGuestReturn(int route, int exclude, int device)
+{
+    if (device < 0 || device >= guestOutputs_.size())
+        return;
+    startGuestReturn(route, exclude, guestOutputs_.at(device), {});
+}
+
+bool Studio::probeGuestReturn(int route, int exclude, const QString &path)
+{
+    return startGuestReturn(route, exclude, nullptr, path);
+}
+
+bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const QString &probePath)
+{
+    if (!pipeline_ || index < 0 || index >= int(guestRoutes_.size()))
+        return false;
+    auto &route = guestRoutes_[index];
+    if (route.output.active())
+        return false;
+    const auto *input = mediaInput(exclude);
+    if (!inputAudio(exclude) || (input && !input->hasAudio())) {
+        report(tr("Choose the guest source to exclude from this return."));
+        return false;
+    }
+    const auto output = device ? gstDeviceLabel(device) : probePath;
+    for (const auto &other : guestRoutes_) {
+        if (other.output.active() && other.deviceName == output) {
+            report(tr("Choose an audio output used only by this guest return."));
+            return false;
+        }
+    }
+    route.exclude = exclude;
+    route.mediaId = input ? input->id : QString{};
+    route.deviceName = output;
+    const bool started = route.output.start(device, probePath);
+    if (started)
+        refreshGuestReturns();
+    if (route.output.active())
+        report({});
+    else
+        report(tr("Guest return %1 could not start. Check its audio output.").arg(index + 1));
+    emit guestReturnsChanged();
+    return route.output.active();
+}
+
+void Studio::stopGuestReturn(int index)
+{
+    if (index < 0 || index >= int(guestRoutes_.size()))
+        return;
+    guestRoutes_[index].output.stop();
+    emit guestReturnsChanged();
+}
+
+void Studio::closeGuestReturns()
+{
+    for (auto &route : guestRoutes_)
+        route.output.stop();
+    emit guestReturnsChanged();
+}
+
+void Studio::refreshGuestReturns()
+{
+    if (!pipeline_ || std::none_of(guestRoutes_.cbegin(), guestRoutes_.cend(),
+                                  [](const auto &route) { return route.output.active(); }))
+        return;
+    QMap<int, GstElement *> sources;
+    if (microphoneAudio_.auxiliary)
+        sources.insert(microphoneAudioSlot, element(pipeline_, "mic_volume"));
+    if (clipAudio_.auxiliary)
+        sources.insert(clipSource, element(pipeline_, "clip_trim"));
+    for (int i = 0; i < int(camera_.size()); ++i) {
+        if (camera_[i].audio.auxiliary)
+            sources.insert(firstCamera + i,
+                           element(pipeline_, qPrintable(QStringLiteral("camera_audio_trim_%1").arg(i))));
+    }
+    for (const auto &input : mediaInputs_) {
+        if (input->hasAudio() && input->audioTrim && input->audio.auxiliary)
+            sources.insert(input->slot, GST_ELEMENT(gst_object_ref(input->audioTrim)));
+    }
+    for (int index = 0; index < int(guestRoutes_.size()); ++index) {
+        auto &route = guestRoutes_[index];
+        if (!route.output.active())
+            continue;
+        const auto *excluded = mediaInput(route.exclude);
+        if (!route.mediaId.isEmpty() && (!excluded || excluded->id != route.mediaId || !excluded->hasAudio())) {
+            route.output.stop(GuestReturn::State::Error);
+            report(tr("Guest return %1 stopped because its excluded source is unavailable.").arg(index + 1));
+            continue;
+        }
+        auto mix = sources;
+        mix.remove(route.exclude);
+        route.output.updateSources(mix);
+    }
+    for (auto *source : sources)
+        gst_object_unref(source);
+    emit guestReturnsChanged();
+}
+
+void Studio::pollGuestReturns()
+{
+    bool changed = false;
+    for (int index = 0; index < int(guestRoutes_.size()); ++index) {
+        auto &returnOutput = guestRoutes_[index].output;
+        if (!returnOutput.poll())
+            continue;
+        changed = true;
+        if (returnOutput.state() == GuestReturn::State::Error)
+            report(tr("Guest return %1 stopped. Check its audio output.").arg(index + 1));
+    }
+    if (changed)
+        emit guestReturnsChanged();
 }
 
 bool Studio::probeMonitor(int slot, bool afterFader)
@@ -2913,6 +3056,7 @@ bool Studio::readProject(const QUrl &url, bool recover)
     resetOverlayChannels({});
     stopPlaylist();
     stopListening();
+    closeGuestReturns();
     setMicrophone(false);
     auxiliaryExcludedSource_ = restoredExclusion;
     clipAudio_ = restoredClip;
@@ -4100,6 +4244,7 @@ void Studio::tick()
     pollStream();
     pollSrt();
     pollMonitor();
+    pollGuestReturns();
     while (auto *item = message(pipeline_)) {
         if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_ERROR) {
             if (handleOverlayError(item)) {
@@ -4114,6 +4259,7 @@ void Studio::tick()
             stopStreaming();
             stopSrt();
             stopListening();
+            closeGuestReturns();
             stopRecording();
             stopBackupRecording();
             stopIso();
