@@ -41,6 +41,8 @@ En el desarrollo posterior a 0.26, `requested_stop_ns` registra la orden de cier
 
 En **Tools → Playlist…**, seleccioná un clip y usá **Dry run…** para revisar qué clips se podrían abrir, cuáles saltaría la lista y si terminaría en negro o volvería al comienzo. Los códecs se comprueban al reproducir. Durante la reproducción podés agregar, reordenar o quitar clips posteriores al que está activo. **Up next** marca la próxima fila y **Next clip** permite avanzar antes de que termine el clip actual. Si el siguiente medio falta, la lista busca el próximo disponible.
 
+En el desarrollo posterior a 0.27, **Trim…** permite elegir el punto de entrada y la salida de un clip en segundos con hasta tres decimales. Dejá la salida vacía para usar el final del archivo. **Dry run…** muestra el intervalo configurado. Los proyectos sin recortes mantienen el formato anterior. Guardar un recorte usa el formato 2 y requiere una compilación que lo admita para volver a abrirlo.
+
 LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos. Si encuentra una copia al arrancar, podés restaurarla como proyecto separado, descartarla o dejarla pendiente desde **Project → Recover unsaved project…**. Al restaurar, Program arranca en negro y las salidas quedan detenidas. Usá **Save as…** para guardar la copia recuperada. La primera ventana que abre LiveForge se reserva el autoguardado hasta que se cierra.
 
 ### Gráficas en vivo

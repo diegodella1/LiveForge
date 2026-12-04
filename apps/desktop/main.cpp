@@ -524,6 +524,7 @@ int main(int argc, char **argv)
     const QCommandLineOption playlistProject("playlist-project", "Apply playlist project round trip in the smoke test.", "path");
     const QCommandLineOption playlistLiveEdit("playlist-live-edit", "Reorder three playlist clips while the first plays.");
     const QCommandLineOption playlistNext("playlist-next", "Advance from the first clip past an unavailable clip.");
+    const QCommandLineOption playlistTrim("playlist-trim", "Exercise a trimmed segment of the first playlist clip.");
     const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
     const QCommandLineOption isoAudio("iso-audio", "Include source audio in the isolated recording.");
     const QCommandLineOption isoThroughout("iso-throughout", "Keep the isolated clip recording until Program stops.");
@@ -559,7 +560,7 @@ int main(int argc, char **argv)
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
-                       overlappingOutputs, systemCheck, playlistNext, showGuestReturns, guestReturnsTest});
+                       overlappingOutputs, systemCheck, playlistNext, playlistTrim, showGuestReturns, guestReturnsTest});
     parser.process(app);
 
     Studio studio;
@@ -861,6 +862,8 @@ int main(int argc, char **argv)
         });
         const auto playlist = parser.values(playlistClip);
         if ((parser.isSet(playlistLiveEdit) || parser.isSet(playlistNext)) && playlist.size() != 3)
+            return 2;
+        if (parser.isSet(playlistTrim) && playlist.size() != 2)
             return 2;
         const bool isoTest = parser.isSet(iso);
         const bool isoWithAudio = parser.isSet(isoAudio);
@@ -1167,9 +1170,24 @@ int main(int argc, char **argv)
                     entries.append(QUrl::fromLocalFile(path));
                 studio.appendPlaylist(entries);
                 studio.setPlaylistRepeat(parser.isSet(repeatPlaylist));
+                if (parser.isSet(playlistTrim) && (studio.setPlaylistRange(0, 1550, 1200)
+                                                   || !studio.setPlaylistRange(0, 1550, 3980))) {
+                    app.exit(11);
+                    return;
+                }
                 if (parser.isSet(playlistProject)) {
                     const auto project = QUrl::fromLocalFile(parser.value(playlistProject));
                     studio.saveProject(project);
+                    if (parser.isSet(playlistTrim)) {
+                        studio.setPlaylistRange(0, 0, -1);
+                        studio.saveCurrentProject();
+                        studio.openPreviousProject();
+                        if (studio.playlistRange(0).value("outMs").toInt() != 3980) {
+                            app.exit(11);
+                            return;
+                        }
+                        studio.saveProject(project);
+                    }
                     while (!studio.playlistNames().isEmpty())
                         studio.removePlaylistClip(0);
                     studio.openProject(project);
@@ -1195,6 +1213,13 @@ int main(int argc, char **argv)
                     app.exit(11);
                     return;
                 }
+                if (parser.isSet(playlistTrim)) {
+                    const auto first = rehearsal.constFirst().toMap();
+                    if (first.value("inMs").toInt() != 1550 || first.value("outMs").toInt() != 3980) {
+                        app.exit(11);
+                        return;
+                    }
+                }
                 for (qsizetype row = 0; row < entries.size(); ++row) {
                     const auto action = rehearsal.at(row).toMap();
                     const QFileInfo file(entries.at(row).toLocalFile());
@@ -1214,6 +1239,10 @@ int main(int argc, char **argv)
                     }
                     const auto initial = studio.playlistNames();
                     const int onAir = studio.program();
+                    if (studio.setPlaylistRange(0, 0, 100)) {
+                        app.exit(11);
+                        return;
+                    }
                     studio.removePlaylistClip(0);
                     studio.movePlaylistClip(0, 1);
                     studio.movePlaylistClip(1, 0);

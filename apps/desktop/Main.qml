@@ -2121,7 +2121,7 @@ ApplicationWindow {
     Dialog {
         id: playlistDialog
         anchors.centerIn: parent
-        width: 560
+        width: 610
         title: "Playlist"
         modal: false
         standardButtons: Dialog.Close
@@ -2161,6 +2161,14 @@ ApplicationWindow {
             }
             RowLayout {
                 ActionButton { text: "Add clips…"; onClicked: playlistFiles.open() }
+                ActionButton {
+                    text: "Trim…"
+                    enabled: playlistDialog.canEdit(playlistList.currentIndex)
+                    onClicked: {
+                        playlistTrim.index = playlistList.currentIndex
+                        playlistTrim.open()
+                    }
+                }
                 ActionButton {
                     text: "Move up"
                     enabled: playlistDialog.canEdit(playlistList.currentIndex)
@@ -2224,6 +2232,64 @@ ApplicationWindow {
         }
     }
     Dialog {
+        id: playlistTrim
+        objectName: "liveforgePlaylistTrim"
+        anchors.centerIn: parent
+        width: 440
+        title: "Trim playlist clip"
+        modal: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        property int index: -1
+        readonly property real start: milliseconds(trimIn.text, 0)
+        readonly property real end: milliseconds(trimOut.text, -1)
+        readonly property bool valid: start >= 0 && (end === -1 || end > start)
+        function milliseconds(text: string, unset: int): real {
+            const normalized = text.trim().replace(",", ".")
+            if (!normalized)
+                return unset
+            if (!/^[0-9]+([.][0-9]{1,3})?$/.test(normalized))
+                return -2
+            const value = Math.round(Number(normalized) * 1000)
+            const maxMilliseconds = Math.floor(Math.pow(2, 63) / 1000000)
+            return value <= maxMilliseconds ? value : -2
+        }
+        onOpened: {
+            const range = studio.playlistRange(index)
+            trimIn.text = String(range.inMs / 1000)
+            trimOut.text = range.outMs >= 0 ? String(range.outMs / 1000) : ""
+            trimIn.forceActiveFocus()
+            trimIn.selectAll()
+        }
+        Binding {
+            target: playlistTrim.standardButton(Dialog.Ok)
+            property: "enabled"
+            value: playlistTrim.valid && playlistDialog.canEdit(playlistTrim.index)
+        }
+        onAccepted: studio.setPlaylistRange(index, start, end)
+        contentItem: GridLayout {
+            columns: 2
+            columnSpacing: 12
+            rowSpacing: 8
+            Label { text: "In (seconds)" }
+            EditorField { id: trimIn; Layout.fillWidth: true; Accessible.name: "Clip in point in seconds" }
+            Label { text: "Out (seconds)" }
+            EditorField {
+                id: trimOut
+                Layout.fillWidth: true
+                placeholderText: "End of clip"
+                Accessible.name: "Clip out point in seconds"
+            }
+            Label {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                visible: !playlistTrim.valid
+                text: "Enter seconds with up to three decimals. Out must be after In."
+                color: window.red
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+    Dialog {
         id: rehearsalDialog
         anchors.centerIn: parent
         width: 560
@@ -2246,7 +2312,11 @@ ApplicationWindow {
                 delegate: ItemDelegate {
                     required property var modelData
                     width: ListView.view.width
-                    text: modelData.name ? modelData.action + " · " + modelData.name : modelData.action
+                    readonly property string range: modelData.inMs > 0 || modelData.outMs >= 0
+                        ? " · " + (modelData.inMs / 1000) + " s → "
+                          + (modelData.outMs >= 0 ? (modelData.outMs / 1000) + " s" : "end")
+                        : ""
+                    text: modelData.name ? modelData.action + " · " + modelData.name + range : modelData.action
                     ToolTip.visible: hovered && !!modelData.path
                     ToolTip.text: modelData.path || ""
                 }

@@ -208,6 +208,8 @@ public:
     Q_INVOKABLE void loadClip(const QUrl &url);
     Q_INVOKABLE void playClip(bool play);
     Q_INVOKABLE void appendPlaylist(const QList<QUrl> &urls);
+    Q_INVOKABLE QVariantMap playlistRange(int index) const;
+    Q_INVOKABLE bool setPlaylistRange(int index, qint64 inMs, qint64 outMs);
     Q_INVOKABLE void movePlaylistClip(int from, int to);
     Q_INVOKABLE void removePlaylistClip(int index);
     Q_INVOKABLE QVariantList rehearsePlaylist(int index) const;
@@ -577,6 +579,16 @@ private:
     void updateSceneActivity(bool refresh = false);
     bool usesSource(int input, int source) const;
     bool sourceOnAir(int source) const;
+    struct ClipRange {
+        qint64 inMs = 0;
+        qint64 outMs = -1;
+        bool trimmed() const { return inMs > 0 || outMs >= 0; }
+    };
+    struct PlaylistEntry {
+        QString path;
+        ClipRange range;
+    };
+    static bool validClipRange(const ClipRange &range);
     void openClip(const QUrl &url);
     bool canEditPlaylistClip(int index) const;
     void advancePlaylist();
@@ -590,7 +602,8 @@ private:
     void releaseOutput(Output &output);
     int programRoute(const Output &output) const;
     bool joinSource(GstElement *&source, const QString &description,
-                    const QUrl &url, GstDevice *device, int cameraSlot = 0);
+                    const QUrl &url, GstDevice *device, int cameraSlot = 0,
+                    GstState initialState = GST_STATE_PLAYING);
 
     QTimer timer_;
     ProgramRelay relay_;
@@ -662,7 +675,9 @@ private:
     InputAudio microphoneAudio_{1.0, false, false, 0.0};
     std::atomic_uint micBuffers_{0};
     QElapsedTimer playlistStarting_;
-    QStringList playlist_;
+    QList<PlaylistEntry> playlist_;
+    std::optional<ClipRange> pendingPlaylistSeek_;
+    std::atomic<guint32> playlistSeekSequence_{GST_SEQNUM_INVALID};
     int playlistIndex_ = -1;
     int playlistFailures_ = 0;
     int playlistSkipped_ = 0;

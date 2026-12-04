@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 
 from verify_av import run
+from verify_input_audio import levels, tone_levels
 
 
 def fixture(directory, color, sound, duration="1.8", name=None):
@@ -39,6 +40,28 @@ def classes(recording):
         else:
             result.append("unknown")
     return result
+
+
+def trim_fixture(directory):
+    path = directory / "trim.mp4"
+    inputs = []
+    for color, seconds, frequency in (("red", "1.4", 600), ("lime", "2.9", 1000), ("red", "1.5", 1300)):
+        inputs += ["-f", "lavfi", "-i", f"color={color}:s=640x360:r=30:d={seconds}", "-f", "lavfi",
+                   "-i", f"sine=frequency={frequency}:sample_rate=48000:duration={seconds}"]
+    run("ffmpeg", "-v", "error", *inputs, "-filter_complex",
+        "[0:v][1:a][2:v][3:a][4:v][5:a]concat=n=3:v=1:a=1[v][a]", "-map", "[v]", "-map", "[a]",
+        "-c:v", "libx264", "-c:a", "aac", str(path))
+    return path
+
+
+def check_trim_audio(recording, next_frame):
+    pcm = run("ffmpeg", "-v", "error", "-i", str(recording), "-vn", "-af", "aresample=async=1:first_pts=0",
+              "-ar", "48000", "-ac", "1", "-f", "s16le", "-", stdout=subprocess.PIPE).stdout
+    bytes_per_frame = 48000 * 2 // 10
+    for frame in range(next_frame):
+        start = bytes_per_frame * frame
+        values = tone_levels(pcm[start:start + 2 * bytes_per_frame], (600, 1300))
+        assert max(values) < 120, (frame, values)
 
 
 def record(binary, directory, name, clips, *options):
@@ -74,6 +97,7 @@ def verify(binary, directory):
     ).stdout
     assert max(abs(sample) for sample in array("h", audio)) > 200, "Missing audio in blue clip"
     saved = json.loads(project.read_text())
+    assert saved["schemaVersion"] == 1, saved
     assert saved["playlist"] == [path.name for path in (red, missing, corrupt, blue)], saved
     assert not saved["playlistRepeat"], saved
     repeated = classes(record(binary, directory, "repeat", [red, blue], "--playlist-repeat"))
@@ -90,7 +114,24 @@ def verify(binary, directory):
     assert 5 <= advanced.count("red") <= 24 and advanced.count("blue") >= 10, advanced
     assert advanced.index("red") < advanced.index("blue") < 34, advanced
     assert set(advanced[-10:]) == {"black"}, advanced
-    print("PASS rehearsal, live edit, manual advance, ordered and repeated playback, fallback and project round trip")
+    source = trim_fixture(directory)
+    trim_project = directory / "trimmed.lfproject"
+    trimmed = record(binary, directory, "trimmed", [source, blue],
+                     "--playlist-trim", "--playlist-project", str(trim_project))
+    frames = classes(trimmed)
+    assert "red" not in frames and 21 <= frames.count("lime") <= 26, frames
+    assert frames.index("lime") < frames.index("blue"), frames
+    assert set(frames[-10:]) == {"black"}, frames
+    first, middle, last = levels(trimmed, frames.index("lime") / 10 + 0.6, (600, 1000, 1300))
+    assert middle > 500 and max(first, last) < 50, (first, middle, last)
+    check_trim_audio(trimmed, frames.index("blue"))
+    trimmed_project = json.loads(trim_project.read_text())
+    assert trimmed_project["schemaVersion"] == 2, trimmed_project
+    saved_trim = trimmed_project["playlist"]
+    assert saved_trim == [{"path": source.name, "inMs": 1550, "outMs": 3980}, blue.name], saved_trim
+    silent = classes(record(binary, directory, "trimmed-video-only", [extended, blue], "--playlist-trim"))
+    assert 21 <= silent.count("red") <= 27 and silent.index("red") < silent.index("blue"), silent
+    print("PASS rehearsal, live edit, trim and project reload, manual advance, repeat and fallback")
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <utility>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
@@ -41,6 +42,8 @@ constexpr int firstCamera = 3;
 constexpr int clipSource = 2;
 constexpr int blackSource = 1;
 constexpr int playlistLimit = 256;
+constexpr int legacyProjectVersion = 1;
+constexpr int trimProjectVersion = 2;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
@@ -1782,7 +1785,7 @@ void Studio::pollMicrophone()
 }
 
 bool Studio::joinSource(GstElement *&source, const QString &description,
-                        const QUrl &url, GstDevice *device, int cameraSlot)
+                        const QUrl &url, GstDevice *device, int cameraSlot, GstState initialState)
 {
     QString error;
     auto *candidate = parse(description, error);
@@ -1831,8 +1834,24 @@ bool Studio::joinSource(GstElement *&source, const QString &description,
             }
             return GST_PAD_PROBE_OK;
         }, nullptr, nullptr);
-        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, +[](
-            GstPad *pad, GstPadProbeInfo *, gpointer) {
+        struct ClipReady {
+            std::atomic<guint32> *seek;
+            bool ready;
+        };
+        auto *ready = new ClipReady{&playlistSeekSequence_, initialState == GST_STATE_PLAYING};
+        gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM), +[](
+            GstPad *pad, GstPadProbeInfo *info, gpointer data) {
+            auto &ready = *static_cast<ClipReady *>(data);
+            if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+                auto *event = gst_pad_probe_info_get_event(info);
+                if (GST_EVENT_TYPE(event) == GST_EVENT_SEGMENT) {
+                    const auto expected = ready.seek->load(std::memory_order_acquire);
+                    ready.ready = ready.ready || (expected != GST_SEQNUM_INVALID && gst_event_get_seqnum(event) == expected);
+                }
+                return GST_PAD_PROBE_OK;
+            }
+            if (!ready.ready)
+                return GST_PAD_PROBE_OK;
             auto *sink = gst_pad_get_parent_element(pad);
             if (sink) {
                 gst_element_post_message(sink, gst_message_new_application(
@@ -1840,7 +1859,7 @@ bool Studio::joinSource(GstElement *&source, const QString &description,
                 gst_object_unref(sink);
             }
             return GST_PAD_PROBE_REMOVE;
-        }, nullptr, nullptr);
+        }, ready, +[](gpointer data) { delete static_cast<ClipReady *>(data); });
         gst_object_unref(pad);
         gst_object_unref(sink);
     }
@@ -1848,7 +1867,7 @@ bool Studio::joinSource(GstElement *&source, const QString &description,
     source = candidate;
     if (device)
         camera_[cameraSlot].frames.store(0, std::memory_order_relaxed);
-    if (gst_element_set_state(source, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+    if (gst_element_set_state(source, initialState) == GST_STATE_CHANGE_FAILURE) {
         release(source);
         report(tr("Source could not be started."));
         return false;
@@ -1893,7 +1912,7 @@ void Studio::openClip(const QUrl &url)
         "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
         "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-a async=false "
         "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-iso-a async=false"
-    ).arg(video, audio), url, nullptr);
+    ).arg(video, audio), url, nullptr, 0, pendingPlaylistSeek_ ? GST_STATE_PAUSED : GST_STATE_PLAYING);
 }
 
 void Studio::playClip(bool play)
@@ -1909,8 +1928,8 @@ void Studio::playClip(bool play)
 QStringList Studio::playlistNames() const
 {
     QStringList names;
-    for (const auto &path : playlist_)
-        names.append(QFileInfo(path).fileName());
+    for (const auto &entry : playlist_)
+        names.append(QFileInfo(entry.path).fileName());
     return names;
 }
 
@@ -1932,14 +1951,16 @@ QVariantList Studio::rehearsePlaylist(int index) const
     bool hasReadableFile = false;
     const qsizetype first = playlistRepeat_ ? 0 : index;
     for (qsizetype row = first; row < playlist_.size(); ++row) {
-        const QFileInfo file(playlist_.at(row));
+        const auto &entry = playlist_.at(row);
+        const QFileInfo file(entry.path);
         const bool available = file.isFile() && file.isReadable();
         hasReadableFile |= available;
         if (row < index)
             continue;
         actions.append(QVariantMap{
             {"action", available ? tr("Play clip") : tr("Skip unreadable file")},
-            {"name", file.fileName()}, {"path", file.absoluteFilePath()}, {"skipped", !available}
+            {"name", file.fileName()}, {"path", file.absoluteFilePath()}, {"skipped", !available},
+            {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}
         });
     }
     actions.append(QVariantMap{{"action", playlistRepeat_ && hasReadableFile ? tr("Repeat from the first clip")
@@ -1955,7 +1976,7 @@ void Studio::appendPlaylist(const QList<QUrl> &urls)
             break;
         }
         if (url.isLocalFile())
-            playlist_.append(url.toLocalFile());
+            playlist_.append(PlaylistEntry{url.toLocalFile(), {}});
     }
     emit playlistChanged();
 }
@@ -1963,6 +1984,31 @@ void Studio::appendPlaylist(const QList<QUrl> &urls)
 bool Studio::canEditPlaylistClip(int index) const
 {
     return index >= 0 && index < playlist_.size() && (!playlistRunning_ || index > playlistIndex_);
+}
+
+bool Studio::validClipRange(const ClipRange &range)
+{
+    constexpr auto maxMs = std::numeric_limits<gint64>::max() / qint64(GST_MSECOND);
+    return range.inMs >= 0 && range.inMs <= maxMs
+        && (range.outMs == -1 || (range.outMs > range.inMs && range.outMs <= maxMs));
+}
+
+QVariantMap Studio::playlistRange(int index) const
+{
+    if (index < 0 || index >= playlist_.size())
+        return {};
+    const auto &range = playlist_.at(index).range;
+    return {{"inMs", range.inMs}, {"outMs", range.outMs}};
+}
+
+bool Studio::setPlaylistRange(int index, qint64 inMs, qint64 outMs)
+{
+    const ClipRange range{inMs, outMs};
+    if (!canEditPlaylistClip(index) || !validClipRange(range))
+        return false;
+    playlist_[index].range = range;
+    emit playlistChanged();
+    return true;
 }
 
 void Studio::movePlaylistClip(int from, int to)
@@ -2022,6 +2068,7 @@ void Studio::stopPlaylist()
     if (!playlistRunning_)
         return;
     playlistStarting_.invalidate();
+    pendingPlaylistSeek_.reset();
     playlistRunning_ = false;
     playlistIndex_ = -1;
     takePlaylistSource(blackSource);
@@ -2035,14 +2082,19 @@ void Studio::advancePlaylist()
 {
     takePlaylistSource(blackSource);
     release(clip_);
+    pendingPlaylistSeek_.reset();
+    playlistSeekSequence_.store(GST_SEQNUM_INVALID, std::memory_order_relaxed);
     while (playlistFailures_ < playlist_.size()) {
         const int next = nextPlaylistIndex();
         if (next < 0)
             break;
         playlistIndex_ = next;
 
-        const QFileInfo file(playlist_.at(playlistIndex_));
+        const auto &entry = playlist_.at(playlistIndex_);
+        const QFileInfo file(entry.path);
         if (file.isFile() && file.isReadable()) {
+            if (entry.range.trimmed())
+                pendingPlaylistSeek_ = entry.range;
             openClip(QUrl::fromLocalFile(file.filePath()));
             if (clip_) {
                 if (playlistSkipped_ > 0)
@@ -2051,6 +2103,7 @@ void Studio::advancePlaylist()
                 emit playlistChanged();
                 return;
             }
+            pendingPlaylistSeek_.reset();
         }
         ++playlistFailures_;
         ++playlistSkipped_;
@@ -2611,8 +2664,16 @@ QByteArray Studio::serializeProject(const QDir *projectFolder) const
         return !projectFolder || path.isEmpty() ? path : projectFolder->relativeFilePath(path);
     };
     QJsonArray playlist;
-    for (const auto &path : playlist_)
-        playlist.append(relative(path));
+    int projectVersion = legacyProjectVersion;
+    for (const auto &entry : playlist_) {
+        const auto path = relative(entry.path);
+        if (entry.range.trimmed()) {
+            projectVersion = trimProjectVersion;
+            playlist.append(QJsonObject{{"path", path}, {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}});
+        } else {
+            playlist.append(path);
+        }
+    }
     QJsonArray inputs;
     for (const auto &input : mediaInputs_) {
         const auto address = mediaUrl(*input);
@@ -2670,7 +2731,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder) const
         else
             cameraAssignments.append(QJsonObject{{"id", camera.key}, {"name", camera.name}});
     }
-    QJsonObject project{{"schemaVersion", 1},
+    QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"clip", QJsonObject::fromVariantMap(audioValues(clipAudio_))},
                             {"microphone", QJsonObject::fromVariantMap(audioValues(microphoneAudio_))},
@@ -2734,8 +2795,9 @@ void Studio::saveProject(const QUrl &url)
         report(tr("The project exceeds the file size limit."));
         return;
     }
-    if (!previous.isEmpty() && previous != data
-        && QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() == 1
+    const int previousVersion = previous != data && !previous.isEmpty()
+        ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
+    if ((previousVersion == legacyProjectVersion || previousVersion == trimProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -2771,8 +2833,9 @@ bool Studio::readProject(const QUrl &url, bool recover)
         return false;
     }
     const auto project = QJsonDocument::fromJson(file.readAll()).object();
+    const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (project.value("schemaVersion").toInt() != 1 || selection < 0
+    if ((projectVersion != legacyProjectVersion && projectVersion != trimProjectVersion) || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -2909,13 +2972,22 @@ bool Studio::readProject(const QUrl &url, bool recover)
         report(tr("Invalid project playlist."));
         return false;
     }
-    QStringList restoredPlaylist;
+    QList<PlaylistEntry> restoredPlaylist;
     for (const auto &entry : playlist) {
-        if (!entry.isString() || entry.toString().isEmpty()) {
+        PlaylistEntry clip;
+        if (entry.isString()) {
+            clip.path = entry.toString();
+        } else if (projectVersion == trimProjectVersion) {
+            const auto fields = entry.toObject();
+            clip.path = fields.value("path").toString();
+            clip.range = {fields.value("inMs").toInteger(-1), fields.value("outMs").toInteger(-2)};
+        }
+        if (clip.path.isEmpty() || !validClipRange(clip.range)) {
             report(tr("Invalid project playlist entry."));
             return false;
         }
-        restoredPlaylist.append(projectFolder.absoluteFilePath(entry.toString()));
+        clip.path = projectFolder.absoluteFilePath(clip.path);
+        restoredPlaylist.append(std::move(clip));
     }
     SceneEntries restored{};
     const auto resolveLayer = [&](const QJsonValue &sceneIdentifier, const QJsonValue &inputIdentifier, int legacy) {
@@ -3190,7 +3262,7 @@ QVariantList Studio::checkMediaFiles() const
             inspect(input->name, input->path);
     }
     for (qsizetype index = 0; index < playlist_.size(); ++index)
-        inspect(tr("Playlist %1").arg(index + 1), playlist_.at(index));
+        inspect(tr("Playlist %1").arg(index + 1), playlist_.at(index).path);
     return items;
 }
 
@@ -3251,9 +3323,9 @@ void Studio::relinkMissingFiles(const QUrl &folder)
     }
     if (!playlistRunning_) {
         int updatedClips = 0;
-        for (auto &path : playlist_) {
-            if (const auto replacement = replacementFor(path); !replacement.isEmpty()) {
-                path = replacement;
+        for (auto &entry : playlist_) {
+            if (const auto replacement = replacementFor(entry.path); !replacement.isEmpty()) {
+                entry.path = replacement;
                 ++updatedClips;
             }
         }
@@ -4142,6 +4214,25 @@ void Studio::pollClip()
                 finishTake();
             }
             report(why);
+        } else if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_ASYNC_DONE
+                   && GST_MESSAGE_SRC(item) == GST_OBJECT(clip_) && pendingPlaylistSeek_) {
+            const auto range = *std::exchange(pendingPlaylistSeek_, std::nullopt);
+            auto *seek = gst_event_new_seek(1.0, GST_FORMAT_TIME,
+                GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
+                GST_SEEK_TYPE_SET, range.inMs * qint64(GST_MSECOND),
+                range.outMs >= 0 ? GST_SEEK_TYPE_SET : GST_SEEK_TYPE_NONE,
+                range.outMs >= 0 ? range.outMs * qint64(GST_MSECOND) : -1);
+            playlistSeekSequence_.store(gst_event_get_seqnum(seek), std::memory_order_release);
+            // The linked video sink also routes seeks for clips without an audio track.
+            auto *picture = element(clip_, "clip_sink");
+            const bool accepted = gst_element_send_event(picture, seek);
+            gst_object_unref(picture);
+            if (!accepted
+                || gst_element_set_state(clip_, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+                gst_message_unref(item);
+                finishPlaylistClip(false);
+                return;
+            }
         } else if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_APPLICATION) {
             const auto *data = gst_message_get_structure(item);
             if (gst_structure_has_name(data, "liveforge-clip-ended")) {
