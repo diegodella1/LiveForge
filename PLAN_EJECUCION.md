@@ -56,7 +56,9 @@ El prototipo ya permite operar un vivo básico, grabar, emitir por RTMP, usar un
 
 **Corte 0.22.** El editor incorpora deshacer y rehacer por escena, Aux 1 acepta envíos de todas las fuentes de audio y se pueden operar varias ISO desde el mismo panel. Una prueba local grabó dos ISO de archivos con audio distinto mientras Program seguía grabando. Otra recibió RTMP y SRT a la vez y comprobó que Program finalizaba su archivo tras perder RTMP. Los ensayos de sincronía con pulsos sintéticos, el equipo físico y las pruebas por plataforma se registran en [validación](docs/validation.md).
 
-**Siguiente corte técnico.** Completar la prueba multicámara con pantalla en ambos escritorios, seguir con escenas anidadas y monitoreo de audio, y llevar varias ISO a un timeline común. En transporte quedan la recepción de red, rutas adicionales y sus métricas. La [matriz de capacidades](docs/requirements.csv) conserva los criterios y los pendientes por requisito.
+**Corte 0.23.** La escucha previa PFL toma el audio antes del fader y del silencio, con volumen y dispositivo separados. Cada MKV pertenece a un grabador que registra un manifiesto de tiempo con el mismo reloj de motor para Program, respaldo e ISO.
+
+**Siguiente corte técnico.** Completar la prueba multicámara con pantalla en ambos escritorios y verificar los manifiestos con fuentes físicas y sesiones largas. En composición quedan las escenas anidadas. En audio queda la escucha después del fader. En transporte quedan la recepción de red, rutas adicionales y sus métricas. La [matriz de capacidades](docs/requirements.csv) conserva los criterios y los pendientes por requisito.
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.
 

@@ -10,6 +10,7 @@
 
 #include <QElapsedTimer>
 #include <QImage>
+#include <QJsonArray>
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
@@ -60,6 +61,11 @@ class Studio final : public QObject {
     Q_PROPERTY(QString backupRecordState READ backupRecordState NOTIFY statusChanged)
     Q_PROPERTY(QString recordState READ recordState NOTIFY statusChanged)
     Q_PROPERTY(QString microphoneState READ microphoneState NOTIFY statusChanged)
+    Q_PROPERTY(QString monitorState READ monitorState NOTIFY monitorChanged)
+    Q_PROPERTY(int monitorSource READ monitorSource NOTIFY monitorChanged)
+    Q_PROPERTY(qreal monitorPeak READ monitorPeak NOTIFY monitorLevelChanged)
+    Q_PROPERTY(double monitorVolume READ monitorVolume NOTIFY monitorChanged)
+    Q_PROPERTY(QString monitorOutputName READ monitorOutputName NOTIFY monitorChanged)
     Q_PROPERTY(QString isoState READ isoState NOTIFY statusChanged)
     Q_PROPERTY(QVariantList isolatedRecordings READ isolatedRecordings NOTIFY statusChanged)
     Q_PROPERTY(int recorderLimit READ recorderLimit CONSTANT)
@@ -113,6 +119,11 @@ public:
     QString backupRecordState() const { return backupRecord_.state; }
     QString recordState() const { return record_.state; }
     QString microphoneState() const { return micState_; }
+    QString monitorState() const { return monitorState_; }
+    int monitorSource() const { return monitorSource_; }
+    qreal monitorPeak() const { return monitorPeak_; }
+    double monitorVolume() const { return monitorVolume_; }
+    QString monitorOutputName() const;
     QString isoState() const;
     QVariantList isolatedRecordings() const;
     int recorderLimit() const { return int(isolated_.size()) + 2; }
@@ -206,6 +217,12 @@ public:
     Q_INVOKABLE void setMicrophoneGain(double gain);
     Q_INVOKABLE void configureInputAudio(int slot, double gain, bool muted, bool follow);
     Q_INVOKABLE void setAuxiliarySend(int slot, bool enabled);
+    Q_INVOKABLE void listenTo(int slot);
+    Q_INVOKABLE void stopListening();
+    Q_INVOKABLE void setMonitorVolume(double gain);
+    Q_INVOKABLE QStringList monitorOutputs();
+    Q_INVOKABLE void selectMonitorOutput(int index);
+    bool probeMonitor(int slot);
     Q_INVOKABLE void recordTo(const QUrl &url);
     Q_INVOKABLE void recordBackupTo(const QUrl &url, bool auxiliary = false);
     Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false);
@@ -240,6 +257,8 @@ signals:
     void statusChanged();
     void meterChanged();
     void audioSettingsChanged();
+    void monitorChanged();
+    void monitorLevelChanged();
     void playlistChanged();
     void monitorFrame(bool program, const QImage &frame);
     void graphicPreview(const QImage &frame);
@@ -448,6 +467,11 @@ private:
         int source = -1;
         bool sourceAudio = false;
         bool auxiliary = false;
+        QString timelinePath;
+        QString timelineSource;
+        GstClockTime timelineOrigin = GST_CLOCK_TIME_NONE;
+        QJsonArray timelineSegments;
+        bool timelineWarning = false;
     };
 
     void tick();
@@ -461,6 +485,8 @@ private:
     void startOutput(Output &output, bool recording, const QString &destination,
                      const QString &isoChannel = {}, bool auxiliary = false, const QString &isoAudioChannel = {});
     void pollRecording(Output &output);
+    void updateRecordingSegment(Output &output, const GstStructure *message, bool opened);
+    void writeRecordingTimeline(Output &output, const QString &state);
     void pollIsolatedRecordings();
     bool isoActive(int source = -1) const;
     bool isRecordingPathInUse(const QString &location) const;
@@ -477,6 +503,10 @@ private:
     bool connectCamera(GstDevice *device, int slot, const QString &key);
     void retryCameraConnections(bool immediately = false);
     void pollMicrophone();
+    void pollMonitor();
+    bool startMonitor(int slot, bool probe);
+    GstElement *monitorMeter(int slot) const;
+    void closeMonitor(const QString &state);
     void pullFrame(const char *name, bool program, bool fullResolution = false);
     void finishTake();
     void applyScene(int index);
@@ -548,6 +578,17 @@ private:
     GstElement *pipeline_ = nullptr;
     GstElement *clip_ = nullptr;
     GstElement *mic_ = nullptr;
+    GstElement *monitor_ = nullptr;
+    GstPad *monitorPad_ = nullptr;
+    gulong monitorProbeId_ = 0;
+    int monitorSource_ = -2;
+    QString monitorState_ = QStringLiteral("Idle");
+    qreal monitorPeak_ = 0;
+    double monitorVolume_ = 0.4;
+    QElapsedTimer monitorOpening_;
+    QList<GstDevice *> monitorOutputs_;
+    GstDevice *monitorOutput_ = nullptr;
+    QString monitorOutputName_;
     QElapsedTimer micStarting_;
     QString micState_ = QStringLiteral("Idle");
     InputAudio clipAudio_;
@@ -580,6 +621,8 @@ private:
     Output record_;
     Output backupRecord_;
     std::array<Output, 4> isolated_{};
+    QString recordingClockId_;
+    QString recordingClockUtc_;
     Output stream_;
     Output srt_;
     struct SrtTransition {

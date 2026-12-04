@@ -26,8 +26,8 @@ LiveForge keeps the live picture and the next shot in view. Prepare an input in 
 | **Prepare a show** | Add cameras, video files, stills, HTTPS pages and local HTML. Organize reusable inputs in the media library and change a source while preserving its scene references. |
 | **Switch and compose** | Build up to six scenes. Select, move, resize and align layers directly on Preview with undo and redo, then cut or fade to Program. |
 | **Put graphics on air** | Use eight independent overlay channels. Preview a lower third, scoreboard, corner label or visual input. Apply a title correction on air or remove a single graphic. |
-| **Mix audio** | Adjust local video, Clip, camera and microphone channels individually. Use pre-fader peak meters, audio-follow-video and per-source sends to Aux 1. |
-| **Record and stream** | Run independent Program recordings and up to four source ISOs with optional audio. Send Program over RTMP and SRT at the same time. Check disk space and estimated recording time before a show. |
+| **Mix audio** | Adjust local video, Clip, camera and microphone channels individually. Use audio-follow-video, per-source sends to Aux 1 and pre-fader listening on a separate audio device. |
+| **Record and stream** | Run independent Program recordings and up to four source ISOs with optional audio and a common timeline. Send Program over RTMP and SRT at the same time. Check estimated recording time before a show. |
 | **Save your work** | Reopen a show with its media library, scenes, overlay cues, playlist and audio settings. Relink moved files from a folder or restore an autosaved copy after an interrupted session. |
 
 ## Make your first cut

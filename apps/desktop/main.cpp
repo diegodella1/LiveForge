@@ -299,6 +299,7 @@ int main(int argc, char **argv)
     const QCommandLineOption recoverStream("expect-stream-recovery", "Require a loopback reconnect while recording continues.");
     const QCommandLineOption cancelRetry("cancel-stream-retry", "Cancel the first RTMP retry while recording continues.");
     const QCommandLineOption audioMixTest("audio-mix-test", "Verify input faders, mute and follow-video in a recording.", "project");
+    const QCommandLineOption monitorProbe("monitor-probe", "Verify pre-fader listening without using an audio device.");
     const QCommandLineOption showAudioMixer("show-audio-mixer", "Open Audio mixer for desktop inspection.");
     const QCommandLineOption overlay("overlay", "Optional PNG or local HTML graphic for the smoke test.", "path");
     const QCommandLineOption snapshot("ui-snapshot", "Capture the desktop after the monitors start.", "path");
@@ -345,7 +346,7 @@ int main(int argc, char **argv)
     const QCommandLineOption dualSceneTest("dual-scene-test", "Duplicate and edit a scene while the original is on air.");
     parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, micProbe, screenProbe, iso, smoke, recording, stream, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
-                       audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, secondIso, srt});
+                       audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, secondIso, srt, monitorProbe});
     parser.process(app);
 
     Studio studio;
@@ -621,6 +622,8 @@ int main(int argc, char **argv)
         const bool dualScene = parser.isSet(dualSceneTest);
         if (dualScene && !bankScenario)
             return 2;
+        if (parser.isSet(monitorProbe) && !audioScenario)
+            return 2;
         int otherIsoSource = -1;
         if (dualIso) {
             if (!isoWithAudio || seconds < 8 || bankScenario || libraryScenario || browserScenario
@@ -658,7 +661,17 @@ int main(int argc, char **argv)
             });
             QTimer::singleShot(2400, &app, [&, second] {
                 studio.configureInputAudio(second, 0.5, true, false);
+                if (parser.isSet(monitorProbe) && !studio.probeMonitor(second))
+                    app.exit(24);
             });
+            if (parser.isSet(monitorProbe)) {
+                QTimer::singleShot(3600, &app, [&, second] {
+                    if (studio.monitorState() != "Listening" || studio.monitorSource() != second
+                        || studio.monitorPeak() < 0.3)
+                        app.exit(24);
+                    studio.stopListening();
+                });
+            }
             QTimer::singleShot(4300, &app, [&, first, second] {
                 studio.configureInputAudio(first, 0.25, false, true);
                 studio.configureInputAudio(second, 0.5, false, false);

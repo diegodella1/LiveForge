@@ -12,12 +12,16 @@ Abrí LiveForge desde el menú de aplicaciones, o iniciá el ejecutable compilad
 6. **Stream… → Start RTMP…** inicia RTMP/RTMPS. **Reconnect automatically** reintenta hasta cinco veces con esperas crecientes. **Cancel RTMP retry** cancela esos intentos. **Start SRT…** abre una salida independiente en modo caller con H.264/AAC en MPEG-TS. Usá una dirección `srt://host:puerto` y un receptor configurado como listener. Podés iniciar y detener cada salida por separado mientras Program graba.
 7. **Tools → Playlist…** permite armar, ordenar y repetir una lista de videos. **Play on Program** toma el control de Program. Si un archivo falla, la lista avanza. El fondo es negro mientras abre cada clip, cuando la lista termina o al usar **Stop to black**.
 8. **Record → Isolated recordings…** permite grabar hasta cuatro fuentes a la vez. Elegí el clip, una cámara o un video cargado de la biblioteca y asignale su propio archivo. **Include source audio when available** agrega el audio directo, incluida la entrada de audio asignada a la cámara. El panel muestra el archivo y estado de cada ISO y permite detenerla por separado mientras las demás y Program siguen grabando.
-9. **Audio…** abre el mezclador. Los videos cargados, **Clip** y el micrófono tienen fader, silencio y medidor previo al fader. En los videos, **Follow video** hace que el nivel acompañe el pase a Program. Desactivalo para seguir escuchando esa fuente mientras mostrás otra. El micrófono usa la entrada predeterminada del sistema. Conectalo desde el mezclador cuando quieras incorporarlo.
+9. **Audio…** abre el mezclador. Los videos cargados, **Clip** y el micrófono tienen fader, silencio y medidor previo al fader. Usá **Connect microphone** para habilitar el micrófono predeterminado. En los videos, **Follow video** hace que el nivel acompañe el pase a Program. **Output…** elige la salida de monitoreo. Pulsá **PFL** para escuchar una fuente antes de su fader y su silencio, sin cambiar Program ni Aux 1. El deslizador **Monitor** regula solo esa escucha. Pulsá el mismo **PFL** de nuevo para detenerla.
 10. Elegí una escena en **Inputs** para llevarla a Preview. **Add input… → Scene** crea una escena. Desde los ajustes de su tarjeta podés renombrarla, duplicarla, moverla o quitarla. **Edit scene** abre el inspector para el fondo, el PiP y las capas adicionales. El proyecto admite hasta seis escenas y conserva sus fuentes al reordenarlas.
 11. **Tools → Program display…** abre una salida de Program de pantalla completa en el monitor elegido. Cerrala con **Esc** o desde la ventana principal.
 12. **Project → Check media files…** muestra qué archivos referenciados faltan o no se pueden leer. **Relink from folder…** busca esos nombres en la carpeta elegida y conserva las referencias de escena y playlist. Si dos rutas originales faltantes comparten el mismo nombre, podés relocalizarlas individualmente. Los códecs se comprueban al cargar el medio.
 
 En la compilación de desarrollo, **Record → Check storage…** calcula cuánto tiempo podrías grabar en la carpeta elegida. Indicá cuántos grabadores van a compartir ese disco. La estimación usa los bitrates configurados de video y audio. El consumo efectivo depende de la escena y de cuánto ocupen otros procesos durante la grabación.
+
+### Alinear Program e ISO después del vivo
+
+Cada grabador guarda un archivo `nombre.timeline.json` junto a los MKV. Compará grabaciones con el mismo `clock_id`. La posición de cada cuadro en ese reloj es `offset_ns` más su marca de tiempo original en el MKV. Si tu editor reinicia cada segmento en cero al importarlo, ubicá el comienzo usando `offset_ns + start_ns`. Los valores son nanosegundos. El archivo también identifica la fuente y el bus de audio, y registra qué segmentos se llegaron a cerrar.
 
 ### Fuentes y biblioteca
 
@@ -57,7 +61,7 @@ Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.22.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.23.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.
@@ -68,7 +72,7 @@ Descargá el paquete x86-64 o compilalo con CMake y generalo con CPack desde la 
 
 ```sh
 cpack --config build/CPackConfig.cmake -B dist
-sudo apt install ./dist/liveforge_0.22.0_amd64.deb
+sudo apt install ./dist/liveforge_0.23.0_amd64.deb
 ```
 
 Si ya tenés el paquete, usá el segundo comando desde su carpeta y ajustá la ruta. APT instala las dependencias de Qt y GStreamer. Para abrir páginas como entradas, instalá Chromium y Python 3.

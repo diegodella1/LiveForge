@@ -56,6 +56,16 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0):
     segments = sorted(directory.glob("sync-*.mkv"))
     if not segments:
         raise RuntimeError("No Program recording")
+    manifest = directory / "sync.timeline.json"
+    if manifest.exists():
+        metadata = json.loads(manifest.read_text())
+        assert metadata["state"] == "closed", metadata
+        markers = metadata["segments"]
+        assert [segment["file"] for segment in markers] == [path.name for path in segments], markers
+        assert all(0 <= segment["start_ns"] < segment["end_ns"] for segment in markers), markers
+        for before, after in zip(markers, markers[1:]):
+            assert before["start_ns"] < after["start_ns"], markers
+            assert abs(before["end_ns"] - after["start_ns"]) < 100_000_000, markers
     listing = directory / "segments.ffconcat"
     listing.write_text("ffconcat version 1.0\n" + "".join(f"file {path.name}\n" for path in segments))
     source = ["-f", "concat", "-i", str(listing)]

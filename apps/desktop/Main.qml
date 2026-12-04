@@ -737,7 +737,8 @@ ApplicationWindow {
             }
             ActionButton {
                 compact: true
-                text: studio.microphoneState === "Live" ? "Audio · Mic live" :
+                text: studio.monitorState === "Listening" || studio.monitorState === "Starting" ? "Audio · PFL" :
+                      studio.microphoneState === "Live" ? "Audio · Mic live" :
                       studio.microphoneState === "Starting" ? "Audio · Starting" : "Audio…"
                 accent: studio.microphoneState === "Live"
                 onClicked: micDialog.open()
@@ -2139,7 +2140,7 @@ ApplicationWindow {
         id: micDialog
         objectName: "liveforgeAudioMixer"
         anchors.centerIn: parent
-        width: Math.min(730, window.width - 40)
+        width: Math.min(800, window.width - 40)
         title: "Audio mixer"
         standardButtons: Dialog.Close
         contentItem: ColumnLayout {
@@ -2218,9 +2219,49 @@ ApplicationWindow {
                         Accessible.name: "Send " + channel.modelData.name + " to Aux 1"
                         onToggled: studio.setAuxiliarySend(channel.modelData.slot, checked)
                     }
+                    ActionButton {
+                        compact: true
+                        text: "PFL"
+                        accent: studio.monitorSource === channel.modelData.slot
+                        Accessible.name: (accent ? "Stop listening to " : "Listen before the fader to ") + channel.modelData.name
+                        onClicked: studio.listenTo(channel.modelData.slot)
+                    }
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: window.edge }
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    Layout.preferredWidth: 124
+                    text: "Monitor · " + studio.monitorState
+                    color: studio.monitorState === "Error" ? window.red : window.dim
+                }
+                LevelMeter {
+                    Layout.preferredWidth: 70
+                    value: studio.monitorPeak
+                    Accessible.name: "Monitor peak"
+                }
+                Slider {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: 1
+                    value: studio.monitorVolume
+                    Accessible.name: "Monitor volume"
+                    onMoved: studio.setMonitorVolume(value)
+                }
+                Label {
+                    Layout.maximumWidth: 175
+                    text: studio.monitorOutputName
+                    color: window.dim
+                    elide: Text.ElideRight
+                }
+                ActionButton {
+                    compact: true
+                    text: "Output…"
+                    Accessible.name: "Choose the PFL audio output"
+                    onClicked: monitorOutputDialog.open()
+                }
+            }
             RowLayout {
                 spacing: 8
                 ActionButton {
@@ -2238,6 +2279,28 @@ ApplicationWindow {
                     onClicked: studio.setTone(!studio.tone)
                 }
             }
+        }
+    }
+    Dialog {
+        id: monitorOutputDialog
+        anchors.centerIn: parent
+        width: Math.min(460, window.width - 40)
+        title: "Monitor output"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: {
+            monitorOutputChoice.model = studio.monitorOutputs()
+            monitorOutputChoice.currentIndex = -1
+        }
+        onAccepted: studio.selectMonitorOutput(monitorOutputChoice.currentIndex)
+        Binding {
+            target: monitorOutputDialog.standardButton(Dialog.Ok)
+            property: "enabled"
+            value: monitorOutputChoice.currentIndex >= 0
+        }
+        contentItem: ComboBox {
+            id: monitorOutputChoice
+            displayText: currentIndex >= 0 ? currentText : "Select the audio output for PFL"
+            Accessible.name: "Monitor audio output"
         }
     }
     Dialog {

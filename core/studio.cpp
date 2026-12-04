@@ -1,6 +1,7 @@
 #include "studio.h"
 #include "media_caps.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
@@ -102,6 +103,33 @@ bool writeProjectFile(const QString &path, const QByteArray &data)
     QSaveFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
 }
+
+QString gstDeviceLabel(GstDevice *device)
+{
+    auto *name = gst_device_get_display_name(device);
+    const auto label = QString::fromUtf8(name);
+    g_free(name);
+    return label;
+}
+
+QStringList audioDeviceLabels(const char *deviceClass, QList<GstDevice *> &devices, const QString &defaultOption)
+{
+    for (auto *device : devices)
+        gst_object_unref(device);
+    devices.clear();
+    auto *monitor = gst_device_monitor_new();
+    gst_device_monitor_add_filter(monitor, deviceClass, nullptr);
+    auto *found = gst_device_monitor_get_devices(monitor);
+    gst_object_unref(monitor);
+    QStringList labels{defaultOption};
+    for (auto *item = found; item; item = item->next) {
+        auto *device = GST_DEVICE(item->data);
+        devices.append(device);
+        labels.append(gstDeviceLabel(device));
+    }
+    g_list_free(found);
+    return labels;
+}
 }
 
 Studio::Studio(QObject *parent) : QObject(parent)
@@ -135,6 +163,7 @@ Studio::Studio(QObject *parent) : QObject(parent)
 
 Studio::~Studio()
 {
+    closeMonitor(QStringLiteral("Idle"));
     timer_.stop();
     streamRetry_.stop();
     browser_.stop(true);
@@ -161,6 +190,10 @@ Studio::~Studio()
         gst_object_unref(device);
     for (auto *device : audioDevices_)
         gst_object_unref(device);
+    for (auto *device : monitorOutputs_)
+        gst_object_unref(device);
+    if (monitorOutput_)
+        gst_object_unref(monitorOutput_);
 }
 
 bool Studio::start()
@@ -299,6 +332,8 @@ bool Studio::start()
     gst_pipeline_use_clock(GST_PIPELINE(pipeline_), clock);
     gst_element_set_start_time(pipeline_, GST_CLOCK_TIME_NONE);
     gst_element_set_base_time(pipeline_, gst_clock_get_time(clock));
+    recordingClockUtc_ = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+    recordingClockId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
     gst_object_unref(clock);
     if (gst_element_set_state(pipeline_, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
         report(tr("Media engine could not start."));
@@ -1104,6 +1139,220 @@ void Studio::configureInputAudio(int slot, double gain, bool muted, bool follow)
     emit audioSettingsChanged();
 }
 
+GstElement *Studio::monitorMeter(int slot) const
+{
+    if (!pipeline_)
+        return nullptr;
+    if (slot == microphoneAudioSlot && mic_ && micState_ == tr("Live"))
+        return element(pipeline_, "mic_meter");
+    if (slot == clipSource && clip_)
+        return element(pipeline_, "clip_meter");
+    if (slot >= firstCamera && slot < sceneSource && camera_[slot - firstCamera].sound)
+        return element(pipeline_, qPrintable(QStringLiteral("camera_audio_meter_%1").arg(slot - firstCamera)));
+    if (const auto *input = mediaInput(slot); input && input->hasAudio() && input->decoder && input->audioMeter)
+        return GST_ELEMENT(gst_object_ref(input->audioMeter));
+    return nullptr;
+}
+
+void Studio::listenTo(int slot)
+{
+    if (monitor_ && monitorSource_ == slot)
+        stopListening();
+    else
+        startMonitor(slot, false);
+}
+
+QString Studio::monitorOutputName() const
+{
+    return monitorOutput_ ? monitorOutputName_ : tr("Default audio output");
+}
+
+QStringList Studio::monitorOutputs()
+{
+    return audioDeviceLabels("Audio/Sink", monitorOutputs_, tr("Default audio output"));
+}
+
+void Studio::selectMonitorOutput(int index)
+{
+    if (index < 0 || index > monitorOutputs_.size())
+        return;
+    auto *device = index > 0 ? monitorOutputs_[index - 1] : nullptr;
+    if (device == monitorOutput_)
+        return;
+    stopListening();
+    if (monitorOutput_)
+        gst_object_unref(monitorOutput_);
+    monitorOutput_ = device ? GST_DEVICE(gst_object_ref(device)) : nullptr;
+    monitorOutputName_ = device ? gstDeviceLabel(device) : QString{};
+    emit monitorChanged();
+}
+
+bool Studio::probeMonitor(int slot)
+{
+    return startMonitor(slot, true);
+}
+
+bool Studio::startMonitor(int slot, bool probe)
+{
+    auto *meter = monitorMeter(slot);
+    if (!meter) {
+        report(tr("Load this source and enable its audio before listening."));
+        return false;
+    }
+    closeMonitor(tr("Idle"));
+    monitorPad_ = gst_element_get_static_pad(meter, "src");
+    gst_object_unref(meter);
+#if defined(Q_OS_LINUX)
+    const auto device = QStringLiteral("pulsesink");
+#elif defined(Q_OS_WIN)
+    const auto device = QStringLiteral("wasapi2sink");
+#else
+    const auto device = QStringLiteral("autoaudiosink");
+#endif
+    const bool selectedDevice = !probe && monitorOutput_;
+    QString graph = QStringLiteral(
+        "appsrc name=listen_input format=time is-live=true do-timestamp=true block=false emit-signals=false "
+        "max-bytes=0 max-buffers=16 leaky-type=downstream "
+        "! audioconvert ! audioresample ! volume name=listen_volume "
+        "! level name=listen_level interval=100000000 "
+    );
+    if (!selectedDevice)
+        graph += QStringLiteral("! %1 sync=false").arg(probe ? QStringLiteral("fakesink async=false") : device);
+    QString error;
+    monitor_ = parse(graph, error);
+    if (monitor_ && selectedDevice) {
+        auto *sink = gst_device_create_element(monitorOutput_, "listen_output");
+        const bool attached = sink && gst_bin_add(GST_BIN(monitor_), sink);
+        if (attached) {
+            auto *level = element(monitor_, "listen_level");
+            if (g_object_class_find_property(G_OBJECT_GET_CLASS(sink), "sync"))
+                g_object_set(sink, "sync", FALSE, nullptr);
+            const bool linked = gst_element_link(level, sink);
+            gst_object_unref(level);
+            if (!linked)
+                release(monitor_);
+        } else {
+            if (sink)
+                gst_object_unref(sink);
+            release(monitor_);
+        }
+    }
+    if (!monitor_) {
+        closeMonitor(tr("Error"));
+        report(tr("The selected monitoring device could not be opened."));
+        return false;
+    }
+    auto *volume = element(monitor_, "listen_volume");
+    g_object_set(volume, "volume", monitorVolume_, nullptr);
+    gst_object_unref(volume);
+    if (gst_element_set_state(monitor_, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        closeMonitor(tr("Error"));
+        report(tr("The selected monitoring device could not be opened."));
+        return false;
+    }
+    // Listen before the channel's trim, mute and follow-video gates. The nonblocking
+    // bridge keeps a failed or slow audio device off the production pipelines.
+    auto *input = element(monitor_, "listen_input");
+    monitorProbeId_ = gst_pad_add_probe(monitorPad_, GST_PAD_PROBE_TYPE_BUFFER,
+        +[](GstPad *pad, GstPadProbeInfo *info, gpointer data) {
+            auto *caps = gst_pad_get_current_caps(pad);
+            if (!caps)
+                return GST_PAD_PROBE_OK;
+            auto *buffer = gst_buffer_copy(gst_pad_probe_info_get_buffer(info));
+            GST_BUFFER_PTS(buffer) = GST_CLOCK_TIME_NONE;
+            GST_BUFFER_DTS(buffer) = GST_CLOCK_TIME_NONE;
+            auto *sample = gst_sample_new(buffer, caps, nullptr, nullptr);
+            gst_app_src_push_sample(GST_APP_SRC(data), sample);
+            gst_sample_unref(sample);
+            gst_buffer_unref(buffer);
+            gst_caps_unref(caps);
+            return GST_PAD_PROBE_OK;
+        }, input, +[](gpointer data) { gst_object_unref(data); });
+    monitorSource_ = slot;
+    monitorState_ = tr("Starting");
+    monitorOpening_.start();
+    emit monitorChanged();
+    return true;
+}
+
+void Studio::closeMonitor(const QString &state)
+{
+    if (!monitor_ && !monitorPad_ && monitorState_ == state)
+        return;
+    if (monitorPad_) {
+        if (monitorProbeId_)
+            gst_pad_remove_probe(monitorPad_, monitorProbeId_);
+        gst_object_unref(std::exchange(monitorPad_, nullptr));
+    }
+    monitorProbeId_ = 0;
+    release(monitor_);
+    monitorOpening_.invalidate();
+    monitorSource_ = -2;
+    monitorState_ = state;
+    monitorPeak_ = 0;
+    emit monitorChanged();
+    emit monitorLevelChanged();
+}
+
+void Studio::stopListening()
+{
+    closeMonitor(tr("Idle"));
+}
+
+void Studio::setMonitorVolume(double gain)
+{
+    if (!std::isfinite(gain))
+        return;
+    monitorVolume_ = std::clamp(gain, 0.0, 1.0);
+    if (monitor_) {
+        auto *volume = element(monitor_, "listen_volume");
+        g_object_set(volume, "volume", monitorVolume_, nullptr);
+        gst_object_unref(volume);
+    }
+    emit monitorChanged();
+}
+
+void Studio::pollMonitor()
+{
+    if (!monitor_)
+        return;
+    auto *meter = monitorMeter(monitorSource_);
+    auto *origin = gst_pad_get_parent_element(monitorPad_);
+    const bool sameSource = meter && meter == origin;
+    if (meter)
+        gst_object_unref(meter);
+    if (origin)
+        gst_object_unref(origin);
+    if (!sameSource) {
+        closeMonitor(tr("Error"));
+        report(tr("The monitored source is no longer available."));
+        return;
+    }
+    while (auto *item = message(monitor_)) {
+        const auto type = GST_MESSAGE_TYPE(item);
+        if (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS) {
+            gst_message_unref(item);
+            closeMonitor(tr("Error"));
+            report(tr("The monitoring device stopped. Check its connection."));
+            return;
+        }
+        const auto *value = gst_message_get_structure(item);
+        if (value && gst_structure_has_name(value, "level")) {
+            if (monitorOpening_.isValid()) {
+                monitorOpening_.invalidate();
+                monitorState_ = tr("Listening");
+                emit monitorChanged();
+            }
+            updateLevel(item, value);
+        }
+        gst_message_unref(item);
+    }
+    if (monitorOpening_.isValid() && monitorOpening_.hasExpired(5000)) {
+        closeMonitor(tr("Error"));
+        report(tr("The monitored source did not deliver audio in time."));
+    }
+}
+
 void Studio::setMicrophone(bool enabled)
 {
     if (!pipeline_ || (enabled && mic_))
@@ -1517,23 +1766,7 @@ QStringList Studio::cameras()
 
 QStringList Studio::cameraAudioDevices()
 {
-    for (auto *device : audioDevices_)
-        gst_object_unref(device);
-    audioDevices_.clear();
-    auto *monitor = gst_device_monitor_new();
-    gst_device_monitor_add_filter(monitor, "Audio/Source", nullptr);
-    auto *found = gst_device_monitor_get_devices(monitor);
-    gst_object_unref(monitor);
-    QStringList names{tr("No camera audio")};
-    for (auto *entry = found; entry; entry = entry->next) {
-        auto *device = GST_DEVICE(entry->data);
-        audioDevices_.append(device);
-        auto *name = gst_device_get_display_name(device);
-        names.append(QString::fromUtf8(name));
-        g_free(name);
-    }
-    g_list_free(found);
-    return names;
+    return audioDeviceLabels("Audio/Source", audioDevices_, tr("No camera audio"));
 }
 
 QVariantList Studio::cameraInputs() const
@@ -2372,6 +2605,7 @@ bool Studio::readProject(const QUrl &url, bool recover)
     }
     resetOverlayChannels({});
     stopPlaylist();
+    stopListening();
     setMicrophone(false);
     clipAudio_ = restoredClip;
     microphoneAudio_ = restoredMicrophone;
@@ -2698,6 +2932,12 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
         return;
     }
     const QDir directory(directoryPath);
+    const auto timelineFile = base + QStringLiteral(".timeline.json");
+    if (directory.entryList({QStringLiteral("*.timeline.json")}, QDir::Files)
+            .contains(timelineFile, Qt::CaseInsensitive)) {
+        report(tr("Choose an unused recording name. A timeline already exists for this name."));
+        return;
+    }
     const auto existing = directory.entryList({"*.mkv"}, QDir::Files);
     for (const auto &name : existing) {
         if (name.startsWith(base + "-", Qt::CaseInsensitive)) {
@@ -2716,6 +2956,11 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.source = source;
     output.sourceAudio = !isoAudioChannel.isEmpty();
     output.auxiliary = auxiliary;
+    output.timelinePath = directory.absoluteFilePath(timelineFile);
+    output.timelineSource = source >= 0 ? inputName(source) : tr("Program");
+    output.timelineOrigin = GST_CLOCK_TIME_NONE;
+    output.timelineSegments = {};
+    output.timelineWarning = false;
     startOutput(output, true, location, isoChannel, auxiliary, isoAudioChannel);
 }
 
@@ -2831,6 +3076,20 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     }
     output.state = tr("Starting");
     const auto route = programRoute(output);
+    if (recording && route < 0) {
+        // ISO timestamps are relative to a fixed base on the engine clock.
+        if (auto *clock = gst_element_get_clock(pipeline_)) {
+            const auto now = gst_clock_get_time(clock);
+            const auto base = gst_element_get_base_time(pipeline_);
+            if (now >= base) {
+                gst_pipeline_use_clock(GST_PIPELINE(output.pipeline), clock);
+                gst_element_set_start_time(output.pipeline, GST_CLOCK_TIME_NONE);
+                gst_element_set_base_time(output.pipeline, now);
+                output.timelineOrigin = now - base;
+            }
+            gst_object_unref(clock);
+        }
+    }
     if (route >= 0) {
         auto *videoIn = element(output.pipeline, "program_video_in");
         auto *audioIn = element(output.pipeline, "program_audio_in");
@@ -2877,6 +3136,8 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         output.opening.start();
     if (route >= 0) {
         const auto now = gst_element_get_current_running_time(pipeline_);
+        if (recording)
+            output.timelineOrigin = now;
         relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0, auxiliary);
     }
     if (&output == &stream_) {
@@ -3113,6 +3374,7 @@ void Studio::pollRecording(Output &output)
             releaseOutput(output);
             output.closing.invalidate();
             output.state = tr("Error");
+            writeRecordingTimeline(output, QStringLiteral("error"));
             report(tr("%1 could not continue. %2").arg(name, error));
             emit outputError();
             break;
@@ -3121,15 +3383,20 @@ void Studio::pollRecording(Output &output)
             releaseOutput(output);
             output.closing.invalidate();
             output.state = tr("Idle");
+            writeRecordingTimeline(output, QStringLiteral("closed"));
             emit statusChanged();
             break;
         case GST_MESSAGE_ELEMENT: {
             const auto *structure = gst_message_get_structure(item);
-            if (output.state == tr("Starting") && structure
-                && gst_structure_has_name(structure, "splitmuxsink-fragment-opened")) {
-                output.opening.invalidate();
-                output.state = tr("Recording");
-                emit statusChanged();
+            if (structure && gst_structure_has_name(structure, "splitmuxsink-fragment-opened")) {
+                updateRecordingSegment(output, structure, true);
+                if (output.state == tr("Starting")) {
+                    output.opening.invalidate();
+                    output.state = tr("Recording");
+                    emit statusChanged();
+                }
+            } else if (structure && gst_structure_has_name(structure, "splitmuxsink-fragment-closed")) {
+                updateRecordingSegment(output, structure, false);
             }
             break;
         }
@@ -3141,6 +3408,7 @@ void Studio::pollRecording(Output &output)
     if (output.opening.isValid() && output.opening.hasExpired(8000)) {
         releaseOutput(output);
         output.state = tr("Error");
+        writeRecordingTimeline(output, QStringLiteral("error"));
         report(tr("The recorder did not receive its input tracks in time."));
         emit outputError();
     }
@@ -3148,8 +3416,47 @@ void Studio::pollRecording(Output &output)
         releaseOutput(output);
         output.closing.invalidate();
         output.state = tr("Error");
+        writeRecordingTimeline(output, QStringLiteral("error"));
         report(tr("Recording finalization timed out. Check the last segment."));
         emit outputError();
+    }
+}
+
+void Studio::updateRecordingSegment(Output &output, const GstStructure *message, bool opened)
+{
+    const auto *location = gst_structure_get_string(message, "location");
+    guint64 runningTime = GST_CLOCK_TIME_NONE;
+    if (!location || !gst_structure_get_uint64(message, "running-time", &runningTime)
+        || !GST_CLOCK_TIME_IS_VALID(runningTime))
+        return;
+    const auto filename = QFileInfo(QString::fromUtf8(location)).fileName();
+    auto &segments = output.timelineSegments;
+    qsizetype index = 0;
+    while (index < segments.size() && segments.at(index).toObject().value("file").toString() != filename)
+        ++index;
+    auto segment = index < segments.size() ? segments.at(index).toObject() : QJsonObject{{"file", filename}};
+    segment.insert(opened ? "start_ns" : "end_ns", qint64(runningTime));
+    if (index == segments.size())
+        segments.append(segment);
+    else
+        segments.replace(index, segment);
+    writeRecordingTimeline(output, QStringLiteral("recording"));
+}
+
+void Studio::writeRecordingTimeline(Output &output, const QString &state)
+{
+    if (output.timelineSegments.isEmpty() || !GST_CLOCK_TIME_IS_VALID(output.timelineOrigin))
+        return;
+    const auto audioRoute = output.source >= 0
+        ? (output.sourceAudio ? QStringLiteral("source") : QStringLiteral("none"))
+        : (output.auxiliary ? QStringLiteral("aux1") : QStringLiteral("program"));
+    const QJsonObject metadata{{"version", 1}, {"clock_id", recordingClockId_},
+                               {"clock_utc", recordingClockUtc_}, {"offset_ns", qint64(output.timelineOrigin)},
+                               {"source", output.timelineSource}, {"source_slot", output.source}, {"audio", audioRoute},
+                               {"state", state}, {"segments", output.timelineSegments}};
+    if (!writeProjectFile(output.timelinePath, QJsonDocument(metadata).toJson()) && !output.timelineWarning) {
+        output.timelineWarning = true;
+        report(tr("The recording timeline could not be saved. Check the destination folder."));
     }
 }
 
@@ -3217,6 +3524,11 @@ void Studio::updateLevel(GstMessage *message, const GstStructure *data)
     const auto level = std::clamp((db + 60.0) / 60.0, 0.0, 1.0);
     auto *source = GST_MESSAGE_SRC(message);
     const auto *name = GST_OBJECT_NAME(source);
+    if (g_strcmp0(name, "listen_level") == 0) {
+        monitorPeak_ = level;
+        emit monitorLevelChanged();
+        return;
+    }
     if (g_strcmp0(name, "master_meter") == 0) {
         peak_ = level;
     } else if (g_strcmp0(name, "clip_meter") == 0) {
@@ -3358,6 +3670,7 @@ void Studio::tick()
     pollIsolatedRecordings();
     pollStream();
     pollSrt();
+    pollMonitor();
     while (auto *item = message(pipeline_)) {
         if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_ERROR) {
             if (handleOverlayError(item)) {
@@ -3371,6 +3684,7 @@ void Studio::tick()
                 stopCameraAudio(slot);
             stopStreaming();
             stopSrt();
+            stopListening();
             stopRecording();
             stopBackupRecording();
             stopIso();

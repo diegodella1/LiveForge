@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 from verify_av import pixel, run
@@ -18,11 +19,32 @@ def inspect(path):
     ).stdout)
 
 
+def timeline(path, audio):
+    metadata = json.loads(path.with_suffix(".timeline.json").read_text())
+    assert metadata["version"] == 1 and metadata["state"] == "closed", metadata
+    assert metadata["audio"] == audio, metadata
+    assert len(metadata["segments"]) == 1, metadata
+    segment = metadata["segments"][0]
+    assert segment["file"] == path.stem + "-00000.mkv", segment
+    assert 0 <= segment["start_ns"] < segment["end_ns"], segment
+    return metadata
+
+
+def flash(path):
+    output = run("ffmpeg", "-hide_banner", "-copyts", "-i", str(path), "-an",
+                 "-vf", "scale=1:1,signalstats,metadata=select:key=lavfi.signalstats.YAVG:value=220:function=greater,showinfo",
+                 "-f", "null", "-", stderr=subprocess.PIPE, text=True).stderr
+    match = re.search(r"pts_time:([0-9.]+)", output)
+    assert match, f"Missing white flash in {path}"
+    return float(match[1])
+
+
 def verify(binary, directory):
     directory.mkdir(parents=True, exist_ok=False)
     clip = directory / "clip.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
         "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000",
+        "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,2.60,2.84)'",
         "-c:v", "libx264", "-c:a", "aac", "-t", "6", str(clip))
     bank = directory / "bank.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=640x360:r=30",
@@ -50,6 +72,11 @@ def verify(binary, directory):
         assert red > 190 and blue > 190 and green < 30, (red, green, blue)
         late = pixel(program, 6)
         assert len(late) == 3 and max(late) < 12, late
+        main_time = timeline(directory / f"program-{mode}.mkv", "program")
+        iso_time = timeline(directory / f"isolated-{mode}.mkv", "source" if options else "none")
+        assert main_time["clock_id"] == iso_time["clock_id"], (main_time, iso_time)
+        delay = (iso_time["offset_ns"] - main_time["offset_ns"]) / 1_000_000_000
+        assert 0.5 < delay < 1.6, delay
         if options:
             assert peak(isolated, 1) > 250, "Source tone was absent from the ISO"
             assert peak(program, 0.5) < 100, "ISO source leaked into Program before the take"
@@ -57,6 +84,11 @@ def verify(binary, directory):
             assert peak(program, 4.7) > 250, "Program audio stopped with the ISO"
             assert peak(program, 6) < 100, "Source tone stayed on Program after cutting to black"
             library = directory / "library-00000.mkv"
+            library_time = timeline(directory / "library.mkv", "source")
+            assert library_time["clock_id"] == main_time["clock_id"], library_time
+            assert library_time["offset_ns"] > iso_time["offset_ns"], library_time
+            alignment = flash(program) - (delay + flash(isolated))
+            assert abs(alignment) < 0.15, f"Program and ISO flash differ by {alignment:.3f} s"
             tracks = inspect(library)
             assert {track["codec_type"] for track in tracks["streams"]} == {"video", "audio"}, tracks
             assert float(tracks["format"]["duration"]) >= 3.5, tracks
@@ -66,7 +98,7 @@ def verify(binary, directory):
                                                   (library, 3, 1250, 750), (program, 3, 750, 1250)):
                 wanted, unwanted = levels(file, second, (expected, other))
                 assert wanted > 500 and unwanted < 160, (file, second, wanted, unwanted)
-    print("PASS video-only ISO and two concurrent source ISOs with independent audio and stop")
+    print("PASS independent source ISOs, isolated audio and shared Program/ISO timeline")
 
 
 if __name__ == "__main__":
