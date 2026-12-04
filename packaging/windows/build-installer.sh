@@ -81,7 +81,12 @@ done
 
 echo "Recording the bundled runtime versions and notices"
 installed_files+=("$MINGW_PREFIX/etc/ssl/certs/ca-bundle.crt")
-mapfile -t packages < <(pacman -Qoq -- "${installed_files[@]}" | sort -u)
+mapfile -t packages < <(
+    {
+        pacman -Qoq -- "${installed_files[@]}"
+        pacman -Qq mingw-w64-ucrt-x86_64-nsis
+    } | sort -u
+)
 mkdir -p "$stage/third-party"
 for package in "${packages[@]}"; do
     pacman -Q "$package"
@@ -98,3 +103,5 @@ MSYS2_ARG_CONV_EXCL='-D' makensis \
     "-DAPP_VERSION=$version" "-DSTAGE_DIR=$(cygpath -w "$stage")" \
     "-DOUTPUT_FILE=$(cygpath -w "$output")" packaging/windows/installer.nsi
 test -s "$output"
+python packaging/installer_sbom.py "$output" dist/windows-x64.spdx.json \
+    --windows-packages "$stage/third-party/MSYS2-packages.txt" --version "$version"

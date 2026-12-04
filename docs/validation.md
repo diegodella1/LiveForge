@@ -190,3 +190,8 @@ The development build covers a small portion of P0. Complete source lifecycle an
 
 - On Ubuntu 24.04, the headless fixture sent four different audio tones through four simultaneous returns and a Program recording. The returns used the production mixers with PCM file sinks. The first sample window measured a self-tone below 0.7 PCM amplitude units on every return. Every other intended tone exceeded 4,000. With only the excluded source enabled, its return produced silence.
 - Muting one participant removed that tone from the relevant mixes. Removing a different participant stopped its own return and preserved the three healthy returns and Program recording. LiveForge rejected opening two returns to the same endpoint. The guest panel was also rendered with no audio output devices available. Hardware outputs, virtual device pairing and conferencing provider calls still require separate acceptance.
+
+## Installer component inventory
+
+- The development release workflow after 0.27 generates a separate SPDX 2.3 document for each installer and includes their hashes in the release manifest. The Ubuntu document records the installed required dependency closure. The Windows document records the MSYS2 package owners represented in the staged payload and the NSIS package used for the setup stub.
+- Local schema validation passed for a 0.27 Ubuntu DEB with 403 runtime dependency entries and the published 0.26 Windows setup with 110 entries from its embedded MSYS2 inventory. Each document matched the SHA-256 of the installer it described. The Windows count covers the historical inventory extracted from that setup. A build with the new publication workflow remains to be verified.

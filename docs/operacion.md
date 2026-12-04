@@ -91,6 +91,8 @@ cpack --config build/CPackConfig.cmake -B dist
 sudo apt install ./dist/liveforge_0.27.0_amd64.deb
 ```
 
+Las versiones construidas con el flujo posterior a 0.27 incluyen un inventario SPDX por instalador. El de Ubuntu registra las versiones de los paquetes obligatorios en el entorno de verificación. El de Windows registra los paquetes MSYS2 usados para armar el contenido y el instalador. Los avisos de terceros disponibles se incluyen en `third-party` de Windows y en la documentación de cada paquete de Ubuntu.
+
 Si ya tenés el paquete, usá el segundo comando desde su carpeta y ajustá la ruta. APT instala las dependencias de Qt y GStreamer. Para abrir páginas como entradas, instalá Chromium y Python 3.
 
 ## Compilar y verificar

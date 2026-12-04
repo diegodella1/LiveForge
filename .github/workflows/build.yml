@@ -47,10 +47,13 @@ jobs:
           test -s build/installed.png
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
           python3 -c 'import json; from pathlib import Path; data = json.loads(Path("build/installed-av/session.timeline.json").read_text()); assert data["state"] == "closed" and data["segments"][0]["file"] == "session-00000.mkv", data'
+          python3 packaging/installer_sbom.py dist/*.deb dist/ubuntu-x64.spdx.json
       - uses: actions/upload-artifact@v4
         with:
           name: ubuntu-installer
-          path: dist/*.deb
+          path: |
+            dist/*.deb
+            dist/ubuntu-x64.spdx.json
           if-no-files-found: error
   windows:
     runs-on: windows-2025
@@ -76,6 +79,7 @@ jobs:
             mingw-w64-ucrt-x86_64-glib-networking
             mingw-w64-ucrt-x86_64-ca-certificates
             mingw-w64-ucrt-x86_64-nsis
+            mingw-w64-ucrt-x86_64-python
       - run: cmake --preset release && cmake --build --preset release
       - name: Assemble the Windows setup executable
         timeout-minutes: 8
@@ -83,7 +87,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
-          path: dist/*-setup.exe
+          path: |
+            dist/*-setup.exe
+            dist/windows-x64.spdx.json
           if-no-files-found: error
   verify-windows-installer:
     needs: windows
@@ -131,8 +137,9 @@ jobs:
           fi
           (
             cd dist
-            sha256sum "LiveForge-$version-windows-x64-setup.exe" "liveforge_${version}_amd64.deb" > SHA256SUMS
+            sha256sum "LiveForge-$version-windows-x64-setup.exe" "liveforge_${version}_amd64.deb" \
+              ubuntu-x64.spdx.json windows-x64.spdx.json > SHA256SUMS
           )
           gh release create "v$version" --target "$GITHUB_SHA" --title "LiveForge $version" --prerelease \
             --notes $'Development preview for x86-64.\n\n- Windows 11: Run the setup executable, then open LiveForge from Start. The installer is unsigned.\n- Ubuntu 24.04: Open the DEB in a package installer, or install it using APT.\n\nThe Windows package launch and Program recording were exercised on the build runner. Camera devices, long sessions and native Windows 11 production testing remain open.' \
-            dist/*-setup.exe dist/*.deb dist/SHA256SUMS
+            dist/*-setup.exe dist/*.deb dist/*.spdx.json dist/SHA256SUMS
