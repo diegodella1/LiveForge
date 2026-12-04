@@ -6,6 +6,19 @@ El proyecto termina con una versión general instalable y aprobada en Windows 11
 
 La 0.32 es una versión de desarrollo con instaladores verificados en CI e inventarios SPDX. El editor incorpora chroma verde y azul por capa de video. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.32](https://github.com/diegodella1/LiveForge/releases/tag/v0.32.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47279132131)
 
+### Estado de implementación en la rama actual
+
+| Área | Disponible para probar | Implementación pendiente |
+|---|---|---|
+| Preparación del vivo | Panel de archivos faltantes, entorno de medios y estimación de espacio. | Medir velocidad de escritura y capacidad de encodificación por destino. |
+| Composición y datos | Clave de luminancia por capa y títulos vinculados a una fila JSON o CSV. | LUT, supresión de derrame de chroma, transiciones por gráfica, ticker, stingers y procesamiento de audio restante. |
+| Transporte | Modos caller, listener y rendezvous de SRT. | NDI, más destinos independientes, métricas por ruta y salidas especializadas. |
+| Invitados | Cuatro retornos de audio con exclusión por invitado. | Integraciones de Zoom, Teams y Meet, identidad persistente de invitado y retorno de video. |
+| Control y automatización | Panel autenticado, API HTTP v1 y aprendizaje de entradas MIDI desde un navegador compatible. | Eventos por WebSocket, MIDI de salida y feedback, atajos globales, PTZ, tally y ampliar la agenda a transiciones, gráficas y audio. |
+| Distribución | Versión 0.34.0 instalada en Omarchy y paquete DEB generado para Ubuntu 24.04 amd64. | Instalador para Windows, aceptación de los paquetes, cobertura de hardware y publicación. |
+
+Los ensayos funcionales y de producción de esta revisión quedan para la ronda de aceptación posterior. [Guía de operación](docs/operacion.md) · [Matriz completa](docs/requirements.csv)
+
 | Hito | Próximo trabajo verificable | Cierre |
 |---|---|---|
 | M0 | Registrar capacidades de los equipos de referencia. Medir por separado reloj, compositor, navegador y codificación por software o GPU. | G0–G2 con 30 min de cámara y archivo, hardware identificado y evidencia en Windows 11 y Ubuntu 24.04. |
@@ -83,13 +96,23 @@ El editor de capas incorpora brillo, contraste, saturación y tono en Preview, c
 
 **Corte 0.32.** El editor incorpora clave verde y azul para video con tolerancia y bloqueo al aire. El ensayo captura ambos modos y su desactivación en Program. Cuando una capa usa el clip con chroma, la recepción corrige marcas de tiempo atrasadas de esa ruta. Quedan luma key, ajuste de derrame y suavizado, scopes y LUT. [Prueba de composición](tools/verify_scene.py)
 
+**Corte 0.33.** El editor de agenda puede cambiar un inicio pendiente conservando su ID, su zona horaria y la política de guardado. La prueba comprueba que se conserva el registro al ejecutar la regla y que un inicio registrado ya no se puede editar. [Prueba de programación y recuperación](tools/verify_rundown.py)
+
+La salida SRT de Program puede esperar conexiones como listener. El ensayo mantiene Program grabando mientras dos receptores se conectan en secuencia y decodifica ambos archivos de H.264 y AAC desde su inicio. [Prueba de transporte](tools/verify_rtmp.py)
+
+El banco de entradas tiene filtros por pestaña. Multiview guarda con el proyecto la fuente de cada cuadro y el editor guarda layouts reutilizables en el equipo. El histograma de luminancia toma Preview o Program. El mezclador permite calibrar el retardo de audio en las salidas de Program y los ISOs conservan el reloj de su fuente. [Guía de operación](docs/operacion.md)
+
+En Omarchy, las seis salidas sintéticas coexistieron durante 60 segundos y los cuatro grabadores midieron 30,01 fps. Con 48 ms de retardo aplicado a Program, el ensayo sintético de 130 segundos emparejó los 13 pulsos y midió de +6,8 a +9,5 ms. La calibración con hardware y los perfiles prolongados siguen abiertos. [Validación](docs/validation.md)
+
 **Ensayos pendientes.** Repetir el ensayo combinado bajo carga sostenida, medir sincronía y probar la ruta multicámara con pantalla en ambos escritorios. Verificar los dispositivos dedicados para los retornos y completar las rutas de transporte del perfil Producción.
 
 La prueba sintética local de la 0.30 se interrumpió después de cerrar catorce segmentos de un minuto en Program y en ISO. Las 28 muestras de Program dieron de −85,7 a −18,3 ms entre audio y video. En el peor pulso, el audio y la imagen de ISO quedaron a 1,5 ms y la imagen de Program llegó 87 ms después de la de ISO. Sigue abierto el criterio de ±40 ms. [Ensayo de 30 minutos en GitHub Actions](https://github.com/diegodella1/LiveForge/actions/runs/47274326066)
 
 La 0.31 completó el ensayo sintético de 30 minutos en un runner Ubuntu 24.04. Program e ISO cubrieron los 60 pulsos. El desfase de Program quedó entre −40 y −30 ms. Queda repetir la medición bajo carga de producción y con las fuentes físicas de referencia. [Informe y manifiestos](https://github.com/diegodella1/LiveForge/actions/runs/47274326066/artifacts/15813289607)
 
-El mismo ensayo sintético de 30 minutos se está repitiendo con la 0.32. [Ensayo de la 0.32](https://github.com/diegodella1/LiveForge/actions/runs/47279132197)
+La 0.32 pasó el ensayo sintético de 30 minutos en el runner Ubuntu 24.04. El informe, el registro y los manifiestos están en el artefacto de CI. [Ensayo de la 0.32](https://github.com/diegodella1/LiveForge/actions/runs/47279132197) · [Evidencia](https://github.com/diegodella1/LiveForge/actions/runs/47279132197/artifacts/15816471118)
+
+En Ubuntu 24.04 aislado, el candidato 0.33 abrió la mesa con los plugins esenciales ausentes y mostró cuáles faltaban. El binario anterior se caía al construir el pipeline con ese registro vacío. Con solo `alpha` ausente, la mesa abrió y el diagnóstico marcó el chroma como no disponible. El ensayo corto de sincronía midió −30,9 ms en los tres pulsos. El ensayo combinado confirmó que las cuatro grabaciones finalizaron al cortar RTMP y que dos receptores SRT sucesivos pudieron decodificar la salida. Con otras pruebas en paralelo, Program A y B quedaron por debajo de los 30 fps. Al repetir el ensayo por separado, los cuatro grabadores midieron entre 30,05 y 30,07 fps, sin huecos estimados entre cuadros. Queda abierto el ensayo sostenido del perfil Producción.
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.
 

@@ -48,8 +48,11 @@ QVariantList Studio::rundownStarts() const
         rows.append(QVariantMap{{"id", start.id}, {"local", start.local}, {"zone", QString::fromUtf8(start.zone)},
                                 {"utc", start.utc.toString(Qt::ISODate)},
                                 {"clip", index >= 0 ? QFileInfo(playlist_[index].path).fileName() : QString{}},
+                                {"clipIndex", index}, {"occurrence", start.occurrence}, {"grace", start.graceSeconds},
+                                {"hard", start.mode == Rundown::Mode::Hard},
                                 {"mode", start.mode == Rundown::Mode::Hard ? tr("Hard start") : tr("Soft start")},
-                                {"state", state}, {"conflict", conflict}});
+                                {"state", state}, {"conflict", conflict},
+                                {"editable", decision == rundownExecution_.decided.cend()}});
     }
     return rows;
 }
@@ -86,12 +89,16 @@ void Studio::setRundownHeld(bool held)
 }
 
 QString Studio::addRundownStart(int index, const QString &local, const QString &zone, int occurrence,
-                               bool hard, int graceSeconds)
+                               bool hard, int graceSeconds, const QString &id)
 {
     if (index < 0 || index >= playlist_.size())
         return tr("Choose the first clip for this start.");
-    if (rundownStarts_.size() >= rundownStartLimit)
+    if (id.isEmpty() && rundownStarts_.size() >= rundownStartLimit)
         return tr("The schedule can contain up to %1 entries.").arg(rundownStartLimit);
+    const auto existing = std::find_if(rundownStarts_.begin(), rundownStarts_.end(),
+                                       [&id](const auto &start) { return start.id == id; });
+    if (!id.isEmpty() && (existing == rundownStarts_.end() || rundownExecution_.decided.contains(id)))
+        return tr("This scheduled start can no longer be edited.");
     if (graceSeconds < 0 || graceSeconds > 3600)
         return tr("Enter a late window between 0 and 3600 seconds.");
 
@@ -103,9 +110,13 @@ QString Studio::addRundownStart(int index, const QString &local, const QString &
     case Rundown::CivilError::None: break;
     }
 
-    rundownStarts_.append({QUuid::createUuid().toString(QUuid::WithoutBraces), playlist_[index].id,
-                           local.trimmed(), zone.trimmed().toUtf8(), occurrence, resolved.utc,
-                           hard ? Rundown::Mode::Hard : Rundown::Mode::Soft, graceSeconds});
+    const Rundown::Start updated{id.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : id,
+                                playlist_[index].id, local.trimmed(), zone.trimmed().toUtf8(), occurrence, resolved.utc,
+                                hard ? Rundown::Mode::Hard : Rundown::Mode::Soft, graceSeconds};
+    if (existing == rundownStarts_.end())
+        rundownStarts_.append(updated);
+    else
+        *existing = updated;
     refreshRundownConfiguration();
     return {};
 }

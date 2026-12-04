@@ -9,7 +9,7 @@ Abrí LiveForge desde el menú de aplicaciones, o iniciá el ejecutable compilad
 3. **Add input… → Camera…** permite asignar una cámara. El menú de cada tarjeta y **Tools → Camera assignments…** llevan a su configuración. Las asignaciones con identificador persistente se guardan en el proyecto y se reintentan si el mismo dispositivo vuelve. **T-bar** despliega el control manual. **Fade to black** funde Program y permite restaurarlo. En **Tools → Transition settings…** podés ajustar la duración de **Fade** y elegir si el audio de Program sigue al aire durante el fundido a negro.
 4. **Graphics → Overlay channels…** abre ocho canales independientes entre los monitores y la lista de entradas. Elegí un canal, prepará un título o asigná una fuente y revisalo en **Preview**. **Take** lo envía a Program. Los canales al aire se marcan en rojo.
 5. **Record → Record Program…** y **Record backup…** graban Program con audio en archivos MKV separados. Elegí un nombre distinto para cada uno. Podés empezar y detener cada grabación por separado en el mismo menú. Para grabar una mezcla distinta en el respaldo, elegí **Aux 1** y activá el envío en los canales de **Audio…** que quieras incluir. La ganancia y el silencio del canal afectan a ambas mezclas. **Follow video**, el fader master y Fade to black de Program actúan sobre Program.
-6. **Stream… → Start RTMP…** inicia RTMP/RTMPS. **Reconnect automatically** reintenta hasta cinco veces con esperas crecientes. **Cancel RTMP retry** cancela esos intentos. **Start SRT…** abre una salida independiente en modo caller con H.264/AAC en MPEG-TS. Usá una dirección `srt://host:puerto` y un receptor configurado como listener. Podés iniciar y detener cada salida por separado mientras Program graba.
+6. **Stream… → Start RTMP…** inicia RTMP/RTMPS. **Reconnect automatically** reintenta hasta cinco veces con esperas crecientes. **Cancel RTMP retry** cancela esos intentos. **Start SRT…** abre una salida independiente con H.264/AAC en MPEG-TS. En modo caller, usá `srt://host:puerto` y un receptor configurado como listener. Para que el receptor se conecte a LiveForge, marcá **Listen for a receiver** e ingresá la dirección y el puerto locales. **Waiting** indica que el puerto está escuchando, incluso después de que se desconecta el último receptor. Podés iniciar y detener cada salida por separado mientras Program graba.
 7. **Tools → Playlist…** permite armar, ordenar y repetir una lista de videos. **Play on Program** toma el control de Program. Si un archivo falla, la lista avanza. El fondo es negro mientras abre cada clip, cuando la lista termina o al usar **Stop to black**.
 8. **Record → Isolated recordings…** permite grabar hasta cuatro fuentes a la vez. Elegí el clip, una cámara o un video cargado de la biblioteca y asignale su propio archivo. **Include source audio when available** agrega el audio directo, incluida la entrada de audio asignada a la cámara. El panel muestra el archivo y estado de cada ISO y permite detenerla por separado mientras las demás y Program siguen grabando.
 9. **Audio…** abre el mezclador. Los videos cargados, **Clip** y el micrófono tienen fader, silencio y medidor previo al fader. Usá **Connect microphone** para habilitar el micrófono predeterminado. **Follow video** ajusta el nivel de una fuente al pasar a Program. **Output…** elige el dispositivo de monitoreo. **PFL** escucha el audio antes del fader y del silencio. **AFL** escucha el nivel que resulta del fader, el silencio y **Follow video** en Program. **Monitor** regula únicamente esa escucha. Pulsá de nuevo el botón activo para detenerla.
@@ -30,8 +30,31 @@ En el desarrollo posterior a 0.26, `requested_stop_ns` registra la orden de cier
 ### Fuentes y biblioteca
 
 1. **Add input…** reúne cámaras, archivos de video, imágenes, páginas HTTPS públicas y HTML local. Los archivos y las páginas se guardan en la biblioteca del proyecto. Podés almacenar hasta 64 entradas y mantener cuatro cargadas.
-2. **Inputs** muestra las fuentes cargadas. Una pulsación las lleva a Preview. El borde y el estado de cada tarjeta distinguen Preview y Program. Abrí sus ajustes con clic derecho, doble clic o **Input settings…**. Usá **Cut** o **Fade** para llevarlas a Program.
+2. **Inputs** muestra una miniatura de cada fuente con señal. Seleccioná una tarjeta para prepararla en Preview. Las etiquetas **Preview** y **Program** indican dónde está la fuente. Una escena muestra imagen al seleccionarla y conserva la última vista al quedar fuera de ambos monitores. Entre los dos monitores están **Cut**, **Fade**, la duración del fundido, el **T-bar** vertical y **Fade to black**. El medidor maestro y **Audio** están en la barra superior.
+   - Abrí el menú de una tarjeta con **⋯** o clic derecho. Hacé doble clic para abrir su editor. En una entrada de pantalla, el doble clic abre el menú para que puedas elegir la acción.
+   - Elegí **Rename input…** o pulsá **F2** con la tarjeta enfocada. El nombre se guarda en el proyecto. Las escenas usan **Rename scene…** en el mismo menú.
+   - Las pestañas **All**, **Cameras**, **Media**, **Scenes** y **Live sources** filtran el banco de entradas.
+   - **Tools → Multiview…** abre una ventana con Preview, Program y las entradas. **Assign inputs** permite elegir la fuente de cada cuadro y **Reset** vuelve a la vista automática. Las asignaciones se guardan con el proyecto. Un clic en una entrada la prepara en Preview. **Fullscreen** amplía la vista y **Esc** vuelve a la ventana.
+   - Con una escena fuera del aire, elegí **Layouts…** sobre Preview o **Scene layouts…** en el menú de su tarjeta. Elegí una composición y las fuentes de cada cuadro. **Save current layout…** guarda el encuadre y los ajustes de capa en este equipo para reutilizarlos con otras fuentes y proyectos. **Undo** en el editor restaura la composición anterior.
 3. **Input settings → Change source…** permite cambiar una entrada entre video, imagen, página web y HTML local. También está en **Library → Manage…**. Conserva el nombre, la posición de la entrada y las referencias de sus capas. Si una entrada cargada está al aire, sacala de Program antes de cambiarla. LiveForge prepara el reemplazo mientras conserva la fuente anterior.
+
+En **Audio → Program audio delay**, podés demorar la mezcla de las grabaciones y transmisiones de Program entre 0 y 500 ms si el audio llega antes que el video. Ajustalo con las salidas detenidas y verificá el resultado con una grabación de referencia. El valor se guarda en el proyecto. Las grabaciones ISO usan el reloj de su fuente.
+
+**Tools → Luma histogram…** muestra la distribución de luminancia de Preview o Program. En **Key**, **Noise radius**, **Dark sensitivity** y **Light sensitivity** ajustan la clave verde o azul. **Luma** vuelve transparentes los píxeles oscuros según el umbral y la suavidad elegidos. Los proyectos que usan este último modo se guardan con la versión 7 del formato.
+
+**Tools → Prepare production…** reúne los archivos faltantes, la disponibilidad del motor de medios y una estimación de almacenamiento por perfil y cantidad de grabadores.
+
+### Control remoto y datos de gráficas
+
+En **Tools → Remote control…**, iniciá el panel para esta computadora o para la red local con HTTPS. El segundo modo usa un certificado PEM de confianza y su clave RSA o EC. Abrí la dirección indicada y pegá el código de acceso. Desde el panel podés seleccionar una entrada para Preview, cortar, fundir, poner o quitar negro, pasar al siguiente clip y pausar o reanudar la agenda. El código se renueva cada vez que iniciás el servicio.
+
+En un navegador compatible con Web MIDI, abrí **MIDI control → Enable MIDI** y concedé acceso al controlador. Elegí una acción, pulsá **Learn** y presioná una nota o mové un control más allá de su punto medio. Las asignaciones se guardan en el navegador y se pueden quitar desde el mismo panel.
+
+La API del panel expone `GET /v1/state` y `POST /v1/action` con `Authorization: Bearer <código>`. El segundo recibe un objeto JSON con `action`. Usá `preview` con el `id` de la entrada, `cut`, `fade`, `nextClip` o `blackout` y `scheduleHeld` con un valor booleano `enabled`.
+
+En **Graphics → Overlay channels… → Data…**, vinculá un JSON con `headline` y `detail` o un CSV con esas dos columnas y una fila de datos. El título preparado conserva la última lectura válida si el archivo se está reescribiendo o queda sin acceso. **Update title on air** habilita los cambios automáticos en un título que ya está al aire. Los vínculos se guardan en el proyecto.
+
+SRT admite **Caller**, **Listener** y **Rendezvous**. Para Rendezvous, agregá `?localport=7001` a la URL y configurá el otro extremo con su puerto correspondiente. En las entradas, indicá el modo mediante un parámetro de URL, por ejemplo `srt://host:7001?mode=rendezvous&localport=7002`.
 4. **Media library** permite buscar por nombre, renombrar, duplicar, reordenar y retirar una fuente del mezclador. Quitar una entrada del proyecto conserva el archivo en disco. Primero reemplazá la fuente en las escenas y los canales de overlay que la usan.
 5. Las imágenes se pueden usar como fuentes directas o capas. Los PNG conservan transparencia al superponerse a un fondo de escena. La reproducción de video y los formatos de imagen disponibles dependen de los decodificadores instalados.
 6. Las páginas web y el HTML local también se pueden usar como fuentes de Preview y como capas. En Linux requieren Chromium y Python 3. Las páginas remotas usan HTTPS en el puerto estándar y se abren con un perfil temporal. La entrada de navegador aporta video, incluido el canal alfa.
@@ -48,6 +71,8 @@ Mientras corre la playlist, el próximo clip indica **Preparing**, **Ready** o *
 Desde la 0.29, la lista y **Dry run…** muestran la duración detectada. Si hay recorte, muestran cuánto dura el tramo dentro del archivo. Con **Return to Program**, la última fila devuelve Program a la fuente que estaba al aire al iniciar la lista. Si esa fuente dejó de estar disponible o contiene el clip de la playlist, Program pasa a negro. **Stop to black** conserva la salida manual a negro.
 
 Para programar un inicio, abrí **Schedule…** en la playlist. Elegí el primer clip, la fecha y hora local, y la zona IANA. Si la hora se repite, indicá la primera o segunda ocurrencia. Si el reloj salta esa hora, elegí otra. LiveForge conserva el instante UTC al cambiar la zona del equipo.
+
+Seleccioná un inicio pendiente y usá **Edit start…** o hacé doble clic para cambiar sus campos. Guardá el proyecto para aplicar el horario actualizado a una agenda armada. El inicio conserva su identidad en el registro de ejecución.
 
 **Soft** espera que termine la playlist actual. **Hard** puede interrumpirla. Ambos respetan las transiciones en curso, la grabación ISO del clip y **Hold starts**. Pasada la ventana de retraso, el inicio queda como **Missed**. Si dos inicios coinciden en el mismo instante, **Hard** tiene prioridad y el orden de la lista desempata.
 
@@ -99,7 +124,7 @@ Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.32.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.33.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.

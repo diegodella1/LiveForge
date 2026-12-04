@@ -1,5 +1,7 @@
 #include "studio.h"
 #include "media_caps.h"
+#include <QSet>
+#include <QUrlQuery>
 
 #include <QFileInfo>
 #include <QImageReader>
@@ -111,11 +113,33 @@ bool Studio::isRemotePage(const QUrl &url)
 bool Studio::isNetworkStream(const QUrl &url)
 {
     if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
-        || url.hasFragment() || url.hasQuery())
+        || url.hasFragment())
         return false;
     if (url.scheme() == "rtsp")
-        return url.port(554) > 0;
-    return url.scheme() == "srt" && url.port() > 0 && url.path().isEmpty();
+        return url.port(554) > 0 && !url.hasQuery();
+    if (url.scheme() != "srt" || url.port() < 1 || !url.path().isEmpty())
+        return false;
+    const auto parameters = QUrlQuery(url).queryItems(QUrl::FullyDecoded);
+    QString mode = QStringLiteral("caller");
+    QSet<QString> keys;
+    for (const auto &[key, value] : parameters) {
+        if (keys.contains(key))
+            return false;
+        keys.insert(key);
+        if (key == "mode") {
+            if (value != "caller" && value != "listener" && value != "rendezvous")
+                return false;
+            mode = value;
+        } else if (key == "localport" || key == "latency") {
+            bool valid = false;
+            const auto number = value.toInt(&valid);
+            if (!valid || number < 0 || (key == "localport" && (number == 0 || number > 65535)))
+                return false;
+        } else {
+            return false;
+        }
+    }
+    return mode != "rendezvous" || keys.contains(QStringLiteral("localport"));
 }
 
 bool Studio::setMediaLocation(MediaInput &input, const QUrl &url)
@@ -173,12 +197,11 @@ Studio::MediaInput *Studio::mediaInput(int slot) const
 
 QString Studio::inputName(int slot) const
 {
-    const QStringList fixed{tr("Color bars"), tr("Black"), tr("Clip"), tr("Camera A"), tr("Camera B")};
     const int scene = sceneIndex(slot);
     if (scene >= 0 && !scenes_[scene].id.isEmpty())
         return scenes_[scene].name;
-    if (slot >= 0 && slot < fixed.size())
-        return fixed.at(slot);
+    if (slot >= 0 && slot < int(builtInInputNames_.size()))
+        return builtInInputNames().at(slot);
     const auto *input = mediaInput(slot);
     return input ? input->name : tr("Unavailable");
 }
@@ -214,6 +237,7 @@ bool Studio::attachMediaInput(MediaInput &input)
     ).arg(videoChannel, QString::fromLatin1(input.hasAlpha() ? imageVideo : LiveForgeMedia::video),
           audioChannel, QString::fromLatin1(LiveForgeMedia::audio),
           input.network ? QStringLiteral("1000000000") : QStringLiteral("18446744073709551615"));
+    graph += thumbnailBranch(QStringLiteral("image"), QString::number(input.slot));
 
     QStringList outputs{"main_out", "preview_out"};
     QStringList targets{"mix", "preview"};

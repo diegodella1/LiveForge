@@ -13,7 +13,9 @@
 class ProgramRelay {
 public:
     void attach(GstElement *program);
-    bool start(int slot, GstElement *destination, GstClockTime origin, bool auxiliary, int profile);
+    bool start(int slot, GstElement *destination, GstClockTime origin, bool auxiliary, int profile,
+               bool receiverReady, GstClockTime audioDelay);
+    void setReceiverReady(int slot, bool ready);
     void stop(int slot, bool drain);
     void poll();
 
@@ -25,6 +27,8 @@ private:
         GstClockTime firstVideoPts = GST_CLOCK_TIME_NONE;
         int profile = -1;
         bool auxiliary = false;
+        bool receiverReady = true;
+        GstClockTime audioDelay = 0;
         bool needsKeyframe = true;
         bool requestedKeyframe = false;
         std::deque<GstBuffer *> audioBeforeVideo;

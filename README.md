@@ -24,9 +24,9 @@ LiveForge keeps the live picture and the next shot in view. Prepare an input in 
 | Workflow | Available in the development preview |
 | --- | --- |
 | **Prepare a show** | Add cameras, video files, stills, HTTPS pages, local HTML, SRT and RTSP streams. Organize reusable inputs in the media library and replace sources while preserving their scene references. |
-| **Switch and compose** | Build up to six scenes and use them as layers. Move, resize, align and color-correct and key video layers in Preview with undo and redo, then cut or fade to Program. |
+| **Switch and compose** | Browse input groups, assign sources to Multiview cells and build up to six scenes. Save layer positions as reusable layouts, adjust color and chroma key in Preview, and check Preview or Program in the luma histogram. |
 | **Put graphics on air** | Use eight independent overlay channels. Preview a lower third, scoreboard, corner label or visual input. Apply a title correction on air or remove a single graphic. |
-| **Mix audio** | Adjust source channels individually. Monitor PFL, AFL or the Aux 1 mix. Send up to four mix-minus returns to separate audio devices. |
+| **Mix audio** | Adjust source channels individually and calibrate audio delay on Program outputs. Monitor PFL, AFL or the Aux 1 mix. Send up to four mix-minus returns to separate audio devices. |
 | **Record and stream** | Run independent Program recordings and up to four source ISOs with optional audio and a common timeline. Choose 1080p30 or 720p30 per recorder. Program recordings and RTMP and SRT share video encoding when their profiles match. |
 | **Run a playlist** | Rehearse from the selected clip, set in and out points, and edit upcoming clips while the playlist is on air. Preload the next clip, schedule starts in a named time zone and resume from a saved cue, and send a prepared fallback still to Program if the final clips fail. |
 | **Save your work** | Reopen a show with its media library, scenes, overlay cues, playlist and audio settings. Relink moved files from a folder or restore an autosaved copy after an interrupted session. |

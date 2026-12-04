@@ -126,7 +126,9 @@ def verify(binary, directory):
     assert green[1] > 180 and max(green[0], green[2]) < 32, green
     assert blue[2] > 180 and max(blue[:2]) < 32, blue
     saved = json.loads(chroma_project.read_text())
-    assert saved["schemaVersion"] == 6 and saved["scenes"][0]["chroma"][2] == {"mode": 1, "angle": 28}, saved
+    assert saved["schemaVersion"] == 6 and saved["scenes"][0]["chroma"][2] == {
+        "mode": 1, "angle": 28, "noiseRadius": 4, "darkSensitivity": 96, "lightSensitivity": 104
+    }, saved
     print("PASS green and blue chroma keys, project reload, Program protection and key disable")
 
 

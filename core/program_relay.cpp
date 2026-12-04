@@ -90,7 +90,8 @@ bool ProgramRelay::prepareEncoder(int profile)
     return true;
 }
 
-bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin, bool auxiliary, int profile)
+bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin, bool auxiliary, int profile,
+                         bool receiverReady, GstClockTime audioDelay)
 {
     if (!prepareEncoder(profile))
         return false;
@@ -100,12 +101,31 @@ bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin,
     gst_app_src_set_max_buffers(video, videoQueueLimit);
     {
         std::lock_guard lock(mutex_);
-        routes_[slot] = {video, audio, origin, GST_CLOCK_TIME_NONE, profile, auxiliary};
+        routes_[slot] = {video, audio, origin, GST_CLOCK_TIME_NONE, profile, auxiliary, receiverReady, audioDelay};
         auto &encoder = encoders_[profile];
         if (!GST_CLOCK_TIME_IS_VALID(encoder.startPts))
             encoder.startPts = origin;
     }
     return true;
+}
+
+void ProgramRelay::setReceiverReady(int slot, bool ready)
+{
+    std::lock_guard lock(mutex_);
+    auto &route = routes_[slot];
+    if (!route.video || route.receiverReady == ready)
+        return;
+    route.receiverReady = ready;
+    if (ready) {
+        route.firstVideoPts = GST_CLOCK_TIME_NONE;
+        route.needsKeyframe = true;
+        route.requestedKeyframe = true;
+        encoders_[route.profile].requestKeyframe = true;
+    } else {
+        for (auto *buffer : route.audioBeforeVideo)
+            gst_buffer_unref(buffer);
+        route.audioBeforeVideo.clear();
+    }
 }
 
 void ProgramRelay::stop(int slot, bool drain)
@@ -218,6 +238,9 @@ void ProgramRelay::forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime 
 
 void ProgramRelay::forwardAudio(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts)
 {
+    pts += route.audioDelay;
+    if (GST_CLOCK_TIME_IS_VALID(dts))
+        dts += route.audioDelay;
     if (GST_CLOCK_TIME_IS_VALID(route.firstVideoPts)) {
         if (pts >= route.firstVideoPts)
             gst_app_src_push_buffer(route.audio, withRunningTime(buffer, pts, dts, route.origin));
@@ -250,7 +273,7 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
                 }
             } else {
                 for (auto &route : routes_) {
-                    if (!route.video || pts < route.origin)
+                    if (!route.video || !route.receiverReady || pts < route.origin)
                         continue;
                     if (track == Track::EncodedVideo) {
                         if (route.profile == profile)

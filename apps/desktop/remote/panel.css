@@ -1,0 +1,18 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #131713; color: #eff4f0; }
+* { box-sizing: border-box; }
+main { max-width: 850px; padding: 20px; margin: auto; }
+h1 { font-size: 1.5rem; margin: 0; }
+h2 { font-size: 1rem; }
+p { color: #b5beb6; }
+button, input, select { font: inherit; color: inherit; border: 1px solid #49534c; background: #252d27; padding: 10px; border-radius: 6px; }
+button { min-height: 42px; cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+form, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.monitors, .sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.monitors > div { min-height: 76px; padding: 10px; display: grid; border: 1px solid; border-radius: 8px; overflow-wrap: anywhere; }
+.preview { border-color: #a6e8ca; color: #a6e8ca; }
+.program { border-color: #ffafa6; color: #ffafa6; }
+.midi { display: grid; grid-template-columns: 1fr 2fr auto; align-items: center; gap: 8px; margin: 12px 0; }
+.midi > button:first-child, #midi-status { grid-column: 1 / -1; }
+@media (max-width: 540px) { .midi { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 620px) { .sources { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

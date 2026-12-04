@@ -23,7 +23,18 @@ jobs:
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg \
             python3-gi gir1.2-gst-rtsp-server-1.0
       - run: cmake --preset release && cmake --build --preset release
+      - name: Open the switcher with a missing GStreamer runtime
+        run: |
+          mkdir -p build/empty-gst-plugins
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            GST_PLUGIN_PATH_1_0= GST_PLUGIN_SYSTEM_PATH_1_0="$PWD/build/empty-gst-plugins" \
+            GST_REGISTRY="$PWD/build/empty-gst-registry.bin" \
+            build/liveforge --ui-snapshot build/missing-runtime.png 2>build/missing-runtime.log
+          grep -F 'Media engine unavailable. Missing ' build/missing-runtime.log
+          test -s build/missing-runtime.png
       - run: |
+          ffmpeg -v error -f lavfi -i smptebars=size=640x360 -frames:v 1 -threads 1 build/tile-fixture.png
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-tiles-test build/tile-fixture.png
           python3 tools/verify_av.py build/liveforge
           python3 tools/verify_dual_record.py build/liveforge build/dual-record
           python3 tools/verify_iso.py build/liveforge build/iso-check

@@ -32,13 +32,28 @@ ApplicationWindow {
     readonly property color edge: "#343d36"
     readonly property color green: "#a6e8ca"
     readonly property color red: "#ffafa6"
-    readonly property var sceneInputs: ["Color bars", "Black", "Clip", "Camera A", "Camera B"]
+    readonly property var sceneInputs: studio.builtInInputNames
     readonly property var switcherSources: sceneInputs.map((name, slot) => ({
             name, slot,
             state: slot === 2 ? studio.sourceState :
-                   slot === 3 || slot === 4 ? studio.cameraInputs[slot - 3].state : ""
+                   slot === 3 || slot === 4 ? studio.cameraInputs[slot - 3].state : "",
+            available: slot === 2 ? ["Clip playing", "Clip paused", "Clip ended"].includes(studio.sourceState) :
+                       slot === 3 || slot === 4 ? studio.cameraInputs[slot - 3].state === "Ready" : true
         }))
         .concat(studio.sceneCatalog, studio.mediaInputs.filter(input => input.loaded))
+    function sourceKey(input: var): string {
+        return input.id || "builtin:" + input.slot
+    }
+
+    property int inputGroup: 0
+    readonly property var inputGroups: [
+        { name: "All", matches: input => true },
+        { name: "Cameras", matches: input => input.slot === 3 || input.slot === 4 },
+        { name: "Media", matches: input => input.slot === 2 || (input.loaded && !input.screen && !input.network) },
+        { name: "Scenes", matches: input => input.isScene === true },
+        { name: "Live sources", matches: input => input.screen || input.network }
+    ]
+    readonly property var visibleInputs: switcherSources.filter(inputGroups[inputGroup].matches)
     function openCameras(slot: int) {
         cameraSlot.currentIndex = slot
         deviceList.model = studio.cameras()
@@ -70,6 +85,21 @@ ApplicationWindow {
         sceneInspector.open()
     }
 
+    function renameInput(slot: int) {
+        const scene = studio.sceneCatalog.find(entry => entry.slot === slot)
+        if (scene) {
+            sceneNameDialog.slot = slot
+            sceneName.text = scene.name
+            sceneNameDialog.open()
+            return
+        }
+        inputNameDialog.slot = slot
+        const entry = studio.mediaInputs.find(input => input.slot === slot)
+        inputNameDialog.inputId = entry ? entry.id : ""
+        inputName.text = window.inputLabel(slot)
+        inputNameDialog.open()
+    }
+
     function inputActions(slot: int): var {
         const row = studio.sceneCatalog.findIndex(scene => scene.slot === slot)
         if (row >= 0) {
@@ -77,11 +107,8 @@ ApplicationWindow {
             const canEdit = studio.canEditScene(slot)
             return [
                 { label: "Edit scene…", enabled: canEdit, run: () => window.openSceneInspector(scene.index) },
-                { label: "Rename scene…", enabled: true, run: () => {
-                    sceneNameDialog.slot = slot
-                    sceneName.text = scene.name
-                    sceneNameDialog.open()
-                }},
+                { label: "Rename scene…", enabled: true, run: () => window.renameInput(slot) },
+                { label: "Scene layouts…", enabled: canEdit, run: () => window.openSceneLayouts(scene.index) },
                 { label: "Duplicate scene", enabled: studio.sceneCatalog.length < studio.sceneLimit,
                   run: () => studio.createScene(slot) },
                 { label: "Move left", enabled: row > 0, run: () => studio.moveScene(slot, -1) },
@@ -93,8 +120,9 @@ ApplicationWindow {
                 }}
             ]
         }
+        const rename = { label: "Rename input…", enabled: true, run: () => window.renameInput(slot) }
         if (slot === 3 || slot === 4)
-            return [{ label: "Camera settings…", enabled: true, run: () => window.openCameras(slot - 3) }]
+            return [{ label: "Camera settings…", enabled: true, run: () => window.openCameras(slot - 3) }, rename]
 
         if (slot === 2) {
             const playing = studio.sourceState === "Clip playing"
@@ -102,7 +130,8 @@ ApplicationWindow {
                 { label: "Open clip…", enabled: !studio.playlistRunning, run: () => clipDialog.open() },
                 { label: playing ? "Pause clip" : "Play clip",
                   enabled: !studio.playlistRunning && ["Clip playing", "Clip paused", "Clip ended"].includes(studio.sourceState),
-                  run: () => studio.playClip(!playing) }
+                  run: () => studio.playClip(!playing) },
+                rename
             ]
         }
 
@@ -113,10 +142,11 @@ ApplicationWindow {
             const sharing = input.available || input.state === "Selecting screen"
             return [{ label: sharing ? "Stop sharing" : "Choose screen or window…",
                       enabled: sharing || studio.screenCaptureAvailable,
-                      run: () => sharing ? studio.stopScreenInput(slot) : studio.shareScreenInput(slot) }]
+                      run: () => sharing ? studio.stopScreenInput(slot) : studio.shareScreenInput(slot) }, rename]
         }
         const actions = [
             { label: "Change source…", enabled: !input.replacing, run: () => window.openSourceEditor(input.id) },
+            rename,
             { label: "Manage in library…", enabled: true, run: () => {
                 window.chooseMedia(slot)
                 window.showLibrary = true
@@ -137,9 +167,26 @@ ApplicationWindow {
         inputMenu.popup(anchor, Math.min(0, anchor.width - inputMenu.width), -inputMenu.implicitHeight - 6)
     }
 
+    function editInput(slot: int, anchor: Item) {
+        const first = inputActions(slot)[0]
+        if (first && first.enabled && !studio.mediaInputs.some(input => input.slot === slot && input.screen))
+            first.run()
+        else
+            openInputActions(slot, anchor)
+    }
+
     function openSourceEditor(id: string) {
         changeSourceDialog.inputId = id
         changeSourceDialog.open()
+    }
+
+    function openSceneLayouts(index: int) {
+        studio.editScene(index)
+        if (!studio.sceneEditable)
+            return
+        sceneLayouts.sceneSlot = studio.sceneEditorSlot
+        sceneLayouts.open()
+        sceneLayouts.chooseSources()
     }
 
     readonly property var layerSources: sceneInputs.map((name, slot) => ({ name, slot }))
@@ -151,13 +198,19 @@ ApplicationWindow {
         return item ? item.name : "Unavailable"
     }
     property bool closing: false
+    Binding {
+        target: remoteControl
+        property: "locked"
+        value: window.closing || sceneInspector.visible || sceneLayouts.visible || keyboardDialog.visible
+    }
     property string outputDisplayName: ""
     readonly property var displays: Qt.application.screens
     readonly property var displayNames: Array.from(displays, display => display.name)
     readonly property bool programRecording: studio.recordState !== "Idle" && studio.recordState !== "Error"
     readonly property bool backupRecording: studio.backupRecordState !== "Idle" && studio.backupRecordState !== "Error"
     readonly property bool isoRecording: studio.isolatedRecordings.length > 0
-    readonly property bool srtSending: studio.srtState === "Starting" || studio.srtState === "Sending"
+    readonly property bool srtOutputActive: studio.srtState === "Starting" || studio.srtState === "Sending"
+                                            || studio.srtState === "Waiting"
     readonly property var outputStates: [
         { name: "REC A", state: studio.recordState },
         { name: "REC B", state: studio.backupRecordState },
@@ -167,11 +220,12 @@ ApplicationWindow {
     ]
 
     onClosing: function(close) {
-        if (!closing && (programRecording || backupRecording || isoRecording || studio.streaming || srtSending)) {
+        if (!closing && (programRecording || backupRecording || isoRecording || studio.streaming || srtOutputActive)) {
             close.accepted = false
             exitDialog.open()
         } else {
             programDisplay.close()
+            multiview.close()
         }
     }
 
@@ -371,7 +425,7 @@ ApplicationWindow {
                 ActionButton {
                     objectName: "liveforgeLayerChromaMode"
                     compact: true
-                    text: "Chroma"
+                    text: "Key"
                     Accessible.name: "Adjust layer chroma key"
                     accent: inspector.chromaMode
                     enabled: inspector.cropAvailable || inspector.chromaMode
@@ -448,63 +502,157 @@ ApplicationWindow {
 
     component SourceTile: Button {
         id: tile
+        objectName: "liveforgeInputTile" + input.slot
         required property var input
+        property bool editControls: true
+        property bool selectable: true
         readonly property bool onProgram: input.slot === studio.program
         readonly property bool inPreview: input.slot === studio.preview
         readonly property bool canPreview: input.loaded === undefined || input.available || onProgram || inPreview
-        implicitWidth: 115
-        implicitHeight: 68
-        padding: 9
-        Accessible.name: [sourceName.text, sourceStatus.text, sourceHealth.text].filter(text => text).join(", ")
+        readonly property bool canRename: input.slot >= 2
+        readonly property bool pictureExpected: input.available !== false
+        readonly property string pictureId: [input.slot, input.id || "", input.path || ""].join(":")
+        readonly property string kind: input.isScene ? "Scene" : input.screen ? "Screen" :
+            input.network ? "Network" : input.web ? "Browser" : input.image ? "Image" :
+            input.slot === 3 || input.slot === 4 ? "Camera" : input.slot < 2 ? "Test signal" : "Video"
+        readonly property string tally: onProgram && inPreview ? "PGM / PVW" :
+            onProgram ? "PROGRAM" : inPreview ? "PREVIEW" : ""
+        implicitWidth: 168
+        implicitHeight: 142
+        padding: 4
+        focusPolicy: Qt.StrongFocus
+        Accessible.name: [input.name, kind, tally, input.state].filter(text => text).join(", ")
+        onPictureIdChanged: if (sourcePicture) sourcePicture.clearThumbnail()
+        onPictureExpectedChanged: if (!pictureExpected && sourcePicture) sourcePicture.clearThumbnail()
         onClicked: {
-            if (!canPreview)
+            if (!selectable || !canPreview)
                 return
             if (input.isScene)
                 studio.editScene(input.index)
             else
                 studio.select(input.slot)
         }
-        onDoubleClicked: window.openInputActions(input.slot, tile)
+        onDoubleClicked: if (editControls) window.editInput(input.slot, tile)
+        Keys.onPressed: event => {
+            if (event.key !== Qt.Key_F2 || !tile.canRename || !tile.editControls)
+                return
+            window.renameInput(tile.input.slot)
+            event.accepted = true
+        }
         TapHandler {
+            enabled: tile.editControls
             acceptedButtons: Qt.RightButton
             onTapped: window.openInputActions(tile.input.slot, tile)
         }
+
         background: Rectangle {
-            radius: 7
-            color: tile.onProgram ? "#392725" : tile.inPreview ? "#243b2e" :
-                   tile.hovered ? "#303b32" : "#252d26"
-            border.color: tile.onProgram ? window.red : tile.inPreview ? window.green : window.edge
-            border.width: tile.activeFocus ? 2 : 1
+            radius: 6
+            color: tile.hovered ? "#252d2b" : "#1a201f"
+            border.color: tile.onProgram ? window.red : tile.inPreview || tile.activeFocus ? window.green : "#414a46"
+            border.width: tile.onProgram || tile.inPreview || tile.activeFocus ? 2 : 1
         }
-        contentItem: Column {
-            spacing: 1
-            Label {
-                id: sourceName
-                width: parent.width
-                text: tile.input.name
-                textFormat: Text.PlainText
-                color: tile.canPreview ? window.ink : window.dim
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
+
+        contentItem: ColumnLayout {
+            spacing: 0
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: "#101216"
+                clip: true
+                VideoMonitor {
+                    id: sourcePicture
+                    objectName: "liveforgeInputThumbnail" + tile.input.slot
+                    anchors.fill: parent
+                    thumbnail: true
+                    visible: tile.pictureExpected && hasPicture
+                }
+                Timer {
+                    interval: 250
+                    repeat: true
+                    running: tile.visible && tile.pictureExpected
+                    triggeredOnStart: true
+                    onTriggered: sourcePicture.refreshThumbnail(tile.input.slot)
+                }
+                Label {
+                    anchors.centerIn: parent
+                    width: parent.width - 16
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    visible: !sourcePicture.visible
+                    text: tile.input.isScene ? "Select to preview" : (tile.input.state || "Waiting for signal")
+                    font.pixelSize: 11
+                    color: window.dim
+                }
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.margins: 5
+                    visible: tile.tally.length > 0
+                    width: tallyLabel.implicitWidth + 12
+                    height: 19
+                    radius: 3
+                    color: tile.onProgram ? window.red : window.green
+                    Label {
+                        id: tallyLabel
+                        anchors.centerIn: parent
+                        text: tile.tally
+                        color: "#171c1a"
+                        font.pixelSize: 10
+                        font.bold: true
+                    }
+                }
             }
-            Label {
-                id: sourceStatus
-                width: parent.width
-                text: tile.onProgram && tile.inPreview ? "Program + Preview" :
-                      tile.onProgram ? "Program" : tile.inPreview ? "Preview" : ""
-                visible: text.length > 0
-                color: tile.onProgram ? window.red : tile.inPreview ? window.green : window.dim
-                font.pixelSize: 11
-                elide: Text.ElideRight
-            }
-            Label {
-                id: sourceHealth
-                width: parent.width
-                text: tile.input.replacing ? "Preparing replacement" : tile.input.state || ""
-                visible: text.length > 0
-                color: /missing|error|unavailable|reconnecting/i.test(text) ? window.red : window.dim
-                font.pixelSize: 11
-                elide: Text.ElideRight
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 38
+                spacing: 4
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 5
+                    spacing: 1
+                    Label {
+                        Layout.fillWidth: true
+                        text: tile.input.name
+                        textFormat: Text.PlainText
+                        color: window.ink
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: tile.input.replacing ? "Preparing replacement" :
+                              tile.input.isScene && sourcePicture.hasPicture && !tile.inPreview && !tile.onProgram
+                              ? "Scene · Last preview" : [tile.kind, tile.input.state].filter(Boolean).join(" · ")
+                        color: /missing|error|unavailable|reconnecting/i.test(text) ? window.red : window.dim
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
+                    }
+                }
+                ToolButton {
+                    id: tileSettings
+                    objectName: "liveforgeTileSettings" + tile.input.slot
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
+                    visible: tile.canRename && tile.editControls
+                    text: "⋯"
+                    Accessible.name: "Settings for " + tile.input.name
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: window.openInputActions(tile.input.slot, tile)
+                    contentItem: Label {
+                        text: tileSettings.text
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: 18
+                        color: window.ink
+                    }
+                    background: Rectangle {
+                        radius: 4
+                        color: tileSettings.hovered || tileSettings.activeFocus ? "#35413c" : "transparent"
+                    }
+                }
             }
         }
     }
@@ -512,6 +660,7 @@ ApplicationWindow {
     component MonitorCard: Rectangle {
         id: card
         required property bool program
+        property bool editControls: true
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumHeight: 150
@@ -547,7 +696,14 @@ ApplicationWindow {
                 }
                 ActionButton {
                     compact: true
-                    visible: !card.program && window.previewSceneIndex >= 0 && !sceneInspector.visible
+                    visible: card.editControls && !card.program && window.previewSceneIndex >= 0
+                    enabled: studio.canEditScene(studio.preview)
+                    text: "Layouts…"
+                    onClicked: window.openSceneLayouts(studio.sceneCatalog[window.previewSceneIndex].index)
+                }
+                ActionButton {
+                    compact: true
+                    visible: card.editControls && !card.program && window.previewSceneIndex >= 0 && !sceneInspector.visible
                     enabled: visible && !studio.transitioning && studio.canEditScene(studio.preview)
                     text: "Edit scene"
                     onClicked: window.openSceneInspector(studio.sceneCatalog[window.previewSceneIndex].index)
@@ -559,7 +715,7 @@ ApplicationWindow {
                 program: card.program
                 Loader {
                     anchors.fill: parent
-                    active: !card.program && sceneInspector.visible && studio.sceneEditable
+                    active: card.editControls && !card.program && sceneInspector.visible && studio.sceneEditable
                             && studio.preview === studio.sceneEditorSlot
                     sourceComponent: Item {
                         Item {
@@ -640,6 +796,20 @@ ApplicationWindow {
                 color: window.dim
                 elide: Text.ElideRight
             }
+            LevelMeter {
+                Layout.preferredWidth: 54
+                value: studio.peak
+                Accessible.name: "Master peak"
+            }
+            ActionButton {
+                compact: true
+                text: studio.monitorState === "Listening" || studio.monitorState === "Starting"
+                      ? (studio.monitorAuxiliary ? "Audio · Aux 1" : studio.monitorAfterFader ? "Audio · AFL" : "Audio · PFL") :
+                      studio.microphoneState === "Live" ? "Audio · Mic live" :
+                      studio.microphoneState === "Starting" ? "Audio · Starting" : "Audio…"
+                accent: studio.microphoneState === "Live"
+                onClicked: micDialog.open()
+            }
             ActionButton {
                 compact: true
                 text: "Project"
@@ -676,6 +846,10 @@ ApplicationWindow {
                 DeskMenu {
                     id: toolsMenu
                     InputChoice {
+                        text: multiview.visible ? "Close Multiview" : "Multiview…"
+                        onTriggered: multiview.visible ? multiview.close() : multiview.show()
+                    }
+                    InputChoice {
                         text: programDisplay.visible ? "Close Program display" : "Program display…"
                         onTriggered: {
                             if (programDisplay.visible)
@@ -701,8 +875,14 @@ ApplicationWindow {
                         onTriggered: guestReturnsDialog.open()
                     }
                     InputChoice { text: "Transition settings…"; onTriggered: transitionDialog.open() }
+                    InputChoice { text: "Luma histogram…"; onTriggered: lumaScope.open() }
+                    InputChoice {
+                        text: remoteControl.running ? "Remote control · On" : "Remote control…"
+                        onTriggered: remoteDialog.open()
+                    }
                     InputChoice { text: "Keyboard shortcuts…"; onTriggered: keyboardDialog.open() }
                     InputChoice { text: "System check…"; onTriggered: systemCheckDialog.open() }
+                    InputChoice { text: "Prepare production…"; onTriggered: productionCheck.open() }
                 }
             }
         }
@@ -711,80 +891,129 @@ ApplicationWindow {
             id: monitorRow
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 12
+            spacing: 10
             MonitorCard { program: false }
-            MonitorCard { program: true }
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            Item { Layout.fillWidth: true }
-            ActionButton {
-                text: "Cut"
-                accent: true
-                enabled: window.canTake
-                onClicked: studio.take()
-                ToolTip.visible: hovered
-                ToolTip.text: keyboardBindings.actions[0].display
-                    ? "Cut to Preview · " + keyboardBindings.actions[0].display : "Cut to Preview"
-            }
-            ActionButton {
-                text: "Fade"
-                Accessible.description: studio.fadeMilliseconds + " milliseconds"
-                enabled: window.canTake
-                onClicked: studio.take(studio.fadeMilliseconds)
-                ToolTip.visible: hovered
-                ToolTip.text: studio.fadeMilliseconds + " ms"
-                    + (keyboardBindings.actions[1].display ? " · " + keyboardBindings.actions[1].display : "")
-            }
-            ActionButton {
-                compact: true
-                text: "T-bar"
-                accent: window.manualControls
-                onClicked: {
-                    if (window.manualControls && manualSlider.value > 0) {
-                        studio.moveTBar(0)
-                        manualSlider.value = 0
+
+            Rectangle {
+                id: transitionDock
+                objectName: "liveforgeTransitionDock"
+                Layout.preferredWidth: 114
+                Layout.fillHeight: true
+                color: window.surface
+                border.color: window.edge
+                radius: 8
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    spacing: 5
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: "Transition"
+                        horizontalAlignment: Text.AlignHCenter
+                        color: window.dim
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
                     }
-                    window.manualControls = !window.manualControls
+                    ActionButton {
+                        objectName: "liveforgeTransitionCut"
+                        Layout.fillWidth: true
+                        compact: true
+                        text: "Cut"
+                        accent: true
+                        enabled: window.canTake
+                        onClicked: studio.take()
+                        ToolTip.visible: hovered
+                        ToolTip.text: keyboardBindings.actions[0].display
+                            ? "Cut to Preview · " + keyboardBindings.actions[0].display : "Cut to Preview"
+                    }
+                    ActionButton {
+                        objectName: "liveforgeTransitionFade"
+                        Layout.fillWidth: true
+                        compact: true
+                        text: "Fade"
+                        Accessible.description: studio.fadeMilliseconds + " milliseconds"
+                        enabled: window.canTake
+                        onClicked: studio.take(studio.fadeMilliseconds)
+                        ToolTip.visible: hovered
+                        ToolTip.text: studio.fadeMilliseconds + " ms"
+                            + (keyboardBindings.actions[1].display ? " · " + keyboardBindings.actions[1].display : "")
+                    }
+                    ToolButton {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 26
+                        text: studio.fadeMilliseconds + " ms"
+                        Accessible.name: "Fade duration"
+                        onClicked: transitionDialog.open()
+                        contentItem: Label {
+                            text: parent.text
+                            color: window.dim
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            font.pixelSize: 11
+                        }
+                        background: Rectangle {
+                            radius: 4
+                            color: parent.hovered || parent.activeFocus ? window.edge : "transparent"
+                        }
+                    }
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: window.edge }
+                    ActionButton {
+                        objectName: "liveforgeTransitionTbarToggle"
+                        Layout.fillWidth: true
+                        compact: true
+                        text: "T-bar"
+                        accent: window.manualControls
+                        Accessible.description: window.manualControls ? "Hide manual fader" : "Show manual fader"
+                        onClicked: {
+                            if (window.manualControls && manualSlider.value > 0) {
+                                studio.moveTBar(0)
+                                manualSlider.value = 0
+                            }
+                            window.manualControls = !window.manualControls
+                        }
+                    }
+                    Slider {
+                        id: manualSlider
+                        objectName: "liveforgeTransitionTbar"
+                        visible: window.manualControls
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 28
+                        Layout.preferredHeight: 88
+                        Layout.maximumHeight: 160
+                        Layout.alignment: Qt.AlignHCenter
+                        orientation: Qt.Vertical
+                        from: 0
+                        to: 1
+                        value: 0
+                        enabled: !studio.playlistRunning && (studio.preview !== studio.program || value > 0)
+                        Accessible.name: "Manual transition"
+                        onMoved: studio.moveTBar(value)
+                        Connections {
+                            target: studio
+                            function onSelectionChanged() {
+                                if (!studio.transitioning)
+                                    manualSlider.value = 0
+                            }
+                        }
+                    }
+                    Item { Layout.fillHeight: true }
+                    ActionButton {
+                        objectName: "liveforgeTransitionBlackout"
+                        Layout.fillWidth: true
+                        compact: true
+                        leftPadding: 4
+                        rightPadding: 4
+                        text: studio.blackedOut ? "Restore" : "Fade to black"
+                        live: studio.blackedOut
+                        Accessible.description: studio.blackedOut ? "Restore Program" : "Fade Program to black"
+                        onClicked: studio.toggleBlackout()
+                    }
                 }
             }
-            Slider {
-                id: manualSlider
-                Layout.preferredWidth: 112
-                visible: window.manualControls
-                from: 0
-                to: 1
-                value: 0
-                enabled: !studio.playlistRunning && (studio.preview !== studio.program || value > 0)
-                Accessible.name: "Manual transition"
-                onMoved: {
-                    studio.moveTBar(value)
-                    if (value >= 1 && !studio.transitioning)
-                        value = 0
-                }
-            }
-            Item { Layout.fillWidth: true }
-            ActionButton {
-                compact: true
-                text: studio.blackedOut ? "Restore Program" : "Fade to black"
-                live: studio.blackedOut
-                onClicked: studio.toggleBlackout()
-            }
-            LevelMeter {
-                Layout.preferredWidth: 64
-                value: studio.peak
-                Accessible.name: "Master peak"
-            }
-            ActionButton {
-                compact: true
-                text: studio.monitorState === "Listening" || studio.monitorState === "Starting"
-                      ? (studio.monitorAuxiliary ? "Audio · Aux 1" : studio.monitorAfterFader ? "Audio · AFL" : "Audio · PFL") :
-                      studio.microphoneState === "Live" ? "Audio · Mic live" :
-                      studio.microphoneState === "Starting" ? "Audio · Starting" : "Audio…"
-                accent: studio.microphoneState === "Live"
-                onClicked: micDialog.open()
-            }
+
+            MonitorCard { program: true }
         }
 
         Pane {
@@ -799,10 +1028,10 @@ ApplicationWindow {
                 border.color: window.edge
             }
             property int slot: 0
+            property bool showData: false
             readonly property var channel: studio.overlayChannels[slot]
-            readonly property var inputs: [
-                { name: "Clip", slot: 2 }, { name: "Camera A", slot: 3 }, { name: "Camera B", slot: 4 }
-            ].concat(studio.mediaInputs)
+            readonly property var inputs: [2, 3, 4].map(slot => ({ name: window.inputLabel(slot), slot }))
+                .concat(studio.mediaInputs)
 
             function loadChannel() {
                 studio.clearOverlayPreview()
@@ -821,11 +1050,19 @@ ApplicationWindow {
             }
 
             function prepare(): bool {
+                if (channel.dataFile)
+                    return channel.ready
                 return overlayKind.currentIndex === 0
                     ? studio.prepareTitle(slot, overlayLayout.currentIndex, overlayName.text, overlayDetail.text)
                     : studio.prepareOverlayInput(slot, overlaySource.currentValue, overlayLayout.currentIndex)
             }
 
+            onChannelChanged: {
+                if (channel.dataFile) {
+                    overlayName.text = channel.headline
+                    overlayDetail.text = channel.detail
+                }
+            }
             onVisibleChanged: if (!visible) studio.clearOverlayPreview()
 
             contentItem: ColumnLayout {
@@ -872,6 +1109,13 @@ ApplicationWindow {
                     }
                     ActionButton {
                         compact: true
+                        text: overlayDesk.channel.dataFile ? "Data linked" : "Data…"
+                        accent: overlayDesk.showData
+                        visible: overlayKind.currentIndex === 0
+                        onClicked: overlayDesk.showData = !overlayDesk.showData
+                    }
+                    ActionButton {
+                        compact: true
                         text: "Close"
                         Accessible.name: "Close overlay controls"
                         onClicked: overlayDesk.visible = false
@@ -884,6 +1128,7 @@ ApplicationWindow {
                     ComboBox {
                         id: overlayKind
                         Layout.preferredWidth: 95
+                        enabled: !overlayDesk.channel.dataFile
                         Accessible.name: "Overlay type"
                         model: ["Title", "Input"]
                         onActivated: {
@@ -894,6 +1139,7 @@ ApplicationWindow {
                     ComboBox {
                         id: overlayLayout
                         Layout.preferredWidth: 134
+                        enabled: !overlayDesk.channel.dataFile
                         Accessible.name: "Overlay layout"
                         model: overlayKind.currentIndex === 0
                             ? ["Lower third", "Scoreboard", "Corner label"]
@@ -905,6 +1151,7 @@ ApplicationWindow {
                         placeholderText: "Title text"
                         Accessible.name: placeholderText
                         maximumLength: 80
+                        readOnly: !!overlayDesk.channel.dataFile
                         visible: overlayKind.currentIndex === 0
                     }
                     EditorField {
@@ -913,6 +1160,7 @@ ApplicationWindow {
                         placeholderText: "Second line"
                         Accessible.name: placeholderText
                         maximumLength: 130
+                        readOnly: !!overlayDesk.channel.dataFile
                         visible: overlayKind.currentIndex === 0
                     }
                     ComboBox {
@@ -957,12 +1205,46 @@ ApplicationWindow {
                         }
                     }
                 }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: overlayDesk.showData && overlayKind.currentIndex === 0
+                    ActionButton {
+                        compact: true
+                        text: overlayDesk.channel.dataFile ? "Replace data file…" : "Link JSON or CSV…"
+                        onClicked: {
+                            overlayDataPicker.slot = overlayDesk.slot
+                            overlayDataPicker.layoutIndex = overlayLayout.currentIndex
+                            overlayDataPicker.open()
+                        }
+                    }
+                    ActionButton {
+                        compact: true
+                        visible: !!overlayDesk.channel.dataFile
+                        text: "Unlink"
+                        onClicked: studio.unlinkOverlayData(overlayDesk.slot)
+                    }
+                    CheckBox {
+                        visible: !!overlayDesk.channel.dataFile
+                        text: "Update title on air"
+                        checked: overlayDesk.channel.followData
+                        onToggled: studio.followOverlayDataOnAir(overlayDesk.slot, checked)
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: overlayDesk.channel.dataStatus || ""
+                        color: window.dim
+                        elide: Text.ElideRight
+                        ToolTip.visible: dataPathHover.hovered && !!overlayDesk.channel.dataFile
+                        ToolTip.text: overlayDesk.channel.dataFile || ""
+                        HoverHandler { id: dataPathHover }
+                    }
+                }
             }
         }
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 132
+            Layout.preferredHeight: 208
             visible: !window.showLibrary
             color: window.surface
             border.color: window.edge
@@ -974,10 +1256,21 @@ ApplicationWindow {
                 spacing: 6
                 RowLayout {
                     Layout.preferredHeight: 34
-                    Label {
-                        text: "Inputs"
-                        color: window.ink
-                        font.weight: Font.DemiBold
+                    TabBar {
+                        id: inputTabs
+                        objectName: "liveforgeInputTabs"
+                        Layout.maximumWidth: 488
+                        Layout.fillWidth: true
+                        currentIndex: window.inputGroup
+                        onCurrentIndexChanged: if (currentIndex >= 0) window.inputGroup = currentIndex
+                        Accessible.name: "Input groups"
+                        Repeater {
+                            model: window.inputGroups
+                            delegate: LayerTab {
+                                required property var modelData
+                                text: modelData.name
+                            }
+                        }
                     }
                     Item { Layout.fillWidth: true }
                     ActionButton {
@@ -992,22 +1285,32 @@ ApplicationWindow {
                 }
                 ListView {
                     id: sourceStrip
+                    visible: window.visibleInputs.length > 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     orientation: ListView.Horizontal
                     boundsBehavior: Flickable.StopAtBounds
                     clip: true
                     spacing: 7
-                    model: window.switcherSources
-                    currentIndex: window.switcherSources.findIndex(input => input.slot === studio.preview)
+                    model: window.visibleInputs.length
+                    currentIndex: window.visibleInputs.findIndex(input => input.slot === studio.preview)
                     keyNavigationEnabled: false
                     onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
                     ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
                     delegate: SourceTile {
-                        required property var modelData
-                        input: modelData
-                        width: Math.max(109, Math.floor((sourceStrip.width - 42) / 7))
+                        required property int index
+                        input: window.visibleInputs[index] || { slot: -1, name: "" }
+                        width: Math.max(148, Math.min(192, Math.floor((sourceStrip.width - 49) / 8)))
                     }
+                }
+                Label {
+                    visible: window.visibleInputs.length === 0
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    color: window.dim
+                    text: "No inputs in this group"
                 }
             }
         }
@@ -1353,8 +1656,8 @@ ApplicationWindow {
             }
             ActionButton {
                 compact: true
-                text: window.srtSending && studio.streaming ? "Stream · 2" : "Stream…"
-                live: studio.streaming || window.srtSending
+                text: window.srtOutputActive && studio.streaming ? "Stream · 2" : "Stream…"
+                live: studio.streaming || window.srtOutputActive
                 onClicked: streamMenu.open()
                 DeskMenu {
                     id: streamMenu
@@ -1365,9 +1668,9 @@ ApplicationWindow {
                         onTriggered: studio.streaming ? studio.stopStreaming() : streamDialog.open()
                     }
                     InputChoice {
-                        text: window.srtSending ? "Stop SRT" : "Start SRT…"
+                        text: window.srtOutputActive ? "Stop SRT" : "Start SRT…"
                         enabled: studio.srtAvailable
-                        onTriggered: window.srtSending ? studio.stopSrt() : srtDialog.open()
+                        onTriggered: window.srtOutputActive ? studio.stopSrt() : srtDialog.open()
                     }
                 }
             }
@@ -1423,6 +1726,132 @@ ApplicationWindow {
     }
 
     Window {
+        id: multiview
+        objectName: "liveforgeMultiview"
+        title: "LiveForge Multiview"
+        width: 1080
+        height: 760
+        minimumWidth: 640
+        minimumHeight: 460
+        visible: false
+        color: window.color
+        palette: window.palette
+        property bool assigningSources: false
+        readonly property var sourceOptions: [{ key: "", name: "Empty" }].concat(
+            window.switcherSources.map(input => ({key: window.sourceKey(input), name: input.name})))
+        readonly property var cellKeys: studio.multiviewSources.length ? studio.multiviewSources :
+                                                                         window.switcherSources.map(window.sourceKey)
+
+        function assignSource(index: int, key: string) {
+            if (index < 0 || index >= cellKeys.length)
+                return
+            const keys = Array.from(cellKeys)
+            keys[index] = key
+            studio.multiviewSources = keys
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 14
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "Multiview"; color: window.ink; font.pixelSize: 20; font.bold: true }
+                Item { Layout.fillWidth: true }
+                ComboBox {
+                    id: multiviewMode
+                    model: ["Monitors + inputs", "Inputs only"]
+                    Accessible.name: "Multiview contents"
+                }
+                ComboBox {
+                    id: multiviewColumns
+                    model: ["3 columns", "4 columns", "5 columns"]
+                    currentIndex: 1
+                    Accessible.name: "Multiview columns"
+                }
+                ActionButton {
+                    compact: true
+                    text: multiview.assigningSources ? "Done" : "Assign inputs"
+                    accent: multiview.assigningSources
+                    onClicked: multiview.assigningSources = !multiview.assigningSources
+                }
+                ActionButton {
+                    compact: true
+                    text: "Reset"
+                    visible: multiview.assigningSources && studio.multiviewSources.length > 0
+                    onClicked: studio.multiviewSources = []
+                }
+                ActionButton {
+                    compact: true
+                    text: multiview.visibility === Window.FullScreen ? "Windowed" : "Fullscreen"
+                    onClicked: multiview.visibility === Window.FullScreen ? multiview.showNormal() : multiview.showFullScreen()
+                }
+            }
+
+            RowLayout {
+                visible: multiviewMode.currentIndex === 0
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(320, multiview.height * 0.37)
+                spacing: 10
+                MonitorCard { program: false; editControls: false }
+                MonitorCard { program: true; editControls: false }
+            }
+
+            ScrollView {
+                id: multiviewScroll
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: multiviewGrid.implicitHeight
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+                Grid {
+                    id: multiviewGrid
+                    width: multiviewScroll.availableWidth
+                    columns: multiviewColumns.currentIndex + 3
+                    spacing: 8
+
+                    Repeater {
+                        model: multiview.visible ? multiview.cellKeys.length : 0
+                        delegate: SourceTile {
+                            id: multiviewTile
+                            required property int index
+                            readonly property string key: multiview.cellKeys[index] || ""
+                            input: window.switcherSources.find(entry => window.sourceKey(entry) === key) ||
+                                   {slot: -1, name: key ? "Unavailable" : "Empty",
+                                    available: false, state: key ? "Source unavailable" : "Empty cell"}
+                            editControls: false
+                            selectable: !multiview.assigningSources && input.slot >= 0
+                            width: Math.floor((multiviewGrid.width -
+                                (multiviewGrid.columns - 1) * multiviewGrid.spacing) / multiviewGrid.columns)
+                            height: width * 9 / 16 + 44
+                            ComboBox {
+                                visible: multiview.assigningSources
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.margins: 4
+                                model: multiview.sourceOptions
+                                textRole: "name"
+                                valueRole: "key"
+                                currentIndex: Math.max(0, multiview.sourceOptions.findIndex(option => option.key === multiviewTile.key))
+                                Accessible.name: "Source for cell " + (multiviewTile.index + 1)
+                                onActivated: multiview.assignSource(multiviewTile.index, currentValue)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Shortcut {
+            sequence: "Escape"
+            onActivated: multiview.visibility === Window.FullScreen ? multiview.showNormal() : multiview.close()
+        }
+    }
+
+    Window {
         id: programDisplay
         title: "LiveForge Program"
         objectName: "liveforgeProgramDisplay"
@@ -1471,7 +1900,8 @@ ApplicationWindow {
             Shortcut {
                 sequence: modelData.sequence
                 autoRepeat: false
-                enabled: !keyboardDialog.visible && modelData.sequence !== "" && canRun()
+                enabled: !keyboardDialog.visible && !scheduledStart.visible && !playlistTrim.visible && !sceneLayouts.visible
+                         && modelData.sequence !== "" && canRun()
                 function canRun(): bool {
                     switch (modelData.id) {
                     case "cut":
@@ -2049,6 +2479,236 @@ ApplicationWindow {
         }
     }
 
+    Dialog {
+        id: sceneLayouts
+        objectName: "liveforgeSceneLayouts"
+        anchors.centerIn: parent
+        width: Math.min(610, window.width - 32)
+        title: "Scene layouts"
+        modal: true
+        standardButtons: Dialog.Apply | Dialog.Cancel
+        property int sceneSlot: -1
+        property int preset: 0
+        readonly property var layouts: [
+            { name: "Inset right", boxes: [[0, 0, 1, 1], [.64, .63, .32, .32]] },
+            { name: "Inset left", boxes: [[0, 0, 1, 1], [.04, .63, .32, .32]] },
+            { name: "Side by side", boxes: [[.02, .26, .48, .48], [.50, .26, .48, .48]] },
+            { name: "Feature + two", boxes: [[.01, .18, .64, .64], [.68, .16, .31, .31], [.68, .52, .31, .31]] }
+        ]
+        readonly property var sources: window.layerSources
+        readonly property var savedLayout: scenePresetChoice.currentIndex > 0
+            ? studio.savedSceneLayouts[scenePresetChoice.currentIndex - 1] : null
+        readonly property int activeSourceCount: savedLayout ? savedLayout.sourceCount : (preset === 3 ? 3 : 2)
+        readonly property var sourceSelectors: [firstLayoutSource, secondLayoutSource, thirdLayoutSource, fourthLayoutSource]
+
+        function chooseSources() {
+            const first = studio.scene.background === 1 && studio.scene.inset >= 0
+                        ? studio.scene.inset : studio.scene.background
+            firstLayoutSource.currentIndex = Math.max(0, sources.findIndex(input => input.slot === first))
+            const second = studio.scene.inset !== first && studio.scene.inset >= 0 ? studio.scene.inset : 3
+            secondLayoutSource.currentIndex = Math.max(0, sources.findIndex(input => input.slot === second))
+            thirdLayoutSource.currentIndex = Math.max(0, sources.findIndex(input => input.slot === 4))
+            fourthLayoutSource.currentIndex = 0
+        }
+
+        function applyLayout() {
+            const chosen = sourceSelectors.slice(0, activeSourceCount).map(control => control.currentValue)
+            const applied = savedLayout
+                ? studio.applySavedSceneLayout(sceneSlot, scenePresetChoice.currentIndex - 1, chosen)
+                : studio.applyScenePreset(sceneSlot, preset, chosen[0], chosen[1], chosen.length === 3 ? chosen[2] : -1)
+            if (applied)
+                close()
+        }
+
+        onApplied: applyLayout()
+        Binding {
+            target: sceneLayouts.standardButton(Dialog.Apply)
+            property: "enabled"
+            value: studio.sceneEditable && studio.preview === sceneLayouts.sceneSlot
+                   && sceneLayouts.sourceSelectors.slice(0, sceneLayouts.activeSourceCount)
+                       .every(control => control && control.currentIndex >= 0)
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+            Label {
+                Layout.fillWidth: true
+                text: window.inputLabel(sceneLayouts.sceneSlot)
+                textFormat: Text.PlainText
+                font.weight: Font.DemiBold
+                color: window.ink
+                elide: Text.ElideRight
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ComboBox {
+                    id: scenePresetChoice
+                    objectName: "liveforgeSavedLayouts"
+                    Layout.fillWidth: true
+                    model: [{ name: "Built-in layouts" }].concat(studio.savedSceneLayouts)
+                    textRole: "name"
+                    Accessible.name: "Saved scene layouts"
+                }
+                ActionButton {
+                    compact: true
+                    text: "Save current layout…"
+                    enabled: studio.sceneEditable && studio.preview === sceneLayouts.sceneSlot
+                    onClicked: {
+                        saveSceneLayoutDialog.nameTaken = false
+                        savedSceneName.text = ""
+                        saveSceneLayoutDialog.open()
+                    }
+                }
+            }
+            RowLayout {
+                visible: !sceneLayouts.savedLayout
+                Layout.fillWidth: true
+                spacing: 8
+                Repeater {
+                    model: sceneLayouts.layouts
+                    delegate: Button {
+                        id: layoutCard
+                        required property int index
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 0
+                        onClicked: sceneLayouts.preset = index
+                        Accessible.name: modelData.name
+                        padding: 8
+                        background: Rectangle {
+                            radius: 6
+                            color: layoutCard.hovered ? "#303a35" : window.surface
+                            border.color: sceneLayouts.preset === layoutCard.index || layoutCard.activeFocus ? window.green : window.edge
+                        }
+                        contentItem: ColumnLayout {
+                            spacing: 6
+                            Rectangle {
+                                id: layoutCanvas
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 62
+                                color: "#101612"
+                                Repeater {
+                                    model: layoutCard.modelData.boxes
+                                    delegate: Rectangle {
+                                        required property int index
+                                        required property var modelData
+                                        x: layoutCanvas.width * modelData[0]
+                                        y: layoutCanvas.height * modelData[1]
+                                        width: layoutCanvas.width * modelData[2]
+                                        height: layoutCanvas.height * modelData[3]
+                                        color: ["#3b6757", "#456282", "#715b47"][index]
+                                        border.color: "#9ebdb0"
+                                        Label {
+                                            anchors.centerIn: parent
+                                            text: ["A", "B", "C"][index]
+                                            color: window.ink
+                                            font.pixelSize: 11
+                                        }
+                                    }
+                                }
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: layoutCard.modelData.name
+                                color: window.ink
+                                font.pixelSize: 12
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                }
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                Label { text: "A"; color: window.ink }
+                ComboBox {
+                    id: firstLayoutSource
+                    Layout.fillWidth: true
+                    model: sceneLayouts.sources
+                    textRole: "name"; valueRole: "slot"
+                    Accessible.name: "Source A"
+                }
+                Label { visible: sceneLayouts.activeSourceCount >= 2; text: "B"; color: window.ink }
+                ComboBox {
+                    id: secondLayoutSource
+                    visible: sceneLayouts.activeSourceCount >= 2
+                    objectName: "liveforgeLayoutSourceB"
+                    Layout.fillWidth: true
+                    model: sceneLayouts.sources
+                    textRole: "name"; valueRole: "slot"
+                    Accessible.name: "Source B"
+                }
+                Label { visible: sceneLayouts.activeSourceCount >= 3; text: "C"; color: window.ink }
+                ComboBox {
+                    id: thirdLayoutSource
+                    visible: sceneLayouts.activeSourceCount >= 3
+                    Layout.fillWidth: true
+                    model: sceneLayouts.sources
+                    textRole: "name"; valueRole: "slot"
+                    Accessible.name: "Source C"
+                }
+                Label { visible: sceneLayouts.activeSourceCount >= 4; text: "D"; color: window.ink }
+                ComboBox {
+                    id: fourthLayoutSource
+                    visible: sceneLayouts.activeSourceCount >= 4
+                    Layout.fillWidth: true
+                    model: sceneLayouts.sources
+                    textRole: "name"; valueRole: "slot"
+                    Accessible.name: "Source D"
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: "Replaces the scene’s layers in Preview. Use Undo in the scene editor to restore them."
+                color: window.dim
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+
+    Dialog {
+        id: saveSceneLayoutDialog
+        anchors.centerIn: parent
+        width: 380
+        title: "Save scene layout"
+        modal: true
+        standardButtons: Dialog.Apply | Dialog.Cancel
+        property bool nameTaken: false
+        onOpened: savedSceneName.forceActiveFocus()
+        onApplied: {
+            if (studio.saveSceneLayout(sceneLayouts.sceneSlot, savedSceneName.text)) {
+                scenePresetChoice.currentIndex = studio.savedSceneLayouts.length
+                close()
+            } else {
+                nameTaken = true
+            }
+        }
+        Binding {
+            target: saveSceneLayoutDialog.standardButton(Dialog.Apply)
+            property: "enabled"
+            value: savedSceneName.text.trim().length > 0
+        }
+        contentItem: ColumnLayout {
+            EditorField {
+                id: savedSceneName
+                Layout.fillWidth: true
+                placeholderText: "Layout name"
+                Accessible.name: "Layout name"
+                maximumLength: 80
+                onTextEdited: saveSceneLayoutDialog.nameTaken = false
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: saveSceneLayoutDialog.nameTaken ? "Could not save. Use a unique name and a scene with an assigned source."
+                      : "Saves framing and layer adjustments for reuse with other sources."
+                color: saveSceneLayoutDialog.nameTaken ? window.red : window.dim
+            }
+        }
+    }
+
     SceneInspector {
         id: sceneInspector
         objectName: "liveforgeSceneInspector"
@@ -2312,8 +2972,8 @@ ApplicationWindow {
                 visible: sceneInspector.chromaMode && sceneInspector.settings.source >= 0
                 ComboBox {
                     Layout.fillWidth: true
-                    Accessible.name: "Chroma key color"
-                    model: ["Off", "Green", "Blue"]
+                    Accessible.name: "Key mode"
+                    model: ["Off", "Green", "Blue", "Luma"]
                     currentIndex: sceneInspector.chromaSettings.mode
                     enabled: studio.chromaAvailable && sceneInspector.chromaSourceSupported
                     onActivated: sceneInspector.updateChroma(currentIndex, sceneInspector.chromaSettings.angle)
@@ -2321,13 +2981,18 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     visible: studio.chromaAvailable && sceneInspector.chromaSourceSupported
-                    Label { text: "Tolerance"; color: window.dim }
+                    Label { text: sceneInspector.chromaSettings.mode === 3 ? "Luma threshold" : "Tolerance"; color: window.dim }
                     Item { Layout.fillWidth: true }
-                    Label { text: sceneInspector.chromaSettings.angle + "°"; color: window.dim }
+                    Label {
+                        text: sceneInspector.chromaSettings.mode === 3
+                              ? Math.round(sceneInspector.chromaSettings.angle * 100 / 90) + "%"
+                              : sceneInspector.chromaSettings.angle + "°"
+                        color: window.dim
+                    }
                 }
                 Slider {
                     Layout.fillWidth: true
-                    Accessible.name: "Chroma key tolerance"
+                    Accessible.name: sceneInspector.chromaSettings.mode === 3 ? "Luma threshold" : "Chroma key tolerance"
                     visible: studio.chromaAvailable && sceneInspector.chromaSourceSupported
                     enabled: sceneInspector.chromaSettings.mode !== 0
                     from: 0
@@ -2336,6 +3001,46 @@ ApplicationWindow {
                     value: sceneInspector.chromaSettings.angle
                     onPressedChanged: pressed ? studio.beginSceneEdit() : studio.endSceneEdit()
                     onMoved: sceneInspector.updateChroma(sceneInspector.chromaSettings.mode, Math.round(value))
+                }
+                Repeater {
+                    model: [
+                        { key: "noiseRadius", name: "Noise radius", maximum: 64 },
+                        { key: "darkSensitivity", name: "Dark sensitivity", maximum: 128 },
+                        { key: "lightSensitivity", name: "Light sensitivity", maximum: 128 }
+                    ]
+                    delegate: ColumnLayout {
+                        id: chromaAdjustment
+                        required property var modelData
+                        Layout.fillWidth: true
+                        visible: studio.chromaAvailable && sceneInspector.chromaSourceSupported
+                                 && sceneInspector.chromaSettings.mode !== 0
+                                 && (sceneInspector.chromaSettings.mode !== 3 || modelData.key === "noiseRadius")
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                text: sceneInspector.chromaSettings.mode === 3 ? "Softness" : chromaAdjustment.modelData.name
+                                color: window.dim
+                            }
+                            Item { Layout.fillWidth: true }
+                            Label { text: String(chromaSlider.value); color: window.dim }
+                        }
+                        Slider {
+                            id: chromaSlider
+                            Layout.fillWidth: true
+                            from: 0
+                            to: chromaAdjustment.modelData.maximum
+                            stepSize: 1
+                            value: sceneInspector.chromaSettings[chromaAdjustment.modelData.key]
+                            Accessible.name: chromaAdjustment.modelData.name
+                            onPressedChanged: pressed ? studio.beginSceneEdit() : studio.endSceneEdit()
+                            onMoved: {
+                                const key = Object.assign({}, sceneInspector.chromaSettings,
+                                                          {[chromaAdjustment.modelData.key]: Math.round(value)})
+                                studio.tuneLayerChroma(sceneInspector.selectedLayer, key.noiseRadius,
+                                                      key.darkSensitivity, key.lightSensitivity)
+                            }
+                        }
+                    }
                 }
                 Label {
                     Layout.fillWidth: true
@@ -2367,6 +3072,42 @@ ApplicationWindow {
         title: "Add videos to the playlist"
         fileMode: FileDialog.OpenFiles
         onAccepted: studio.appendPlaylist(selectedFiles)
+    }
+    Dialog {
+        id: inputNameDialog
+        objectName: "liveforgeRenameInput"
+        property int slot: -1
+        property string inputId: ""
+        anchors.centerIn: parent
+        width: 360
+        title: "Rename input"
+        modal: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: {
+            inputName.forceActiveFocus()
+            inputName.selectAll()
+        }
+        onAccepted: {
+            if (!inputId) {
+                studio.renameBuiltInInput(slot, inputName.text)
+                return
+            }
+            const entry = studio.mediaInputs.find(input => input.id === inputId)
+            if (entry)
+                studio.renameMediaInput(entry.slot, inputName.text)
+        }
+        contentItem: EditorField {
+            id: inputName
+            objectName: "liveforgeInputNameField"
+            maximumLength: 80
+            Accessible.name: "Input name"
+            onAccepted: if (text.trim().length > 0) inputNameDialog.accept()
+        }
+        Binding {
+            target: inputNameDialog.standardButton(Dialog.Ok)
+            property: "enabled"
+            value: inputName.text.trim().length > 0
+        }
     }
     Dialog {
         id: sceneNameDialog
@@ -2582,6 +3323,7 @@ ApplicationWindow {
         width: Math.min(740, window.width - 64)
         title: "Rundown schedule"
         standardButtons: Dialog.Close
+        readonly property var selected: studio.rundownStarts[rundownList.currentIndex] ?? null
         contentItem: ColumnLayout {
             spacing: 12
             RowLayout {
@@ -2635,6 +3377,10 @@ ApplicationWindow {
                     width: ListView.view.width
                     highlighted: ListView.isCurrentItem
                     onClicked: rundownList.currentIndex = index
+                    onDoubleClicked: {
+                        if (modelData.editable && playlistList.count > 0)
+                            scheduledStart.openStart(modelData)
+                    }
                     text: modelData.local + " · " + modelData.zone + " · " + modelData.mode
                         + "\n" + (modelData.clip || "Missing clip") + " · " + modelData.state
                         + (modelData.conflict ? " · Time conflict" : "")
@@ -2659,12 +3405,17 @@ ApplicationWindow {
                 ActionButton {
                     text: "Add start…"
                     enabled: playlistList.count > 0
-                    onClicked: scheduledStart.open()
+                    onClicked: scheduledStart.openStart(null)
+                }
+                ActionButton {
+                    text: "Edit start…"
+                    enabled: rundownDialog.selected?.editable === true && playlistList.count > 0
+                    onClicked: scheduledStart.openStart(rundownDialog.selected)
                 }
                 ActionButton {
                     text: "Remove start"
-                    enabled: rundownList.currentIndex >= 0 && rundownList.currentIndex < rundownList.count
-                    onClicked: studio.removeRundownStart(studio.rundownStarts[rundownList.currentIndex].id)
+                    enabled: rundownDialog.selected !== null
+                    onClicked: studio.removeRundownStart(rundownDialog.selected.id)
                 }
             }
         }
@@ -2674,14 +3425,28 @@ ApplicationWindow {
         objectName: "liveforgeScheduledStart"
         anchors.centerIn: parent
         width: 520
-        title: "Schedule a playlist start"
+        title: original ? "Edit playlist start" : "Schedule a playlist start"
         modal: true
         property string error: ""
+        property var original: null
+        function openStart(entry) {
+            original = entry
+            open()
+        }
         onOpened: {
-            scheduledClip.currentIndex = Math.max(0, playlistList.currentIndex)
-            scheduledTime.text = Qt.formatDateTime(new Date(Date.now() + 60000), "yyyy-MM-dd HH:mm:ss")
-            scheduledZone.text = studio.rundownDefaultZone()
+            scheduledClip.currentIndex = original ? original.clipIndex : Math.max(0, playlistList.currentIndex)
+            scheduledTime.text = original ? original.local : Qt.formatDateTime(new Date(Date.now() + 60000), "yyyy-MM-dd HH:mm:ss")
+            scheduledZone.text = original ? original.zone : studio.rundownDefaultZone()
+            scheduledOccurrence.currentIndex = original ? original.occurrence : 0
+            scheduledMode.currentIndex = original?.hard ? 1 : 0
+            scheduledGrace.value = original?.grace ?? 30
             error = ""
+            if (original && scheduledClip.currentIndex >= 0) {
+                scheduledTime.forceActiveFocus()
+                scheduledTime.selectAll()
+            } else {
+                scheduledClip.forceActiveFocus()
+            }
         }
         contentItem: GridLayout {
             columns: 2
@@ -2747,12 +3512,12 @@ ApplicationWindow {
                 onClicked: scheduledStart.reject()
             }
             ActionButton {
-                text: "Add start"
+                text: scheduledStart.original ? "Save start" : "Add start"
                 accent: true
                 onClicked: {
                     scheduledStart.error = studio.addRundownStart(scheduledClip.currentIndex,
                         scheduledTime.text, scheduledZone.text, scheduledOccurrence.currentIndex,
-                        scheduledMode.currentIndex === 1, scheduledGrace.value)
+                        scheduledMode.currentIndex === 1, scheduledGrace.value, scheduledStart.original?.id ?? "")
                     if (!scheduledStart.error)
                         scheduledStart.accept()
                 }
@@ -2894,6 +3659,163 @@ ApplicationWindow {
         }
     }
     Dialog {
+        id: remoteDialog
+        anchors.centerIn: parent
+        width: Math.min(540, window.width - 40)
+        title: "Remote control"
+        standardButtons: Dialog.Close
+        property url certificate
+        property url privateKey
+        property string error: ""
+        onOpened: error = ""
+
+        contentItem: ColumnLayout {
+            spacing: 9
+            RowLayout {
+                Layout.fillWidth: true
+                ComboBox {
+                    id: remoteScope
+                    Layout.fillWidth: true
+                    enabled: !remoteControl.running
+                    model: ["This computer", "Local network (HTTPS)"]
+                    Accessible.name: "Remote access scope"
+                }
+                SpinBox {
+                    id: remotePort
+                    enabled: !remoteControl.running
+                    from: 1024
+                    to: 65535
+                    value: 8765
+                    editable: true
+                    Accessible.name: "Remote control port"
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: remoteScope.currentIndex === 1 && !remoteControl.running
+                ActionButton {
+                    compact: true
+                    text: remoteDialog.certificate.toString() ? "Replace certificate…" : "Choose certificate…"
+                    onClicked: remoteCertificateDialog.open()
+                }
+                ActionButton {
+                    compact: true
+                    text: remoteDialog.privateKey.toString() ? "Replace private key…" : "Choose private key…"
+                    onClicked: remotePrivateKeyDialog.open()
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: remoteScope.currentIndex === 1 && !remoteControl.running
+                text: "Use a trusted PEM certificate and an unencrypted RSA or EC key."
+                color: window.dim
+                wrapMode: Text.WordWrap
+            }
+            ActionButton {
+                compact: true
+                accent: !remoteControl.running
+                live: remoteControl.running
+                text: remoteControl.running ? "Stop remote control" : "Start remote control"
+                onClicked: {
+                    remoteDialog.error = ""
+                    if (remoteControl.running)
+                        remoteControl.stop()
+                    else
+                        remoteDialog.error = remoteControl.start(remotePort.value, remoteScope.currentIndex === 1,
+                                                                 remoteDialog.certificate, remoteDialog.privateKey)
+                }
+            }
+            Repeater {
+                model: remoteControl.addresses
+                delegate: EditorField {
+                    required property string modelData
+                    Layout.fillWidth: true
+                    readOnly: true
+                    text: modelData
+                    Accessible.name: "Remote panel address"
+                }
+            }
+            Label { visible: remoteControl.running; text: "Access code"; color: window.dim }
+            EditorField {
+                Layout.fillWidth: true
+                visible: remoteControl.running
+                readOnly: true
+                text: remoteControl.token
+                Accessible.name: "Remote panel access code"
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: remoteDialog.error.length > 0
+                text: remoteDialog.error
+                color: window.red
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+    FileDialog {
+        id: overlayDataPicker
+        property int slot: -1
+        property int layoutIndex: 0
+        title: "Link a title data file"
+        nameFilters: ["Title data (*.json *.csv)"]
+        onAccepted: {
+            if (studio.linkOverlayData(slot, layoutIndex, selectedFile) && overlayDesk.slot === slot)
+                overlayDesk.loadChannel()
+        }
+    }
+    FileDialog {
+        id: remoteCertificateDialog
+        title: "Choose the TLS certificate"
+        nameFilters: ["PEM certificate (*.pem *.crt)", "All files (*)"]
+        onAccepted: remoteDialog.certificate = selectedFile
+    }
+    FileDialog {
+        id: remotePrivateKeyDialog
+        title: "Choose the TLS private key"
+        nameFilters: ["PEM private key (*.pem *.key)", "All files (*)"]
+        onAccepted: remoteDialog.privateKey = selectedFile
+    }
+
+    Dialog {
+        id: lumaScope
+        objectName: "liveforgeLumaScope"
+        anchors.centerIn: parent
+        width: Math.min(535, window.width - 40)
+        title: "Luma histogram"
+        standardButtons: Dialog.Close
+        contentItem: ColumnLayout {
+            spacing: 8
+            ComboBox {
+                id: scopeSource
+                model: ["Preview", "Program"]
+                Accessible.name: "Histogram source"
+            }
+            Loader {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 185
+                active: lumaScope.visible
+                sourceComponent: VideoMonitor {
+                    histogram: true
+                    program: scopeSource.currentIndex === 1
+                    Accessible.name: "Luma distribution"
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "0"; color: window.dim }
+                Item { Layout.fillWidth: true }
+                Label { text: "64"; color: window.dim }
+                Item { Layout.fillWidth: true }
+                Label { text: "128"; color: window.dim }
+                Item { Layout.fillWidth: true }
+                Label { text: "192"; color: window.dim }
+                Item { Layout.fillWidth: true }
+                Label { text: "255"; color: window.dim }
+            }
+        }
+    }
+
+    Dialog {
         id: micDialog
         objectName: "liveforgeAudioMixer"
         anchors.centerIn: parent
@@ -2927,6 +3849,24 @@ ApplicationWindow {
                     Accessible.name: "Master volume"
                     onMoved: studio.setGain(value)
                 }
+            }
+            RowLayout {
+                Label {
+                    text: "Program audio delay"
+                    Accessible.description: "Audio compensation for recording and streaming"
+                }
+                SpinBox {
+                    from: 0
+                    to: 500
+                    value: studio.programAudioDelay
+                    editable: true
+                    enabled: !window.programRecording && !window.backupRecording
+                             && !studio.streaming && !window.srtOutputActive
+                    Accessible.name: "Program audio delay in milliseconds"
+                    onValueModified: studio.programAudioDelay = value
+                }
+                Label { text: "ms"; color: window.dim }
+                Item { Layout.fillWidth: true }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: window.edge }
             Repeater {
@@ -3341,7 +4281,7 @@ ApplicationWindow {
             const ready = ["Clip playing", "Clip paused"]
             const candidates = []
             if (!studio.playlistRunning && ready.includes(studio.sourceState))
-                candidates.push({name: "Clip", slot: 2})
+                candidates.push({name: window.inputLabel(2), slot: 2})
             studio.cameraInputs.forEach((camera, index) => {
                 if (camera.state === "Ready")
                     candidates.push({name: window.inputLabel(3 + index), slot: 3 + index})
@@ -3465,20 +4405,154 @@ ApplicationWindow {
         id: srtDialog
         anchors.centerIn: parent
         width: 420
-        title: "SRT destination"
+        title: "SRT output"
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAccepted: {
-            studio.sendSrt(srtDestination.text)
+            studio.sendSrtMode(srtDestination.text, srtMode.currentValue)
             srtDestination.clear()
         }
         onRejected: srtDestination.clear()
-        contentItem: TextField {
-            id: srtDestination
-            placeholderText: "srt://host:port"
-            echoMode: TextInput.Password
-            Accessible.name: "SRT caller destination URL"
+        contentItem: ColumnLayout {
+            TextField {
+                id: srtDestination
+                Layout.fillWidth: true
+                placeholderText: srtMode.currentValue === "listener" ? "srt://127.0.0.1:7001"
+                    : srtMode.currentValue === "rendezvous" ? "srt://host:port?localport=7001" : "srt://host:port"
+                echoMode: TextInput.Password
+                Accessible.name: srtMode.currentValue === "listener" ? "SRT bind URL" : "SRT destination URL"
+            }
+            ComboBox {
+                id: srtMode
+                Layout.fillWidth: true
+                textRole: "label"
+                valueRole: "mode"
+                Accessible.name: "SRT connection mode"
+                model: [
+                    {label: "Caller", mode: "caller"},
+                    {label: "Listener", mode: "listener"},
+                    {label: "Rendezvous", mode: "rendezvous"}
+                ]
+            }
         }
     }
+
+    Dialog {
+        id: productionCheck
+        anchors.centerIn: parent
+        width: Math.min(660, window.width - 40)
+        height: Math.min(525, window.height - 52)
+        title: "Prepare production"
+        standardButtons: Dialog.Close
+        property var checks: []
+        property var unavailableMedia: []
+        property var storage: ({})
+        property url folder
+        function refresh() {
+            checks = studio.runtimeChecks()
+            unavailableMedia = studio.checkMediaFiles().filter(item => !item.ready)
+            storage = folder.toString() ? studio.recordingStorage(folder, checkRecorders.value, checkProfile.currentIndex) : ({})
+        }
+        onOpened: refresh()
+
+        contentItem: ScrollView {
+            id: productionScroll
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ColumnLayout {
+                width: productionScroll.availableWidth
+                spacing: 10
+                Label {
+                    Layout.fillWidth: true
+                    text: "Project media"
+                    font.weight: Font.DemiBold
+                    color: window.ink
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: productionCheck.unavailableMedia.length ? "Unavailable files" : "No unavailable files reported"
+                    color: productionCheck.unavailableMedia.length ? window.red : window.dim
+                }
+                Repeater {
+                    model: productionCheck.unavailableMedia
+                    delegate: Label {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        text: modelData.role + " · " + modelData.path
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                        color: window.dim
+                        font.pixelSize: 12
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: "Recording storage"
+                    font.weight: Font.DemiBold
+                    color: window.ink
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    ActionButton {
+                        compact: true
+                        text: "Choose folder…"
+                        onClicked: productionFolder.open()
+                    }
+                    ComboBox {
+                        id: checkProfile
+                        Layout.fillWidth: true
+                        model: studio.recordingProfiles
+                        Accessible.name: "Recording profile for the estimate"
+                        onActivated: productionCheck.refresh()
+                    }
+                    SpinBox {
+                        id: checkRecorders
+                        from: 1
+                        to: studio.recorderLimit
+                        Accessible.name: "Number of simultaneous recordings"
+                        onValueModified: productionCheck.refresh()
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: productionCheck.storage.error ||
+                          (productionCheck.storage.available === undefined ? "Choose a recording folder to estimate capacity."
+                           : "%1 free · %2 per hour · %3 h %4 min".arg(productionCheck.storage.available)
+                               .arg(productionCheck.storage.perHour).arg(productionCheck.storage.hours)
+                               .arg(productionCheck.storage.minutes))
+                    wrapMode: Text.WordWrap
+                    color: productionCheck.storage.error ? window.red : window.dim
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: "Media runtime"
+                    font.weight: Font.DemiBold
+                    color: window.ink
+                }
+                Repeater {
+                    model: productionCheck.checks
+                    delegate: Label {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        text: modelData.name + " · " + modelData.detail
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WordWrap
+                        color: !modelData.available && modelData.required ? window.red : window.dim
+                    }
+                }
+                ActionButton { compact: true; text: "Refresh"; onClicked: productionCheck.refresh() }
+            }
+        }
+    }
+    FolderDialog {
+        id: productionFolder
+        title: "Choose recording folder"
+        onAccepted: {
+            productionCheck.folder = selectedFolder
+            productionCheck.refresh()
+        }
+    }
+
     Dialog {
         id: systemCheckDialog
         anchors.centerIn: parent
@@ -3565,7 +4639,7 @@ ApplicationWindow {
             ComboBox {
                 id: cameraSlot
                 Layout.fillWidth: true
-                model: ["Camera A", "Camera B"]
+                model: window.sceneInputs.slice(3, 5)
                 Accessible.name: "Camera slot"
                 onActivated: camerasDialog.selectCurrentAudio()
             }

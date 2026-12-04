@@ -47,7 +47,7 @@ def flash_times(frames):
     return [current for previous, current in zip([-10.0, *frames], frames) if current - previous > 0.25]
 
 
-def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False):
+def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0):
     directory.mkdir(parents=True, exist_ok=False)
     clip = directory / "flash-beep.mp4"
     flash = f"gte(t,{first_pulse})*lt(mod(t-{first_pulse},{period}),0.13)"
@@ -62,8 +62,9 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     iso_options = ["--iso", str(directory / "clip-iso.mkv"), "--iso-throughout"] if compare_iso else []
+    delay_options = ["--program-audio-delay", str(audio_delay_ms)] if audio_delay_ms else []
     run(str(binary.resolve()), "--smoke", str(seconds), "--record", str(directory / "sync.mkv"),
-        "--clip", str(clip), *iso_options, env=env, timeout=seconds + 25)
+        "--clip", str(clip), *iso_options, *delay_options, env=env, timeout=seconds + 25)
     segments = sorted(directory.glob("sync-*.mkv"))
     if not segments:
         raise RuntimeError("No Program recording")
@@ -89,7 +90,7 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
              if event == "end" and next_event == "start"]
     offsets, unmatched_flashes, unmatched_beeps = match_events(flashes, beeps, min(period / 2, 0.5))
     expected = 1 + int((seconds - first_pulse - 3) // period)
-    result = {"seconds": seconds, "period": period, "segments": len(segments),
+    result = {"seconds": seconds, "period": period, "segments": len(segments), "program_audio_delay_ms": audio_delay_ms,
               "first_pulse_seconds": first_pulse,
               "flashes": len(flashes), "beeps": len(beeps), "expected_at_least": expected,
               "unmatched_video_seconds": unmatched_flashes, "unmatched_audio_seconds": unmatched_beeps,
@@ -125,6 +126,7 @@ if __name__ == "__main__":
     parser.add_argument("--first-pulse", type=float, default=3.0,
                         help="First flash/beep in the input, to position pulses near a segment boundary.")
     parser.add_argument("--tolerance-ms", type=float, default=40)
+    parser.add_argument("--program-audio-delay", type=int, default=0, metavar="MS")
     parser.add_argument("--compare-iso", action="store_true",
                         help="Record the input in parallel to locate flashes missing from Program.")
     args = parser.parse_args()
@@ -132,5 +134,8 @@ if __name__ == "__main__":
         parser.error("duration must be 9–7200 seconds and period at least 2 seconds")
     if not 3 <= args.first_pulse <= args.seconds - 3:
         parser.error("first pulse must fall between second 3 and three seconds before the end")
-    offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse, args.compare_iso)
+    if not 0 <= args.program_audio_delay <= 500:
+        parser.error("Program audio delay must be between 0 and 500 ms")
+    offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse,
+                     args.compare_iso, args.program_audio_delay)
     raise SystemExit(max(map(abs, offsets)) > args.tolerance_ms)

@@ -43,6 +43,7 @@ class Studio final : public QObject {
     Q_PROPERTY(bool htmlAvailable READ htmlAvailable CONSTANT)
     Q_PROPERTY(bool screenCaptureAvailable READ screenCaptureAvailable CONSTANT)
     Q_PROPERTY(int fadeMilliseconds READ fadeMilliseconds NOTIFY statusChanged)
+    Q_PROPERTY(int programAudioDelay READ programAudioDelay WRITE setProgramAudioDelay NOTIFY statusChanged)
     Q_PROPERTY(bool blackoutAudio READ blackoutAudio NOTIFY statusChanged)
     Q_PROPERTY(bool blackedOut READ blackedOut NOTIFY statusChanged)
     Q_PROPERTY(QVariantList mediaInputs READ mediaInputs NOTIFY mediaInputsChanged)
@@ -59,6 +60,9 @@ class Studio final : public QObject {
     Q_PROPERTY(int sceneEditorIndex READ sceneEditorIndex NOTIFY sceneChanged)
     Q_PROPERTY(int sceneEditorSlot READ sceneEditorSlot NOTIFY sceneChanged)
     Q_PROPERTY(QVariantList sceneCatalog READ sceneCatalog NOTIFY sceneCatalogChanged)
+    Q_PROPERTY(QStringList builtInInputNames READ builtInInputNames NOTIFY builtInInputNamesChanged)
+    Q_PROPERTY(QStringList multiviewSources READ multiviewSources WRITE setMultiviewSources NOTIFY multiviewSourcesChanged)
+    Q_PROPERTY(QVariantList savedSceneLayouts READ savedSceneLayouts NOTIFY savedSceneLayoutsChanged)
     Q_PROPERTY(QVariantList nestedSceneSources READ nestedSceneSources NOTIFY sceneChanged)
     Q_PROPERTY(int sceneLimit READ sceneLimit CONSTANT)
     Q_PROPERTY(bool sceneEditable READ sceneEditable NOTIFY selectionChanged)
@@ -211,6 +215,7 @@ public:
     Q_INVOKABLE void transformLayer(int layer, int left, int top, int right, int bottom, int rotation);
     Q_INVOKABLE void adjustLayerColor(int layer, int brightness, int contrast, int saturation, int hue, bool bypass);
     Q_INVOKABLE void adjustLayerChroma(int layer, int mode, int angle);
+    Q_INVOKABLE void tuneLayerChroma(int layer, int noiseRadius, int darkSensitivity, int lightSensitivity);
     Q_INVOKABLE void swapLayers();
     Q_INVOKABLE void beginSceneEdit();
     Q_INVOKABLE void endSceneEdit();
@@ -219,8 +224,13 @@ public:
     bool sceneCanUndo() const;
     bool sceneCanRedo() const;
     Q_INVOKABLE void configureScene(int background, int inset, int size, int horizontal, int vertical, int opacity);
+    Q_INVOKABLE bool applyScenePreset(int slot, int preset, int first, int second, int third = -1);
+    Q_INVOKABLE bool saveSceneLayout(int slot, const QString &name);
+    Q_INVOKABLE bool applySavedSceneLayout(int slot, int index, const QVariantList &sources);
     Q_INVOKABLE void toggleBlackout();
     Q_INVOKABLE void configureTransitions(int milliseconds, bool fadeProgramAudio);
+    int programAudioDelay() const { return programAudioDelayMs_; }
+    void setProgramAudioDelay(int milliseconds);
     Q_INVOKABLE int addMediaInput(const QUrl &url, bool load = true);
     Q_INVOKABLE int addScreenInput(bool cursor = true);
     Q_INVOKABLE void shareScreenInput(int slot);
@@ -245,7 +255,7 @@ public:
     Q_INVOKABLE QVariantMap playlistRange(int index) const;
     Q_INVOKABLE bool setPlaylistRange(int index, qint64 inMs, qint64 outMs);
     Q_INVOKABLE QString addRundownStart(int index, const QString &local, const QString &zone,
-                                         int occurrence, bool hard, int graceSeconds);
+                                         int occurrence, bool hard, int graceSeconds, const QString &id = {});
     Q_INVOKABLE void removeRundownStart(const QString &id);
     Q_INVOKABLE QString rundownDefaultZone() const;
     Q_INVOKABLE void movePlaylistClip(int from, int to);
@@ -263,6 +273,9 @@ public:
     Q_INVOKABLE void loadOverlay(const QUrl &url);
     Q_INVOKABLE void setOverlay(bool visible);
     Q_INVOKABLE bool prepareTitle(int slot, int layout, const QString &headline, const QString &detail);
+    Q_INVOKABLE bool linkOverlayData(int slot, int layout, const QUrl &file);
+    Q_INVOKABLE void unlinkOverlayData(int slot);
+    Q_INVOKABLE void followOverlayDataOnAir(int slot, bool follow);
     Q_INVOKABLE bool prepareOverlayInput(int slot, int source, int layout);
     Q_INVOKABLE void previewOverlay(int slot);
     Q_INVOKABLE void clearOverlayPreview();
@@ -294,7 +307,8 @@ public:
     Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false, int profile = 0);
     Q_INVOKABLE void stopIso(int source = -1);
     Q_INVOKABLE void streamTo(const QString &url, bool reconnect = true);
-    Q_INVOKABLE void sendSrt(const QString &url);
+    Q_INVOKABLE void sendSrt(const QString &url, bool listen = false);
+    Q_INVOKABLE void sendSrtMode(const QString &url, const QString &mode);
     Q_INVOKABLE void stopSrt();
     Q_INVOKABLE void stopRecording();
     Q_INVOKABLE void stopBackupRecording();
@@ -310,6 +324,12 @@ public:
     Q_INVOKABLE void relinkMissingFiles(const QUrl &folder);
     Q_INVOKABLE QVariantMap recordingStorage(const QUrl &folder, int recordings, int profile = 0) const;
     Q_INVOKABLE QVariantList runtimeChecks() const;
+    Q_INVOKABLE void renameBuiltInInput(int slot, const QString &name);
+    QStringList builtInInputNames() const;
+    QStringList multiviewSources() const { return multiviewSources_; }
+    void setMultiviewSources(const QStringList &sources);
+    QVariantList savedSceneLayouts() const { return savedSceneLayouts_; }
+    QImage inputThumbnail(int slot);
 
 signals:
     void selectionChanged();
@@ -317,6 +337,9 @@ signals:
     void recoveryChanged();
     void sceneChanged();
     void sceneCatalogChanged();
+    void builtInInputNamesChanged();
+    void multiviewSourcesChanged();
+    void savedSceneLayoutsChanged();
     void mediaInputsChanged();
     void desktopTargetRequested(const QString &inputId, const QVariantList &targets);
     void cameraInputsChanged();
@@ -387,7 +410,17 @@ private:
     struct LayerChroma {
         int mode = 0;
         int angle = 20;
-        bool valid() const { return mode >= 0 && mode <= 2 && angle >= 0 && angle <= 90; }
+        int noiseRadius = 2;
+        int darkSensitivity = 100;
+        int lightSensitivity = 100;
+        bool valid() const
+        {
+            return mode >= 0 && mode <= 3 && angle >= 0 && angle <= 90
+                && noiseRadius >= 0 && noiseRadius <= 64
+                && darkSensitivity >= 0 && darkSensitivity <= 128
+                && lightSensitivity >= 0 && lightSensitivity <= 128;
+        }
+        QVariantMap values() const;
         bool operator==(const LayerChroma &) const = default;
     };
 
@@ -451,6 +484,12 @@ private:
         OverlayCue cue;
         std::unique_ptr<OverlayFeed> live;
         std::unique_ptr<OverlayFeed> pending;
+        struct Data {
+            QString path;
+            QString status;
+            QByteArray snapshot;
+            bool followOnAir = false;
+        } data;
     };
     static constexpr int overlayCount = 8;
     using OverlayCues = std::array<OverlayCue, overlayCount>;
@@ -462,7 +501,10 @@ private:
     bool overlayReferences(int slot) const;
     std::unique_ptr<OverlayFeed> openOverlayFeed(int slot, const OverlayCue &cue, bool preview);
     void closeOverlayFeed(std::unique_ptr<OverlayFeed> &feed);
+    bool stageOverlayChannel(int slot);
     void pollOverlayChannels();
+    void pollOverlayData();
+    QElapsedTimer overlayDataPoll_;
     void resetOverlayChannels(const OverlayCues &cues);
     bool handleOverlayError(GstMessage *message);
     QJsonValue saveOverlayChannels() const;
@@ -626,6 +668,7 @@ private:
     GstElement *monitorTap(int slot, bool afterFader) const;
     void closeMonitor(const QString &state);
     void pullFrame(const char *name, bool program, bool fullResolution = false);
+    static QString thumbnailBranch(const QString &tee, const QString &suffix);
     void finishTake();
     bool applyScene(int index);
     bool connectNestedScene(int scene, int branch, int source);
@@ -633,7 +676,7 @@ private:
     void clearNestedSceneLinks();
     bool sceneSourceAvailable(int slot) const;
     bool sceneContainsSource(int input, int source, bool visibleOnly) const;
-    void applySceneEdit(const SceneLayout &layout);
+    bool applySceneEdit(const SceneLayout &layout);
     void rememberSceneEdit(const SceneLayout &before);
     void restoreSceneEdit(bool redo);
     void discardSceneHistoryForSource(int source);
@@ -707,6 +750,9 @@ private:
     std::optional<SceneLayout> sceneEditStart_;
     int sceneEditorIndex_ = 0;
     std::vector<std::unique_ptr<MediaInput>> mediaInputs_;
+    std::array<QString, 5> builtInInputNames_;
+    QStringList multiviewSources_;
+    QVariantList savedSceneLayouts_;
     QElapsedTimer fade_;
     double mixAmount_ = 1.0;
     QElapsedTimer blackoutFade_;
@@ -715,6 +761,7 @@ private:
     bool blackedOut_ = false;
     bool blackoutAudio_ = true;
     int configuredFadeMilliseconds_ = 350;
+    int programAudioDelayMs_ = 0;
     bool manualFade_ = false;
     int fadeDuration_ = 0;
     int fadeTarget_ = 0;
@@ -790,6 +837,7 @@ private:
     bool playlistRepeat_ = false;
     bool playlistRestoreProgram_ = false;
     bool chromaAvailable_ = false;
+    std::array<std::array<std::atomic_uint, sceneBranchCount>, sceneSlots.size()> lumaKeys_{};
     std::atomic_bool clipChromaActive_{false};
     QString playlistFallbackId_;
     int playlistPreviousSource_ = -1;
@@ -837,12 +885,14 @@ private:
         std::mutex mutex;
         std::atomic_bool cancelled{false};
         std::atomic_bool started{false};
+        std::atomic_int callers{0};
     };
     using SrtTransitionRef = std::shared_ptr<SrtTransition>;
     SrtTransitionRef srtTransition_;
     QElapsedTimer srtProgress_;
     QElapsedTimer srtStatsCheck_;
     quint64 srtBytes_ = 0;
+    bool srtListener_ = false;
     QString streamUrl_;
     bool streamReconnect_ = true;
     int streamRetryCount_ = 0;

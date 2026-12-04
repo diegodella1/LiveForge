@@ -1,5 +1,11 @@
 # Development checkpoint
 
+The 0.33.0 candidate adds SRT listener mode for Program and lets operators edit a pending rundown start while preserving its identity. On Ubuntu 24.04, the extracted DEB passed the recording smoke check. The rundown and six-output loopback checks passed when run separately. The latest verified public installers are 0.32.0. [Validation](validation.md) · [Release plan](../PLAN_EJECUCION.md)
+
+Production acceptance still requires sustained testing and the two-camera desktop workflows on Windows 11 and Ubuntu 24.04.
+
+## Earlier checkpoints
+
 Milestone: M0 in progress, with early M1 and later workflow slices available for local testing. Product target remains PRD 1.2.
 
 - Local source build uses C++20, CMake, Qt Quick and GStreamer.

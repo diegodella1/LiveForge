@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>LiveForge Remote</title>
+    <link rel="stylesheet" href="/panel.css">
+    <script defer src="/panel.js"></script>
+</head>
+<body>
+    <main>
+        <header><h1>LiveForge Remote</h1><p id="connection" role="status">Enter the code shown on the desk.</p></header>
+        <form id="login">
+            <label for="code">Access code</label>
+            <input id="code" type="password" autocapitalize="none" autocomplete="off" required>
+            <button type="submit">Connect</button>
+        </form>
+        <section id="desk" hidden>
+            <div class="monitors">
+                <div class="preview"><span>Preview</span><strong id="preview"></strong></div>
+                <div class="program"><span>Program</span><strong id="program"></strong></div>
+            </div>
+            <div class="actions">
+                <button id="cut">Cut</button><button id="fade">Fade</button>
+                <button id="blackout">Fade to black</button>
+                <button id="nextClip">Next clip</button><button id="scheduleHeld">Hold schedule</button>
+            </div>
+            <h2>Inputs</h2>
+            <div id="sources" class="sources"></div>
+            <details>
+                <summary>MIDI control</summary>
+                <div class="midi">
+                    <button id="midi-enable" type="button">Enable MIDI</button>
+                    <label for="midi-action">Action to learn</label>
+                    <select id="midi-action" disabled></select>
+                    <button id="midi-learn" type="button" disabled>Learn</button>
+                    <label for="midi-bound">Saved bindings</label>
+                    <select id="midi-bound" disabled></select>
+                    <button id="midi-remove" type="button" disabled>Remove binding</button>
+                    <p id="midi-status" role="status"></p>
+                </div>
+            </details>
+            <p id="outputs"></p>
+            <button id="disconnect" type="button">Disconnect</button>
+        </section>
+    </main>
+</body>
+</html>
