@@ -2275,7 +2275,7 @@ ApplicationWindow {
                     model: playlistDialog.fallbackChoices()
                     textRole: "name"
                     valueRole: "id"
-                    currentValue: studio.playlistFallbackId
+                    currentIndex: model.findIndex(choice => choice.id === studio.playlistFallbackId)
                     Accessible.name: "Fallback still when the playlist runs out of playable clips"
                     onActivated: studio.playlistFallbackId = currentValue
                 }
