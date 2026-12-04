@@ -29,6 +29,7 @@ namespace {
 using LiveForgeMedia::video;
 constexpr auto overlayVideo = "video/x-raw,format=BGRA,width=1920,height=1080,framerate=30/1,pixel-aspect-ratio=1/1";
 constexpr int sceneSource = 5;
+constexpr int nestedScenePad = sceneSource;
 constexpr int sourceCount = sceneSource + 1;
 constexpr int frameWidth = 1920;
 constexpr int frameHeight = 1080;
@@ -185,6 +186,7 @@ Studio::~Studio()
         release(camera.pipeline);
     }
     clearMediaInputs();
+    clearNestedSceneLinks();
     release(pipeline_);
     for (auto *device : devices_)
         gst_object_unref(device);
@@ -264,13 +266,16 @@ bool Studio::start()
         const QString mixer = QStringLiteral("scene_mixer_%1").arg(scene);
         const QString output = QStringLiteral("scene_video_%1").arg(scene);
         for (int branch = 0; branch < sceneBranchCount; ++branch) {
+            const auto selector = sceneInputName(scene, branch);
             graph += QStringLiteral(
                 "input-selector name=%1 sync-streams=false "
                 "! valve name=%1_gate drop=true drop-mode=forward-sticky-events "
                 "! videocrop name=%1_crop ! videoflip name=%1_rotate "
                 "! videoscale ! video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1 "
                 "! queue max-size-buffers=3 leaky=downstream ! %2.sink_%3 "
-            ).arg(sceneInputName(scene, branch), mixer, QString::number(branch));
+                "queue name=%1_nested max-size-buffers=3 max-size-bytes=0 max-size-time=0 leaky=downstream "
+                "! %1.sink_%4 "
+            ).arg(selector, mixer, QString::number(branch), QString::number(nestedScenePad));
         }
         graph += QStringLiteral(
             "compositor name=%1 background=black force-live=true ignore-inactive-pads=true "
@@ -517,6 +522,17 @@ QVariantList Studio::sceneCatalog() const
     return catalog;
 }
 
+QVariantList Studio::nestedSceneSources() const
+{
+    QVariantList sources;
+    for (const int index : sceneOrder_) {
+        if (!sceneContainsSource(sceneSlots[index], sceneEditorSlot(), false))
+            sources.append(QVariantMap{{"slot", sceneSlots[index]},
+                                       {"name", tr("Scene · %1").arg(scenes_[index].name)}});
+    }
+    return sources;
+}
+
 int Studio::createScene(int copySlot)
 {
     if (!pipeline_)
@@ -541,8 +557,13 @@ int Studio::createScene(int copySlot)
     }
     available->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     available->active = false;
+    if (!applyScene(index)) {
+        *available = {};
+        applyScene(index);
+        report(tr("The duplicated scene could not connect its nested layers."));
+        return -1;
+    }
     sceneOrder_.append(index);
-    applyScene(index);
     emit sceneCatalogChanged();
     editScene(index);
     return sceneSlots[index];
@@ -556,6 +577,7 @@ void Studio::renameScene(int slot, const QString &name)
         return;
     scenes_[index].name = title;
     emit sceneCatalogChanged();
+    emit sceneChanged();
 }
 
 void Studio::moveScene(int slot, int steps)
@@ -565,6 +587,7 @@ void Studio::moveScene(int slot, int steps)
         return;
     sceneOrder_.move(row, row + steps);
     emit sceneCatalogChanged();
+    emit sceneChanged();
 }
 
 void Studio::removeScene(int slot)
@@ -576,8 +599,13 @@ void Studio::removeScene(int slot)
         report(tr("Take the scene off Program before removing it."));
         return;
     }
+    if (std::any_of(scenes_.begin(), scenes_.end(), [slot](const auto &scene) { return scene.references(slot); })) {
+        report(tr("Remove this scene from the layers that reference it before deleting it."));
+        return;
+    }
     if (preview_ == slot)
         select(blackSource);
+    discardSceneHistoryForSource(slot);
     scenes_[index] = {};
     sceneHistory_[index] = {};
     sceneOrder_.removeOne(index);
@@ -605,20 +633,13 @@ QVariantMap Studio::scene() const
     return sceneValues(scenes_[sceneEditorIndex_].composition);
 }
 
-bool Studio::SceneEntry::contains(int source) const
-{
-    return composition.contains(source) || std::any_of(layers.begin(), layers.end(), [source](const auto &layer) {
-        return layer.source == source && layer.visible && layer.opacity > 0;
-    });
-}
-
 bool Studio::SceneLayout::references(int source) const
 {
     return composition.background == source || composition.inset == source
         || std::any_of(layers.begin(), layers.end(), [source](const auto &layer) { return layer.source == source; });
 }
 
-Studio::Layer Studio::SceneEntry::layerAt(int branch) const
+Studio::Layer Studio::SceneLayout::layerAt(int branch) const
 {
     if (branch == 0)
         return {composition.background, 100, 0, 0, 100, true};
@@ -630,10 +651,62 @@ Studio::Layer Studio::SceneEntry::layerAt(int branch) const
 
 bool Studio::usesSource(int input, int source) const
 {
-    if (input == source)
+    return sceneContainsSource(input, source, true);
+}
+
+bool Studio::sceneContainsSource(int input, int source, bool visibleOnly) const
+{
+    std::array<bool, sceneSlots.size()> visited{};
+    const auto search = [&](const auto &visit, int slot) -> bool {
+        if (slot == source)
+            return true;
+        const int index = sceneIndex(slot);
+        if (index < 0 || scenes_[index].id.isEmpty() || std::exchange(visited[index], true))
+            return false;
+        for (int branch = 0; branch < sceneBranchCount; ++branch) {
+            const auto layer = scenes_[index].layerAt(branch);
+            if (layer.source >= 0 && (!visibleOnly || (layer.visible && layer.opacity > 0))
+                && visit(visit, layer.source)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    return search(search, input);
+}
+
+bool Studio::validSceneGraph(const SceneEntries &scenes)
+{
+    enum class Visit { Pending, Active, Done };
+    std::array<Visit, sceneSlots.size()> marks{};
+    const auto check = [&](const auto &visit, int index) -> bool {
+        if (scenes[index].id.isEmpty() || marks[index] == Visit::Active)
+            return false;
+        if (marks[index] == Visit::Done)
+            return true;
+        marks[index] = Visit::Active;
+        for (int branch = 0; branch < sceneBranchCount; ++branch) {
+            const int child = sceneIndex(scenes[index].layerAt(branch).source);
+            if (child >= 0 && !visit(visit, child))
+                return false;
+        }
+        marks[index] = Visit::Done;
         return true;
-    const auto index = sceneIndex(input);
-    return index >= 0 && scenes_[index].contains(source);
+    };
+    for (int index = 0; index < int(scenes.size()); ++index) {
+        if (!scenes[index].id.isEmpty() && !check(check, index))
+            return false;
+    }
+    return true;
+}
+
+bool Studio::sceneSourceAvailable(int slot) const
+{
+    const int index = sceneIndex(slot);
+    if (index >= 0)
+        return !scenes_[index].id.isEmpty();
+    const auto *input = mediaInput(slot);
+    return (slot >= 0 && slot < sceneSource) || (input && input->bin);
 }
 
 bool Studio::sourceOnAir(int source) const
@@ -644,7 +717,13 @@ bool Studio::sourceOnAir(int source) const
 
 bool Studio::sceneEditable() const
 {
-    return pipeline_ && !sourceOnAir(sceneSlots[sceneEditorIndex_]) && !transitioning();
+    return canEditScene(sceneSlots[sceneEditorIndex_]);
+}
+
+bool Studio::canEditScene(int slot) const
+{
+    const int index = sceneIndex(slot);
+    return pipeline_ && index >= 0 && !scenes_[index].id.isEmpty() && !sourceOnAir(slot) && !transitioning();
 }
 
 void Studio::editScene(int index)
@@ -663,11 +742,7 @@ void Studio::configureScene(int background, int inset, int size, int horizontal,
         report(tr("Take the scene off Program before editing it."));
         return;
     }
-    const auto available = [this](int slot) {
-        const auto *input = mediaInput(slot);
-        return (slot >= 0 && slot < sceneSource) || (input && input->bin);
-    };
-    if (!available(background) || (inset != -1 && !available(inset)))
+    if (!sceneSourceAvailable(background) || (inset != -1 && !sceneSourceAvailable(inset)))
         return;
     SceneLayout layout = scenes_[sceneEditorIndex_];
     layout.composition = {background, inset, std::clamp(size, 10, 65),
@@ -729,8 +804,7 @@ void Studio::configureLayer(int row, int source, int size, int x, int y, int opa
     SceneLayout layout = scenes_[sceneEditorIndex_];
     if (!sceneEditable() || row < 0 || row >= int(layout.layers.size()))
         return;
-    const auto *input = mediaInput(source);
-    if (source < -1 || (source >= sceneSource && (!input || !input->bin)))
+    if (source != -1 && !sceneSourceAvailable(source))
         return;
     layout.layers[row] = {source, std::clamp(size, 10, 100), std::clamp(x, 0, 100),
                      std::clamp(y, 0, 100), std::clamp(opacity, 0, 100), visible};
@@ -789,10 +863,22 @@ void Studio::applySceneEdit(const SceneLayout &layout)
     auto &current = static_cast<SceneLayout &>(scenes_[sceneEditorIndex_]);
     if (current == layout)
         return;
-    if (!sceneEditStart_)
-        rememberSceneEdit(current);
+    auto proposed = scenes_;
+    static_cast<SceneLayout &>(proposed[sceneEditorIndex_]) = layout;
+    if (!validSceneGraph(proposed)) {
+        report(tr("This layer would create a circular scene reference."));
+        return;
+    }
+    const auto previous = current;
     current = layout;
-    applyScene(sceneEditorIndex_);
+    if (!applyScene(sceneEditorIndex_)) {
+        current = previous;
+        applyScene(sceneEditorIndex_);
+        report(tr("Could not connect the nested scene."));
+        return;
+    }
+    if (!sceneEditStart_)
+        rememberSceneEdit(previous);
     emit sceneChanged();
 }
 
@@ -817,9 +903,22 @@ void Studio::restoreSceneEdit(bool redo)
     if (from.isEmpty())
         return;
     auto &current = static_cast<SceneLayout &>(scenes_[sceneEditorIndex_]);
-    to.append(current);
-    current = from.takeLast();
-    applyScene(sceneEditorIndex_);
+    auto proposed = scenes_;
+    static_cast<SceneLayout &>(proposed[sceneEditorIndex_]) = from.last();
+    if (!validSceneGraph(proposed)) {
+        report(tr("This edit would create a circular scene reference."));
+        return;
+    }
+    const auto previous = current;
+    current = from.last();
+    if (!applyScene(sceneEditorIndex_)) {
+        current = previous;
+        applyScene(sceneEditorIndex_);
+        report(tr("Could not restore the nested scene."));
+        return;
+    }
+    from.removeLast();
+    to.append(previous);
     emit sceneChanged();
 }
 
@@ -844,7 +943,7 @@ void Studio::updateSceneActivity(bool refresh)
     for (int index = 0; index < int(scenes_.size()); ++index) {
         auto &entry = scenes_[index];
         const auto slot = sceneSlots[index];
-        const bool active = !entry.id.isEmpty() && (preview_ == slot || sourceOnAir(slot));
+        const bool active = !entry.id.isEmpty() && (usesSource(preview_, slot) || sourceOnAir(slot));
         if (!refresh && active == entry.active)
             continue;
         entry.active = active;
@@ -870,7 +969,71 @@ void Studio::updateSceneActivity(bool refresh)
     }
 }
 
-void Studio::applyScene(int index)
+void Studio::disconnectNestedScene(int scene, int branch)
+{
+    auto &link = nestedSceneLinks_[scene][branch];
+    if (!link.output)
+        return;
+    if (auto *sink = gst_pad_get_peer(link.output)) {
+        gst_pad_unlink(link.output, sink);
+        gst_object_unref(sink);
+    }
+    auto *tee = gst_pad_get_parent_element(link.output);
+    gst_element_release_request_pad(tee, link.output);
+    gst_object_unref(tee);
+    gst_object_unref(link.output);
+    link = {};
+}
+
+void Studio::clearNestedSceneLinks()
+{
+    for (int scene = 0; scene < int(nestedSceneLinks_.size()); ++scene) {
+        for (int branch = 0; branch < sceneBranchCount; ++branch)
+            disconnectNestedScene(scene, branch);
+    }
+}
+
+bool Studio::connectNestedScene(int scene, int branch, int source)
+{
+    auto &link = nestedSceneLinks_[scene][branch];
+    const int child = sceneIndex(source);
+    if (child >= 0 && link.source == source)
+        return true;
+    if (link.output) {
+        const auto selectorName = sceneInputName(scene, branch).toLatin1();
+        auto *selector = element(pipeline_, selectorName.constData());
+        auto *black = gst_element_get_static_pad(selector, "sink_1");
+        g_object_set(selector, "active-pad", black, nullptr);
+        gst_object_unref(black);
+        gst_object_unref(selector);
+        disconnectNestedScene(scene, branch);
+        auto *queue = element(pipeline_, (selectorName + "_nested").constData());
+        gst_element_set_state(queue, GST_STATE_READY);
+        gst_element_sync_state_with_parent(queue);
+        gst_object_unref(queue);
+    }
+    if (child < 0)
+        return true;
+    const auto teeName = QByteArray("scene_video_") + QByteArray::number(child);
+    const auto queueName = sceneInputName(scene, branch).toLatin1() + "_nested";
+    auto *tee = element(pipeline_, teeName.constData());
+    auto *queue = element(pipeline_, queueName.constData());
+    auto *sink = gst_element_get_static_pad(queue, "sink");
+    auto *output = gst_element_request_pad_simple(tee, "src_%u");
+    const bool linked = output && gst_pad_link(output, sink) == GST_PAD_LINK_OK;
+    if (linked) {
+        link = {output, source};
+    } else if (output) {
+        gst_element_release_request_pad(tee, output);
+        gst_object_unref(output);
+    }
+    gst_object_unref(sink);
+    gst_object_unref(queue);
+    gst_object_unref(tee);
+    return linked;
+}
+
+bool Studio::applyScene(int index)
 {
     const auto activate = [this, index](int source, int branch) {
         if (const auto *input = mediaInput(source)) {
@@ -883,13 +1046,17 @@ void Studio::applyScene(int index)
         }
         const auto name = sceneInputName(index, branch).toLatin1();
         auto *selector = element(pipeline_, name.constData());
-        const auto padName = QByteArray("sink_") + QByteArray::number(source);
+        const auto padName = QByteArray("sink_") + QByteArray::number(sceneIndex(source) >= 0 ? nestedScenePad : source);
         auto *pad = gst_element_get_static_pad(selector, padName.constData());
         g_object_set(selector, "active-pad", pad, nullptr);
         gst_object_unref(pad);
         gst_object_unref(selector);
     };
     const auto &entry = scenes_[index];
+    for (int branch = 0; branch < sceneBranchCount; ++branch) {
+        if (!connectNestedScene(index, branch, entry.layerAt(branch).source))
+            return false;
+    }
     const auto mixer = QByteArray("scene_mixer_") + QByteArray::number(index);
     auto *compositor = element(pipeline_, mixer.constData());
     // Empty slots must not generate forced-live 1080p frames.
@@ -962,6 +1129,7 @@ void Studio::applyScene(int index)
     }
     gst_object_unref(compositor);
     updateSceneActivity(true);
+    return true;
 }
 
 void Studio::setAuxiliarySend(int slot, bool enabled)
@@ -1139,27 +1307,28 @@ void Studio::configureInputAudio(int slot, double gain, bool muted, bool follow)
     emit audioSettingsChanged();
 }
 
-GstElement *Studio::monitorMeter(int slot) const
+GstElement *Studio::monitorTap(int slot, bool afterFader) const
 {
     if (!pipeline_)
         return nullptr;
     if (slot == microphoneAudioSlot && mic_ && micState_ == tr("Live"))
-        return element(pipeline_, "mic_meter");
+        return element(pipeline_, afterFader ? "mic_volume" : "mic_meter");
     if (slot == clipSource && clip_)
-        return element(pipeline_, "clip_meter");
+        return element(pipeline_, afterFader ? "clip_volume" : "clip_meter");
     if (slot >= firstCamera && slot < sceneSource && camera_[slot - firstCamera].sound)
-        return element(pipeline_, qPrintable(QStringLiteral("camera_audio_meter_%1").arg(slot - firstCamera)));
+        return element(pipeline_, qPrintable((afterFader ? QStringLiteral("camera_audio_gate_%1")
+                                                        : QStringLiteral("camera_audio_meter_%1")).arg(slot - firstCamera)));
     if (const auto *input = mediaInput(slot); input && input->hasAudio() && input->decoder && input->audioMeter)
-        return GST_ELEMENT(gst_object_ref(input->audioMeter));
+        return GST_ELEMENT(gst_object_ref(afterFader ? input->gain : input->audioMeter));
     return nullptr;
 }
 
-void Studio::listenTo(int slot)
+void Studio::listenTo(int slot, bool afterFader)
 {
-    if (monitor_ && monitorSource_ == slot)
+    if (monitor_ && monitorSource_ == slot && monitorAfterFader_ == afterFader)
         stopListening();
     else
-        startMonitor(slot, false);
+        startMonitor(slot, afterFader, false);
 }
 
 QString Studio::monitorOutputName() const
@@ -1187,21 +1356,21 @@ void Studio::selectMonitorOutput(int index)
     emit monitorChanged();
 }
 
-bool Studio::probeMonitor(int slot)
+bool Studio::probeMonitor(int slot, bool afterFader)
 {
-    return startMonitor(slot, true);
+    return startMonitor(slot, afterFader, true);
 }
 
-bool Studio::startMonitor(int slot, bool probe)
+bool Studio::startMonitor(int slot, bool afterFader, bool probe)
 {
-    auto *meter = monitorMeter(slot);
-    if (!meter) {
+    auto *tap = monitorTap(slot, afterFader);
+    if (!tap) {
         report(tr("Load this source and enable its audio before listening."));
         return false;
     }
     closeMonitor(tr("Idle"));
-    monitorPad_ = gst_element_get_static_pad(meter, "src");
-    gst_object_unref(meter);
+    monitorPad_ = gst_element_get_static_pad(tap, "src");
+    gst_object_unref(tap);
 #if defined(Q_OS_LINUX)
     const auto device = QStringLiteral("pulsesink");
 #elif defined(Q_OS_WIN)
@@ -1250,8 +1419,7 @@ bool Studio::startMonitor(int slot, bool probe)
         report(tr("The selected monitoring device could not be opened."));
         return false;
     }
-    // Listen before the channel's trim, mute and follow-video gates. The nonblocking
-    // bridge keeps a failed or slow audio device off the production pipelines.
+    // The nonblocking bridge keeps a failed or slow audio device off the production pipelines.
     auto *input = element(monitor_, "listen_input");
     monitorProbeId_ = gst_pad_add_probe(monitorPad_, GST_PAD_PROBE_TYPE_BUFFER,
         +[](GstPad *pad, GstPadProbeInfo *info, gpointer data) {
@@ -1269,6 +1437,7 @@ bool Studio::startMonitor(int slot, bool probe)
             return GST_PAD_PROBE_OK;
         }, input, +[](gpointer data) { gst_object_unref(data); });
     monitorSource_ = slot;
+    monitorAfterFader_ = afterFader;
     monitorState_ = tr("Starting");
     monitorOpening_.start();
     emit monitorChanged();
@@ -1288,6 +1457,7 @@ void Studio::closeMonitor(const QString &state)
     release(monitor_);
     monitorOpening_.invalidate();
     monitorSource_ = -2;
+    monitorAfterFader_ = false;
     monitorState_ = state;
     monitorPeak_ = 0;
     emit monitorChanged();
@@ -1316,11 +1486,11 @@ void Studio::pollMonitor()
 {
     if (!monitor_)
         return;
-    auto *meter = monitorMeter(monitorSource_);
+    auto *tap = monitorTap(monitorSource_, monitorAfterFader_);
     auto *origin = gst_pad_get_parent_element(monitorPad_);
-    const bool sameSource = meter && meter == origin;
-    if (meter)
-        gst_object_unref(meter);
+    const bool sameSource = tap && tap == origin;
+    if (tap)
+        gst_object_unref(tap);
     if (origin)
         gst_object_unref(origin);
     if (!sameSource) {
@@ -2229,7 +2399,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder) const
                           {"path", address.isLocalFile() ? relative(input->path) : input->path},
                           {"loaded", input->loaded},
                           {"audio", QJsonObject::fromVariantMap(audioValues(input->audio))},
-                          {"kind", input->screen ? "screen" : input->web ? "web" : input->image ? "image" : "video"}};
+                          {"kind", input->screen ? "screen" : input->network ? "network" :
+                                   input->web ? "web" : input->image ? "image" : "video"}};
         if (input->screen)
             entry.insert("showCursor", input->screenCursor);
         inputs.append(entry);
@@ -2237,16 +2408,23 @@ QByteArray Studio::serializeProject(const QDir *projectFolder) const
     const auto serializeScene = [this](const SceneEntry &entry) {
         const auto &composition = entry.composition;
         auto settings = QJsonObject::fromVariantMap(sceneValues(composition));
-        if (const auto *input = mediaInput(composition.background))
-            settings.insert("backgroundInputId", input->id);
-        if (const auto *input = mediaInput(composition.inset))
-            settings.insert("insetInputId", input->id);
+        const auto storeSource = [this](QJsonObject &item, int slot, const QString &field, int fallback,
+                                        const QString &inputId, const QString &sceneId) {
+            const int nested = sceneIndex(slot);
+            if (nested >= 0) {
+                item.insert(field, fallback);
+                item.insert(sceneId, scenes_[nested].id);
+            } else if (const auto *input = mediaInput(slot)) {
+                item.insert(inputId, input->id);
+            }
+        };
+        storeSource(settings, composition.background, "background", blackSource, "backgroundInputId", "backgroundSceneId");
+        storeSource(settings, composition.inset, "inset", -1, "insetInputId", "insetSceneId");
         QJsonArray layers;
         const auto values = layerValues(entry.layers);
         for (qsizetype i = 0; i < values.size(); ++i) {
             auto item = QJsonObject::fromVariantMap(values[i].toMap());
-            if (const auto *input = mediaInput(entry.layers[i].source))
-                item.insert("inputId", input->id);
+            storeSource(item, entry.layers[i].source, "source", -1, "inputId", "sceneId");
             layers.append(item);
         }
         QJsonArray transforms;
@@ -2428,12 +2606,14 @@ bool Studio::readProject(const QUrl &url, bool recover)
         const auto loaded = item.value("loaded");
         const auto kind = item.value("kind");
         const bool screen = kind.toString() == "screen";
+        const bool network = kind.toString() == "network";
         if (!validMediaSlot(slot) || QUuid(id).isNull()
             || (screen ? !path.isEmpty() : path.isEmpty()) || name.isEmpty() || name.size() > 80
             || (!loaded.isUndefined() && !loaded.isBool())
-            || (!kind.isUndefined() && !screen && kind.toString() != "video"
+            || (!kind.isUndefined() && !screen && !network && kind.toString() != "video"
                 && kind.toString() != "image" && kind.toString() != "web")
             || (kind.toString() == "web" && !isRemotePage(QUrl(path)) && !isHtmlFile(path))
+            || (network && !isNetworkStream(QUrl(path)))
             || std::any_of(restoredInputs.begin(), restoredInputs.end(), [&](const auto &input) {
                 return input->slot == slot || QUuid(input->id) == QUuid(id);
             })) {
@@ -2450,9 +2630,10 @@ bool Studio::readProject(const QUrl &url, bool recover)
         }
         input->web = kind.toString() == "web";
         input->screen = screen;
+        input->network = network;
         input->screenCursor = item.value("showCursor").toBool(true);
         if (!screen)
-            input->path = input->web && isRemotePage(QUrl(path)) ? path : projectFolder.absoluteFilePath(path);
+            input->path = network || (input->web && isRemotePage(QUrl(path))) ? path : projectFolder.absoluteFilePath(path);
         input->image = kind.isUndefined() ? isImageFile(path) : kind.toString() == "image";
         input->loaded = loaded.toBool(true);
         if (input->loaded && ++loadedMedia > maxLoadedMedia) {
@@ -2493,18 +2674,34 @@ bool Studio::readProject(const QUrl &url, bool recover)
         }
         restoredPlaylist.append(projectFolder.absoluteFilePath(entry.toString()));
     }
-    auto restored = std::array<SceneEntry, sceneSlots.size()>{};
+    SceneEntries restored{};
+    const auto resolveLayer = [&](const QJsonValue &sceneIdentifier, const QJsonValue &inputIdentifier, int legacy) {
+        if (sceneIdentifier.isUndefined())
+            return sceneIndex(legacy) < 0 ? resolveSource(inputIdentifier, legacy) : -2;
+        const QUuid id(sceneIdentifier.toString());
+        if (id.isNull() || !inputIdentifier.isUndefined())
+            return -2;
+        const auto found = std::find_if(restored.begin(), restored.end(), [&id](const auto &scene) {
+            return QUuid(scene.id) == id;
+        });
+        return found == restored.end() ? -2 : sceneSlots[found - restored.begin()];
+    };
+    const auto validLayerSource = [&](int source) {
+        return source >= 0 && (source < sceneSource || sceneIndex(source) >= 0 || restoredSource(source));
+    };
     const auto parseScene = [&](const QJsonObject &record, SceneEntry &entry) {
         const auto sceneValue = record.value("scene");
         const auto savedScene = sceneValue.toObject();
         auto &restoredScene = entry.composition;
         if (!sceneValue.isUndefined()) {
-            restoredScene = {resolveSource(savedScene.value("backgroundInputId"), savedScene.value("background").toInt(-1)),
-                             resolveSource(savedScene.value("insetInputId"), savedScene.value("inset").toInt(-2)),
+            restoredScene = {resolveLayer(savedScene.value("backgroundSceneId"), savedScene.value("backgroundInputId"),
+                                          savedScene.value("background").toInt(-1)),
+                             resolveLayer(savedScene.value("insetSceneId"), savedScene.value("insetInputId"),
+                                          savedScene.value("inset").toInt(-2)),
                              savedScene.value("size").toInt(-1), savedScene.value("horizontal").toInt(-1),
                              savedScene.value("vertical").toInt(-1), savedScene.value("opacity").toInt(-1)};
-            if (restoredScene.background < 0 || (restoredScene.background >= sceneSource && !restoredSource(restoredScene.background))
-                || restoredScene.inset < -1 || (restoredScene.inset >= sceneSource && !restoredSource(restoredScene.inset))
+            if (!validLayerSource(restoredScene.background)
+                || (restoredScene.inset != -1 && !validLayerSource(restoredScene.inset))
                 || restoredScene.size < 10 || restoredScene.size > 65
                 || restoredScene.horizontal < 0 || restoredScene.horizontal > 100
                 || restoredScene.vertical < 0 || restoredScene.vertical > 100
@@ -2520,10 +2717,10 @@ bool Studio::readProject(const QUrl &url, bool recover)
         }
         for (qsizetype i = 0; i < layerValues.size(); ++i) {
             const auto item = layerValues[i].toObject();
-            Layer layer{resolveSource(item.value("inputId"), item.value("source").toInt(-2)),
+            Layer layer{resolveLayer(item.value("sceneId"), item.value("inputId"), item.value("source").toInt(-2)),
                         item.value("size").toInt(-1), item.value("x").toInt(-1), item.value("y").toInt(-1),
                         item.value("opacity").toInt(-1), item.value("visible").toBool()};
-            if (layer.source < -1 || (layer.source >= sceneSource && !restoredSource(layer.source))
+            if ((layer.source != -1 && !validLayerSource(layer.source))
                 || layer.size < 10 || layer.size > 100 || layer.x < 0 || layer.x > 100
                 || layer.y < 0 || layer.y > 100 || layer.opacity < 0 || layer.opacity > 100
                 || !item.value("visible").isBool()) {
@@ -2573,7 +2770,7 @@ bool Studio::readProject(const QUrl &url, bool recover)
             const QUuid id(item.value("id").toString());
             const auto name = item.value("name").toString().trimmed();
             if (index < 0 || restoredOrder.contains(index) || id.isNull() || sceneIds.contains(id)
-                || name.isEmpty() || name.size() > sceneNameLimit || !parseScene(item, restored[index])) {
+                || name.isEmpty() || name.size() > sceneNameLimit) {
                 report(tr("Invalid scene configuration."));
                 return false;
             }
@@ -2582,6 +2779,16 @@ bool Studio::readProject(const QUrl &url, bool recover)
             restoredOrder.append(index);
             sceneIds.append(id);
         }
+        for (qsizetype row = 0; row < sceneRecords.size(); ++row) {
+            if (!parseScene(sceneRecords[row].toObject(), restored[restoredOrder[row]])) {
+                report(tr("Invalid scene configuration."));
+                return false;
+            }
+        }
+    }
+    if (!validSceneGraph(restored)) {
+        report(tr("The project contains a circular scene reference."));
+        return false;
     }
     const auto previewSceneId = project.value("previewSceneId");
     if (!previewSceneId.isUndefined()) {
@@ -2670,6 +2877,10 @@ bool Studio::readProject(const QUrl &url, bool recover)
     }
     emit mediaInputsChanged();
     resetOverlayChannels(restoredOverlays);
+    for (int index = 0; index < int(scenes_.size()); ++index) {
+        for (int branch = 0; branch < sceneBranchCount; ++branch)
+            connectNestedScene(index, branch, blackSource);
+    }
     scenes_ = restored;
     sceneHistory_ = {};
     isolated_ = {};
@@ -3691,6 +3902,7 @@ void Studio::tick()
             stopBrowser();
             resetOverlayChannels({});
             clearMediaInputs();
+            clearNestedSceneLinks();
             release(pipeline_);
             emit fatalError();
             return;

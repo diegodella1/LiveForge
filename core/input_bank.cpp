@@ -108,23 +108,35 @@ bool Studio::isRemotePage(const QUrl &url)
         && url.userInfo().isEmpty() && (url.port() == -1 || url.port() == 443);
 }
 
+bool Studio::isNetworkStream(const QUrl &url)
+{
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
+        || url.hasFragment() || url.hasQuery())
+        return false;
+    if (url.scheme() == "rtsp")
+        return url.port(554) > 0;
+    return url.scheme() == "srt" && url.port() > 0 && url.path().isEmpty();
+}
+
 bool Studio::setMediaLocation(MediaInput &input, const QUrl &url)
 {
     const bool remote = isRemotePage(url);
+    const bool network = isNetworkStream(url);
     const QFileInfo file(url.toLocalFile());
-    if (!remote && (!url.isLocalFile() || !file.isFile() || !file.isReadable())) {
-        report(tr("Choose a readable local file or a public HTTPS page."));
+    if (!remote && !network && (!url.isLocalFile() || !file.isFile() || !file.isReadable())) {
+        report(tr("Choose a readable local file, a public HTTPS page or a valid network stream address."));
         return false;
     }
-    input.path = remote ? QString::fromUtf8(url.toEncoded()) : file.absoluteFilePath();
-    input.web = remote || isHtmlFile(input.path);
-    input.image = !input.web && isImageFile(input.path);
+    input.path = remote || network ? QString::fromUtf8(url.toEncoded()) : file.absoluteFilePath();
+    input.network = network;
+    input.web = remote || (!network && isHtmlFile(input.path));
+    input.image = !network && !input.web && isImageFile(input.path);
     return true;
 }
 
 QUrl Studio::mediaUrl(const MediaInput &input)
 {
-    if (input.web && isRemotePage(QUrl(input.path)))
+    if (input.network || (input.web && isRemotePage(QUrl(input.path))))
         return QUrl(input.path);
     return QUrl::fromLocalFile(input.path);
 }
@@ -179,8 +191,10 @@ QVariantList Studio::mediaInputs() const
                                   {"state", input->state},
                                   {"replacing", bool(input->replacement)}, {"path", input->path},
                                   {"image", input->image}, {"web", input->web}, {"screen", input->screen},
+                                  {"network", input->network},
                                   {"loaded", input->loaded},
-                                  {"available", input->bin && input->decoder}});
+                                  {"available", input->bin && input->decoder
+                                       && (!input->network || input->state == tr("Receiving"))}});
     }
     return result;
 }
@@ -190,7 +204,7 @@ bool Studio::attachMediaInput(MediaInput &input)
     const auto videoChannel = channel(input.channelToken, 'v');
     const auto audioChannel = channel(input.channelToken, 'a');
     auto graph = QStringLiteral(
-        "intervideosrc channel=%1 timeout=18446744073709551615 ! %2 ! tee name=image allow-not-linked=true "
+        "intervideosrc channel=%1 timeout=%5 ! %2 ! tee name=image allow-not-linked=true "
         "image. ! queue name=main_out max-size-buffers=3 leaky=downstream "
         "image. ! queue name=preview_out max-size-buffers=2 leaky=downstream "
         "interaudiosrc channel=%3 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
@@ -198,7 +212,8 @@ bool Studio::attachMediaInput(MediaInput &input)
         "audio_routes. ! volume name=input_gain mute=true ! queue name=audio_out max-size-time=200000000 leaky=downstream "
         "audio_routes. ! volume name=auxiliary_gain mute=true ! queue name=aux_out max-size-time=200000000 leaky=downstream "
     ).arg(videoChannel, QString::fromLatin1(input.hasAlpha() ? imageVideo : LiveForgeMedia::video),
-          audioChannel, QString::fromLatin1(LiveForgeMedia::audio));
+          audioChannel, QString::fromLatin1(LiveForgeMedia::audio),
+          input.network ? QStringLiteral("1000000000") : QStringLiteral("18446744073709551615"));
 
     QStringList outputs{"main_out", "preview_out"};
     QStringList targets{"mix", "preview"};
@@ -295,6 +310,8 @@ void Studio::openMediaInput(MediaInput &input)
     input.browser.reset();
     closeDecoder(input.decoder);
     input.receivedPicture.store(false, std::memory_order_relaxed);
+    input.lastNetworkPicture.store(0, std::memory_order_relaxed);
+    input.networkTimer.invalidate();
     input.loadError.clear();
     if (input.screen) {
         input.state = tr("Choose screen");
@@ -333,7 +350,14 @@ void Studio::openMediaInput(MediaInput &input)
         return;
     }
     auto *reader = gst_bin_get_by_name(GST_BIN(input.decoder), "decoder");
-    const auto uri = QUrl::fromLocalFile(input.path).toEncoded();
+    const auto url = mediaUrl(input);
+    if (input.network && url.scheme() == "rtsp") {
+        g_signal_connect(reader, "source-setup", G_CALLBACK(+[](GstElement *, GstElement *source, gpointer) {
+            gst_util_set_object_arg(G_OBJECT(source), "protocols", "tcp");
+            g_object_set(source, "tcp-timeout", guint64{4000000}, "latency", guint{300}, nullptr);
+        }), nullptr);
+    }
+    const auto uri = url.toEncoded();
     g_object_set(reader, "uri", uri.constData(), nullptr);
     gst_object_unref(reader);
     auto *picture = gst_bin_get_by_name(GST_BIN(input.decoder), "picture");
@@ -353,7 +377,9 @@ void Studio::openMediaInput(MediaInput &input)
     gst_object_unref(pad);
     gst_object_unref(picture);
     watchMediaPicture(input);
-    input.state = tr("Loading");
+    input.state = input.network ? tr("Connecting") : tr("Loading");
+    if (input.network)
+        input.networkTimer.start();
     if (gst_element_set_state(input.decoder, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
         closeDecoder(input.decoder);
         input.state = tr("Error");
@@ -374,11 +400,21 @@ void Studio::watchMediaPicture(MediaInput &input)
 {
     auto *sink = gst_bin_get_by_name(GST_BIN(input.decoder), "picture");
     auto *pad = gst_element_get_static_pad(sink, "sink");
-    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
-        +[](GstPad *, GstPadProbeInfo *, gpointer data) {
-            static_cast<std::atomic_bool *>(data)->store(true, std::memory_order_release);
-            return GST_PAD_PROBE_REMOVE;
-        }, &input.receivedPicture, nullptr);
+    if (input.network) {
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
+            +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+                auto &network = *static_cast<MediaInput *>(data);
+                network.lastNetworkPicture.store(gst_util_get_timestamp(), std::memory_order_release);
+                network.receivedPicture.store(true, std::memory_order_release);
+                return GST_PAD_PROBE_OK;
+            }, &input, nullptr);
+    } else {
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
+            +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+                static_cast<std::atomic_bool *>(data)->store(true, std::memory_order_release);
+                return GST_PAD_PROBE_REMOVE;
+            }, &input.receivedPicture, nullptr);
+    }
     gst_object_unref(pad);
     gst_object_unref(sink);
 }
@@ -819,7 +855,8 @@ void Studio::relinkMediaInput(int slot, const QUrl &url)
     auto *input = mediaInput(slot);
     const QFileInfo file(url.toLocalFile());
     const bool remote = isRemotePage(url);
-    if (!input || input->screen || !pipeline_ || (!remote && (!url.isLocalFile() || !file.isFile() || !file.isReadable())))
+    if (!input || input->screen || input->network || !pipeline_
+        || (!remote && (!url.isLocalFile() || !file.isFile() || !file.isReadable())))
         return;
     if (isoActive(slot)) {
         report(tr("Stop the source ISO before relinking it."));
@@ -965,7 +1002,7 @@ void Studio::removeMediaInput(int slot)
 void Studio::playMediaInput(int slot, bool play)
 {
     auto *input = mediaInput(slot);
-    if (!input || !input->bin || !input->hasAudio())
+    if (!input || !input->bin || !input->hasAudio() || input->network)
         return;
     if (play && (!input->decoder || input->state == tr("Ended"))) {
         openMediaInput(*input);
@@ -979,10 +1016,17 @@ void Studio::playMediaInput(int slot, bool play)
 
 bool Studio::pollMediaInput(MediaInput &input)
 {
+    const auto previous = input.state;
+    if (input.network && !input.decoder && input.bin && input.state == tr("Reconnecting")
+        && input.networkTimer.hasExpired(3000)) {
+        openMediaInput(input);
+        if (!transitioning())
+            updateMediaMix(1);
+        return previous != input.state;
+    }
     if (!input.decoder)
         return false;
     auto *bus = gst_element_get_bus(input.decoder);
-    const auto previous = input.state;
     while (auto *message = gst_bus_pop(bus)) {
         const auto type = GST_MESSAGE_TYPE(message);
         if (input.screen && (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS)) {
@@ -1008,7 +1052,7 @@ bool Studio::pollMediaInput(MediaInput &input)
         if (type == GST_MESSAGE_EOS || (type == GST_MESSAGE_APPLICATION
             && gst_structure_has_name(gst_message_get_structure(message), "liveforge-bank-ended"))) {
             input.state = tr("Ended");
-        } else if (!input.web && !input.screen && type == GST_MESSAGE_STATE_CHANGED
+        } else if (!input.web && !input.screen && !input.network && type == GST_MESSAGE_STATE_CHANGED
                    && GST_MESSAGE_SRC(message) == GST_OBJECT(input.decoder)) {
             GstState state;
             GstState pending;
@@ -1019,6 +1063,20 @@ bool Studio::pollMediaInput(MediaInput &input)
         gst_message_unref(message);
     }
     gst_object_unref(bus);
+    if (input.network) {
+        const auto last = input.lastNetworkPicture.load(std::memory_order_acquire);
+        const bool timedOut = last ? gst_util_get_timestamp() - last > 5 * GST_SECOND
+                                   : input.networkTimer.hasExpired(12000);
+        if (input.bin && (input.state == tr("Error") || input.state == tr("Ended") || timedOut)) {
+            closeDecoder(input.decoder);
+            input.networkTimer.restart();
+            input.state = tr("Reconnecting");
+            if (!transitioning())
+                updateMediaMix(1);
+        } else if (input.decoder && last && input.state == tr("Connecting")) {
+            input.state = tr("Receiving");
+        }
+    }
     if (input.screen && input.screenOpening.isValid()) {
         if (input.receivedPicture.load(std::memory_order_acquire)) {
             input.screenOpening.invalidate();

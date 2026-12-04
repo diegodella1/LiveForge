@@ -52,6 +52,7 @@ class Studio final : public QObject {
     Q_PROPERTY(int sceneEditorIndex READ sceneEditorIndex NOTIFY sceneChanged)
     Q_PROPERTY(int sceneEditorSlot READ sceneEditorSlot NOTIFY sceneChanged)
     Q_PROPERTY(QVariantList sceneCatalog READ sceneCatalog NOTIFY sceneCatalogChanged)
+    Q_PROPERTY(QVariantList nestedSceneSources READ nestedSceneSources NOTIFY sceneChanged)
     Q_PROPERTY(int sceneLimit READ sceneLimit CONSTANT)
     Q_PROPERTY(bool sceneEditable READ sceneEditable NOTIFY selectionChanged)
     Q_PROPERTY(bool sceneCanUndo READ sceneCanUndo NOTIFY sceneChanged)
@@ -63,6 +64,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QString microphoneState READ microphoneState NOTIFY statusChanged)
     Q_PROPERTY(QString monitorState READ monitorState NOTIFY monitorChanged)
     Q_PROPERTY(int monitorSource READ monitorSource NOTIFY monitorChanged)
+    Q_PROPERTY(bool monitorAfterFader READ monitorAfterFader NOTIFY monitorChanged)
     Q_PROPERTY(qreal monitorPeak READ monitorPeak NOTIFY monitorLevelChanged)
     Q_PROPERTY(double monitorVolume READ monitorVolume NOTIFY monitorChanged)
     Q_PROPERTY(QString monitorOutputName READ monitorOutputName NOTIFY monitorChanged)
@@ -110,6 +112,7 @@ public:
     int sceneEditorSlot() const { return sceneSlots[sceneEditorIndex_]; }
     int sceneLimit() const { return int(sceneSlots.size()); }
     QVariantList sceneCatalog() const;
+    QVariantList nestedSceneSources() const;
     bool transitioning() const { return fade_.isValid() || manualFade_; }
     bool htmlAvailable() const;
     int fadeMilliseconds() const { return configuredFadeMilliseconds_; }
@@ -121,6 +124,7 @@ public:
     QString microphoneState() const { return micState_; }
     QString monitorState() const { return monitorState_; }
     int monitorSource() const { return monitorSource_; }
+    bool monitorAfterFader() const { return monitorAfterFader_; }
     qreal monitorPeak() const { return monitorPeak_; }
     double monitorVolume() const { return monitorVolume_; }
     QString monitorOutputName() const;
@@ -179,6 +183,8 @@ public:
     Q_INVOKABLE void stopScreenInput(int slot);
     bool screenCaptureAvailable() const;
     Q_INVOKABLE bool acceptsWebAddress(const QUrl &url) const { return isRemotePage(url); }
+    Q_INVOKABLE bool acceptsNetworkAddress(const QUrl &url) const { return isNetworkStream(url); }
+    Q_INVOKABLE bool canEditScene(int slot) const;
     Q_INVOKABLE void reloadWebInput(int slot);
     Q_INVOKABLE bool setMediaInputLoaded(int slot, bool load);
     Q_INVOKABLE int duplicateMediaInput(int slot);
@@ -217,12 +223,12 @@ public:
     Q_INVOKABLE void setMicrophoneGain(double gain);
     Q_INVOKABLE void configureInputAudio(int slot, double gain, bool muted, bool follow);
     Q_INVOKABLE void setAuxiliarySend(int slot, bool enabled);
-    Q_INVOKABLE void listenTo(int slot);
+    Q_INVOKABLE void listenTo(int slot, bool afterFader = false);
     Q_INVOKABLE void stopListening();
     Q_INVOKABLE void setMonitorVolume(double gain);
     Q_INVOKABLE QStringList monitorOutputs();
     Q_INVOKABLE void selectMonitorOutput(int index);
-    bool probeMonitor(int slot);
+    bool probeMonitor(int slot, bool afterFader = false);
     Q_INVOKABLE void recordTo(const QUrl &url);
     Q_INVOKABLE void recordBackupTo(const QUrl &url, bool auxiliary = false);
     Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false);
@@ -277,10 +283,6 @@ private:
         int vertical = 92;
         int opacity = 100;
         bool operator==(const Scene &) const = default;
-        bool contains(int source) const
-        {
-            return background == source || (inset == source && opacity > 0);
-        }
     };
 
     struct Layer {
@@ -310,6 +312,7 @@ private:
         std::array<Layer, 2> layers{};
         std::array<LayerTransform, sceneBranchCount> transforms{};
         bool references(int source) const;
+        Layer layerAt(int branch) const;
         bool operator==(const SceneLayout &) const = default;
     };
 
@@ -322,12 +325,12 @@ private:
         QString id;
         QString name;
         bool active = false;
-        bool contains(int source) const;
-        Layer layerAt(int branch) const;
     };
 
     // Keep legacy A/B slots. Additional slots sit above the media library range.
     static constexpr std::array<int, 6> sceneSlots{5, 12, 73, 74, 75, 76};
+    using SceneEntries = std::array<SceneEntry, sceneSlots.size()>;
+    static bool validSceneGraph(const SceneEntries &scenes);
     static constexpr int sceneNameLimit = 80;
     static SceneEntry defaultScene(int index);
     static QString sceneInputName(int scene, int branch);
@@ -405,8 +408,11 @@ private:
         QString loadError;
         const QString channelToken = QUuid::createUuid().toString(QUuid::WithoutBraces);
         std::atomic_bool receivedPicture{false};
+        std::atomic<GstClockTime> lastNetworkPicture{0};
         bool image = false;
         bool web = false;
+        bool network = false;
+        QElapsedTimer networkTimer;
         bool hasAlpha() const { return image || web; }
         bool screen = false;
         bool screenCursor = true;
@@ -437,6 +443,7 @@ private:
     static bool isImageFile(const QString &path);
     static bool isHtmlFile(const QString &path);
     static bool isRemotePage(const QUrl &url);
+    static bool isNetworkStream(const QUrl &url);
     bool setMediaLocation(MediaInput &input, const QUrl &url);
     static QUrl mediaUrl(const MediaInput &input);
     static bool mediaExists(const MediaInput &input);
@@ -504,12 +511,17 @@ private:
     void retryCameraConnections(bool immediately = false);
     void pollMicrophone();
     void pollMonitor();
-    bool startMonitor(int slot, bool probe);
-    GstElement *monitorMeter(int slot) const;
+    bool startMonitor(int slot, bool afterFader, bool probe);
+    GstElement *monitorTap(int slot, bool afterFader) const;
     void closeMonitor(const QString &state);
     void pullFrame(const char *name, bool program, bool fullResolution = false);
     void finishTake();
-    void applyScene(int index);
+    bool applyScene(int index);
+    bool connectNestedScene(int scene, int branch, int source);
+    void disconnectNestedScene(int scene, int branch);
+    void clearNestedSceneLinks();
+    bool sceneSourceAvailable(int slot) const;
+    bool sceneContainsSource(int input, int source, bool visibleOnly) const;
     void applySceneEdit(const SceneLayout &layout);
     void rememberSceneEdit(const SceneLayout &before);
     void restoreSceneEdit(bool redo);
@@ -533,7 +545,12 @@ private:
 
     QTimer timer_;
     ProgramRelay relay_;
-    std::array<SceneEntry, sceneSlots.size()> scenes_{};
+    SceneEntries scenes_{};
+    struct NestedSceneLink {
+        GstPad *output = nullptr;
+        int source = -1;
+    };
+    std::array<std::array<NestedSceneLink, sceneBranchCount>, sceneSlots.size()> nestedSceneLinks_{};
     QList<int> sceneOrder_{0, 1};
     std::array<SceneHistory, sceneSlots.size()> sceneHistory_{};
     std::optional<SceneLayout> sceneEditStart_;
@@ -582,6 +599,7 @@ private:
     GstPad *monitorPad_ = nullptr;
     gulong monitorProbeId_ = 0;
     int monitorSource_ = -2;
+    bool monitorAfterFader_ = false;
     QString monitorState_ = QStringLiteral("Idle");
     qreal monitorPeak_ = 0;
     double monitorVolume_ = 0.4;

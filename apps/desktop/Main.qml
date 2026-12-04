@@ -74,7 +74,7 @@ ApplicationWindow {
         const row = studio.sceneCatalog.findIndex(scene => scene.slot === slot)
         if (row >= 0) {
             const scene = studio.sceneCatalog[row]
-            const canEdit = !studio.transitioning && studio.program !== slot
+            const canEdit = studio.canEditScene(slot)
             return [
                 { label: "Edit scene…", enabled: canEdit, run: () => window.openSceneInspector(scene.index) },
                 { label: "Rename scene…", enabled: true, run: () => {
@@ -122,7 +122,7 @@ ApplicationWindow {
                 window.showLibrary = true
             }}
         ]
-        if (!input.image && !input.web) {
+        if (!input.image && !input.web && !input.network) {
             const playing = input.state === "Playing"
             actions.push({ label: playing ? "Pause video" : "Play video", enabled: input.available,
                            run: () => studio.playMediaInput(slot, !playing) })
@@ -143,7 +143,7 @@ ApplicationWindow {
     }
 
     readonly property var layerSources: sceneInputs.map((name, slot) => ({ name, slot }))
-        .concat(studio.mediaInputs.filter(input => input.loaded))
+        .concat(studio.mediaInputs.filter(input => input.loaded), studio.nestedSceneSources)
     function inputLabel(slot: int): string {
         if (slot >= 0 && slot < sceneInputs.length)
             return sceneInputs[slot]
@@ -516,7 +516,7 @@ ApplicationWindow {
                 ActionButton {
                     compact: true
                     visible: !card.program && window.previewSceneIndex >= 0 && !sceneInspector.visible
-                    enabled: !studio.transitioning && studio.preview !== studio.program
+                    enabled: visible && !studio.transitioning && studio.canEditScene(studio.preview)
                     text: "Edit scene"
                     onClicked: window.openSceneInspector(studio.sceneCatalog[window.previewSceneIndex].index)
                 }
@@ -737,7 +737,8 @@ ApplicationWindow {
             }
             ActionButton {
                 compact: true
-                text: studio.monitorState === "Listening" || studio.monitorState === "Starting" ? "Audio · PFL" :
+                text: studio.monitorState === "Listening" || studio.monitorState === "Starting"
+                      ? (studio.monitorAfterFader ? "Audio · AFL" : "Audio · PFL") :
                       studio.microphoneState === "Live" ? "Audio · Mic live" :
                       studio.microphoneState === "Starting" ? "Audio · Starting" : "Audio…"
                 accent: studio.microphoneState === "Live"
@@ -1089,7 +1090,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             visible: window.selectedMedia !== null
                             text: window.selectedMedia && window.selectedMedia.screen ? window.selectedMedia.state :
-                                  window.selectedMedia ? (window.selectedMedia.web ? "Browser" :
+                                  window.selectedMedia ? (window.selectedMedia.network ? window.selectedMedia.state :
+                                  window.selectedMedia.web ? "Browser" :
                                   window.selectedMedia.image ? "Image" : "Video") + "  ·  " + window.selectedMedia.path : ""
                             color: window.dim
                             elide: Text.ElideMiddle
@@ -1123,7 +1125,8 @@ ApplicationWindow {
                                 compact: true
                                 text: window.selectedMedia && window.selectedMedia.state === "Playing" ? "Pause" : "Play"
                                 visible: window.selectedMedia !== null && window.selectedMedia.loaded &&
-                                         !window.selectedMedia.image && !window.selectedMedia.web && !window.selectedMedia.screen
+                                         !window.selectedMedia.image && !window.selectedMedia.web &&
+                                         !window.selectedMedia.screen && !window.selectedMedia.network
                                 enabled: window.selectedMedia !== null && window.selectedMedia.available
                                 onClicked: studio.playMediaInput(window.selectedMedia.slot, window.selectedMedia.state !== "Playing")
                             }
@@ -1218,6 +1221,14 @@ ApplicationWindow {
                     InputChoice {
                         text: "Images…"
                         onTriggered: { inputBankFiles.kind = "Image"; inputBankFiles.open() }
+                    }
+                    InputChoice {
+                        text: "Network stream…"
+                        onTriggered: {
+                            networkAddressDialog.inputId = ""
+                            networkAddress.text = ""
+                            networkAddressDialog.open()
+                        }
                     }
                     MenuSeparator {}
                     InputChoice {
@@ -1594,6 +1605,17 @@ ApplicationWindow {
                 enabled: studio.htmlAvailable
                 onClicked: changeSourceDialog.chooseFile("HTML")
             }
+            ActionButton {
+                Layout.fillWidth: true
+                text: "Network stream…"
+                onClicked: {
+                    const entry = changeSourceDialog.input
+                    networkAddressDialog.inputId = changeSourceDialog.inputId
+                    networkAddress.text = entry && entry.network ? entry.path : ""
+                    changeSourceDialog.close()
+                    networkAddressDialog.open()
+                }
+            }
         }
     }
     FileDialog {
@@ -1644,6 +1666,55 @@ ApplicationWindow {
             id: webAddress
             placeholderText: "https://"
             Accessible.name: "HTTPS address"
+        }
+    }
+    Dialog {
+        id: networkAddressDialog
+        anchors.centerIn: parent
+        width: 460
+        title: inputId ? "Change network stream" : "Add network stream"
+        property string inputId: ""
+        onOpened: networkAddress.forceActiveFocus()
+        footer: DialogButtonBox {
+            ActionButton {
+                text: "Cancel"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            ActionButton {
+                text: networkAddressDialog.inputId ? "Change source" : "Add stream"
+                accent: true
+                enabled: studio.acceptsNetworkAddress(networkAddress.text.trim())
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+        onAccepted: {
+            const address = networkAddress.text.trim()
+            if (inputId) {
+                studio.changeMediaSource(inputId, address)
+            } else {
+                const added = studio.addMediaInput(address, false)
+                if (added < 0)
+                    return
+                window.showLibrary = true
+                mediaSearch.clear()
+                window.chooseMedia(added)
+                if (window.loadedMediaCount < 4)
+                    studio.setMediaInputLoaded(added, true)
+            }
+        }
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: window.dim
+                text: "Use an RTSP address or an SRT caller address without credentials."
+            }
+            EditorField {
+                id: networkAddress
+                Layout.fillWidth: true
+                placeholderText: "rtsp://host/path or srt://host:port"
+                Accessible.name: "Network stream address"
+            }
         }
     }
     component LayerOutline: Item {
@@ -2213,7 +2284,8 @@ ApplicationWindow {
                     }
                     Item { visible: !channel.modelData.canFollow; Layout.preferredWidth: 150 }
                     CheckBox {
-                        Layout.minimumWidth: implicitWidth
+                        Layout.minimumWidth: 88
+                        Layout.preferredWidth: 88
                         checked: channel.settings.auxiliary === true
                         text: "Aux 1"
                         Accessible.name: "Send " + channel.modelData.name + " to Aux 1"
@@ -2222,9 +2294,16 @@ ApplicationWindow {
                     ActionButton {
                         compact: true
                         text: "PFL"
-                        accent: studio.monitorSource === channel.modelData.slot
+                        accent: studio.monitorSource === channel.modelData.slot && !studio.monitorAfterFader
                         Accessible.name: (accent ? "Stop listening to " : "Listen before the fader to ") + channel.modelData.name
-                        onClicked: studio.listenTo(channel.modelData.slot)
+                        onClicked: studio.listenTo(channel.modelData.slot, false)
+                    }
+                    ActionButton {
+                        compact: true
+                        text: "AFL"
+                        accent: studio.monitorSource === channel.modelData.slot && studio.monitorAfterFader
+                        Accessible.name: (accent ? "Stop listening to " : "Listen after the fader to ") + channel.modelData.name
+                        onClicked: studio.listenTo(channel.modelData.slot, true)
                     }
                 }
             }
@@ -2232,7 +2311,7 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 Label {
-                    Layout.preferredWidth: 124
+                    Layout.preferredWidth: 148
                     text: "Monitor · " + studio.monitorState
                     color: studio.monitorState === "Error" ? window.red : window.dim
                 }

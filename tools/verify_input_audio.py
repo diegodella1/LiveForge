@@ -56,7 +56,7 @@ def verify(binary, directory):
     isolated_first, isolated_second = levels(directory / "aux-00000.mkv", 1)
     assert isolated_first < first * 0.05 and isolated_second > second * 0.85, (isolated_first, isolated_second)
     assert max(levels(directory / "aux-00000.mkv", 2.9)) < second * 0.05
-    print(f"PASS independent gain, mute, meters, follow, PFL and project reload; 600/1000 Hz "
+    print(f"PASS independent gain, mute, meters, follow, PFL/AFL and project reload; 600/1000 Hz "
           f"amplitudes: {first:.1f}/{second:.1f}, {red_only:.1f}/{muted:.1f}, "
           f"{reduced:.1f}/{restored:.1f}, {faded:.1f}/{still_on:.1f}")
 

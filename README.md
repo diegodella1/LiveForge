@@ -7,8 +7,8 @@
 <p align="center"><strong>A live video production desk for cameras, scenes, graphics, audio and live streaming.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.22.0/LiveForge-0.22.0-windows-x64-setup.exe">Download for Windows</a> ·
-  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.22.0/liveforge_0.22.0_amd64.deb">Download for Ubuntu</a> ·
+  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.23.0/LiveForge-0.23.0-windows-x64-setup.exe">Download for Windows</a> ·
+  <a href="https://github.com/diegodella1/LiveForge/releases/download/v0.23.0/liveforge_0.23.0_amd64.deb">Download for Ubuntu</a> ·
   <a href="#make-your-first-cut">Quick start</a> ·
   <a href="docs/operacion.md">Guía en español</a> ·
   <a href="#next-production-milestone">Roadmap</a> ·
@@ -23,10 +23,10 @@ LiveForge keeps the live picture and the next shot in view. Prepare an input in 
 
 | Workflow | Available in the development preview |
 | --- | --- |
-| **Prepare a show** | Add cameras, video files, stills, HTTPS pages and local HTML. Organize reusable inputs in the media library and change a source while preserving its scene references. |
-| **Switch and compose** | Build up to six scenes. Select, move, resize and align layers directly on Preview with undo and redo, then cut or fade to Program. |
+| **Prepare a show** | Add cameras, video files, stills, HTTPS pages and local HTML. The 0.24 development build also receives SRT and RTSP streams. Organize reusable inputs in the media library and replace sources while preserving their scene references. |
+| **Switch and compose** | Build up to six scenes. Use another scene as a layer in the 0.24 development build. Move, resize and align layers directly on Preview with undo and redo, then cut or fade to Program. |
 | **Put graphics on air** | Use eight independent overlay channels. Preview a lower third, scoreboard, corner label or visual input. Apply a title correction on air or remove a single graphic. |
-| **Mix audio** | Adjust local video, Clip, camera and microphone channels individually. Use audio-follow-video, per-source sends to Aux 1 and pre-fader listening on a separate audio device. |
+| **Mix audio** | Adjust source channels individually. Use audio-follow-video, per-source sends to Aux 1 and independent pre-fader listening. The 0.24 development build adds after-fader listening. |
 | **Record and stream** | Run independent Program recordings and up to four source ISOs with optional audio and a common timeline. Send Program over RTMP and SRT at the same time. Check estimated recording time before a show. |
 | **Save your work** | Reopen a show with its media library, scenes, overlay cues, playlist and audio settings. Relink moved files from a folder or restore an autosaved copy after an interrupted session. |
 
@@ -40,7 +40,7 @@ The [operator guide](docs/operacion.md) covers source changes, scene layers, web
 
 ## Run a development build
 
-Open [GitHub Releases](https://github.com/diegodella1/LiveForge/releases) for the compiled development installers. On Windows 11 x86-64, run the setup executable and open LiveForge from Start. On Ubuntu 24.04 x86-64, open the DEB with your package installer or use `sudo apt install ./liveforge_0.22.0_amd64.deb`.
+Open [GitHub Releases](https://github.com/diegodella1/LiveForge/releases) for the compiled development installers. On Windows 11 x86-64, run the setup executable and open LiveForge from Start. On Ubuntu 24.04 x86-64, open the DEB with your package installer or use `sudo apt install ./liveforge_0.23.0_amd64.deb`.
 
 LiveForge is a C++20 desktop application built with Qt Quick and GStreamer. Check the [test results](docs/validation.md) for the environments and workflows verified so far.
 

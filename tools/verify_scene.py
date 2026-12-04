@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 from verify_av import run
+from verify_input_audio import levels
 
 
 def frame(file, seconds):
@@ -49,6 +50,28 @@ def verify(binary, directory):
         "vertical": 90, "opacity": 75,
     }, saved
     print("PASS recorded PiP placement and opacity, Preview isolation, and Program edit lock")
+
+    nested_clip = directory / "nested-clip.mp4"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
+        "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000", "-t", "12",
+        "-c:v", "libx264", "-c:a", "aac", str(nested_clip))
+    nested_project = directory / "nested.lfproject"
+    run(str(binary.resolve()), "--nested-scene-test", str(nested_project), "--clip", str(nested_clip),
+        "--record", str(directory / "nested.mkv"), env=env, timeout=28)
+    recording = directory / "nested-00000.mkv"
+    recorded = frame(recording, 1)
+    for x, y in ((40, 35), (280, 150)):
+        r, g, b = sample(recorded, x, y)
+        assert r > 220 and g < 25 and b > 220, (x, y, r, g, b)
+    assert max(sample(recorded, 160, 90)) < 15, "The nested PiP covered the center of Program"
+    original, = levels(nested_clip, 1, (750,))
+    mixed, = levels(recording, 1, (750,))
+    assert 0.7 < mixed / original < 1.4, (original, mixed)
+    saved = json.loads(nested_project.read_text())
+    child, middle, parent = saved["scenes"]
+    assert middle["scene"]["insetSceneId"] == child["id"], saved
+    assert parent["scene"]["backgroundSceneId"] == middle["id"], saved
+    print("PASS three-level nested scene, cycle rejection and a single copy of the shared audio")
 
 
 if __name__ == "__main__":

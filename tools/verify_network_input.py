@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Verify network input and reconnection during a continuous Program recording."""
+import argparse
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+
+from verify_av import run
+from verify_input_audio import levels
+
+
+RTSP_SERVER = """
+import sys
+import gi
+gi.require_version("Gst", "1.0")
+gi.require_version("GstRtspServer", "1.0")
+from gi.repository import GLib, Gst, GstRtspServer
+
+Gst.init(None)
+server = GstRtspServer.RTSPServer()
+server.set_address("127.0.0.1")
+server.set_service(sys.argv[1])
+factory = GstRtspServer.RTSPMediaFactory()
+factory.set_launch(
+    f"( videotestsrc is-live=true pattern={sys.argv[2]} ! video/x-raw,width=640,height=360,framerate=30/1 "
+    "! x264enc tune=zerolatency speed-preset=ultrafast key-int-max=30 ! rtph264pay name=pay0 pt=96 "
+    "audiotestsrc is-live=true freq=750 volume=0.1 ! audioconvert ! avenc_aac ! rtpmp4gpay name=pay1 pt=97 )"
+)
+server.get_mount_points().add_factory("/live", factory)
+if not server.attach(None):
+    sys.exit("Could not start the RTSP fixture")
+print("RTSP server ready", flush=True)
+GLib.MainLoop().run()
+"""
+
+
+def wait_for_line(process, log, expected, seconds):
+    deadline = time.monotonic() + seconds
+    while expected not in log.read_text(errors="replace"):
+        if process.poll() is not None or time.monotonic() >= deadline:
+            raise RuntimeError(f"Expected {expected!r}. See {log}")
+        time.sleep(0.1)
+
+
+def stop(process):
+    if process.poll() is None:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def verify(binary, directory, rtsp):
+    directory.mkdir(parents=True, exist_ok=False)
+    fixture = {}
+    if not rtsp:
+        for color in ("magenta", "cyan"):
+            fixture[color] = directory / f"{color}.ts"
+            run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=640x360:rate=30",
+                "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000", "-t", "3",
+                "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-c:a", "aac", str(fixture[color]))
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM if rtsp else socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    address = f"rtsp://127.0.0.1:{port}/live" if rtsp else f"srt://127.0.0.1:{port}"
+    recording = directory / "program.mkv"
+    log = directory / "studio.log"
+    env = os.environ.copy()
+    env.pop("QT_QPA_PLATFORMTHEME", None)
+    env.pop("QT_STYLE_OVERRIDE", None)
+    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    with ExitStack() as cleanup:
+        def sender(color):
+            sender_log = directory / f"{color}.log"
+            output = cleanup.enter_context(sender_log.open("wb"))
+            pattern = {"magenta": "solid-color foreground-color=0xffff00ff",
+                       "cyan": "solid-color foreground-color=0xff00ffff"}
+            command = [sys.executable, "-c", RTSP_SERVER, str(port), pattern[color]] if rtsp else [
+                "ffmpeg", "-v", "warning", "-nostdin", "-stream_loop", "-1", "-re",
+                "-i", str(fixture[color]), "-c", "copy", "-f", "mpegts", f"{address}?mode=listener",
+            ]
+            process = subprocess.Popen(command, stdout=output, stderr=output)
+            cleanup.callback(stop, process)
+            if rtsp:
+                wait_for_line(process, sender_log, "RTSP server ready", 4)
+            return process
+
+        first = sender("magenta")
+        output = cleanup.enter_context(log.open("wb"))
+        program = subprocess.Popen([str(binary.resolve()), "--network-input-test", address,
+                                    "--record", str(recording)], env=env, stderr=output)
+        cleanup.callback(stop, program)
+        wait_for_line(program, log, "Network Program recording", 25)
+        time.sleep(2)
+        stop(first)
+        wait_for_line(program, log, "Network source reconnecting", 14)
+        sender("cyan")
+        wait_for_line(program, log, "Network source recovered", 20)
+        if program.wait(timeout=12) != 0:
+            raise RuntimeError(f"Program did not finalize its recording. See {log}")
+
+    saved = directory / "program-00000.mkv"
+    pixels = run("ffmpeg", "-v", "error", "-i", str(saved), "-an", "-vf", "fps=3,scale=1:1",
+                 "-pix_fmt", "rgb24", "-f", "rawvideo", "-", stdout=subprocess.PIPE).stdout
+    magenta = []
+    black = []
+    cyan = []
+    for i, (red, green, blue) in enumerate(zip(pixels[::3], pixels[1::3], pixels[2::3])):
+        if red > 200 and green < 45 and blue > 200:
+            magenta.append(i)
+        if max(red, green, blue) < 30:
+            black.append(i)
+        if red < 45 and green > 200 and blue > 200:
+            cyan.append(i)
+    assert len(magenta) >= 2 and len(cyan) >= 2, (magenta, cyan)
+    outage = [i for i in black if magenta[-1] < i < cyan[0]]
+    assert outage, (magenta, black, cyan)
+    gap = outage[len(outage) // 2]
+    early = levels(saved, magenta[len(magenta) // 2] / 3, (750,))[0]
+    missing = levels(saved, gap / 3, (750,))[0]
+    recovered = levels(saved, cyan[len(cyan) // 2] / 3, (750,))[0]
+    assert min(early, recovered) > 400 and missing < 150, (early, missing, recovered)
+    protocol = "RTSP" if rtsp else "SRT"
+    print(f"PASS {protocol} input recovered video and audio without interrupting the Program recording")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--rtsp", action="store_true", help="Use a GStreamer RTSP server instead of the SRT sender")
+    args = parser.parse_args()
+    verify(args.binary, args.directory.resolve(), args.rtsp)

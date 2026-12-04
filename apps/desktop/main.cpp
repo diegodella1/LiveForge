@@ -3,7 +3,10 @@
 #include <QCommandLineParser>
 #include <QDir>
 #include <QEventLoop>
+#include <QFile>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -91,6 +94,116 @@ static bool waitFor(const auto &condition, int timeout)
         loop.exec();
     }
     return condition();
+}
+
+static bool probeNestedScenes(Studio &studio, const QString &clip, const QString &project,
+                              const QString &recording)
+{
+    if (clip.isEmpty() || project.isEmpty() || recording.isEmpty())
+        return false;
+    const auto local = [](const QString &path) { return QUrl::fromLocalFile(path); };
+    studio.loadClip(local(clip));
+    studio.editScene(0);
+    const int child = studio.sceneEditorSlot();
+    studio.configureScene(2, -1, 40, 0, 0, 100);
+    studio.editScene(1);
+    const int middle = studio.sceneEditorSlot();
+    studio.configureScene(1, child, 45, 0, 0, 100);
+    const int parent = studio.createScene();
+    if (parent < 0)
+        return false;
+    studio.configureScene(middle, -1, 40, 0, 0, 100);
+    studio.configureLayer(0, 2, 25, 100, 100, 100, true);
+    studio.editScene(0);
+    const auto before = studio.scene();
+    studio.configureScene(parent, -1, 40, 0, 0, 100);
+    if (studio.scene() != before || studio.notice().isEmpty())
+        return false;
+    studio.removeScene(child);
+    if (studio.sceneCatalog().size() != 3 || studio.notice().isEmpty())
+        return false;
+    studio.select(parent);
+    studio.saveProject(local(project));
+    studio.openProject(local(project));
+    if (studio.preview() != parent || studio.program() != 1 || !studio.notice().isEmpty()
+        || !waitFor([&] { return studio.sourceState() == "Clip playing"; }, 4000))
+        return false;
+    QFile validProject(project);
+    if (!validProject.open(QIODevice::ReadOnly))
+        return false;
+    auto invalid = QJsonDocument::fromJson(validProject.readAll()).object();
+    auto entries = invalid.value("scenes").toArray();
+    if (entries.size() != 3)
+        return false;
+    auto childEntry = entries[0].toObject();
+    auto childLayout = childEntry.value("scene").toObject();
+    childLayout.insert("backgroundSceneId", entries[2].toObject().value("id"));
+    childEntry.insert("scene", childLayout);
+    entries.replace(0, childEntry);
+    invalid.insert("scenes", entries);
+    QFile cyclicProject(project + ".cycle");
+    if (!cyclicProject.open(QIODevice::WriteOnly) || cyclicProject.write(QJsonDocument(invalid).toJson()) < 0)
+        return false;
+    cyclicProject.close();
+    studio.openProject(local(cyclicProject.fileName()));
+    if (studio.notice().isEmpty() || studio.preview() != parent || studio.program() != 1)
+        return false;
+    studio.take();
+    studio.editScene(0);
+    studio.configureScene(0, -1, 40, 0, 0, 100);
+    if (studio.sceneEditable() || studio.scene() != before || studio.program() != parent)
+        return false;
+    studio.recordTo(local(recording));
+    if (!waitFor([&] { return studio.recordState() == "Recording"; }, 4000))
+        return false;
+    waitFor([] { return false; }, 1600);
+    studio.stopRecording();
+    return waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
+}
+
+static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString &recording)
+{
+    if (!studio.acceptsNetworkAddress(address) || address.host() != "127.0.0.1" || recording.isEmpty())
+        return false;
+    const auto project = QUrl::fromLocalFile(recording + ".liveforge");
+    const int slot = studio.addMediaInput(address, false);
+    if (slot < 0)
+        return false;
+    const auto entry = [&] { return studio.mediaInputs().value(0).toMap(); };
+    const auto id = entry().value("id");
+    studio.saveProject(project);
+    studio.openProject(project);
+    if (entry().value("id") != id || QUrl(entry().value("path").toString()) != address
+        || !entry().value("network").toBool() || !studio.setMediaInputLoaded(slot, true))
+        return false;
+    const auto receiving = [&] { return entry().value("available").toBool(); };
+    if (!waitFor(receiving, 16000)) {
+        qWarning().noquote() << "Network source did not start:" << entry().value("state").toString();
+        return false;
+    }
+    if (!waitFor([&] { return studio.audioLevels().value(QString::number(slot)).toDouble() > 0.02; }, 4000)) {
+        qWarning("Network source did not receive the audio fixture");
+        return false;
+    }
+    studio.select(slot);
+    studio.take();
+    studio.recordTo(QUrl::fromLocalFile(recording));
+    if (!waitFor([&] { return studio.recordState() == "Recording"; }, 4000))
+        return false;
+    std::fprintf(stderr, "Network Program recording\n");
+    if (!waitFor([&] { return entry().value("state").toString() == "Reconnecting"; }, 14000)) {
+        qWarning("Network source did not report the interruption");
+        return false;
+    }
+    std::fprintf(stderr, "Network source reconnecting\n");
+    if (!waitFor(receiving, 19000) || studio.program() != slot || studio.recordState() != "Recording") {
+        qWarning("Network source did not recover during Program recording");
+        return false;
+    }
+    std::fprintf(stderr, "Network source recovered\n");
+    waitFor([] { return false; }, 3200);
+    studio.stopRecording();
+    return waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
 }
 
 static bool probeOverlays(Studio &studio, const QString &image, const QString &project,
@@ -318,11 +431,14 @@ int main(int argc, char **argv)
     const QCommandLineOption playlistProject("playlist-project", "Apply playlist project round trip in the smoke test.", "path");
     const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
     const QCommandLineOption isoAudio("iso-audio", "Include source audio in the isolated recording.");
+    const QCommandLineOption isoThroughout("iso-throughout", "Keep the isolated clip recording until Program stops.");
     const QCommandLineOption secondIso("second-iso", "Also isolate the video supplied with --bank-file.", "path");
     const QCommandLineOption micProbe("mic-probe", "Verify default audio input without storing or streaming samples.");
     const QCommandLineOption screenProbe("screen-probe", "Verify screen capture, stopping it and restoring a project.",
                                          "project path");
     const QCommandLineOption sceneTest("scene-test", "Verify a configured scene and write its project.", "path");
+    const QCommandLineOption nestedSceneTest("nested-scene-test", "Verify nested scenes and write the project.", "path");
+    const QCommandLineOption networkInputTest("network-input-test", "Verify a loopback input during a sender restart.", "address");
     const QCommandLineOption displaySnapshot("display-snapshot", "Capture the fullscreen Program window.", "path");
     const QCommandLineOption backupRecord("record-backup", "Record a second copy of Program during the smoke test.", "path");
     const QCommandLineOption backupFailure("expect-backup-failure", "Require Recorder B failure without interrupting Recorder A.");
@@ -346,7 +462,8 @@ int main(int argc, char **argv)
     const QCommandLineOption dualSceneTest("dual-scene-test", "Duplicate and edit a scene while the original is on air.");
     parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, micProbe, screenProbe, iso, smoke, recording, stream, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
-                       audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, secondIso, srt, monitorProbe});
+                       audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
+                       monitorProbe, nestedSceneTest, networkInputTest});
     parser.process(app);
 
     Studio studio;
@@ -398,6 +515,14 @@ int main(int argc, char **argv)
             app.exit(25);
         });
         return app.exec();
+    }
+    if (parser.isSet(networkInputTest))
+        return probeNetworkInput(studio, QUrl(parser.value(networkInputTest)), parser.value(recording)) ? 0 : 29;
+    if (parser.isSet(nestedSceneTest)) {
+        const bool passed = probeNestedScenes(studio, parser.value(clip), parser.value(nestedSceneTest),
+                                              parser.value(recording));
+        std::fprintf(stderr, "Nested scene validation, persistence and Program lock: %s\n", passed ? "PASS" : "FAIL");
+        return passed ? 0 : 28;
     }
     if (parser.isSet(sourceChangeTest)) {
         const bool passed = probeSourceChanges(studio, parser.values(bankFile),
@@ -567,6 +692,9 @@ int main(int argc, char **argv)
         const bool expectBackupFailure = parser.isSet(backupFailure);
         if (expectBackupFailure && !parser.isSet(backupRecord))
             return 2;
+        const bool keepIso = parser.isSet(isoThroughout);
+        if (keepIso && (!parser.isSet(iso) || parser.isSet(isoAudio) || parser.isSet(secondIso)))
+            return 2;
         bool backupFailed = false;
         bool streamSent = false;
         bool srtSent = false;
@@ -604,7 +732,7 @@ int main(int argc, char **argv)
                 streamRecovered = true;
             streamSent = streamSent || studio.streamState() == "Sending";
             srtSent = srtSent || studio.srtState() == "Sending";
-            if (finalizing && studio.recordState() == "Idle")
+            if (finalizing && studio.recordState() == "Idle" && (!keepIso || studio.isoState() == "Idle"))
                 app.exit((parser.isSet(stream) && !streamSent) || (expectStreamLoss && !streamLost)
                     || (parser.isSet(srt) && !srtSent)
                     || (expectStreamRecovery && !streamRecovered)
@@ -665,10 +793,27 @@ int main(int argc, char **argv)
                     app.exit(24);
             });
             if (parser.isSet(monitorProbe)) {
-                QTimer::singleShot(3600, &app, [&, second] {
+                QTimer::singleShot(3300, &app, [&, second] {
                     if (studio.monitorState() != "Listening" || studio.monitorSource() != second
-                        || studio.monitorPeak() < 0.3)
+                        || studio.monitorAfterFader() || studio.monitorPeak() < 0.3
+                        || !studio.probeMonitor(second, true)) {
+                        qWarning("PFL did not receive the muted source");
                         app.exit(24);
+                    }
+                });
+                QTimer::singleShot(4100, &app, [&, second] {
+                    if (studio.monitorState() != "Listening" || studio.monitorSource() != second
+                        || !studio.monitorAfterFader() || studio.monitorPeak() > 0.01) {
+                        qWarning("AFL did not respect channel mute");
+                        app.exit(24);
+                    }
+                });
+                QTimer::singleShot(5600, &app, [&, second] {
+                    if (studio.monitorState() != "Listening" || studio.monitorSource() != second
+                        || !studio.monitorAfterFader() || studio.monitorPeak() < 0.3) {
+                        qWarning("AFL did not receive the unmuted source");
+                        app.exit(24);
+                    }
                     studio.stopListening();
                 });
             }
@@ -912,12 +1057,12 @@ int main(int argc, char **argv)
                 } else if (bankScenario || libraryScenario) {
                     studio.select(5);
                 } else {
-                    studio.select(parser.isSet(clip) && (!isoTest || isoWithAudio) && !parser.isSet(backupAux) ? 2 : 1);
+                    studio.select(parser.isSet(clip) && (!isoTest || isoWithAudio || keepIso) && !parser.isSet(backupAux) ? 2 : 1);
                 }
                 if (isoTest)
                     studio.recordIsoTo(QUrl::fromLocalFile(parser.value(iso)), 2, isoWithAudio);
             });
-            if (isoTest)
+            if (isoTest && !keepIso)
                 QTimer::singleShot(4300, &app, [&] { studio.stopIso(2); });
             if (dualIso) {
                 QTimer::singleShot(2300, &app, [&, otherIsoSource] {
@@ -1038,6 +1183,8 @@ int main(int argc, char **argv)
         QTimer::singleShot(seconds * 1000, &app, [&] {
             finalizing = true;
             studio.stopRecording();
+            if (keepIso)
+                studio.stopIso(2);
         });
         QTimer::singleShot((seconds + 12) * 1000, &app, [&] {
             qCritical() << "Output did not finalize.";

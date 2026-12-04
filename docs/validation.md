@@ -143,3 +143,14 @@ The development build covers a small portion of P0. Complete source lifecycle an
 - The Ubuntu UI snapshot verified that the Follow video label fits at the default font size. Hardware capture, the native desktop session, clean machine upgrade and sustained load remain open.
 - The published Windows x86-64 setup installed under the runner's user account, added its Start menu shortcut, rendered the workspace with the native Windows Qt backend, recorded Program and uninstalled. The runner uses Windows Server 2025. Windows 11 hardware testing remains open.
 - The public release includes the verified Windows setup, the verified Ubuntu DEB and separate SHA-256 manifests. [LiveForge v0.16.0](https://github.com/diegodella1/LiveForge/releases/tag/v0.16.0)
+
+## 0.23.0 development release
+
+- GitHub Actions verified both installers and published checksums. [0.23.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.23.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47238955707)
+
+## 0.24.0 composition, monitoring and network input
+
+- The Ubuntu 24.04 development package launched and its extracted binary passed the scene, audio mixer and dual-recorder checks. The scene test verified three levels, project reload by scene ID, rejection of cycles, the Program edit lock and one audio contribution from a shared source. GStreamer logged a Preview caps/segment ordering warning during the test.
+- The audio test verified that PFL heard the muted source, AFL respected mute and then heard the restored signal, and Program and Aux 1 kept their separate mixes.
+- SRT caller and RTSP over TCP recovered video and audio after their loopback senders restarted. The Program recording showed the original picture, a black interval, then the recovered picture and tone in the same file. Both fixtures used credential-free endpoints.
+- The 130-second synthetic Program and ISO comparison detected all 13 pulses in both video routes across three segments. Program audio led its video by 42.8 to 44.8 ms, exceeding the 40 ms criterion. Camera synchronization and the reference desktop tests remain open.

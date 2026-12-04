@@ -37,7 +37,17 @@ def match_events(flashes, beeps, window):
     return offsets, unmatched_flashes, unmatched_beeps
 
 
-def verify(binary, directory, seconds=9, period=10, first_pulse=3.0):
+def white_frames(source):
+    scan = log(source, "-an", "-vf",
+               "scale=1:1,signalstats,metadata=select:key=lavfi.signalstats.YAVG:value=220:function=greater,showinfo")
+    return [float(value) for value in re.findall(r"pts_time:([\d.]+)", scan)]
+
+
+def flash_times(frames):
+    return [current for previous, current in zip([-10.0, *frames], frames) if current - previous > 0.25]
+
+
+def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False):
     directory.mkdir(parents=True, exist_ok=False)
     clip = directory / "flash-beep.mp4"
     flash = f"gte(t,{first_pulse})*lt(mod(t-{first_pulse},{period}),0.13)"
@@ -51,12 +61,14 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0):
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    iso_options = ["--iso", str(directory / "clip-iso.mkv"), "--iso-throughout"] if compare_iso else []
     run(str(binary.resolve()), "--smoke", str(seconds), "--record", str(directory / "sync.mkv"),
-        "--clip", str(clip), env=env, timeout=seconds + 25)
+        "--clip", str(clip), *iso_options, env=env, timeout=seconds + 25)
     segments = sorted(directory.glob("sync-*.mkv"))
     if not segments:
         raise RuntimeError("No Program recording")
     manifest = directory / "sync.timeline.json"
+    metadata = None
     if manifest.exists():
         metadata = json.loads(manifest.read_text())
         assert metadata["state"] == "closed", metadata
@@ -69,12 +81,8 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0):
     listing = directory / "segments.ffconcat"
     listing.write_text("ffconcat version 1.0\n" + "".join(f"file {path.name}\n" for path in segments))
     source = ["-f", "concat", "-i", str(listing)]
-    video = log(source, "-an", "-vf",
-                "scale=1:1,signalstats,metadata=select:key=lavfi.signalstats.YAVG:value=220:function=greater,showinfo")
+    flashes = flash_times(white_frames(source))
     audio = log(source, "-vn", "-af", "silencedetect=n=-25dB:d=0.3")
-    white_frames = [float(value) for value in re.findall(r"pts_time:([\d.]+)", video)]
-    flashes = [current for previous, current in zip([-10.0] + white_frames, white_frames)
-               if current - previous > 0.25]
     audio_events = re.findall(r"silence_(start|end): ([\d.]+)", audio)
     # silencedetect also closes its final silent interval at EOF.
     beeps = [float(value) for (event, value), (next_event, _) in zip(audio_events, audio_events[1:])
@@ -86,8 +94,23 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0):
               "flashes": len(flashes), "beeps": len(beeps), "expected_at_least": expected,
               "unmatched_video_seconds": unmatched_flashes, "unmatched_audio_seconds": unmatched_beeps,
               "audio_minus_video_ms": offsets}
+    iso_missing = []
+    if compare_iso:
+        iso = json.loads((directory / "clip-iso.timeline.json").read_text())
+        if not metadata or iso["clock_id"] != metadata["clock_id"] or iso["state"] != "closed":
+            raise RuntimeError("Program and ISO did not finalize on the same recording clock")
+        delay = (iso["offset_ns"] - metadata["offset_ns"]) / 1e9
+        iso_frames = sorted(delay + frame for marker in iso["segments"] for frame in
+                            white_frames(["-copyts", "-i", str(directory / marker["file"])]))
+        iso_flashes = flash_times(iso_frames)
+        _, _, iso_missing = match_events(iso_flashes, beeps, 0.5)
+        result["iso_flashes_on_program_clock_seconds"] = iso_flashes
+        result["audio_pulses_missing_from_iso_seconds"] = iso_missing
+        result["audio_pulses_visible_only_in_iso_seconds"] = [
+            beep for beep in unmatched_beeps if any(abs(flash - beep) <= 0.5 for flash in iso_flashes)
+        ]
     (directory / "sync-report.json").write_text(json.dumps(result, indent=2) + "\n")
-    if len(offsets) < expected or unmatched_flashes or unmatched_beeps:
+    if len(offsets) < expected or unmatched_flashes or unmatched_beeps or iso_missing:
         raise RuntimeError(f"Unpaired or missing events in {directory / 'sync-report.json'}")
     print(f"A/V across {len(offsets)} events: {min(offsets):+.1f} to {max(offsets):+.1f} ms")
     return offsets
@@ -102,10 +125,12 @@ if __name__ == "__main__":
     parser.add_argument("--first-pulse", type=float, default=3.0,
                         help="First flash/beep in the input, to position pulses near a segment boundary.")
     parser.add_argument("--tolerance-ms", type=float, default=40)
+    parser.add_argument("--compare-iso", action="store_true",
+                        help="Record the input in parallel to locate flashes missing from Program.")
     args = parser.parse_args()
     if not 9 <= args.seconds <= 7200 or args.period < 2:
         parser.error("duration must be 9–7200 seconds and period at least 2 seconds")
     if not 3 <= args.first_pulse <= args.seconds - 3:
         parser.error("first pulse must fall between second 3 and three seconds before the end")
-    offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse)
+    offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse, args.compare_iso)
     raise SystemExit(max(map(abs, offsets)) > args.tolerance_ms)

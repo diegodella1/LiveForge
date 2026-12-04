@@ -20,13 +20,16 @@ jobs:
             qml6-module-qtquick-dialogs qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg \
+            python3-gi gir1.2-gst-rtsp-server-1.0
       - run: cmake --preset release && cmake --build --preset release
       - run: |
           python3 tools/verify_av.py build/liveforge
           python3 tools/verify_dual_record.py build/liveforge build/dual-record
           python3 tools/verify_iso.py build/liveforge build/iso-check
           python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
+          python3 tools/verify_network_input.py build/liveforge build/srt-input-check
+          python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
           python3 tools/verify_scene.py build/liveforge build/scene-check
           python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
           python3 tools/verify_media_library.py build/liveforge build/media-library-check
