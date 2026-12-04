@@ -2,9 +2,9 @@
 
 El proyecto termina con una versión general instalable y aprobada en Windows 11 y Ubuntu 24.04. La cobertura se mide contra el [PRD](PRD_LiveForge.md), la matriz de capacidades y los cuatro flujos de aprobación. M0–M6 entregan incrementos ejecutables y evidencia acumulada. Las validaciones con hardware y cuentas autorizadas forman parte de la ejecución.
 
-## Plan de cierre desde la 0.31
+## Plan de cierre desde la 0.32
 
-La 0.31 es una versión de desarrollo con instaladores verificados en CI e inventarios SPDX. El editor incorpora color por capa y la mesa permite asignar atajos locales. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.31](https://github.com/diegodella1/LiveForge/releases/tag/v0.31.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47274326011)
+La 0.32 es una versión de desarrollo con instaladores verificados en CI e inventarios SPDX. El editor incorpora chroma verde y azul por capa de video. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.32](https://github.com/diegodella1/LiveForge/releases/tag/v0.32.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47279132131)
 
 | Hito | Próximo trabajo verificable | Cierre |
 |---|---|---|
@@ -81,13 +81,15 @@ La lista admite una imagen de reemplazo cargada de antemano. Si se agota tras un
 
 El editor de capas incorpora brillo, contraste, saturación y tono en Preview, con bypass y deshacer por capa. El ensayo comprueba la transparencia en Program y la recuperación de los ajustes al reabrir el proyecto. Quedan chroma/luma key, scopes y LUT. [Prueba de composición](tools/verify_scene.py)
 
-**Candidato 0.32.** El editor incorpora clave verde y azul para video con tolerancia y bloqueo al aire. El ensayo captura ambos modos y su desactivación en Program. Cuando una capa usa el clip con chroma, la recepción corrige marcas de tiempo atrasadas de esa ruta. Quedan luma key, ajuste de derrame y suavizado, scopes y LUT. [Prueba de composición](tools/verify_scene.py)
+**Corte 0.32.** El editor incorpora clave verde y azul para video con tolerancia y bloqueo al aire. El ensayo captura ambos modos y su desactivación en Program. Cuando una capa usa el clip con chroma, la recepción corrige marcas de tiempo atrasadas de esa ruta. Quedan luma key, ajuste de derrame y suavizado, scopes y LUT. [Prueba de composición](tools/verify_scene.py)
 
 **Ensayos pendientes.** Repetir el ensayo combinado bajo carga sostenida, medir sincronía y probar la ruta multicámara con pantalla en ambos escritorios. Verificar los dispositivos dedicados para los retornos y completar las rutas de transporte del perfil Producción.
 
 La prueba sintética local de la 0.30 se interrumpió después de cerrar catorce segmentos de un minuto en Program y en ISO. Las 28 muestras de Program dieron de −85,7 a −18,3 ms entre audio y video. En el peor pulso, el audio y la imagen de ISO quedaron a 1,5 ms y la imagen de Program llegó 87 ms después de la de ISO. Sigue abierto el criterio de ±40 ms. [Ensayo de 30 minutos en GitHub Actions](https://github.com/diegodella1/LiveForge/actions/runs/47274326066)
 
 La 0.31 completó el ensayo sintético de 30 minutos en un runner Ubuntu 24.04. Program e ISO cubrieron los 60 pulsos. El desfase de Program quedó entre −40 y −30 ms. Queda repetir la medición bajo carga de producción y con las fuentes físicas de referencia. [Informe y manifiestos](https://github.com/diegodella1/LiveForge/actions/runs/47274326066/artifacts/15813289607)
+
+El mismo ensayo sintético de 30 minutos se está repitiendo con la 0.32. [Ensayo de la 0.32](https://github.com/diegodella1/LiveForge/actions/runs/47279132197)
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.
 
