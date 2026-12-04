@@ -2,16 +2,16 @@
 
 El proyecto termina con una versión general instalable y aprobada en Windows 11 y Ubuntu 24.04. La cobertura se mide contra el [PRD](PRD_LiveForge.md), la matriz de capacidades y los cuatro flujos de aprobación. M0–M6 entregan incrementos ejecutables y evidencia acumulada. Las validaciones con hardware y cuentas autorizadas forman parte de la ejecución.
 
-## Plan de cierre desde la 0.25
+## Plan de cierre desde la 0.26
 
-La 0.25 tiene instaladores de desarrollo verificados en CI. Su ensayo A/V de 130 segundos quedó dentro de 40 ms con Program e ISO. La prueba combinada mostró pérdida de cuadros al operar dos Program, dos ISO y dos envíos. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia.
+La 0.26 tiene instaladores de desarrollo verificados en CI. En la última prueba corta con dos Program, dos ISO y dos envíos, los cuatro grabadores sostuvieron aproximadamente 30 fps y finalizaron tras el corte de RTMP. El ensayo de 130 segundos con el DEB midió de 3,5 a 6 ms de desfase A/V en Program. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.26](https://github.com/diegodella1/LiveForge/releases/tag/v0.26.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47258372959)
 
 | Hito | Próximo trabajo verificable | Cierre |
 |---|---|---|
 | M0 | Registrar capacidades de los equipos de referencia. Medir por separado reloj, compositor, navegador y codificación por software o GPU. | G0–G2 con 30 min de cámara y archivo, hardware identificado y evidencia en Windows 11 y Ubuntu 24.04. |
 | M1 | Completar captura nativa y recuperación por dispositivo. Validar dos cámaras, pantalla y gráficas durante una transmisión y una grabación. | AT-001/002/006/008/011 y 2 h del perfil Corte. Repetir el recorrido operativo a 1366×768 y 1920×1080. |
 | M2 | Completar matriz de audio y retornos, medición de nivel y sincronización. Añadir efectos, key, color y transiciones pendientes en la matriz. | AT-003/004 y perfil Base de 2 h. Verificar señales únicas por bus, capas compartidas y exclusión de la voz propia en el retorno. |
-| M3 | Reproducir la caída de fps con dos Program, dos ISO y dos envíos. Incorporar perfiles por grabador y medir cada rama. Completar NDI y los modos de transporte, destinos y preflight restantes. | AT-005/006/009 y perfil Producción de 8 h. Validar archivos, continuidad, desfase, pérdidas y recuperación con fallos de red y disco. |
+| M3 | Medir pérdidas hasta el cierre de cada grabador. Repetir el ensayo de seis salidas bajo carga sostenida y con perfiles diferentes. Completar NDI y los modos de transporte, destinos y preflight restantes. | AT-005/006/009 y perfil Producción de 8 h. Validar archivos, continuidad, desfase, pérdidas y recuperación con fallos de red y disco. |
 | M4 | Cerrar el retorno de cada invitado y verificar las rutas autorizadas de Zoom, Teams y Meet. | G4 y AT-007 con cuatro invitados reales, pantalla compartida, mute, pérdida y reconexión. |
 | M5 | Sobre el ensayo en seco ya probado, agregar in/out, precarga, eventos de rundown y horarios. Implementar persistencia del cursor y de acciones confirmadas, datos, control remoto y hardware de control. | AT-012/013/014 y perfil Canal de 72 h. Validar medios faltantes, eventos tardíos, reinicio y reconexión sin repetir acciones confirmadas. |
 | M6 | Cerrar los requisitos avanzados de la matriz, generar instaladores, guías, migraciones, licencias y SBOM. Revalidar los cuatro escenarios con los mismos binarios que se van a distribuir. | AT-010/015, UX del §9.4, instalación/actualización/desinstalación por SO y aprobación de producto. |
@@ -65,7 +65,7 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 
 **Corte 0.25.** Los grabadores tienen perfiles independientes de 1080p30 y 720p30. El manifiesto y el ensayo combinado miden los cuadros de cada grabación. Aux 1 permite excluir una fuente y escuchar la mezcla en un dispositivo elegido. La playlist permite ensayar y editar los clips posteriores al actual.
 
-**Candidato 0.26.** Las salidas de Program del mismo perfil comparten codificación. En una prueba corta de seis salidas, los cuatro grabadores se acercaron a 30 fps y finalizaron después del corte de RTMP. El diagnóstico de instalación detecta dependencias multimedia obligatorias y opcionales.
+**Corte 0.26.** Las salidas de Program del mismo perfil comparten codificación. El diagnóstico de instalación detecta dependencias multimedia obligatorias y opcionales. En Ubuntu se probó la actualización desde 0.25, el arranque y la desinstalación con un proyecto conservado.
 
 **Ensayos pendientes.** Repetir el ensayo combinado bajo carga controlada, medir sincronía sostenida y probar la ruta multicámara con pantalla en ambos escritorios. Ampliar Aux 1 a retornos independientes por invitado y completar las rutas de transporte del perfil Producción.
 
