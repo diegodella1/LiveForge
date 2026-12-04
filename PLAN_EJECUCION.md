@@ -2,9 +2,9 @@
 
 El proyecto termina con una versión general instalable y aprobada en Windows 11 y Ubuntu 24.04. La cobertura se mide contra el [PRD](PRD_LiveForge.md), la matriz de capacidades y los cuatro flujos de aprobación. M0–M6 entregan incrementos ejecutables y evidencia acumulada. Las validaciones con hardware y cuentas autorizadas forman parte de la ejecución.
 
-## Plan de cierre desde la 0.27
+## Plan de cierre desde la 0.28
 
-La 0.27 tiene instaladores de desarrollo verificados en CI y un inventario SPDX por plataforma. En dos pruebas cortas con dos Program, dos ISO y dos envíos, los cuatro grabadores rondaron los 30 fps y finalizaron tras el corte de RTMP. Las combinaciones cubrieron 1080p en todas las grabaciones y 720p en las tres secundarias. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.27](https://github.com/diegodella1/LiveForge/releases/tag/v0.27.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47262288588)
+La 0.28 tiene instaladores de desarrollo verificados en CI y un inventario SPDX por plataforma. La playlist prepara el siguiente clip mientras sigue el actual y conserva los recortes al reabrir el proyecto. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.28](https://github.com/diegodella1/LiveForge/releases/tag/v0.28.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47266380044)
 
 | Hito | Próximo trabajo verificable | Cierre |
 |---|---|---|
@@ -69,7 +69,7 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 
 **Corte 0.27.** La mesa permite operar cuatro retornos de audio con exclusiones independientes, adelantar el clip al aire desde la playlist y medir la diferencia entre el último cuadro y el pedido de detener la grabación. Los retornos requieren una salida de audio por destino.
 
-**Candidato 0.28.** La playlist conserva los recortes al recuperar una revisión y prepara el siguiente clip en una ruta de audio y video aparte. El ensayo verifica el corte directo en la grabación de Program y la regeneración de la precarga al editar el próximo recorte. [Prueba de playlist](tools/verify_playlist.py)
+**Corte 0.28.** La playlist conserva los recortes al recuperar una revisión y prepara el siguiente clip en una ruta de audio y video aparte. El ensayo verifica el corte directo en la grabación de Program y la regeneración de la precarga al editar el próximo recorte. [Prueba de playlist](tools/verify_playlist.py)
 
 **Ensayos pendientes.** Repetir el ensayo combinado bajo carga sostenida, medir sincronía y probar la ruta multicámara con pantalla en ambos escritorios. Verificar los dispositivos dedicados para los retornos y completar las rutas de transporte del perfil Producción.
 
