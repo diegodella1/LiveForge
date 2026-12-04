@@ -77,6 +77,8 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 
 La lista admite una imagen de reemplazo cargada de antemano. Si se agota tras un fallo, la imagen pasa a Program y se conserva hasta la próxima toma. Quedan los respaldos de video y los reintentos del perfil Canal. [Prueba de programación y recuperación](tools/verify_rundown.py)
 
+Después de la 0.30, los atajos de la mesa se pueden asignar y guardar desde **Tools**. La prueba local acciona Program desde el teclado, detecta conflictos, recupera las asignaciones y comprueba que abrir el editor suspenda las acciones al aire. Quedan los atajos globales, las asignaciones a fuentes y el ensayo con MIDI.
+
 **Ensayos pendientes.** Repetir el ensayo combinado bajo carga sostenida, medir sincronía y probar la ruta multicámara con pantalla en ambos escritorios. Verificar los dispositivos dedicados para los retornos y completar las rutas de transporte del perfil Producción.
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.

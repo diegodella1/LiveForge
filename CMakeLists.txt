@@ -8,7 +8,8 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-pbutils-1.0)
 
 qt_add_executable(liveforge apps/desktop/main.cpp core/studio.cpp core/studio.h core/input_bank.cpp core/browser_renderer.cpp core/browser_renderer.h core/program_relay.cpp core/program_relay.h)
-target_sources(liveforge PRIVATE core/overlays.cpp core/guest_return.cpp core/rundown.cpp core/rundown_control.cpp)
+target_sources(liveforge PRIVATE apps/desktop/keyboard_bindings.cpp apps/desktop/keyboard_bindings.h
+    core/overlays.cpp core/guest_return.cpp core/rundown.cpp core/rundown_control.cpp)
 qt_add_resources(liveforge interface PREFIX "/" FILES apps/desktop/Main.qml workers/browser/render.py)
 target_compile_definitions(liveforge PRIVATE LIVEFORGE_VERSION="${PROJECT_VERSION}")
 target_include_directories(liveforge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

@@ -57,6 +57,8 @@ Desde la 0.30, cuando la playlist está detenida, la agenda puede preparar el pr
 
 Activá **Arm schedule** y guardá el proyecto para autorizar la ejecución. Al abrir ese proyecto armado, LiveForge puede disparar los horarios vigentes y continuar desde el siguiente clip guardado. El comando `liveforge --project /ruta/al/show.lfproject` abre un proyecto al arrancar. Las copias creadas con **Save as…** y las revisiones anteriores se abren con la agenda desarmada.
 
+Después de la 0.30, **Tools → Keyboard shortcuts…** permite asignar Cut, Fade, Fade to black, Next playlist clip y Hold / Resume scheduled starts. Pulsá **Assign…** y presioná la combinación. La mesa señala los conflictos y guarda los cambios en la configuración local. Los atajos actúan con la ventana de producción enfocada. El estado de la agenda queda a la vista en la franja inferior.
+
 El proyecto con una agenda usa el formato 3. El archivo `.rundown` al lado del proyecto registra los inicios consumidos y el próximo clip. LiveForge guarda el avance antes de la toma. Si hay un corte entre la escritura y la salida al aire, la recuperación sigue desde el próximo clip. Conservá juntos el proyecto y su registro para mantener esa continuidad.
 
 LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos. Si encuentra una copia al arrancar, podés restaurarla como proyecto separado, descartarla o dejarla pendiente desde **Project → Recover unsaved project…**. Al restaurar, Program arranca en negro y las salidas quedan detenidas. Usá **Save as…** para guardar la copia recuperada. La primera ventana que abre LiveForge se reserva el autoguardado hasta que se cierra.

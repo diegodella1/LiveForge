@@ -669,6 +669,7 @@ ApplicationWindow {
                         onTriggered: guestReturnsDialog.open()
                     }
                     InputChoice { text: "Transition settings…"; onTriggered: transitionDialog.open() }
+                    InputChoice { text: "Keyboard shortcuts…"; onTriggered: keyboardDialog.open() }
                     InputChoice { text: "System check…"; onTriggered: systemCheckDialog.open() }
                 }
             }
@@ -692,7 +693,8 @@ ApplicationWindow {
                 enabled: window.canTake
                 onClicked: studio.take()
                 ToolTip.visible: hovered
-                ToolTip.text: "Cut to Preview · Ctrl+Enter"
+                ToolTip.text: keyboardBindings.actions[0].display
+                    ? "Cut to Preview · " + keyboardBindings.actions[0].display : "Cut to Preview"
             }
             ActionButton {
                 text: "Fade"
@@ -700,7 +702,8 @@ ApplicationWindow {
                 enabled: window.canTake
                 onClicked: studio.take(studio.fadeMilliseconds)
                 ToolTip.visible: hovered
-                ToolTip.text: studio.fadeMilliseconds + " ms · Ctrl+Shift+Enter"
+                ToolTip.text: studio.fadeMilliseconds + " ms"
+                    + (keyboardBindings.actions[1].display ? " · " + keyboardBindings.actions[1].display : "")
             }
             ActionButton {
                 compact: true
@@ -1352,6 +1355,14 @@ ApplicationWindow {
                 }
             }
             Item { Layout.fillWidth: true }
+            ActionButton {
+                compact: true
+                visible: studio.rundownArmed
+                text: !studio.rundownSaved ? "Schedule · Unsaved" : studio.rundownHeld ? "Schedule · Held" : "Schedule · Armed"
+                onClicked: rundownDialog.open()
+                ToolTip.visible: hovered
+                ToolTip.text: studio.rundownStatus
+            }
         }
         Label {
             Layout.fillWidth: true
@@ -1421,8 +1432,123 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Save]; onActivated: window.saveProject() }
     Shortcut { sequences: [StandardKey.SaveAs]; onActivated: saveProjectDialog.open() }
     Shortcut { sequences: [StandardKey.Open]; onActivated: openProjectDialog.open() }
-    Shortcut { sequence: "Ctrl+Return"; enabled: window.canTake; onActivated: studio.take() }
-    Shortcut { sequence: "Ctrl+Shift+Return"; enabled: window.canTake; onActivated: studio.take(studio.fadeMilliseconds) }
+    Repeater {
+        model: keyboardBindings.actions
+        delegate: Item {
+            required property var modelData
+            Shortcut {
+                sequence: modelData.sequence
+                autoRepeat: false
+                enabled: !keyboardDialog.visible && modelData.sequence !== "" && canRun()
+                function canRun(): bool {
+                    switch (modelData.id) {
+                    case "cut":
+                    case "fade": return window.canTake
+                    case "blackout": return true
+                    case "nextClip": return studio.playlistRunning && studio.nextPlaylistIndex >= 0
+                        && studio.nextPlaylistIndex !== studio.playlistIndex
+                    case "holdSchedule": return studio.rundownArmed
+                    }
+                    return false
+                }
+                onActivated: {
+                    switch (modelData.id) {
+                    case "cut": studio.take(); break
+                    case "fade": studio.take(studio.fadeMilliseconds); break
+                    case "blackout": studio.toggleBlackout(); break
+                    case "nextClip": studio.nextPlaylistClip(); break
+                    case "holdSchedule": studio.rundownHeld = !studio.rundownHeld; break
+                    }
+                }
+            }
+        }
+    }
+    Dialog {
+        id: keyboardDialog
+        objectName: "liveforgeKeyboardShortcuts"
+        anchors.centerIn: parent
+        width: Math.min(640, window.width - 48)
+        title: "Keyboard shortcuts"
+        modal: true
+        standardButtons: Dialog.Close
+        property int learning: -1
+        property string issue: ""
+        onClosed: {
+            learning = -1
+            issue = ""
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            Repeater {
+                model: keyboardBindings.actions
+                delegate: RowLayout {
+                    required property int index
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Label { text: modelData.name; Layout.fillWidth: true }
+                    Label {
+                        text: modelData.display || "Unassigned"
+                        Layout.preferredWidth: 156
+                        elide: Text.ElideRight
+                    }
+                    ActionButton {
+                        text: keyboardDialog.learning === index ? "Listening…" : "Assign…"
+                        objectName: "liveforgeKeyboardAssign-" + modelData.id
+                        Accessible.name: "Assign shortcut for " + modelData.name
+                        onClicked: {
+                            keyboardDialog.learning = index
+                            keyboardDialog.issue = ""
+                            shortcutCapture.forceActiveFocus()
+                        }
+                    }
+                    ActionButton {
+                        text: "Clear"
+                        Accessible.name: "Clear shortcut for " + modelData.name
+                        enabled: modelData.sequence !== ""
+                        onClicked: {
+                            keyboardDialog.learning = -1
+                            keyboardDialog.issue = keyboardBindings.clear(index)
+                        }
+                    }
+                }
+            }
+            Item {
+                id: shortcutCapture
+                Keys.onShortcutOverride: event => event.accepted = keyboardDialog.learning >= 0
+                Keys.onPressed: event => {
+                    if (keyboardDialog.learning < 0)
+                        return
+                    event.accepted = true
+                    if (event.key === Qt.Key_Escape) {
+                        keyboardDialog.learning = -1
+                        keyboardDialog.issue = ""
+                    } else if (!event.isAutoRepeat && ![Qt.Key_Control, Qt.Key_Alt, Qt.Key_Shift, Qt.Key_Meta].includes(event.key)) {
+                        keyboardDialog.issue = keyboardBindings.assign(keyboardDialog.learning, event.key, event.modifiers)
+                        if (!keyboardDialog.issue)
+                            keyboardDialog.learning = -1
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    text: keyboardDialog.issue || (keyboardDialog.learning >= 0
+                        ? "Press a key combination. Esc cancels." : "Active while the production desk has focus.")
+                    color: keyboardDialog.issue ? window.red : window.dim
+                    wrapMode: Text.Wrap
+                }
+                ActionButton {
+                    text: "Restore defaults"
+                    onClicked: {
+                        keyboardDialog.learning = -1
+                        keyboardDialog.issue = keyboardBindings.restoreDefaults()
+                    }
+                }
+            }
+        }
+    }
     FileDialog {
         id: openProjectDialog
         title: "Open a LiveForge project"
