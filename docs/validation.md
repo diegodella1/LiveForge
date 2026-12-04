@@ -165,3 +165,6 @@ The development build covers a small portion of P0. Complete source lifecycle an
 - Two identifiable audio sources stayed audible on Program. Aux 1 excluded one source after project reload, and the remaining signal reached the monitoring pipeline. The per-guest conference returns are still open.
 - The playlist rehearsal left the live state unchanged. A separate playback test protected the current clip from changes and verified the revised sequence of future clips in the recorded picture.
 - The local Ubuntu DEB opened the updated mixer and passed the packaged Program recording check.
+- A 130-second recording from the extracted Ubuntu package matched all 13 synthetic flashes and beeps in Program and ISO. The Program audio led video by 22.0 to 25.3 ms. This fixture met the 40 ms criterion. The six-output runs still showed frame loss.
+- An isolated Ubuntu upgrade from 0.24.0 launched the 0.25.0 workspace, exercised project history and uninstalled. A previously saved project kept the same SHA-256 before and after the package changes.
+- GitHub completed the Ubuntu suite and Windows Server installer verification and published the installers with SHA-256 checksums. [0.25.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.25.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47251224256)

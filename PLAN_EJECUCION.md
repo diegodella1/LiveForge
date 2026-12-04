@@ -2,9 +2,9 @@
 
 El proyecto termina con una versión general instalable y aprobada en Windows 11 y Ubuntu 24.04. La cobertura se mide contra el [PRD](PRD_LiveForge.md), la matriz de capacidades y los cuatro flujos de aprobación. M0–M6 entregan incrementos ejecutables y evidencia acumulada. Las validaciones con hardware y cuentas autorizadas forman parte de la ejecución.
 
-## Plan de cierre desde la 0.24
+## Plan de cierre desde la 0.25
 
-La 0.24 tiene instaladores de desarrollo verificados en CI. En la prueba combinada, Program A mantuvo alrededor de 30 fps y las grabaciones secundarias perdieron cuadros. El ensayo A/V de 92 segundos pasó el límite de 40 ms y el de 130 segundos lo superó. Estas dos comprobaciones abren el trabajo de rendimiento y siguen en el ciclo de aceptación hasta validar los perfiles del PRD.
+La 0.25 tiene instaladores de desarrollo verificados en CI. Su ensayo A/V de 130 segundos quedó dentro de 40 ms con Program e ISO. La prueba combinada mostró pérdida de cuadros al operar dos Program, dos ISO y dos envíos. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia.
 
 | Hito | Próximo trabajo verificable | Cierre |
 |---|---|---|
@@ -63,12 +63,17 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 
 **Corte 0.24.** Las escenas pueden incluir otras escenas como capas, con protección contra ciclos y un solo aporte de audio por fuente. El mezclador incorpora escucha AFL. El banco de medios incorpora recepción SRT caller y RTSP sobre TCP con reconexión. El ensayo de sincronía compara los mismos pulsos en Program e ISO usando sus manifiestos.
 
-**Candidato 0.25.** Los grabadores tienen perfiles independientes de 1080p30 y 720p30. El manifiesto y el ensayo combinado miden los cuadros de cada grabación. Aux 1 permite excluir una fuente y escuchar la mezcla en un dispositivo elegido. La playlist permite ensayar y editar los clips posteriores al actual.
+**Corte 0.25.** Los grabadores tienen perfiles independientes de 1080p30 y 720p30. El manifiesto y el ensayo combinado miden los cuadros de cada grabación. Aux 1 permite excluir una fuente y escuchar la mezcla en un dispositivo elegido. La playlist permite ensayar y editar los clips posteriores al actual.
 
 **Ensayos pendientes.** Usar el ensayo combinado para separar el costo de escalar, componer y codificar el mismo Program para varios destinos. Repetir la medición A/V prolongada y la prueba multicámara con pantalla en ambos escritorios. Ampliar Aux 1 a retornos independientes por invitado y completar las rutas de transporte del perfil Producción.
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.
 
+### Integraciones que habilitan el recorrido de invitados
+
+- **NDI y Teams.** La primera prueba conecta el receptor de GStreamer con un emisor NDI autorizado, interrumpe la fuente y verifica que recupera video y audio durante una grabación. Para distribuir un runtime hay que comprobar los términos de la versión del SDK elegida. En Teams, habilitar Production tools con un administrador y usar las entradas de usuario para video. Microsoft documenta que el audio de reunión se repite en las fuentes individuales, así que LiveForge debe asignar una sola entrada para esa mezcla. [Plugin NDI de GStreamer](https://gstreamer.freedesktop.org/documentation/ndi/) · [Distribución del SDK](https://docs.ndi.video/all/developing-with-ndi/sdk/software-distribution) · [NDI en Teams](https://support.microsoft.com/en-us/teams/calls-devices/broadcasting-audio-and-video-from-microsoft-teams-with-ndi-and-sdi-technology)
+- **Zoom.** Hacer G4 por plataforma con una app del Meeting SDK y un anfitrión de prueba. Medir video, pantalla compartida y audio por participante con permiso y consentimiento activos. El SDK de Linux requiere PulseAudio para la ruta de audio crudo. Cuando la ruta use audio de toda la reunión, configurarla como una sola entrada. [Meeting SDK para Windows](https://developers.zoom.us/docs/meeting-sdk/windows/default-ui/advanced-features/raw-data/) · [Meeting SDK para Linux](https://developers.zoom.us/docs/meeting-sdk/linux/default-ui/advanced-features/raw-data/)
+- **Meet.** Validar la ruta de captura prevista en el PRD desde un escritorio con audio de aplicación disponible. Repetir el ensayo con una ventana compartida, pérdida de captura y restauración mientras el retorno y Program siguen activos.
 
 ## Arranque de M0 en orden de dependencia
 
