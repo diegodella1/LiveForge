@@ -2,9 +2,9 @@
 
 El proyecto termina con una versión general instalable y aprobada en Windows 11 y Ubuntu 24.04. La cobertura se mide contra el [PRD](PRD_LiveForge.md), la matriz de capacidades y los cuatro flujos de aprobación. M0–M6 entregan incrementos ejecutables y evidencia acumulada. Las validaciones con hardware y cuentas autorizadas forman parte de la ejecución.
 
-## Plan de cierre desde la 0.29
+## Plan de cierre desde la 0.30
 
-La 0.29 es una versión de desarrollo con instaladores verificados en CI e inventarios SPDX. La playlist incorpora horarios por zona IANA, recuperación del próximo clip y devolución a Program al terminar. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.29](https://github.com/diegodella1/LiveForge/releases/tag/v0.29.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47269944242)
+La 0.30 es una versión de desarrollo con instaladores verificados en CI e inventarios SPDX. La agenda prepara el primer clip antes de un inicio programado y puede mantener una imagen de respaldo en Program cuando la lista agota los clips reproducibles. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.30](https://github.com/diegodella1/LiveForge/releases/tag/v0.30.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47271692865)
 
 | Hito | Próximo trabajo verificable | Cierre |
 |---|---|---|
@@ -13,7 +13,7 @@ La 0.29 es una versión de desarrollo con instaladores verificados en CI e inven
 | M2 | Completar matriz de audio y retornos, medición de nivel y sincronización. Añadir efectos, key, color y transiciones pendientes en la matriz. | AT-003/004 y perfil Base de 2 h. Verificar señales únicas por bus, capas compartidas y exclusión de la voz propia en el retorno. |
 | M3 | Medir pérdidas hasta el cierre de cada grabador. Repetir el ensayo de seis salidas bajo carga sostenida y con perfiles diferentes. Completar NDI y los modos de transporte, destinos y preflight restantes. | AT-005/006/009 y perfil Producción de 8 h. Validar archivos, continuidad, desfase, pérdidas y recuperación con fallos de red y disco. |
 | M4 | Probar los cuatro retornos independientes con dispositivos y verificar las rutas autorizadas de Zoom, Teams y Meet. Resolver el ruteo cuando la plataforma entrega audio mixto y feeds individuales. | G4 y AT-007 con cuatro invitados reales, pantalla compartida, mute, pérdida y reconexión. |
-| M5 | Extender los inicios programados y el cursor persistente a eventos de transición, gráfica, audio y espera. Preparar el primer clip antes de un inicio programado y completar datos, control remoto y hardware de control. | AT-012/013/014 y perfil Canal de 72 h. Validar medios faltantes, eventos tardíos, reinicio y reconexión sin repetir acciones confirmadas. |
+| M5 | Extender los inicios programados y el cursor persistente a eventos de transición, gráfica, audio y espera. Completar el respaldo de video, los reintentos, datos, control remoto y hardware de control. | AT-012/013/014 y perfil Canal de 72 h. Validar medios faltantes, eventos tardíos, reinicio y reconexión sin repetir acciones confirmadas. |
 | M6 | Cerrar los requisitos avanzados de la matriz, generar instaladores, guías, migraciones, licencias y SBOM. Revalidar los cuatro escenarios con los mismos binarios que se van a distribuir. | AT-010/015, UX del §9.4, instalación/actualización/desinstalación por SO y aprobación de producto. |
 
 Primero se ejecuta el perfil combinado con los archivos de prueba y se comparan los mismos destinos con cada configuración de grabación. Las sesiones con GPU, dos cámaras y escritorios nativos, los servicios de invitados y los controladores físicos requieren acceso a los equipos y cuentas de referencia. Mientras se habilitan, pueden avanzar el motor de composición, la automatización, los instaladores y las pruebas reproducibles de sus contratos.
@@ -73,7 +73,7 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 
 **Corte 0.29.** La lista calcula la duración de cada tramo y puede devolver Program a su fuente anterior al terminar. El rundown permite programar inicios por zona horaria, registrar su ejecución y reanudar desde el próximo clip de un proyecto armado. [Prueba de playlist](tools/verify_playlist.py) · [Prueba de programación y recuperación](tools/verify_rundown.py)
 
-**Candidato 0.30.** La mesa precarga el primer clip de un inicio próximo cuando la playlist está detenida. Un inicio duro puede tomar el siguiente clip ya preparado sin insertar negro entre las tomas. La prueba comprueba ambos casos con clips reales. [Prueba de programación y recuperación](tools/verify_rundown.py)
+**Corte 0.30.** La mesa precarga el primer clip de un inicio próximo cuando la playlist está detenida. Un inicio duro puede tomar el siguiente clip ya preparado sin insertar negro entre las tomas. La prueba comprueba ambos casos con clips reales. [Prueba de programación y recuperación](tools/verify_rundown.py)
 
 La lista admite una imagen de reemplazo cargada de antemano. Si se agota tras un fallo, la imagen pasa a Program y se conserva hasta la próxima toma. Quedan los respaldos de video y los reintentos del perfil Canal. [Prueba de programación y recuperación](tools/verify_rundown.py)
 
