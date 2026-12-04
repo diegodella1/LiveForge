@@ -2,9 +2,9 @@
 
 El proyecto termina con una versión general instalable y aprobada en Windows 11 y Ubuntu 24.04. La cobertura se mide contra el [PRD](PRD_LiveForge.md), la matriz de capacidades y los cuatro flujos de aprobación. M0–M6 entregan incrementos ejecutables y evidencia acumulada. Las validaciones con hardware y cuentas autorizadas forman parte de la ejecución.
 
-## Plan de cierre desde la 0.30
+## Plan de cierre desde la 0.31
 
-La 0.30 es una versión de desarrollo con instaladores verificados en CI e inventarios SPDX. La agenda prepara el primer clip antes de un inicio programado y puede mantener una imagen de respaldo en Program cuando la lista agota los clips reproducibles. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.30](https://github.com/diegodella1/LiveForge/releases/tag/v0.30.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47271692865)
+La 0.31 es una versión de desarrollo con instaladores verificados en CI e inventarios SPDX. El editor incorpora color por capa y la mesa permite asignar atajos locales. La aceptación sigue abierta hasta validar los perfiles prolongados del PRD en los equipos de referencia. [Release 0.31](https://github.com/diegodella1/LiveForge/releases/tag/v0.31.0) · [CI](https://github.com/diegodella1/LiveForge/actions/runs/47274326011)
 
 | Hito | Próximo trabajo verificable | Cierre |
 |---|---|---|
@@ -77,11 +77,13 @@ G3 (transporte bajo fallos), G4 (Zoom), licencias y disponibilidad de hardware p
 
 La lista admite una imagen de reemplazo cargada de antemano. Si se agota tras un fallo, la imagen pasa a Program y se conserva hasta la próxima toma. Quedan los respaldos de video y los reintentos del perfil Canal. [Prueba de programación y recuperación](tools/verify_rundown.py)
 
-**Candidato 0.31.** Los atajos de la mesa se pueden asignar y guardar desde **Tools**. La prueba local acciona Program desde el teclado, detecta conflictos, recupera las asignaciones y comprueba que abrir el editor suspenda las acciones al aire. Quedan los atajos globales, las asignaciones a fuentes y el ensayo con MIDI.
+**Corte 0.31.** Los atajos de la mesa se pueden asignar y guardar desde **Tools**. La prueba local acciona Program desde el teclado, detecta conflictos, recupera las asignaciones y comprueba que abrir el editor suspenda las acciones al aire. Quedan los atajos globales, las asignaciones a fuentes y el ensayo con MIDI.
 
 El editor de capas incorpora brillo, contraste, saturación y tono en Preview, con bypass y deshacer por capa. El ensayo comprueba la transparencia en Program y la recuperación de los ajustes al reabrir el proyecto. Quedan chroma/luma key, scopes y LUT. [Prueba de composición](tools/verify_scene.py)
 
 **Ensayos pendientes.** Repetir el ensayo combinado bajo carga sostenida, medir sincronía y probar la ruta multicámara con pantalla en ambos escritorios. Verificar los dispositivos dedicados para los retornos y completar las rutas de transporte del perfil Producción.
+
+La prueba sintética local de la 0.30 se interrumpió después de cerrar catorce segmentos de un minuto en Program y en ISO. Las 28 muestras de Program dieron de −85,7 a −18,3 ms entre audio y video. En el peor pulso, el audio y la imagen de ISO quedaron a 1,5 ms y la imagen de Program llegó 87 ms después de la de ISO. Sigue abierto el criterio de ±40 ms. [Ensayo de 30 minutos en GitHub Actions](https://github.com/diegodella1/LiveForge/actions/runs/47274326066)
 
 **Dependencias de validación.** Para certificar ambos sistemas hacen falta equipos o runners con GPU, cámara y acceso a una sesión de escritorio. Invitados, NDI y salidas especializadas requieren cuentas o dispositivos autorizados. Mientras tanto se pueden implementar y medir contratos de medios, automatización determinista, recuperación local y UI. Registrar evidencia por separado y estimar cada frente después de verificar sus dependencias.
 
