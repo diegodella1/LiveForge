@@ -177,11 +177,12 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
         || !entry().value("network").toBool() || !studio.setMediaInputLoaded(slot, true))
         return false;
     const auto receiving = [&] { return entry().value("available").toBool(); };
+    const auto audioPresent = [&] { return studio.audioLevels().value(QString::number(slot)).toDouble() > 0.02; };
     if (!waitFor(receiving, 16000)) {
         qWarning().noquote() << "Network source did not start:" << entry().value("state").toString();
         return false;
     }
-    if (!waitFor([&] { return studio.audioLevels().value(QString::number(slot)).toDouble() > 0.02; }, 4000)) {
+    if (!waitFor(audioPresent, 4000)) {
         qWarning("Network source did not receive the audio fixture");
         return false;
     }
@@ -195,13 +196,33 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
         qWarning("Network source did not report the interruption");
         return false;
     }
+    if (!waitFor([&] { return !audioPresent(); }, 2000)) {
+        qWarning("Network audio did not go silent during the interruption");
+        return false;
+    }
     std::fprintf(stderr, "Network source reconnecting\n");
     if (!waitFor(receiving, 19000) || studio.program() != slot || studio.recordState() != "Recording") {
         qWarning("Network source did not recover during Program recording");
         return false;
     }
+    bool programPicture = false;
+    const auto monitor = QObject::connect(&studio, &Studio::monitorFrame, &studio,
+        [&](bool program, const QImage &frame) {
+            if (program && !frame.isNull()) {
+                const auto center = frame.pixelColor(frame.width() / 2, frame.height() / 2);
+                programPicture = center.red() < 60 && center.green() > 180 && center.blue() > 180;
+            }
+        });
+    const bool programRecovered = waitFor([&] {
+        return programPicture && audioPresent() && studio.peak() > 0.02;
+    }, 8500);
+    QObject::disconnect(monitor);
+    if (!programRecovered) {
+        qWarning("Program did not receive the recovered cyan fixture and audio");
+        return false;
+    }
     std::fprintf(stderr, "Network source recovered\n");
-    waitFor([] { return false; }, 3200);
+    waitFor([] { return false; }, 3400);
     studio.stopRecording();
     return waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
 }

@@ -28,7 +28,7 @@ factory = GstRtspServer.RTSPMediaFactory()
 factory.set_launch(
     f"( videotestsrc is-live=true pattern={sys.argv[2]} ! video/x-raw,width=640,height=360,framerate=30/1 "
     "! x264enc tune=zerolatency speed-preset=ultrafast key-int-max=30 ! rtph264pay name=pay0 pt=96 "
-    "audiotestsrc is-live=true freq=750 volume=0.1 ! audioconvert ! avenc_aac ! rtpmp4gpay name=pay1 pt=97 )"
+    f"audiotestsrc is-live=true freq={sys.argv[3]} volume=0.1 ! audioconvert ! avenc_aac ! rtpmp4gpay name=pay1 pt=97 )"
 )
 server.get_mount_points().add_factory("/live", factory)
 if not server.attach(None):
@@ -54,12 +54,13 @@ def stop(process):
 
 def verify(binary, directory, rtsp):
     directory.mkdir(parents=True, exist_ok=False)
+    tones = {"magenta": 750, "cyan": 1200}
     fixture = {}
     if not rtsp:
-        for color in ("magenta", "cyan"):
+        for color, frequency in tones.items():
             fixture[color] = directory / f"{color}.ts"
             run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=640x360:rate=30",
-                "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000", "-t", "3",
+                "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000", "-t", "3",
                 "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-c:a", "aac", str(fixture[color]))
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM if rtsp else socket.SOCK_DGRAM) as probe:
@@ -78,7 +79,7 @@ def verify(binary, directory, rtsp):
             output = cleanup.enter_context(sender_log.open("wb"))
             pattern = {"magenta": "solid-color foreground-color=0xffff00ff",
                        "cyan": "solid-color foreground-color=0xff00ffff"}
-            command = [sys.executable, "-c", RTSP_SERVER, str(port), pattern[color]] if rtsp else [
+            command = [sys.executable, "-c", RTSP_SERVER, str(port), pattern[color], str(tones[color])] if rtsp else [
                 "ffmpeg", "-v", "warning", "-nostdin", "-stream_loop", "-1", "-re",
                 "-i", str(fixture[color]), "-c", "copy", "-f", "mpegts", f"{address}?mode=listener",
             ]
@@ -96,9 +97,9 @@ def verify(binary, directory, rtsp):
         wait_for_line(program, log, "Network Program recording", 25)
         time.sleep(2)
         stop(first)
-        wait_for_line(program, log, "Network source reconnecting", 14)
+        wait_for_line(program, log, "Network source reconnecting", 17)
         sender("cyan")
-        wait_for_line(program, log, "Network source recovered", 20)
+        wait_for_line(program, log, "Network source recovered", 31)
         if program.wait(timeout=12) != 0:
             raise RuntimeError(f"Program did not finalize its recording. See {log}")
 
@@ -119,10 +120,10 @@ def verify(binary, directory, rtsp):
     outage = [i for i in black if magenta[-1] < i < cyan[0]]
     assert outage, (magenta, black, cyan)
     gap = outage[len(outage) // 2]
-    early = levels(saved, magenta[len(magenta) // 2] / 3, (750,))[0]
-    missing = levels(saved, gap / 3, (750,))[0]
-    recovered = levels(saved, cyan[len(cyan) // 2] / 3, (750,))[0]
-    assert min(early, recovered) > 400 and missing < 150, (early, missing, recovered)
+    early = levels(saved, magenta[len(magenta) // 2] / 3, (tones["magenta"],))[0]
+    missing = levels(saved, gap / 3, tuple(tones.values()))
+    recovered = levels(saved, cyan[-1] / 3 - 0.6, (tones["cyan"],))[0]
+    assert min(early, recovered) > 400 and max(missing) < 150, (early, missing, recovered)
     protocol = "RTSP" if rtsp else "SRT"
     print(f"PASS {protocol} input recovered video and audio without interrupting the Program recording")
 
