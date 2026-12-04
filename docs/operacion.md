@@ -8,10 +8,10 @@ Abrí LiveForge desde el menú de aplicaciones, o iniciá el ejecutable compilad
 2. Abrí **Open clip…** en el menú de la tarjeta **Clip**, preparalo en Preview y hacé el pase con **Fade**. El audio del clip acompaña la mezcla. El tono de prueba está en **Audio…**.
 3. **Add input… → Camera…** permite asignar una cámara. El menú de cada tarjeta y **Tools → Camera assignments…** llevan a su configuración. Las asignaciones con identificador persistente se guardan en el proyecto y se reintentan si el mismo dispositivo vuelve. **T-bar** despliega el control manual. **Fade to black** funde Program y permite restaurarlo. En **Tools → Transition settings…** podés ajustar la duración de **Fade** y elegir si el audio de Program sigue al aire durante el fundido a negro.
 4. **Graphics → Overlay channels…** abre ocho canales independientes entre los monitores y la lista de entradas. Elegí un canal, prepará un título o asigná una fuente y revisalo en **Preview**. **Take** lo envía a Program. Los canales al aire se marcan en rojo.
-5. **Record → Record Program…** y **Record backup…** graban Program con audio en archivos MKV separados. Elegí un nombre distinto para cada uno. Podés empezar y detener cada grabación por separado en el mismo menú. El grabador de respaldo permite elegir **Program mix** o **Aux 1**. Aux 1 puede recibir el clip aunque esté en Preview y el micrófono cuando lo habilitás. El fader y el fundido a negro de Program no cambian Aux 1.
-6. **Stream…** inicia un destino RTMP/RTMPS explícito. **Reconnect automatically** está activado al abrir el diálogo. Si se corta la conexión, LiveForge reintenta hasta cinco veces con esperas crecientes. Usá **Cancel retry** para detener los intentos. La grabación se controla por separado. Para ensayar, usá un receptor local.
+5. **Record → Record Program…** y **Record backup…** graban Program con audio en archivos MKV separados. Elegí un nombre distinto para cada uno. Podés empezar y detener cada grabación por separado en el mismo menú. Para grabar una mezcla distinta en el respaldo, elegí **Aux 1** y activá el envío en los canales de **Audio…** que quieras incluir. La ganancia y el silencio del canal afectan a ambas mezclas. **Follow video**, el fader master y Fade to black de Program actúan sobre Program.
+6. **Stream… → Start RTMP…** inicia RTMP/RTMPS. **Reconnect automatically** reintenta hasta cinco veces con esperas crecientes. **Cancel RTMP retry** cancela esos intentos. **Start SRT…** abre una salida independiente en modo caller con H.264/AAC en MPEG-TS. Usá una dirección `srt://host:puerto` y un receptor configurado como listener. Podés iniciar y detener cada salida por separado mientras Program graba.
 7. **Tools → Playlist…** permite armar, ordenar y repetir una lista de videos. **Play on Program** toma el control de Program. Si un archivo falla, la lista avanza. El fondo es negro mientras abre cada clip, cuando la lista termina o al usar **Stop to black**.
-8. **Record → Record source (ISO)…** guarda el clip o una cámara por separado. En la compilación de desarrollo, activá **Include source audio** para agregar el audio directo del clip o el dispositivo de audio asignado a la cámara. Se puede grabar una ISO a la vez y detenerla mientras Program sigue grabando.
+8. **Record → Isolated recordings…** permite grabar hasta cuatro fuentes a la vez. Elegí el clip, una cámara o un video cargado de la biblioteca y asignale su propio archivo. **Include source audio when available** agrega el audio directo, incluida la entrada de audio asignada a la cámara. El panel muestra el archivo y estado de cada ISO y permite detenerla por separado mientras las demás y Program siguen grabando.
 9. **Audio…** abre el mezclador. Los videos cargados, **Clip** y el micrófono tienen fader, silencio y medidor previo al fader. En los videos, **Follow video** hace que el nivel acompañe el pase a Program. Desactivalo para seguir escuchando esa fuente mientras mostrás otra. El micrófono usa la entrada predeterminada del sistema. Conectalo desde el mezclador cuando quieras incorporarlo.
 10. Elegí una escena en **Inputs** para llevarla a Preview. **Add input… → Scene** crea una escena. Desde los ajustes de su tarjeta podés renombrarla, duplicarla, moverla o quitarla. **Edit scene** abre el inspector para el fondo, el PiP y las capas adicionales. El proyecto admite hasta seis escenas y conserva sus fuentes al reordenarlas.
 11. **Tools → Program display…** abre una salida de Program de pantalla completa en el monitor elegido. Cerrala con **Esc** o desde la ventana principal.
@@ -43,6 +43,7 @@ LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos.
 - Abrí **Edit scene** desde el monitor Preview o desde los ajustes de la escena. Elegí **Base**, **PiP**, **Layer 3** o **Layer 4** en el inspector, o hacé clic en una capa visible de Preview. Arrastrá el contorno sobre la imagen para mover la capa o su esquina inferior derecha para ajustar el tamaño. **Horizontal align** y **Vertical align** permiten centrarla o ajustarla a un borde.
 - **Crop and rotate** cambia los controles a recorte y giros de 90°. Arrastrá los tiradores de los bordes en Preview o ajustá el porcentaje de cada lado. La imagen conserva su proporción dentro del recuadro. **Reset transform** restablece el recorte y la rotación de esa capa.
 - Con foco en el contorno, las flechas mueven la capa y **+** y **−** ajustan el tamaño. **Shift** aumenta el paso. El inspector se bloquea si la escena pasa a Program. En la franja inferior podés ver qué grabadores están activos y si la transmisión está enviando, reconectando o en error.
+- **Undo** y **Redo** recuperan los cambios de capas de la escena seleccionada. Cada arrastre cuenta como un cambio. También podés usar los atajos de deshacer y rehacer con el contorno enfocado. El historial vive en la sesión y la composición final se guarda en el proyecto.
 
 ### Captura en la compilación de desarrollo
 
@@ -56,7 +57,7 @@ Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.21.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.22.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.
@@ -67,7 +68,7 @@ Descargá el paquete x86-64 o compilalo con CMake y generalo con CPack desde la 
 
 ```sh
 cpack --config build/CPackConfig.cmake -B dist
-sudo apt install ./dist/liveforge_0.21.0_amd64.deb
+sudo apt install ./dist/liveforge_0.22.0_amd64.deb
 ```
 
 Si ya tenés el paquete, usá el segundo comando desde su carpeta y ajustá la ruta. APT instala las dependencias de Qt y GStreamer. Para abrir páginas como entradas, instalá Chromium y Python 3.
@@ -94,10 +95,11 @@ python3 tools/verify_switcher.py build/liveforge build/test-switcher
 python3 tools/verify_html.py build/liveforge build/test-html
 python3 tools/verify_html_failure.py build/liveforge build/test-html-failure
 python3 tools/verify_rtmp.py build/liveforge build/test-rtmp
+python3 tools/verify_rtmp.py build/liveforge build/test-rtmp-srt --with-srt
 python3 tools/verify_rtmp_reconnect.py build/liveforge build/test-rtmp-reconnect
 python3 tools/verify_rtmp_reconnect.py build/liveforge build/test-rtmp-cancel --cancel
 python3 tools/verify_input_audio.py build/liveforge build/test-input-audio
 python3 tools/verify_overlays.py build/liveforge build/test-overlays
 ```
 
-Las verificaciones requieren FFmpeg. Para medir sincronía con pulsos repetidos, pasá a `verify_sync.py` las opciones `--seconds 1800 --period 30`. El informe queda en `sync-report.json`. Las pruebas de RTMP abren receptores en loopback y requieren acceso a sockets locales. El estado de hardware, plataformas y funciones está en [validation.md](validation.md).
+Las verificaciones requieren FFmpeg. Para medir sincronía con pulsos repetidos, pasá a `verify_sync.py` las opciones `--seconds 1800 --period 30`. `--first-pulse` permite mover el primer pulso y ubicar otros cerca del cambio de segmento. El informe `sync-report.json` muestra desfases y eventos sin pareja. Las pruebas de RTMP y SRT abren receptores en loopback y requieren acceso a sockets locales. El estado de hardware, plataformas y funciones está en [validation.md](validation.md).

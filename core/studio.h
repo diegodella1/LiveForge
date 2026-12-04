@@ -3,6 +3,9 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include <QElapsedTimer>
@@ -50,13 +53,19 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList sceneCatalog READ sceneCatalog NOTIFY sceneCatalogChanged)
     Q_PROPERTY(int sceneLimit READ sceneLimit CONSTANT)
     Q_PROPERTY(bool sceneEditable READ sceneEditable NOTIFY selectionChanged)
+    Q_PROPERTY(bool sceneCanUndo READ sceneCanUndo NOTIFY sceneChanged)
+    Q_PROPERTY(bool sceneCanRedo READ sceneCanRedo NOTIFY sceneChanged)
     Q_PROPERTY(bool transitioning READ transitioning NOTIFY selectionChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY statusChanged)
     Q_PROPERTY(QString backupRecordState READ backupRecordState NOTIFY statusChanged)
     Q_PROPERTY(QString recordState READ recordState NOTIFY statusChanged)
     Q_PROPERTY(QString microphoneState READ microphoneState NOTIFY statusChanged)
     Q_PROPERTY(QString isoState READ isoState NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList isolatedRecordings READ isolatedRecordings NOTIFY statusChanged)
+    Q_PROPERTY(int recorderLimit READ recorderLimit CONSTANT)
     Q_PROPERTY(QString streamState READ streamState NOTIFY statusChanged)
+    Q_PROPERTY(QString srtState READ srtState NOTIFY statusChanged)
+    Q_PROPERTY(bool srtAvailable READ srtAvailable CONSTANT)
     Q_PROPERTY(bool streaming READ streaming NOTIFY statusChanged)
     Q_PROPERTY(int streamRetryCount READ streamRetryCount NOTIFY statusChanged)
     Q_PROPERTY(QString sourceState READ sourceState NOTIFY statusChanged)
@@ -104,15 +113,19 @@ public:
     QString backupRecordState() const { return backupRecord_.state; }
     QString recordState() const { return record_.state; }
     QString microphoneState() const { return micState_; }
-    QString isoState() const { return iso_.state; }
+    QString isoState() const;
+    QVariantList isolatedRecordings() const;
+    int recorderLimit() const { return int(isolated_.size()) + 2; }
     QString streamState() const { return stream_.state; }
+    QString srtState() const { return srt_.state; }
+    bool srtAvailable() const;
     bool streaming() const { return !streamUrl_.isEmpty(); }
     int streamRetryCount() const { return streamRetryCount_; }
     QString sourceState() const { return sourceState_; }
     QString overlayState() const { return overlayState_; }
     QVariantList overlayChannels() const;
-    bool auxiliaryClip() const { return auxiliaryClip_; }
-    bool auxiliaryMic() const { return auxiliaryMic_; }
+    bool auxiliaryClip() const { return clipAudio_.auxiliary; }
+    bool auxiliaryMic() const { return microphoneAudio_.auxiliary; }
     void setAuxiliaryClip(bool enabled);
     void setAuxiliaryMic(bool enabled);
     qreal peak() const { return peak_; }
@@ -139,6 +152,12 @@ public:
     Q_INVOKABLE void configureLayer(int row, int source, int size, int x, int y, int opacity, bool visible);
     Q_INVOKABLE void transformLayer(int layer, int left, int top, int right, int bottom, int rotation);
     Q_INVOKABLE void swapLayers();
+    Q_INVOKABLE void beginSceneEdit();
+    Q_INVOKABLE void endSceneEdit();
+    Q_INVOKABLE void undoSceneEdit();
+    Q_INVOKABLE void redoSceneEdit();
+    bool sceneCanUndo() const;
+    bool sceneCanRedo() const;
     Q_INVOKABLE void configureScene(int background, int inset, int size, int horizontal, int vertical, int opacity);
     Q_INVOKABLE void toggleBlackout();
     Q_INVOKABLE void configureTransitions(int milliseconds, bool fadeProgramAudio);
@@ -186,11 +205,14 @@ public:
     Q_INVOKABLE void setMicrophone(bool enabled);
     Q_INVOKABLE void setMicrophoneGain(double gain);
     Q_INVOKABLE void configureInputAudio(int slot, double gain, bool muted, bool follow);
+    Q_INVOKABLE void setAuxiliarySend(int slot, bool enabled);
     Q_INVOKABLE void recordTo(const QUrl &url);
     Q_INVOKABLE void recordBackupTo(const QUrl &url, bool auxiliary = false);
     Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false);
-    Q_INVOKABLE void stopIso();
+    Q_INVOKABLE void stopIso(int source = -1);
     Q_INVOKABLE void streamTo(const QString &url, bool reconnect = true);
+    Q_INVOKABLE void sendSrt(const QString &url);
+    Q_INVOKABLE void stopSrt();
     Q_INVOKABLE void stopRecording();
     Q_INVOKABLE void stopBackupRecording();
     Q_INVOKABLE void stopStreaming();
@@ -235,6 +257,7 @@ private:
         int horizontal = 94;
         int vertical = 92;
         int opacity = 100;
+        bool operator==(const Scene &) const = default;
         bool contains(int source) const
         {
             return background == source || (inset == source && opacity > 0);
@@ -248,6 +271,7 @@ private:
         int y = 5;
         int opacity = 100;
         bool visible = true;
+        bool operator==(const Layer &) const = default;
     };
 
     static constexpr int sceneBranchCount = 4;
@@ -262,15 +286,24 @@ private:
         bool operator==(const LayerTransform &) const = default;
     };
 
-    struct SceneEntry {
+    struct SceneLayout {
         Scene composition;
         std::array<Layer, 2> layers{};
         std::array<LayerTransform, sceneBranchCount> transforms{};
+        bool references(int source) const;
+        bool operator==(const SceneLayout &) const = default;
+    };
+
+    struct SceneHistory {
+        QList<SceneLayout> undo;
+        QList<SceneLayout> redo;
+    };
+
+    struct SceneEntry : SceneLayout {
         QString id;
         QString name;
         bool active = false;
         bool contains(int source) const;
-        bool references(int source) const;
         Layer layerAt(int branch) const;
     };
 
@@ -333,6 +366,7 @@ private:
         bool muted = false;
         bool follow = true;
         double peak = 0.0;
+        bool auxiliary = false;
     };
 
     static constexpr int microphoneAudioSlot = -1;
@@ -368,12 +402,13 @@ private:
         GstElement *gain = nullptr;
         GstElement *audioTrim = nullptr;
         GstElement *audioMeter = nullptr;
+        GstElement *auxiliaryGain = nullptr;
         InputAudio audio;
         std::unique_ptr<BrowserRenderer> browser;
         std::unique_ptr<MediaInput> replacement;
         QElapsedTimer replacementStarted;
-        // Program, Preview, the scene branches, then Program audio.
-        std::array<InputLink, 3 + sceneSlots.size() * sceneBranchCount> links{};
+        // Program, Preview, the scene branches, then Program and Aux audio.
+        std::array<InputLink, 4 + sceneSlots.size() * sceneBranchCount> links{};
     };
 
     static constexpr int firstMediaSlot = 8;
@@ -399,17 +434,20 @@ private:
     void stopScreenInput(MediaInput &input);
     static void watchMediaPicture(MediaInput &input);
     bool pollMediaInput(MediaInput &input);
+    std::pair<QString, QString> mediaIsolationChannels(int slot) const;
     void pollMediaInputs();
     void clearMediaInputs();
     void updateMediaMix(double amount);
 
     struct Output {
         GstElement *pipeline = nullptr;
-        QString state;
+        QString state = QStringLiteral("Idle");
         QElapsedTimer closing;
         QString location;
-        QString channel;
         QElapsedTimer opening;
+        int source = -1;
+        bool sourceAudio = false;
+        bool auxiliary = false;
     };
 
     void tick();
@@ -417,14 +455,18 @@ private:
     bool readProject(const QUrl &url, bool recover);
     void resetProjectBaseline();
     void updateMix(double amount);
-    void setAuxiliaryRoute(const char *elementName, bool enabled);
     void report(const QString &notice);
     void recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel = {},
-                       bool auxiliary = false, const QString &isoAudioChannel = {});
+                       bool auxiliary = false, const QString &isoAudioChannel = {}, int source = -1);
     void startOutput(Output &output, bool recording, const QString &destination,
                      const QString &isoChannel = {}, bool auxiliary = false, const QString &isoAudioChannel = {});
     void pollRecording(Output &output);
+    void pollIsolatedRecordings();
+    bool isoActive(int source = -1) const;
+    bool isRecordingPathInUse(const QString &location) const;
     void pollStream();
+    void pollSrt();
+    void srtFailed();
     void streamFailed();
     void pollClip();
     void pollCamera(int slot);
@@ -438,6 +480,10 @@ private:
     void pullFrame(const char *name, bool program, bool fullResolution = false);
     void finishTake();
     void applyScene(int index);
+    void applySceneEdit(const SceneLayout &layout);
+    void rememberSceneEdit(const SceneLayout &before);
+    void restoreSceneEdit(bool redo);
+    void discardSceneHistoryForSource(int source);
     void updateSceneActivity(bool refresh = false);
     bool usesSource(int input, int source) const;
     bool sourceOnAir(int source) const;
@@ -459,6 +505,8 @@ private:
     ProgramRelay relay_;
     std::array<SceneEntry, sceneSlots.size()> scenes_{};
     QList<int> sceneOrder_{0, 1};
+    std::array<SceneHistory, sceneSlots.size()> sceneHistory_{};
+    std::optional<SceneLayout> sceneEditStart_;
     int sceneEditorIndex_ = 0;
     std::vector<std::unique_ptr<MediaInput>> mediaInputs_;
     QElapsedTimer fade_;
@@ -476,8 +524,6 @@ private:
     int program_ = 1;
     bool tone_ = false;
     bool displayActive_ = false;
-    bool auxiliaryClip_ = false;
-    bool auxiliaryMic_ = false;
     qreal peak_ = 0;
     QString notice_;
     QUrl projectUrl_;
@@ -531,10 +577,21 @@ private:
     };
     std::array<CameraInput, 2> camera_{};
     QElapsedTimer lastCameraScan_;
-    Output record_{nullptr, QStringLiteral("Idle"), {}, {}, {}};
-    Output backupRecord_{nullptr, QStringLiteral("Idle"), {}, {}, {}};
-    Output iso_{nullptr, QStringLiteral("Idle"), {}, {}, {}};
-    Output stream_{nullptr, QStringLiteral("Idle"), {}, {}, {}};
+    Output record_;
+    Output backupRecord_;
+    std::array<Output, 4> isolated_{};
+    Output stream_;
+    Output srt_;
+    struct SrtTransition {
+        std::mutex mutex;
+        std::atomic_bool cancelled{false};
+        std::atomic_bool started{false};
+    };
+    using SrtTransitionRef = std::shared_ptr<SrtTransition>;
+    SrtTransitionRef srtTransition_;
+    QElapsedTimer srtProgress_;
+    QElapsedTimer srtStatsCheck_;
+    quint64 srtBytes_ = 0;
     QString streamUrl_;
     bool streamReconnect_ = true;
     int streamRetryCount_ = 0;

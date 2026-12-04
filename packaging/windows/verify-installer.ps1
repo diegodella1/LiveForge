@@ -57,6 +57,7 @@ Invoke-LiveForge '--ui-snapshot workspace.png'
 if ((Get-Item "$work/workspace.png").Length -lt 1024) {
     throw 'The installed app did not render the workspace.'
 }
+Invoke-LiveForge '--project-history history.liveforge'
 Invoke-LiveForge '--smoke 6 --record program.mkv'
 if ((Get-Item "$work/program-00000.mkv").Length -lt 10000) {
     throw 'The installed app did not produce a Program recording.'

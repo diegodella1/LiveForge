@@ -147,7 +147,9 @@ bool Studio::sceneReferencesMedia(int slot) const
 bool Studio::mediaInputOnAir(const MediaInput &input) const
 {
     return sourceOnAir(input.slot) || (input.decoder && input.hasAudio() && !input.audio.follow
-        && !input.audio.muted && input.audio.gain > 0.0);
+        && !input.audio.muted && input.audio.gain > 0.0)
+        || (input.decoder && input.hasAudio() && input.audio.auxiliary && backupRecord_.pipeline
+            && backupRecord_.auxiliary);
 }
 
 Studio::MediaInput *Studio::mediaInput(int slot) const
@@ -192,9 +194,9 @@ bool Studio::attachMediaInput(MediaInput &input)
         "image. ! queue name=main_out max-size-buffers=3 leaky=downstream "
         "image. ! queue name=preview_out max-size-buffers=2 leaky=downstream "
         "interaudiosrc channel=%3 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
-        "! %4 ! level name=input_meter interval=100000000 ! volume name=input_trim "
-        "! volume name=input_gain mute=true "
-        "! queue name=audio_out max-size-time=200000000 leaky=downstream "
+        "! %4 ! level name=input_meter interval=100000000 ! volume name=input_trim ! tee name=audio_routes "
+        "audio_routes. ! volume name=input_gain mute=true ! queue name=audio_out max-size-time=200000000 leaky=downstream "
+        "audio_routes. ! volume name=auxiliary_gain mute=true ! queue name=aux_out max-size-time=200000000 leaky=downstream "
     ).arg(videoChannel, QString::fromLatin1(input.hasAlpha() ? imageVideo : LiveForgeMedia::video),
           audioChannel, QString::fromLatin1(LiveForgeMedia::audio));
 
@@ -225,6 +227,9 @@ bool Studio::attachMediaInput(MediaInput &input)
     }
     outputs.append("audio_out");
     targets.append("audio_mix");
+    gates.append(QString{});
+    outputs.append("aux_out");
+    targets.append("aux_mix");
     gates.append(QString{});
 
     GError *error = nullptr;
@@ -275,7 +280,9 @@ bool Studio::attachMediaInput(MediaInput &input)
     input.gain = gst_bin_get_by_name(GST_BIN(bin), "input_gain");
     input.audioTrim = gst_bin_get_by_name(GST_BIN(bin), "input_trim");
     input.audioMeter = gst_bin_get_by_name(GST_BIN(bin), "input_meter");
+    input.auxiliaryGain = gst_bin_get_by_name(GST_BIN(bin), "auxiliary_gain");
     g_object_set(input.audioTrim, "volume", input.audio.gain, "mute", input.audio.muted, nullptr);
+    g_object_set(input.auxiliaryGain, "mute", !input.audio.auxiliary, nullptr);
     if (!gst_element_sync_state_with_parent(bin)) {
         detachMediaInput(input);
         return false;
@@ -308,9 +315,12 @@ void Studio::openMediaInput(MediaInput &input)
     const auto graph = QStringLiteral(
         "uridecodebin name=decoder caps=\"video/x-raw; audio/x-raw\" "
         "decoder. ! queue ! video/x-raw ! videoconvert ! videoscale add-borders=true ! videorate "
-        "! %1 ! intervideosink name=picture channel=%2 "
-        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %3 "
-        "! interaudiosink channel=%4 async=false"
+        "! %1 ! tee name=video_output "
+        "video_output. ! queue ! intervideosink name=picture channel=%2 "
+        "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false "
+        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %3 ! tee name=audio_output "
+        "audio_output. ! queue ! interaudiosink channel=%4 async=false "
+        "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(QString::fromLatin1(LiveForgeMedia::video), channel(input.channelToken, 'v'),
           QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'));
 
@@ -348,6 +358,16 @@ void Studio::openMediaInput(MediaInput &input)
         closeDecoder(input.decoder);
         input.state = tr("Error");
     }
+}
+
+std::pair<QString, QString> Studio::mediaIsolationChannels(int slot) const
+{
+    const auto *input = mediaInput(slot);
+    if (!input || !input->hasAudio() || !input->bin || !input->decoder || input->replacement
+        || !input->receivedPicture.load(std::memory_order_acquire))
+        return {};
+    const auto suffix = QStringLiteral("-iso");
+    return {channel(input->channelToken, 'v') + suffix, channel(input->channelToken, 'a') + suffix};
 }
 
 void Studio::watchMediaPicture(MediaInput &input)
@@ -512,10 +532,13 @@ void Studio::detachMediaInput(MediaInput &input)
         gst_object_unref(input.audioTrim);
     if (input.audioMeter)
         gst_object_unref(input.audioMeter);
+    if (input.auxiliaryGain)
+        gst_object_unref(input.auxiliaryGain);
     gst_bin_remove(GST_BIN(pipeline_), input.bin);
     input.gain = nullptr;
     input.audioTrim = nullptr;
     input.audioMeter = nullptr;
+    input.auxiliaryGain = nullptr;
     input.audio.peak = 0.0;
     input.bin = nullptr;
 }
@@ -756,12 +779,17 @@ bool Studio::setMediaInputLoaded(int slot, bool load)
         openMediaInput(*input);
         updateMediaMix(mixAmount_);
     } else {
+        if (isoActive(slot)) {
+            report(tr("Stop the source ISO before unloading it."));
+            return false;
+        }
         if (mediaInputOnAir(*input) || sceneReferencesMedia(slot)) {
-            report(tr("Remove the source from Program and both scenes before unloading it."));
+                report(tr("Remove the source from Program, recording audio and scenes before unloading it."));
             return false;
         }
         if (preview_ == slot)
             select(1);
+        discardSceneHistoryForSource(slot);
         detachMediaInput(*input);
         input->state = mediaExists(*input) ? tr("In library") : tr("Missing");
         report({});
@@ -780,7 +808,7 @@ int Studio::duplicateMediaInput(int slot)
     const auto audio = input->audio;
     const int duplicate = addMediaInput(mediaUrl(*input), false);
     if (duplicate >= 0) {
-        mediaInput(duplicate)->audio = {audio.gain, audio.muted, audio.follow, 0.0};
+        mediaInput(duplicate)->audio = {audio.gain, audio.muted, audio.follow, 0.0, audio.auxiliary};
         renameMediaInput(duplicate, name);
     }
     return duplicate;
@@ -793,6 +821,10 @@ void Studio::relinkMediaInput(int slot, const QUrl &url)
     const bool remote = isRemotePage(url);
     if (!input || input->screen || !pipeline_ || (!remote && (!url.isLocalFile() || !file.isFile() || !file.isReadable())))
         return;
+    if (isoActive(slot)) {
+        report(tr("Stop the source ISO before relinking it."));
+        return;
+    }
     if (input->replacement) {
         report(tr("A replacement is already being prepared."));
         return;
@@ -836,6 +868,10 @@ bool Studio::changeMediaSource(const QString &id, const QUrl &url)
         return false;
     }
     auto &input = **found;
+    if (isoActive(input.slot)) {
+        report(tr("Stop the source ISO before changing its media."));
+        return false;
+    }
     if (mediaInputOnAir(input)) {
         report(tr("Take the input off Program before changing its source."));
         return false;
@@ -852,7 +888,7 @@ bool Studio::changeMediaSource(const QString &id, const QUrl &url)
     next->id = input.id;
     next->name = input.name;
     next->loaded = input.loaded;
-    next->audio = {input.audio.gain, input.audio.muted, input.audio.follow, 0.0};
+    next->audio = {input.audio.gain, input.audio.muted, input.audio.follow, 0.0, input.audio.auxiliary};
     if (!next->loaded) {
         next->state = tr("In library");
         *found = std::move(next);
@@ -909,12 +945,17 @@ void Studio::removeMediaInput(int slot)
                                    [slot](const auto &input) { return input->slot == slot; });
     if (found == mediaInputs_.end())
         return;
+    if (isoActive(slot)) {
+        report(tr("Stop the source ISO before deleting it."));
+        return;
+    }
     if (mediaInputOnAir(**found) || sceneReferencesMedia(slot) || overlayReferences(slot)) {
         report(tr("Remove the source from Program, scenes and overlay channels before deleting it."));
         return;
     }
     if (preview_ == slot)
         select(1);
+    discardSceneHistoryForSource(slot);
     detachMediaInput(**found);
     mediaInputs_.erase(found);
     report({});
@@ -1013,7 +1054,7 @@ void Studio::pollMediaInputs()
             rejection = tr("The replacement source did not return a picture.");
         } else {
             const auto &audio = entry->audio;
-            next.audio = {audio.gain, audio.muted, audio.follow, 0.0};
+            next.audio = {audio.gain, audio.muted, audio.follow, 0.0, audio.auxiliary};
             if (!attachMediaInput(next))
                 rejection = tr("Could not attach the replacement source.");
         }

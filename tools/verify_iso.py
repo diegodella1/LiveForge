@@ -8,6 +8,7 @@ import subprocess
 
 from verify_av import pixel, run
 from verify_dual_record import peak
+from verify_input_audio import levels
 
 
 def inspect(path):
@@ -23,11 +24,16 @@ def verify(binary, directory):
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
         "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000",
         "-c:v", "libx264", "-c:a", "aac", "-t", "6", str(clip))
+    bank = directory / "bank.mp4"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=640x360:r=30",
+        "-f", "lavfi", "-i", "sine=frequency=1250:sample_rate=48000",
+        "-c:v", "libx264", "-c:a", "aac", "-t", "9", str(bank))
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-    for mode, options in (("video", []), ("audio", ["--iso-audio"])):
+    audio_options = ["--iso-audio", "--second-iso", str(directory / "library.mkv"), "--bank-file", str(bank)]
+    for mode, options in (("video", []), ("audio", audio_options)):
         run(str(binary.resolve()), "--smoke", "8", "--record", str(directory / f"program-{mode}.mkv"),
             "--clip", str(clip), "--iso", str(directory / f"isolated-{mode}.mkv"),
             *options, env=env, timeout=28)
@@ -50,7 +56,17 @@ def verify(binary, directory):
             assert peak(program, 3) > 250, "Source tone was absent while the clip was on Program"
             assert peak(program, 4.7) > 250, "Program audio stopped with the ISO"
             assert peak(program, 6) < 100, "Source tone stayed on Program after cutting to black"
-    print("PASS independent ISO recordings with and without source audio")
+            library = directory / "library-00000.mkv"
+            tracks = inspect(library)
+            assert {track["codec_type"] for track in tracks["streams"]} == {"video", "audio"}, tracks
+            assert float(tracks["format"]["duration"]) >= 3.5, tracks
+            red, green, blue = pixel(library, 3)
+            assert blue > 190 and max(red, green) < 30, (red, green, blue)
+            for file, second, expected, other in ((isolated, 1, 750, 1250), (library, 1, 1250, 750),
+                                                  (library, 3, 1250, 750), (program, 3, 750, 1250)):
+                wanted, unwanted = levels(file, second, (expected, other))
+                assert wanted > 500 and unwanted < 160, (file, second, wanted, unwanted)
+    print("PASS video-only ISO and two concurrent source ISOs with independent audio and stop")
 
 
 if __name__ == "__main__":

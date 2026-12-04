@@ -156,16 +156,18 @@ ApplicationWindow {
     readonly property var displayNames: Array.from(displays, display => display.name)
     readonly property bool programRecording: studio.recordState !== "Idle" && studio.recordState !== "Error"
     readonly property bool backupRecording: studio.backupRecordState !== "Idle" && studio.backupRecordState !== "Error"
-    readonly property bool isoRecording: studio.isoState !== "Idle" && studio.isoState !== "Error"
+    readonly property bool isoRecording: studio.isolatedRecordings.length > 0
+    readonly property bool srtSending: studio.srtState === "Starting" || studio.srtState === "Sending"
     readonly property var outputStates: [
         { name: "REC A", state: studio.recordState },
         { name: "REC B", state: studio.backupRecordState },
         { name: "ISO", state: studio.isoState },
-        { name: "Stream", state: studio.streamState }
+        { name: "RTMP", state: studio.streamState },
+        { name: "SRT", state: studio.srtState }
     ]
 
     onClosing: function(close) {
-        if (!closing && (programRecording || backupRecording || isoRecording || studio.streaming)) {
+        if (!closing && (programRecording || backupRecording || isoRecording || studio.streaming || srtSending)) {
             close.accepted = false
             exitDialog.open()
         } else {
@@ -289,7 +291,10 @@ ApplicationWindow {
         padding: 10
 
         function open() { visible = true }
-        function close() { visible = false }
+        function close() {
+            studio.endSceneEdit()
+            visible = false
+        }
 
         background: Rectangle {
             radius: 12
@@ -312,7 +317,10 @@ ApplicationWindow {
                     text: inspector.cropping ? "Position" : "Crop and rotate"
                     enabled: inspector.cropAvailable && studio.sceneEditable
                              && studio.preview === studio.sceneEditorSlot
-                    onClicked: inspector.cropping = !inspector.cropping
+                    onClicked: {
+                        studio.endSceneEdit()
+                        inspector.cropping = !inspector.cropping
+                    }
                 }
                 ActionButton {
                     compact: true
@@ -327,6 +335,21 @@ ApplicationWindow {
                       : "Select this scene in Preview to edit it."
                 wrapMode: Text.Wrap
                 color: window.dim
+            }
+            RowLayout {
+                enabled: studio.sceneEditable && studio.preview === studio.sceneEditorSlot
+                ActionButton {
+                    compact: true
+                    text: "Undo"
+                    enabled: studio.sceneCanUndo
+                    onClicked: studio.undoSceneEdit()
+                }
+                ActionButton {
+                    compact: true
+                    text: "Redo"
+                    enabled: studio.sceneCanRedo
+                    onClicked: studio.redoSceneEdit()
+                }
             }
             ScrollView {
                 id: inspectorScroll
@@ -539,6 +562,12 @@ ApplicationWindow {
                                     horizontal: settings.x
                                     vertical: settings.y
                                     onChosen: sceneInspector.selectedLayer = layerNumber
+                                    onEditingChanged: active => {
+                                        if (active)
+                                            studio.beginSceneEdit()
+                                        else
+                                            studio.endSceneEdit()
+                                    }
                                     onTransformed: (size, x, y) => sceneInspector.updateLayer(layerNumber, {size, x, y})
                                     onCropped: (edge, value) => sceneInspector.updateTransform(layerNumber, {[edge]: value})
                                 }
@@ -1241,7 +1270,8 @@ ApplicationWindow {
             ActionButton {
                 compact: true
                 readonly property var activeRecordings: [
-                    window.programRecording ? "A" : "", window.backupRecording ? "B" : "", window.isoRecording ? "ISO" : ""
+                    window.programRecording ? "A" : "", window.backupRecording ? "B" : "",
+                    window.isoRecording ? "ISO " + studio.isolatedRecordings.length : ""
                 ].filter(name => name.length > 0)
                 text: activeRecordings.length ? "Recording · " + activeRecordings.join(" / ") : "Record"
                 live: activeRecordings.length > 0
@@ -1262,21 +1292,31 @@ ApplicationWindow {
                         onTriggered: window.backupRecording ? studio.stopBackupRecording() : backupAudioDialog.open()
                     }
                     InputChoice {
-                        text: studio.isoState === "Finalizing" ? "Finalizing ISO" :
-                              window.isoRecording ? "Stop ISO" : "Record source (ISO)…"
-                        enabled: studio.isoState !== "Finalizing"
-                        onTriggered: window.isoRecording ? studio.stopIso() : isoSourceDialog.open()
+                        text: "Isolated recordings…"
+                        onTriggered: isoSourceDialog.open()
                     }
                     InputChoice { text: "Check storage…"; onTriggered: recordingStorageDialog.open() }
                 }
             }
             ActionButton {
                 compact: true
-                text: live && studio.streamRetryCount > 0 && studio.streamState !== "Sending"
-                      ? "Cancel retry · " + studio.streamRetryCount :
-                      studio.streamState === "Starting" ? "Cancel stream" : live ? "Stop stream" : "Stream…"
-                live: studio.streaming
-                onClicked: live ? studio.stopStreaming() : streamDialog.open()
+                text: window.srtSending && studio.streaming ? "Stream · 2" : "Stream…"
+                live: studio.streaming || window.srtSending
+                onClicked: streamMenu.open()
+                DeskMenu {
+                    id: streamMenu
+                    y: -height - 6
+                    InputChoice {
+                        text: !studio.streaming ? "Start RTMP…" : studio.streamRetryCount > 0
+                              && studio.streamState !== "Sending" ? "Cancel RTMP retry" : "Stop RTMP"
+                        onTriggered: studio.streaming ? studio.stopStreaming() : streamDialog.open()
+                    }
+                    InputChoice {
+                        text: window.srtSending ? "Stop SRT" : "Start SRT…"
+                        enabled: studio.srtAvailable
+                        onTriggered: window.srtSending ? studio.stopSrt() : srtDialog.open()
+                    }
+                }
             }
         }
         RowLayout {
@@ -1615,6 +1655,7 @@ ApplicationWindow {
         required property bool selected
         required property bool cropping
         required property var transformSettings
+        signal editingChanged(bool active)
         signal cropped(string edge, int value)
         signal chosen()
         clip: true
@@ -1635,6 +1676,14 @@ ApplicationWindow {
             Accessible.name: "Selected layer on Preview"
             Accessible.description: "Use the arrow keys to move the layer. Use plus or minus to resize."
             Keys.onPressed: event => {
+                if (event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo)) {
+                    event.accepted = true
+                    if (event.matches(StandardKey.Undo))
+                        studio.undoSceneEdit()
+                    else
+                        studio.redoSceneEdit()
+                    return
+                }
                 if (canvas.cropping)
                     return
                 let x = canvas.horizontal
@@ -1668,6 +1717,7 @@ ApplicationWindow {
                 property real startX
                 property real startY
                 onActiveChanged: {
+                    canvas.editingChanged(active)
                     if (active) {
                         outline.forceActiveFocus()
                         startX = (canvas.width - outline.width) * canvas.horizontal / 100
@@ -1699,6 +1749,7 @@ ApplicationWindow {
                     property real startX
                     property real startY
                     onActiveChanged: {
+                        canvas.editingChanged(active)
                         if (active) {
                             outline.forceActiveFocus()
                             startSize = canvas.sizePercent
@@ -1742,7 +1793,11 @@ ApplicationWindow {
                         xAxis.enabled: handle.horizontal
                         yAxis.enabled: !handle.horizontal
                         property int initialCrop
-                        onActiveChanged: if (active) initialCrop = canvas.transformSettings[handle.edge]
+                        onActiveChanged: {
+                            canvas.editingChanged(active)
+                            if (active)
+                                initialCrop = canvas.transformSettings[handle.edge]
+                        }
                         onTranslationChanged: {
                             if (!active)
                                 return
@@ -2084,7 +2139,7 @@ ApplicationWindow {
         id: micDialog
         objectName: "liveforgeAudioMixer"
         anchors.centerIn: parent
-        width: Math.min(620, window.width - 40)
+        width: Math.min(730, window.width - 40)
         title: "Audio mixer"
         standardButtons: Dialog.Close
         contentItem: ColumnLayout {
@@ -2156,6 +2211,13 @@ ApplicationWindow {
                                                               channel.settings.muted, checked)
                     }
                     Item { visible: !channel.modelData.canFollow; Layout.preferredWidth: 150 }
+                    CheckBox {
+                        Layout.minimumWidth: implicitWidth
+                        checked: channel.settings.auxiliary === true
+                        text: "Aux 1"
+                        Accessible.name: "Send " + channel.modelData.name + " to Aux 1"
+                        onToggled: studio.setAuxiliarySend(channel.modelData.slot, checked)
+                    }
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: window.edge }
@@ -2247,7 +2309,7 @@ ApplicationWindow {
                 SpinBox {
                     id: estimatedRecorders
                     from: 1
-                    to: 3
+                    to: studio.recorderLimit
                     Accessible.name: "Number of simultaneous recordings"
                     onValueModified: recordingStorageDialog.refresh()
                 }
@@ -2281,36 +2343,106 @@ ApplicationWindow {
     Dialog {
         id: isoSourceDialog
         anchors.centerIn: parent
-        width: 400
-        title: "Record an isolated source"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        onAccepted: isoFileDialog.open()
+        width: 470
+        title: "Isolated recordings"
+        standardButtons: Dialog.Close
+        readonly property var sources: {
+            const ready = ["Clip playing", "Clip paused"]
+            const candidates = []
+            if (!studio.playlistRunning && ready.includes(studio.sourceState))
+                candidates.push({name: "Clip", slot: 2})
+            studio.cameraInputs.forEach((camera, index) => {
+                if (camera.state === "Ready")
+                    candidates.push({name: window.inputLabel(3 + index), slot: 3 + index})
+            })
+            studio.mediaInputs.forEach(input => {
+                if (input.available && !input.image && !input.web && !input.screen && !input.replacing
+                    && ["Playing", "Paused"].includes(input.state))
+                    candidates.push({name: input.name, slot: input.slot})
+            })
+            return candidates.filter(input => !studio.isolatedRecordings.some(output => output.source === input.slot))
+        }
         contentItem: ColumnLayout {
-            ComboBox {
-                id: isoSource
+            Repeater {
+                model: studio.isolatedRecordings
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            text: window.inputLabel(modelData.source) + " · " + modelData.state
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: (modelData.audio ? "Source audio · " : "Video only · ") + modelData.path
+                            textFormat: Text.PlainText
+                            color: window.dim
+                            elide: Text.ElideMiddle
+                            ToolTip.visible: pathHover.hovered
+                            ToolTip.text: modelData.path
+                            HoverHandler { id: pathHover }
+                        }
+                    }
+                    ActionButton {
+                        compact: true
+                        text: "Stop"
+                        Accessible.name: "Stop ISO for " + window.inputLabel(modelData.source)
+                        enabled: modelData.state !== "Finalizing"
+                        onClicked: studio.stopIso(modelData.source)
+                    }
+                }
+            }
+            RowLayout {
                 Layout.fillWidth: true
-                model: ["Clip", "Camera A", "Camera B"]
-                Accessible.name: "ISO source"
+                ComboBox {
+                    id: isoSource
+                    Layout.fillWidth: true
+                    model: isoSourceDialog.sources
+                    textRole: "name"
+                    valueRole: "slot"
+                    Accessible.name: "ISO source"
+                }
+                ActionButton {
+                    text: "Choose file…"
+                    enabled: isoSource.currentIndex >= 0 && studio.isolatedRecordings.length < studio.recorderLimit - 2
+                    onClicked: {
+                        isoFileDialog.source = isoSource.currentValue
+                        isoFileDialog.audio = isoAudio.checked
+                        isoFileDialog.open()
+                    }
+                }
             }
             CheckBox {
                 id: isoAudio
-                text: "Include source audio"
+                text: "Include source audio when available"
+            }
+            Label {
+                visible: isoSourceDialog.sources.length === 0
+                text: "Load another video or camera to start an isolated recording."
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
             }
         }
     }
     FileDialog {
         id: isoFileDialog
+        property int source: -1
+        property bool audio: false
         title: "Save the isolated recording"
         fileMode: FileDialog.SaveFile
         defaultSuffix: "mkv"
         nameFilters: ["Matroska video (*.mkv)"]
-        onAccepted: studio.recordIsoTo(selectedFile, 2 + isoSource.currentIndex, isoAudio.checked)
+        onAccepted: studio.recordIsoTo(selectedFile, source, audio)
     }
     Dialog {
         id: streamDialog
         anchors.centerIn: parent
         width: 420
-        title: "Streaming destination"
+        title: "RTMP destination"
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAccepted: { studio.streamTo(destination.text.trim(), autoReconnect.checked); destination.clear() }
         onRejected: destination.clear()
@@ -2327,6 +2459,24 @@ ApplicationWindow {
                 text: "Reconnect automatically"
                 checked: true
             }
+        }
+    }
+    Dialog {
+        id: srtDialog
+        anchors.centerIn: parent
+        width: 420
+        title: "SRT destination"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: {
+            studio.sendSrt(srtDestination.text)
+            srtDestination.clear()
+        }
+        onRejected: srtDestination.clear()
+        contentItem: TextField {
+            id: srtDestination
+            placeholderText: "srt://host:port"
+            echoMode: TextInput.Password
+            Accessible.name: "SRT caller destination URL"
         }
     }
     Dialog {
@@ -2503,6 +2653,7 @@ ApplicationWindow {
         onAccepted: {
             window.closing = true
             studio.stopStreaming()
+            studio.stopSrt()
             studio.stopRecording()
             studio.stopBackupRecording()
             studio.stopIso()

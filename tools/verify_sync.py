@@ -16,11 +16,32 @@ def log(source, *arguments):
                "-f", "null", "-", stderr=subprocess.PIPE, text=True).stderr
 
 
-def verify(binary, directory, seconds=9, period=10):
+def match_events(flashes, beeps, window):
+    offsets, unmatched_flashes, unmatched_beeps = [], [], []
+    video, audio = iter(flashes), iter(beeps)
+    flash, beep = next(video, None), next(audio, None)
+    while flash is not None and beep is not None:
+        if abs(beep - flash) <= window:
+            offsets.append(round(1000 * (beep - flash), 2))
+            flash, beep = next(video, None), next(audio, None)
+        elif flash < beep:
+            unmatched_flashes.append(flash)
+            flash = next(video, None)
+        else:
+            unmatched_beeps.append(beep)
+            beep = next(audio, None)
+    if flash is not None:
+        unmatched_flashes.extend([flash, *video])
+    if beep is not None:
+        unmatched_beeps.extend([beep, *audio])
+    return offsets, unmatched_flashes, unmatched_beeps
+
+
+def verify(binary, directory, seconds=9, period=10, first_pulse=3.0):
     directory.mkdir(parents=True, exist_ok=False)
     clip = directory / "flash-beep.mp4"
-    flash = f"gte(t,3)*lt(mod(t-3,{period}),0.13)"
-    beep = f"gte(t\\,3)*lt(mod(t-3\\,{period})\\,0.13)"
+    flash = f"gte(t,{first_pulse})*lt(mod(t-{first_pulse},{period}),0.13)"
+    beep = f"gte(t\\,{first_pulse})*lt(mod(t-{first_pulse}\\,{period})\\,0.13)"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
         "color=c=black:s=640x360:r=30,"
         f"drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='{flash}'",
@@ -48,13 +69,15 @@ def verify(binary, directory, seconds=9, period=10):
     # silencedetect also closes its final silent interval at EOF.
     beeps = [float(value) for (event, value), (next_event, _) in zip(audio_events, audio_events[1:])
              if event == "end" and next_event == "start"]
-    offsets = [round(1000 * (beep - flash), 2) for flash, beep in zip(flashes, beeps)]
-    expected = 1 + (seconds - 6) // period
+    offsets, unmatched_flashes, unmatched_beeps = match_events(flashes, beeps, min(period / 2, 0.5))
+    expected = 1 + int((seconds - first_pulse - 3) // period)
     result = {"seconds": seconds, "period": period, "segments": len(segments),
+              "first_pulse_seconds": first_pulse,
               "flashes": len(flashes), "beeps": len(beeps), "expected_at_least": expected,
+              "unmatched_video_seconds": unmatched_flashes, "unmatched_audio_seconds": unmatched_beeps,
               "audio_minus_video_ms": offsets}
     (directory / "sync-report.json").write_text(json.dumps(result, indent=2) + "\n")
-    if len(flashes) < expected or len(flashes) != len(beeps):
+    if len(offsets) < expected or unmatched_flashes or unmatched_beeps:
         raise RuntimeError(f"Unpaired or missing events in {directory / 'sync-report.json'}")
     print(f"A/V across {len(offsets)} events: {min(offsets):+.1f} to {max(offsets):+.1f} ms")
     return offsets
@@ -66,9 +89,13 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--seconds", type=int, default=9)
     parser.add_argument("--period", type=int, default=10)
+    parser.add_argument("--first-pulse", type=float, default=3.0,
+                        help="First flash/beep in the input, to position pulses near a segment boundary.")
     parser.add_argument("--tolerance-ms", type=float, default=40)
     args = parser.parse_args()
     if not 9 <= args.seconds <= 7200 or args.period < 2:
         parser.error("duration must be 9–7200 seconds and period at least 2 seconds")
-    offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period)
+    if not 3 <= args.first_pulse <= args.seconds - 3:
+        parser.error("first pulse must fall between second 3 and three seconds before the end")
+    offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse)
     raise SystemExit(max(map(abs, offsets)) > args.tolerance_ms)

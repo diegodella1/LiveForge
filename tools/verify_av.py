@@ -15,7 +15,7 @@ def run(*args, **kwargs):
 
 def pixel(file, second):
     return run(
-        "ffmpeg", "-v", "error", "-ss", str(second), "-i", str(file),
+        "ffmpeg", "-v", "error", "-i", str(file), "-ss", str(second),
         "-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24",
         "-f", "rawvideo", "-", stdout=subprocess.PIPE,
     ).stdout

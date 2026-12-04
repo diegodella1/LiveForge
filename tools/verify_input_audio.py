@@ -16,14 +16,14 @@ def tone(file, color, frequency):
         "-t", "12", "-c:v", "libx264", "-c:a", "aac", str(file))
 
 
-def levels(file, second):
+def levels(file, second, frequencies=(600, 1000)):
     pcm = run("ffmpeg", "-v", "error", "-i", str(file), "-ss", str(second), "-t", "0.2",
               "-vn", "-ar", "48000", "-ac", "1", "-f", "s16le", "-",
               stdout=subprocess.PIPE).stdout
     samples = array("h", pcm)
     assert len(samples) == 9600, len(samples)
     result = []
-    for frequency in (600, 1000):
+    for frequency in frequencies:
         phase = math.tau * frequency / 48000
         sine = sum(sample * math.sin(i * phase) for i, sample in enumerate(samples))
         cosine = sum(sample * math.cos(i * phase) for i, sample in enumerate(samples))
@@ -41,6 +41,7 @@ def verify(binary, directory):
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     run(str(binary.resolve()), "--smoke", "9", "--record", str(directory / "mix.mkv"),
+        "--record-backup", str(directory / "aux.mkv"), "--backup-aux",
         "--audio-mix-test", str(directory / "mix.liveforge"),
         "--bank-file", str(red), "--bank-file", str(blue), env=env, timeout=25)
     mix = directory / "mix-00000.mkv"
@@ -52,6 +53,9 @@ def verify(binary, directory):
     assert red_only > first * 0.85 and muted < second * 0.05, (red_only, muted)
     assert 0.18 < reduced / first < 0.32 and restored > second * 0.85, (reduced, restored)
     assert faded < first * 0.05 and still_on > second * 0.85, (faded, still_on)
+    isolated_first, isolated_second = levels(directory / "aux-00000.mkv", 1)
+    assert isolated_first < first * 0.05 and isolated_second > second * 0.85, (isolated_first, isolated_second)
+    assert max(levels(directory / "aux-00000.mkv", 2.9)) < second * 0.05
     print(f"PASS independent gain, mute, meters, follow and project reload; 600/1000 Hz "
           f"amplitudes: {first:.1f}/{second:.1f}, {red_only:.1f}/{muted:.1f}, "
           f"{reduced:.1f}/{restored:.1f}, {faded:.1f}/{still_on:.1f}")

@@ -26,11 +26,13 @@ jobs:
           python3 tools/verify_av.py build/liveforge
           python3 tools/verify_dual_record.py build/liveforge build/dual-record
           python3 tools/verify_iso.py build/liveforge build/iso-check
+          python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
           python3 tools/verify_scene.py build/liveforge build/scene-check
           python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
           python3 tools/verify_media_library.py build/liveforge build/media-library-check
           python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
           python3 tools/verify_overlays.py build/liveforge build/overlay-check
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
       - run: cpack --config build/CPackConfig.cmake -B dist
       - name: Install and launch the Ubuntu package
         run: |

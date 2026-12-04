@@ -24,5 +24,5 @@ private:
     GstFlowReturn forward(GstAppSink *sink, Track track);
 
     std::mutex mutex_;
-    std::array<Route, 3> routes_{};
+    std::array<Route, 4> routes_{};
 };
