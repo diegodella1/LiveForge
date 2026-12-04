@@ -24,6 +24,7 @@
 #include "browser_renderer.h"
 #include "guest_return.h"
 #include "program_relay.h"
+#include "rundown.h"
 #if defined(Q_OS_LINUX)
 #include "screen_portal.h"
 #endif
@@ -97,6 +98,11 @@ class Studio final : public QObject {
     Q_PROPERTY(bool playlistRunning READ playlistRunning NOTIFY playlistChanged)
     Q_PROPERTY(bool playlistRepeat READ playlistRepeat WRITE setPlaylistRepeat NOTIFY playlistChanged)
     Q_PROPERTY(bool playlistRestoreProgram READ playlistRestoreProgram WRITE setPlaylistRestoreProgram NOTIFY playlistChanged)
+    Q_PROPERTY(QVariantList rundownStarts READ rundownStarts NOTIFY rundownChanged)
+    Q_PROPERTY(bool rundownArmed READ rundownArmed WRITE setRundownArmed NOTIFY rundownChanged)
+    Q_PROPERTY(bool rundownHeld READ rundownHeld WRITE setRundownHeld NOTIFY rundownChanged)
+    Q_PROPERTY(bool rundownSaved READ rundownSaved NOTIFY rundownChanged)
+    Q_PROPERTY(QString rundownStatus READ rundownStatus NOTIFY rundownChanged)
     Q_PROPERTY(bool tone READ tone NOTIFY statusChanged)
 public:
     explicit Studio(QObject *parent = nullptr);
@@ -169,6 +175,14 @@ public:
     void setPlaylistRepeat(bool repeat);
     bool playlistRestoreProgram() const { return playlistRestoreProgram_; }
     void setPlaylistRestoreProgram(bool restore);
+    QVariantList rundownStarts() const;
+    bool rundownArmed() const { return rundownArmed_; }
+    bool rundownHeld() const { return rundownHeld_; }
+    bool rundownSaved() const { return !rundownOutdated_ && !rundownSavedConfiguration_.isEmpty()
+        && rundownSavedConfiguration_ == rundownConfiguration_; }
+    QString rundownStatus() const;
+    void setRundownArmed(bool armed);
+    void setRundownHeld(bool held);
     bool tone() const { return tone_; }
     unsigned cameraFrames(int slot = 0) const
     {
@@ -219,6 +233,10 @@ public:
     Q_INVOKABLE void appendPlaylist(const QList<QUrl> &urls);
     Q_INVOKABLE QVariantMap playlistRange(int index) const;
     Q_INVOKABLE bool setPlaylistRange(int index, qint64 inMs, qint64 outMs);
+    Q_INVOKABLE QString addRundownStart(int index, const QString &local, const QString &zone,
+                                         int occurrence, bool hard, int graceSeconds);
+    Q_INVOKABLE void removeRundownStart(const QString &id);
+    Q_INVOKABLE QString rundownDefaultZone() const;
     Q_INVOKABLE void movePlaylistClip(int from, int to);
     Q_INVOKABLE void removePlaylistClip(int index);
     Q_INVOKABLE QVariantList rehearsePlaylist(int index) const;
@@ -300,6 +318,7 @@ signals:
     void monitorLevelChanged();
     void guestReturnsChanged();
     void playlistChanged();
+    void rundownChanged();
     void playlistDurationsChanged();
     void nextPlaylistStatusChanged();
     void monitorFrame(bool program, const QImage &frame);
@@ -543,8 +562,8 @@ private:
     };
 
     void tick();
-    QByteArray serializeProject(const QDir *projectFolder = nullptr) const;
-    bool readProject(const QUrl &url, bool recover);
+    QByteArray serializeProject(const QDir *projectFolder = nullptr, bool disarmRundown = false) const;
+    bool readProject(const QUrl &url, bool recover, bool allowRundown = true);
     void resetProjectBaseline();
     void updateMix(double amount);
     void report(const QString &notice);
@@ -599,6 +618,7 @@ private:
     struct PlaylistEntry {
         QString path;
         ClipRange range;
+        QString id;
         bool operator==(const PlaylistEntry &) const = default;
     };
     static bool validClipRange(const ClipRange &range);
@@ -612,8 +632,18 @@ private:
     bool canEditPlaylistClip(int index) const;
     void advancePlaylist();
     void finishPlaylistClip(bool success);
-    void endPlaylist(int source);
+    void beginPlaylist(int index);
+    void endPlaylist(int source, bool clearCheckpoint = true);
     QString playlistSourceIdentity(int slot) const;
+    static constexpr int rundownStartLimit = 64;
+    bool rundownCanTake() const;
+    int rundownClipIndex(const QString &id) const;
+    void refreshRundownConfiguration();
+    void loadRundownExecution();
+    bool lockRundownExecution();
+    bool saveRundownExecution(const Rundown::Execution &next);
+    bool checkpointPlaylistTake();
+    void pollRundown();
     void prepareNextPlaylistClip();
     void pollNextPlaylistClip();
     void clearNextPlaylistClip();
@@ -726,6 +756,20 @@ private:
     bool playlistRestoreProgram_ = false;
     int playlistPreviousSource_ = -1;
     QString playlistPreviousIdentity_;
+    QList<Rundown::Start> rundownStarts_;
+    Rundown::Execution rundownExecution_;
+    std::unique_ptr<QLockFile> rundownLock_;
+    QTimer rundownTimer_;
+    QByteArray rundownConfiguration_;
+    QByteArray rundownSavedConfiguration_;
+    QByteArray rundownSavedProjectDigest_;
+    QString rundownExecutionPath_;
+    QString rundownFailure_;
+    bool rundownArmed_ = false;
+    bool rundownHeld_ = false;
+    bool rundownResume_ = false;
+    bool rundownTracking_ = false;
+    bool rundownOutdated_ = false;
     struct CameraInput {
         GstElement *pipeline = nullptr;
         QString name;

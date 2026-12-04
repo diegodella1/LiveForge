@@ -2209,6 +2209,11 @@ ApplicationWindow {
                     enabled: playlistDialog.canEdit(playlistList.currentIndex)
                     onClicked: studio.removePlaylistClip(playlistList.currentIndex)
                 }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: "Schedule…"
+                    onClicked: rundownDialog.open()
+                }
             }
             RowLayout {
                 CheckBox {
@@ -2250,6 +2255,190 @@ ApplicationWindow {
                         else
                             studio.startPlaylist(Math.max(0, playlistList.currentIndex))
                     }
+                }
+            }
+        }
+    }
+    Dialog {
+        id: rundownDialog
+        objectName: "liveforgeRundownSchedule"
+        anchors.centerIn: parent
+        width: Math.min(740, window.width - 64)
+        title: "Rundown schedule"
+        standardButtons: Dialog.Close
+        contentItem: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                Layout.fillWidth: true
+                CheckBox {
+                    text: "Arm schedule"
+                    checked: studio.rundownArmed
+                    onToggled: studio.rundownArmed = checked
+                }
+                CheckBox {
+                    text: "Hold starts"
+                    checked: studio.rundownHeld
+                    enabled: studio.rundownArmed
+                    onToggled: studio.rundownHeld = checked
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: "Save project"
+                    enabled: !studio.rundownSaved
+                    onClicked: {
+                        if (studio.hasProject)
+                            studio.saveCurrentProject()
+                        else
+                            saveProjectDialog.open()
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: studio.rundownStatus
+                color: window.dim
+                wrapMode: Text.WordWrap
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: studio.rundownArmed && !studio.rundownSaved
+                text: "Saved armed schedules run and resume when this project opens."
+                wrapMode: Text.WordWrap
+            }
+            ListView {
+                id: rundownList
+                Layout.fillWidth: true
+                Layout.preferredHeight: 240
+                clip: true
+                model: studio.rundownStarts
+                ScrollBar.vertical: ScrollBar {}
+                delegate: ItemDelegate {
+                    id: scheduledRow
+                    required property int index
+                    required property var modelData
+                    width: ListView.view.width
+                    highlighted: ListView.isCurrentItem
+                    onClicked: rundownList.currentIndex = index
+                    text: modelData.local + " · " + modelData.zone + " · " + modelData.mode
+                        + "\n" + (modelData.clip || "Missing clip") + " · " + modelData.state
+                        + (modelData.conflict ? " · Time conflict" : "")
+                    contentItem: Label {
+                        text: scheduledRow.text
+                        color: window.ink
+                        elide: Text.ElideRight
+                    }
+                    background: Rectangle {
+                        radius: 5
+                        color: scheduledRow.highlighted ? "#2d3c33" : scheduledRow.hovered ? "#242b25" : "transparent"
+                        border.color: scheduledRow.highlighted ? window.green : "transparent"
+                    }
+                }
+                Label {
+                    anchors.centerIn: parent
+                    visible: rundownList.count === 0
+                    text: "No scheduled starts."
+                }
+            }
+            RowLayout {
+                ActionButton {
+                    text: "Add start…"
+                    enabled: playlistList.count > 0
+                    onClicked: scheduledStart.open()
+                }
+                ActionButton {
+                    text: "Remove start"
+                    enabled: rundownList.currentIndex >= 0 && rundownList.currentIndex < rundownList.count
+                    onClicked: studio.removeRundownStart(studio.rundownStarts[rundownList.currentIndex].id)
+                }
+            }
+        }
+    }
+    Dialog {
+        id: scheduledStart
+        objectName: "liveforgeScheduledStart"
+        anchors.centerIn: parent
+        width: 520
+        title: "Schedule a playlist start"
+        modal: true
+        property string error: ""
+        onOpened: {
+            scheduledClip.currentIndex = Math.max(0, playlistList.currentIndex)
+            scheduledTime.text = Qt.formatDateTime(new Date(Date.now() + 60000), "yyyy-MM-dd HH:mm:ss")
+            scheduledZone.text = studio.rundownDefaultZone()
+            error = ""
+        }
+        contentItem: GridLayout {
+            columns: 2
+            columnSpacing: 12
+            rowSpacing: 8
+            Label { text: "First clip" }
+            ComboBox {
+                id: scheduledClip
+                Layout.fillWidth: true
+                model: studio.playlistNames
+                Accessible.name: "First clip"
+            }
+            Label { text: "Local time" }
+            TextField {
+                id: scheduledTime
+                Layout.fillWidth: true
+                placeholderText: "YYYY-MM-DD HH:MM:SS"
+                Accessible.name: "Local date and time"
+            }
+            Label { text: "IANA time zone" }
+            TextField {
+                id: scheduledZone
+                Layout.fillWidth: true
+                placeholderText: "America/Argentina/Buenos_Aires"
+                Accessible.name: "IANA time zone"
+            }
+            Label { text: "Repeated time" }
+            ComboBox {
+                id: scheduledOccurrence
+                Layout.fillWidth: true
+                model: ["Ask me to choose", "First occurrence", "Second occurrence"]
+                Accessible.name: "Repeated local time"
+            }
+            Label { text: "Start behavior" }
+            ComboBox {
+                id: scheduledMode
+                Layout.fillWidth: true
+                model: ["Soft · Wait for the current playlist", "Hard · Interrupt the current playlist"]
+                Accessible.name: "Start behavior"
+            }
+            Label { text: "Late window (s)" }
+            SpinBox {
+                id: scheduledGrace
+                from: 0
+                to: 3600
+                value: 30
+                editable: true
+                Accessible.name: "Late window in seconds"
+            }
+            Label {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: scheduledStart.error
+                wrapMode: Text.WordWrap
+            }
+        }
+        footer: RowLayout {
+            spacing: 8
+            Item { Layout.fillWidth: true }
+            ActionButton {
+                text: "Cancel"
+                onClicked: scheduledStart.reject()
+            }
+            ActionButton {
+                text: "Add start"
+                accent: true
+                onClicked: {
+                    scheduledStart.error = studio.addRundownStart(scheduledClip.currentIndex,
+                        scheduledTime.text, scheduledZone.text, scheduledOccurrence.currentIndex,
+                        scheduledMode.currentIndex === 1, scheduledGrace.value)
+                    if (!scheduledStart.error)
+                        scheduledStart.accept()
                 }
             }
         }

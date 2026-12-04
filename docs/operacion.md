@@ -45,7 +45,15 @@ En la 0.28, **Trim…** permite elegir el punto de entrada y la salida de un cli
 
 Mientras corre la playlist, el próximo clip indica **Preparing**, **Ready** o **Unavailable**. Cuando esté listo, el cambio de clip aprovecha la precarga. Podés mover, borrar o recortar clips próximos. Si cambia el próximo clip o su recorte, la mesa vuelve a prepararlo.
 
-En el desarrollo posterior a la 0.28, la lista y **Dry run…** muestran la duración detectada. Si hay recorte, muestran cuánto dura el tramo dentro del archivo. Con **Return to Program**, la última fila devuelve Program a la fuente que estaba al aire al iniciar la lista. Si esa fuente dejó de estar disponible o contiene el clip de la playlist, Program pasa a negro. **Stop to black** conserva la salida manual a negro.
+Desde la 0.29, la lista y **Dry run…** muestran la duración detectada. Si hay recorte, muestran cuánto dura el tramo dentro del archivo. Con **Return to Program**, la última fila devuelve Program a la fuente que estaba al aire al iniciar la lista. Si esa fuente dejó de estar disponible o contiene el clip de la playlist, Program pasa a negro. **Stop to black** conserva la salida manual a negro.
+
+Para programar un inicio, abrí **Schedule…** en la playlist. Elegí el primer clip, la fecha y hora local, y la zona IANA. Si la hora se repite, indicá la primera o segunda ocurrencia. Si el reloj salta esa hora, elegí otra. LiveForge conserva el instante UTC al cambiar la zona del equipo.
+
+**Soft** espera que termine la playlist actual. **Hard** puede interrumpirla. Ambos respetan las transiciones en curso, la grabación ISO del clip y **Hold starts**. Pasada la ventana de retraso, el inicio queda como **Missed**. Si dos inicios coinciden en el mismo instante, **Hard** tiene prioridad y el orden de la lista desempata. La mesa prepara el clip al ejecutar el inicio agendado.
+
+Activá **Arm schedule** y guardá el proyecto para autorizar la ejecución. Al abrir ese proyecto armado, LiveForge puede disparar los horarios vigentes y continuar desde el siguiente clip guardado. El comando `liveforge --project /ruta/al/show.lfproject` abre un proyecto al arrancar. Las copias creadas con **Save as…** y las revisiones anteriores se abren con la agenda desarmada.
+
+El proyecto con una agenda usa el formato 3. El archivo `.rundown` al lado del proyecto registra los inicios consumidos y el próximo clip. LiveForge guarda el avance antes de la toma. Si hay un corte entre la escritura y la salida al aire, la recuperación sigue desde el próximo clip. Conservá juntos el proyecto y su registro para mantener esa continuidad.
 
 LiveForge guarda una copia local de los cambios sin guardar cada cinco segundos. Si encuentra una copia al arrancar, podés restaurarla como proyecto separado, descartarla o dejarla pendiente desde **Project → Recover unsaved project…**. Al restaurar, Program arranca en negro y las salidas quedan detenidas. Usá **Save as…** para guardar la copia recuperada. La primera ventana que abre LiveForge se reserva el autoguardado hasta que se cierra.
 
@@ -83,7 +91,7 @@ Generá e instalá el paquete desde la raíz del proyecto.
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.28.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.29.0-1-x86_64.pkg.tar.zst
 ```
 
 Después, abrí **LiveForge** desde el menú de aplicaciones o ejecutá `liveforge`. La dependencia de plugins de GStreamer se resuelve con los repositorios configurados en la máquina. El paquete no está firmado y se distribuye aquí para pruebas locales.
@@ -94,7 +102,7 @@ Descargá el paquete x86-64 o compilalo con CMake y generalo con CPack desde la 
 
 ```sh
 cpack --config build/CPackConfig.cmake -B dist
-sudo apt install ./dist/liveforge_0.28.0_amd64.deb
+sudo apt install ./dist/liveforge_0.29.0_amd64.deb
 ```
 
 Desde la 0.27, las descargas incluyen un inventario SPDX por instalador. El de Ubuntu registra las versiones de los paquetes obligatorios en el entorno de verificación. El de Windows registra los paquetes MSYS2 usados para armar el contenido y el instalador. Los avisos de terceros disponibles se incluyen en `third-party` de Windows y en la documentación de cada paquete de Ubuntu.

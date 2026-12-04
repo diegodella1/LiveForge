@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Verify clock policy, journal ownership and recorded playback after a forced restart."""
+import argparse
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import subprocess
+import time
+
+from verify_av import run
+from verify_playlist import classes, fixture, media_environment
+
+
+def wait_for_marker(path, marker, process):
+    deadline = time.monotonic() + 15
+    while not path.read_text(encoding="utf-8").strip():
+        assert process.poll() is None and time.monotonic() < deadline, (process.poll(), path)
+        time.sleep(0.05)
+    assert path.read_text(encoding="utf-8").strip() == marker, path
+
+
+def verify(binary, directory):
+    directory = directory.resolve()
+    directory.mkdir(parents=True, exist_ok=False)
+    project = directory / "scheduled.lfproject"
+    journal = project.with_suffix(".lfproject.rundown")
+    first = fixture(directory, "red", sound=True, duration="15")
+    second = fixture(directory, "blue", sound=True, duration="2.8")
+    command = [str(binary.resolve()), "--playlist-project", str(project), "--rundown-test"]
+    marker_path = directory / "prepare.out"
+    with marker_path.open("w") as stdout, (directory / "prepare.log").open("w") as stderr, subprocess.Popen(
+        [*command, "prepare", "--playlist-clip", str(first), "--playlist-clip", str(second)],
+        env=media_environment(), stdout=stdout, stderr=stderr,
+    ) as start:
+        try:
+            wait_for_marker(marker_path, "RUNDOWN_READY_TO_RESTART", start)
+            before = json.loads(journal.read_text(encoding="utf-8"))
+            data = json.loads(project.read_text(encoding="utf-8"))
+            rules = data["rundown"]["starts"]
+            assert data["schemaVersion"] == 3 and data["rundown"]["armed"]
+            assert all(rule["zone"] == "UTC" and rule["utc"].endswith("Z") for rule in rules)
+            assert before["decided"] == {
+                rules[0]["id"]: "missed",
+                rules[1]["id"]: "superseded",
+                rules[2]["id"]: "started",
+            }, before
+            assert before["nextClip"] == data["playlist"][1]["id"], before
+            # Opening the same armed project cannot take over an active writer.
+            run(*command, "locked", env=media_environment(), timeout=10)
+        finally:
+            start.kill()
+            start.wait(timeout=10)
+
+    env = media_environment()
+    env["TZ"] = "Pacific/Honolulu"
+    run(*command, "resume", "--record", str(directory / "resumed.mkv"), env=env, timeout=22)
+    frames = classes(directory / "resumed-00000.mkv")
+    assert frames.count("blue") >= 15 and "red" not in frames, frames
+    after = json.loads(journal.read_text(encoding="utf-8"))
+    assert after["nextClip"] == "" and after["decided"] == before["decided"], after
+
+    run(*command, "confirm", env=media_environment(), timeout=10)
+    assert json.loads(journal.read_text(encoding="utf-8")) == after
+    run(str(binary.resolve()), "--rundown-test", "interrupt", "--playlist-project", str(directory / "interrupt.lfproject"),
+        "--playlist-clip", str(first), "--playlist-clip", str(second), env=media_environment(), timeout=18)
+
+    revision = directory / "revision.lfproject"
+    marker_path = directory / "revision.out"
+    due = datetime.now(timezone.utc) + timedelta(seconds=4)
+    for rule in rules:
+        rule["local"] = due.strftime("%Y-%m-%d %H:%M:%S")
+        rule["utc"] = due.strftime("%Y-%m-%dT%H:%M:%SZ")
+        rule["graceSeconds"] = 10
+    revision.write_text(json.dumps(data), encoding="utf-8")
+    with marker_path.open("w") as stdout, subprocess.Popen(
+        [str(binary.resolve()), "--rundown-test", "revision", "--playlist-project", str(revision)],
+        env=media_environment(), stdout=stdout,
+    ) as process:
+        try:
+            wait_for_marker(marker_path, "RUNDOWN_REVISION_OPEN", process)
+            data["rundown"]["armed"] = False
+            replacement = revision.with_suffix(".revised")
+            replacement.write_text(json.dumps(data), encoding="utf-8")
+            replacement.replace(revision)
+            assert process.wait(timeout=10) == 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+    assert not revision.with_suffix(".lfproject.rundown").exists()
+    print("PASS time-zone transitions, holds, priority, hard interruption, restart, no duplicates and external disarm")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    verify(args.binary, args.directory)

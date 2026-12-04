@@ -1,6 +1,7 @@
 #include "studio.h"
 #include "media_caps.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -47,6 +48,7 @@ constexpr int blackSource = 1;
 constexpr int playlistLimit = 256;
 constexpr int legacyProjectVersion = 1;
 constexpr int trimProjectVersion = 2;
+constexpr int rundownProjectVersion = 3;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
@@ -153,6 +155,9 @@ Studio::Studio(QObject *parent) : QObject(parent)
     timer_.setInterval(16);
     connect(&timer_, &QTimer::timeout, this, &Studio::tick);
     connect(this, &Studio::playlistChanged, this, &Studio::prepareNextPlaylistClip);
+    connect(this, &Studio::playlistChanged, this, &Studio::refreshRundownConfiguration);
+    rundownTimer_.setInterval(250);
+    connect(&rundownTimer_, &QTimer::timeout, this, &Studio::pollRundown);
     connect(this, &Studio::playlistChanged, this, &Studio::probeNextPlaylistDuration);
     connect(this, &Studio::playlistChanged, this, &Studio::playlistDurationsChanged);
     connect(&playlistDurationProbe_, &QFutureWatcher<qint64>::finished, this, [this] {
@@ -196,6 +201,7 @@ Studio::~Studio()
     closeGuestReturns();
     closeMonitor(QStringLiteral("Idle"));
     timer_.stop();
+    rundownTimer_.stop();
     streamRetry_.stop();
     browser_.stop(true);
     for (const auto &input : mediaInputs_) {
@@ -385,6 +391,7 @@ bool Studio::start()
         return false;
     }
     timer_.start();
+    rundownTimer_.start();
     return true;
 }
 
@@ -2220,7 +2227,7 @@ void Studio::appendPlaylist(const QList<QUrl> &urls)
             break;
         }
         if (url.isLocalFile())
-            playlist_.append(PlaylistEntry{url.toLocalFile(), {}});
+            playlist_.append(PlaylistEntry{url.toLocalFile(), {}, QUuid::createUuid().toString(QUuid::WithoutBraces)});
     }
     emit playlistChanged();
 }
@@ -2311,6 +2318,30 @@ void Studio::startPlaylist(int index)
         report(tr("Stop the clip ISO before starting the playlist."));
         return;
     }
+    if (rundownArmed_ && rundownSaved()) {
+        if (!lockRundownExecution()) {
+            report(rundownStatus());
+            return;
+        }
+        auto next = rundownExecution_;
+        next.nextClip = playlist_[index].id;
+        if (!saveRundownExecution(next)) {
+            report(rundownStatus());
+            return;
+        }
+        rundownTracking_ = true;
+        rundownResume_ = false;
+    }
+    beginPlaylist(index);
+}
+
+bool Studio::rundownCanTake() const
+{
+    return pipeline_ && !transitioning() && !isoActive(clipSource);
+}
+
+void Studio::beginPlaylist(int index)
+{
     playlistRunning_ = true;
     playlistPreviousSource_ = program_;
     playlistPreviousIdentity_ = playlistSourceIdentity(program_);
@@ -2326,6 +2357,8 @@ void Studio::nextPlaylistClip()
     const int next = nextPlaylistIndex();
     if (next < 0 || next == playlistIndex_)
         return;
+    if (playlistStarting_.isValid() && !checkpointPlaylistTake())
+        return;
     finishPlaylistClip(true);
 }
 
@@ -2334,10 +2367,16 @@ void Studio::stopPlaylist()
     endPlaylist(blackSource);
 }
 
-void Studio::endPlaylist(int source)
+void Studio::endPlaylist(int source, bool clearCheckpoint)
 {
     if (!playlistRunning_)
         return;
+    if (std::exchange(rundownTracking_, false) && clearCheckpoint && !rundownExecution_.nextClip.isEmpty()) {
+        auto next = rundownExecution_;
+        next.nextClip.clear();
+        if (!saveRundownExecution(next))
+            report(rundownStatus());
+    }
     playlistStarting_.invalidate();
     pendingPlaylistSeek_.reset();
     playlistRunning_ = false;
@@ -2366,6 +2405,10 @@ void Studio::advancePlaylist()
         const bool prepared = preload_.index == next && preload_.entry == entry;
         if (prepared && preload_.state == PreloadState::Ready) {
             if (gst_element_set_state(preload_.pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE) {
+                if (!checkpointPlaylistTake()) {
+                    endPlaylist(blackSource, false);
+                    return;
+                }
                 auto *previous = clip_;
                 clip_ = std::exchange(preload_.pipeline, nullptr);
                 selectClipLane(1 - clipLane_);
@@ -2866,7 +2909,8 @@ void Studio::openPreviousProject()
         report(tr("This project has no previous revision yet."));
         return;
     }
-    openProject(QUrl::fromLocalFile(path));
+    if (readProject(QUrl::fromLocalFile(path), false, false))
+        resetProjectBaseline();
 }
 
 void Studio::enableProjectRecovery()
@@ -2951,16 +2995,20 @@ void Studio::discardProjectDraft()
     emit recoveryChanged();
 }
 
-QByteArray Studio::serializeProject(const QDir *projectFolder) const
+QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundown) const
 {
     const auto relative = [projectFolder](const QString &path) {
         return !projectFolder || path.isEmpty() ? path : projectFolder->relativeFilePath(path);
     };
     QJsonArray playlist;
-    int projectVersion = legacyProjectVersion;
+    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_;
+    int projectVersion = planned ? rundownProjectVersion : legacyProjectVersion;
     for (const auto &entry : playlist_) {
         const auto path = relative(entry.path);
-        if (entry.range.trimmed()) {
+        if (planned) {
+            playlist.append(QJsonObject{{"id", entry.id}, {"path", path},
+                                       {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}});
+        } else if (entry.range.trimmed()) {
             projectVersion = trimProjectVersion;
             playlist.append(QJsonObject{{"path", path}, {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}});
         } else {
@@ -3049,6 +3097,12 @@ QByteArray Studio::serializeProject(const QDir *projectFolder) const
                         {"graphic", relative(overlayPath_)}};
     if (playlistRestoreProgram_)
         project.insert("playlistRestoreProgram", true);
+    if (planned) {
+        QJsonArray starts;
+        for (const auto &start : rundownStarts_)
+            starts.append(Rundown::toJson(start));
+        project.insert("rundown", QJsonObject{{"armed", rundownArmed_ && !disarmRundown}, {"starts", starts}});
+    }
     if (const auto *excluded = mediaInput(auxiliaryExcludedSource_))
         project.insert("auxiliaryExcludedSource", excluded->id);
     else if (auxiliaryExcludedSource_ != noAuxiliaryExclusion)
@@ -3064,9 +3118,14 @@ void Studio::saveProject(const QUrl &url)
 {
     if (!url.isLocalFile())
         return;
-    const auto projectFolder = QFileInfo(url.toLocalFile()).dir();
-    const auto data = serializeProject(&projectFolder);
     const auto path = url.toLocalFile();
+    const QFileInfo destination(path);
+    const QFileInfo current(projectUrl_.toLocalFile());
+    const auto canonical = destination.canonicalFilePath();
+    const bool separateProject = hasProject() && (canonical.isEmpty()
+        ? destination.absoluteFilePath() != current.absoluteFilePath() : canonical != current.canonicalFilePath());
+    const auto projectFolder = destination.dir();
+    const auto data = serializeProject(&projectFolder, separateProject);
     QLockFile lock(path + ".lock");
     if (!lock.tryLock(0)) {
         report(tr("The project could not be locked for saving."));
@@ -3092,7 +3151,8 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion == legacyProjectVersion || previousVersion == trimProjectVersion)
+    if ((previousVersion == legacyProjectVersion || previousVersion == trimProjectVersion
+         || previousVersion == rundownProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -3101,10 +3161,32 @@ void Studio::saveProject(const QUrl &url)
         report(tr("The project could not be saved."));
         return;
     }
+    QString journalError;
+    if (separateProject && std::exchange(rundownTracking_, false) && !rundownExecution_.nextClip.isEmpty()) {
+        auto next = rundownExecution_;
+        next.nextClip.clear();
+        if (!saveRundownExecution(next))
+            journalError = rundownStatus();
+    }
+    if (separateProject)
+        rundownArmed_ = false;
+    const bool newJournal = !hasProject() || separateProject;
     projectUrl_ = url;
     recoveredProject_ = false;
+    refreshRundownConfiguration();
+    rundownSavedConfiguration_ = rundownConfiguration_;
+    rundownSavedProjectDigest_ = QCryptographicHash::hash(data, QCryptographicHash::Sha256);
+    if (std::exchange(rundownOutdated_, false))
+        rundownFailure_.clear();
+    if (newJournal)
+        loadRundownExecution();
+    else if (!rundownArmed_ && !rundownTracking_)
+        rundownLock_.reset();
+    if (rundownTracking_ && !playlistStarting_.isValid() && !checkpointPlaylistTake())
+        journalError = rundownStatus();
+    emit rundownChanged();
     emit projectChanged();
-    report({});
+    report(journalError);
     resetProjectBaseline();
 }
 
@@ -3114,7 +3196,7 @@ void Studio::openProject(const QUrl &url)
         resetProjectBaseline();
 }
 
-bool Studio::readProject(const QUrl &url, bool recover)
+bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
 {
     if (!pipeline_ || !url.isLocalFile())
         return false;
@@ -3127,10 +3209,12 @@ bool Studio::readProject(const QUrl &url, bool recover)
         report(tr("The project could not be opened."));
         return false;
     }
-    const auto project = QJsonDocument::fromJson(file.readAll()).object();
+    const auto savedData = file.readAll();
+    const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if ((projectVersion != legacyProjectVersion && projectVersion != trimProjectVersion) || selection < 0
+    if ((projectVersion != legacyProjectVersion && projectVersion != trimProjectVersion
+         && projectVersion != rundownProjectVersion) || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -3268,21 +3352,51 @@ bool Studio::readProject(const QUrl &url, bool recover)
         return false;
     }
     QList<PlaylistEntry> restoredPlaylist;
+    QSet<QString> clipIds;
     for (const auto &entry : playlist) {
         PlaylistEntry clip;
         if (entry.isString()) {
             clip.path = entry.toString();
-        } else if (projectVersion == trimProjectVersion) {
+        } else if (projectVersion >= trimProjectVersion) {
             const auto fields = entry.toObject();
             clip.path = fields.value("path").toString();
             clip.range = {fields.value("inMs").toInteger(-1), fields.value("outMs").toInteger(-2)};
+            if (projectVersion == rundownProjectVersion)
+                clip.id = fields.value("id").toString();
         }
-        if (clip.path.isEmpty() || !validClipRange(clip.range)) {
+        if (projectVersion < rundownProjectVersion)
+            clip.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        if (clip.path.isEmpty() || !validClipRange(clip.range) || clip.id.size() != 36
+            || QUuid(clip.id).isNull() || clipIds.contains(clip.id)) {
             report(tr("Invalid project playlist entry."));
             return false;
         }
+        clipIds.insert(clip.id);
         clip.path = projectFolder.absoluteFilePath(clip.path);
         restoredPlaylist.append(std::move(clip));
+    }
+    QList<Rundown::Start> restoredStarts;
+    bool restoredArmed = false;
+    if (projectVersion == rundownProjectVersion) {
+        const auto rundown = project.value("rundown").toObject();
+        const auto starts = rundown.value("starts");
+        const auto armed = rundown.value("armed");
+        if (!starts.isArray() || starts.toArray().size() > rundownStartLimit || !armed.isBool()) {
+            report(tr("Invalid saved rundown schedule."));
+            return false;
+        }
+        QSet<QString> ids;
+        for (const auto &value : starts.toArray()) {
+            const auto start = Rundown::startFromJson(value.toObject());
+            if (!start || ids.contains(start->id)) {
+                report(tr("Invalid scheduled rundown start."));
+                return false;
+            }
+            ids.insert(start->id);
+            restoredStarts.append(*start);
+        }
+        restoredArmed = armed.toBool() && allowRundown && !recover
+            && !url.toLocalFile().endsWith(QStringLiteral(".previous"));
     }
     SceneEntries restored{};
     const auto resolveLayer = [&](const QJsonValue &sceneIdentifier, const QJsonValue &inputIdentifier, int legacy) {
@@ -3450,6 +3564,9 @@ bool Studio::readProject(const QUrl &url, bool recover)
     setAuxiliaryMic(project.value("auxiliaryMic").toBool(auxiliaryMic()));
     playlistMediaDurations_.clear();
     playlist_ = std::move(restoredPlaylist);
+    rundownStarts_ = std::move(restoredStarts);
+    rundownArmed_ = restoredArmed;
+    rundownHeld_ = false;
     setPlaylistRestoreProgram(project.value("playlistRestoreProgram").toBool());
     setPlaylistRepeat(project.value("playlistRepeat").toBool());
     const auto clipPath = project.value("clip").toString();
@@ -3531,6 +3648,10 @@ bool Studio::readProject(const QUrl &url, bool recover)
         select(selection);
     projectUrl_ = recover ? QUrl{} : url;
     recoveredProject_ = recover;
+    refreshRundownConfiguration();
+    rundownSavedConfiguration_ = hasProject() ? rundownConfiguration_ : QByteArray{};
+    rundownSavedProjectDigest_ = QCryptographicHash::hash(savedData, QCryptographicHash::Sha256);
+    loadRundownExecution();
     emit projectChanged();
     if (sourceState_ == tr("Clip missing") || overlayState_ == tr("Graphic missing")
         || std::any_of(mediaInputs_.begin(), mediaInputs_.end(), [this](const auto &input) {
@@ -4531,6 +4652,11 @@ void Studio::pollClip()
                 sourceState_ = tr("Clip ended");
                 emit statusChanged();
             } else if (playlistRunning_ && gst_structure_has_name(data, "liveforge-clip-frame")) {
+                if (!checkpointPlaylistTake()) {
+                    gst_message_unref(item);
+                    endPlaylist(blackSource, false);
+                    return;
+                }
                 playlistStarting_.invalidate();
                 takePlaylistSource(clipSource);
                 readPlayingDuration(clip_, playlist_.at(playlistIndex_));
@@ -4645,6 +4771,8 @@ void Studio::tick()
             stopIso();
             stopBrowser();
             clearNextPlaylistClip();
+            rundownTracking_ = false;
+            rundownLock_.reset();
             resetOverlayChannels({});
             clearMediaInputs();
             clearNestedSceneLinks();

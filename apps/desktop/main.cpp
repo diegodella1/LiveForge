@@ -97,6 +97,74 @@ static bool waitFor(const auto &condition, int timeout)
     return condition();
 }
 
+static bool probeRundownClock()
+{
+    using Rundown::CivilError;
+    const auto gap = Rundown::resolve("2026-03-29 02:30:00", "Europe/Berlin", 0);
+    const auto ambiguous = Rundown::resolve("2026-11-01 01:30:00", "America/New_York", 0);
+    const auto early = Rundown::resolve("2026-11-01 01:30:00", "America/New_York", 1);
+    const auto late = Rundown::resolve("2026-11-01 01:30:00", "America/New_York", 2);
+    return gap.error == CivilError::Gap && ambiguous.error == CivilError::Ambiguous
+        && early.utc.toString(Qt::ISODate) == "2026-11-01T05:30:00Z"
+        && late.utc.toString(Qt::ISODate) == "2026-11-01T06:30:00Z"
+        && Rundown::resolve("2026-11-01 01:30:00", "Invalid/Zone", 0).error == CivilError::Invalid;
+}
+
+static bool prepareRundownProbe(Studio &studio, const QUrl &project, const QStringList &files)
+{
+    if (files.size() != 2 || !probeRundownClock())
+        return false;
+    studio.appendPlaylist({QUrl::fromLocalFile(files[0]), QUrl::fromLocalFile(files[1])});
+    const auto pattern = QStringLiteral("yyyy-MM-dd HH:mm:ss");
+    const auto now = QDateTime::currentDateTimeUtc();
+    const auto due = now.addSecs(2).toString(pattern);
+    if (!studio.addRundownStart(1, now.addSecs(-20).toString(pattern), "UTC", 0, false, 0).isEmpty()
+        || !studio.addRundownStart(1, due, "UTC", 0, false, 15).isEmpty()
+        || !studio.addRundownStart(0, due, "UTC", 0, true, 15).isEmpty())
+        return false;
+    studio.setRundownArmed(true);
+    studio.setRundownHeld(true);
+    studio.saveProject(project);
+    if (!studio.rundownSaved() || !studio.rundownStarts()[1].toMap().value("conflict").toBool())
+        return false;
+    waitFor([] { return false; }, 2500);
+    if (studio.playlistRunning())
+        return false;
+    studio.setRundownHeld(false);
+    if (!waitFor([&] { return studio.playlistRunning() && studio.playlistIndex() == 0 && studio.program() == 2; }, 4500))
+        return false;
+    const auto starts = studio.rundownStarts();
+    return starts[0].toMap().value("state") == QStringLiteral("Missed")
+        && starts[1].toMap().value("state") == QStringLiteral("Superseded")
+        && starts[2].toMap().value("state") == QStringLiteral("Started");
+}
+
+static bool probeRundownInterruption(Studio &studio, const QUrl &project, const QStringList &files)
+{
+    if (files.size() != 2)
+        return false;
+    studio.appendPlaylist({QUrl::fromLocalFile(files[0]), QUrl::fromLocalFile(files[1])});
+    const auto pattern = QStringLiteral("yyyy-MM-dd HH:mm:ss");
+    const auto now = QDateTime::currentDateTimeUtc();
+    if (!studio.addRundownStart(1, now.addSecs(2).toString(pattern), "UTC", 0, false, 20).isEmpty()
+        || !studio.addRundownStart(1, now.addSecs(5).toString(pattern), "UTC", 0, true, 20).isEmpty())
+        return false;
+    studio.setRundownArmed(true);
+    studio.saveProject(project);
+    studio.startPlaylist(0);
+    waitFor([] { return false; }, 2850);
+    if (!studio.playlistRunning() || studio.playlistIndex() != 0 || studio.program() != 2
+        || studio.rundownStarts()[0].toMap().value("state") != QStringLiteral("Pending"))
+        return false;
+    if (!waitFor([&] { return studio.playlistIndex() == 1 && studio.program() == 2; }, 5500))
+        return false;
+    const auto starts = studio.rundownStarts();
+    studio.setRundownHeld(true);
+    studio.stopPlaylist();
+    return starts[0].toMap().value("state") == QStringLiteral("Pending")
+        && starts[1].toMap().value("state") == QStringLiteral("Started");
+}
+
 static bool probeGuestReturns(Studio &studio, const QStringList &files, const QDir &directory)
 {
     if (files.size() != 4 || !directory.exists())
@@ -528,6 +596,8 @@ int main(int argc, char **argv)
     const QCommandLineOption playlistPreload("playlist-preload", "Verify the trimmed second clip is ready before the first ends.");
     const QCommandLineOption playlistTimingTest("playlist-timing-test", "Verify discovered and trimmed playlist durations.");
     const QCommandLineOption playlistReturn("playlist-return", "Restore the previous Program source after the playlist ends.");
+    const QCommandLineOption rundownTest("rundown-test", "Verify scheduling, the writer lease or the restart cursor.", "scenario");
+    const QCommandLineOption startupProject("project", "Open a saved project when LiveForge starts.", "path");
     const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
     const QCommandLineOption isoAudio("iso-audio", "Include source audio in the isolated recording.");
     const QCommandLineOption isoThroughout("iso-throughout", "Keep the isolated clip recording until Program stops.");
@@ -563,7 +633,8 @@ int main(int argc, char **argv)
                        manual, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
-                       overlappingOutputs, systemCheck, playlistNext, playlistTrim, playlistPreload, playlistTimingTest, playlistReturn,
+                       overlappingOutputs, systemCheck, playlistNext, playlistTrim, playlistPreload, playlistTimingTest,
+                       playlistReturn, rundownTest, startupProject,
                        showGuestReturns, guestReturnsTest});
     parser.process(app);
 
@@ -585,6 +656,48 @@ int main(int argc, char **argv)
     }
     if (!studio.start())
         qWarning().noquote() << studio.notice();
+    if (parser.isSet(rundownTest)) {
+        const auto project = QUrl::fromLocalFile(parser.value(playlistProject));
+        if (parser.value(playlistProject).isEmpty())
+            return 2;
+        const auto scenario = parser.value(rundownTest);
+        if (scenario == "interrupt")
+            return probeRundownInterruption(studio, project, parser.values(playlistClip)) ? 0 : 11;
+        if (scenario == "prepare") {
+            if (!prepareRundownProbe(studio, project, parser.values(playlistClip)))
+                return 11;
+            std::puts("RUNDOWN_READY_TO_RESTART");
+            std::fflush(stdout);
+            return app.exec();
+        }
+        studio.openProject(project);
+        if (!studio.rundownSaved() || !studio.rundownArmed() || studio.rundownStarts().size() != 3)
+            return 11;
+        if (scenario == "locked")
+            return waitFor([&] { return studio.rundownStatus().contains("owns the rundown"); }, 2200)
+                && !studio.playlistRunning() ? 0 : 11;
+        if (scenario == "revision") {
+            std::puts("RUNDOWN_REVISION_OPEN");
+            std::fflush(stdout);
+            return waitFor([&] { return studio.rundownStatus().contains("changed on disk"); }, 7000)
+                && !studio.playlistRunning() && studio.program() == 1 ? 0 : 11;
+        }
+        if (scenario == "resume") {
+            studio.recordTo(QUrl::fromLocalFile(parser.value(recording)));
+            if (!waitFor([&] {
+                    return studio.playlistRunning() && studio.playlistIndex() == 1 && studio.program() == 2;
+                }, 5000) || !waitFor([&] { return !studio.playlistRunning(); }, 7000))
+                return 11;
+            studio.stopRecording();
+            return waitFor([&] { return studio.recordState() == "Idle"; }, 7500) ? 0 : 11;
+        }
+        if (scenario == "confirm") {
+            waitFor([] { return false; }, 1800);
+            return !studio.playlistRunning() && studio.program() == 1
+                && studio.rundownStarts()[2].toMap().value("state") == QStringLiteral("Started") ? 0 : 11;
+        }
+        return 2;
+    }
     if (parser.isSet(playlistTimingTest)) {
         const auto paths = parser.values(playlistClip);
         if (paths.size() != 4)
@@ -1495,7 +1608,7 @@ int main(int argc, char **argv)
         return app.exec();
     }
 
-    if (parser.optionNames().isEmpty()) {
+    if (parser.optionNames().isEmpty() || parser.optionNames() == QStringList{QStringLiteral("project")}) {
         studio.enableProjectRecovery();
         QObject::connect(&app, &QCoreApplication::aboutToQuit, &studio, &Studio::autosaveProject);
     }
@@ -1511,6 +1624,8 @@ int main(int argc, char **argv)
     engine.load(QUrl(QStringLiteral("qrc:/apps/desktop/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
+    if (parser.isSet(startupProject))
+        studio.openProject(QUrl::fromLocalFile(QFileInfo(parser.value(startupProject)).absoluteFilePath()));
     if (parser.isSet(showOverlays)) {
         auto *root = engine.rootObjects().constFirst();
         auto *desk = root->findChild<QObject *>(QStringLiteral("liveforgeOverlayDesk"));
