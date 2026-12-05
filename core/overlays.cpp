@@ -16,6 +16,7 @@ namespace {
 constexpr int pictureWidth = 1920;
 constexpr int pictureHeight = 1080;
 constexpr int channelOrder = 110;
+constexpr int builtInSourceCount = 5;
 constexpr qint64 overlayDataLimit = 64 * 1024;
 
 QByteArray readDataFile(const QString &path)
@@ -164,17 +165,14 @@ bool Studio::overlaySlot(int slot) const
 
 QString Studio::overlayInputChannel(int slot) const
 {
-    if (slot == 2)
-        return QStringLiteral("lf-clip-v");
-    if (slot == 3 || slot == 4)
-        return QStringLiteral("lf-camera-%1").arg(slot - 3);
-    if (const auto *input = mediaInput(slot))
-        return QStringLiteral("lf-input-%1-v").arg(input->channelToken);
+    if (sceneSourceAvailable(slot) && (!mediaInput(slot) || !mediaInput(slot)->audioOnly))
+        return QStringLiteral("lf-canvas-%1").arg(slot);
     return {};
 }
 
 bool Studio::overlayInputReady(int slot) const
 {
+    if (slot == 0 || slot == 1 || sceneIndex(slot) >= 0) return sceneSourceAvailable(slot);
     if (slot == 2)
         return clip_ && (sourceState_ == tr("Clip playing") || sourceState_ == tr("Clip paused"));
     if (slot == 3 || slot == 4)
@@ -185,9 +183,9 @@ bool Studio::overlayInputReady(int slot) const
 
 bool Studio::overlayInputLive(int source) const
 {
-    return std::any_of(overlays_.begin(), overlays_.end(), [source](const OverlayChannel &channel) {
-        return (channel.live && channel.live->cue.source == source)
-            || (channel.pending && channel.pending->cue.source == source);
+    return std::any_of(overlays_.begin(), overlays_.end(), [this, source](const OverlayChannel &channel) {
+        return (channel.live && usesSource(channel.live->cue.source, source))
+            || (channel.pending && usesSource(channel.pending->cue.source, source));
     });
 }
 
@@ -210,6 +208,8 @@ QVariantList Studio::overlayChannels() const
         list.append(QVariantMap{
             {"source", cue.source}, {"layout", cue.layout}, {"headline", cue.headline}, {"detail", cue.detail},
             {"ready", !cue.empty()}, {"live", bool(channel.live)}, {"pending", bool(channel.pending)},
+            {"liveSource", channel.live ? channel.live->cue.source : -1},
+            {"pendingSource", channel.pending ? channel.pending->cue.source : -1},
             {"edited", channel.live && !same(channel.live->cue)},
             {"name", cue.source >= 0 ? inputName(cue.source) : cue.headline},
             {"dataFile", channel.data.path}, {"dataStatus", channel.data.status}, {"followData", channel.data.followOnAir},
@@ -218,6 +218,56 @@ QVariantList Studio::overlayChannels() const
         });
     }
     return list;
+}
+
+QString Studio::overlayPreferenceKey(int source) const
+{
+    if (const auto *input = mediaInput(source)) return input->audioOnly ? QString{} : input->id;
+    const int scene = sceneIndex(source);
+    if (scene >= 0) return scenes_[scene].id;
+    return source >= 0 && source < builtInSourceCount ? QStringLiteral("builtin:%1").arg(source) : QString{};
+}
+
+QVariantMap Studio::inputOverlayChannels() const
+{
+    QVariantMap result;
+    const auto add = [&](int source) {
+        const auto key = overlayPreferenceKey(source);
+        if (!key.isEmpty()) result[QString::number(source)] = overlayPreferences_.value(key, 0);
+    };
+    for (int source = 0; source < builtInSourceCount; ++source) add(source);
+    for (int source : sceneSlots) add(source);
+    for (const auto &input : mediaInputs_) add(input->slot);
+    return result;
+}
+
+bool Studio::assignInputOverlay(int source, int channel)
+{
+    const auto key = overlayPreferenceKey(source);
+    if (key.isEmpty() || !overlaySlot(channel)) return false;
+    overlayPreferences_[key] = channel;
+    emit overlayChannelsChanged();
+    return true;
+}
+
+bool Studio::toggleInputOverlay(int source, int slot)
+{
+    if (slot < 0) slot = overlayPreferences_.value(overlayPreferenceKey(source), 0).toInt();
+    if (!overlaySlot(slot) || overlayInputChannel(source).isEmpty()) return false;
+    auto &channel = overlays_[slot];
+    if ((channel.pending && channel.pending->cue.source == source)
+        || (!channel.pending && channel.live && channel.live->cue.source == source)) {
+        hideOverlayChannel(slot);
+        return true;
+    }
+    if (!overlayInputReady(source)) { report(tr("The overlay input is not ready.")); return false; }
+    const auto previous = channel.cue;
+    channel.cue = {source, 0, {}, {}};
+    if (!stageOverlayChannel(slot)) { channel.cue = previous; return false; }
+    channel.data = {};
+    assignInputOverlay(source, slot);
+    report({});
+    return true;
 }
 
 bool Studio::prepareTitle(int slot, int layout, const QString &headline, const QString &detail)
@@ -318,6 +368,7 @@ std::unique_ptr<Studio::OverlayFeed> Studio::openOverlayFeed(int slot, const Ove
     const bool title = cue.source < 0;
     if (!pipeline_ || cue.empty() || (!title && !overlayInputReady(cue.source)))
         return {};
+    if (!title && !ensureInputTap(cue.source)) return {};
     const auto area = overlayArea(title, cue.layout);
     const auto caps = QStringLiteral("video/x-raw,format=BGRA,width=%1,height=%2,framerate=30/1,"
                                     "pixel-aspect-ratio=1/1,interlace-mode=progressive")
@@ -429,6 +480,7 @@ bool Studio::stageOverlayChannel(int slot)
         return false;
     closeOverlayFeed(channel.pending);
     channel.pending = std::move(pending);
+    updateSceneActivity();
     if (overlayPreviewSlot_ == slot)
         clearOverlayPreview();
     return true;
@@ -452,6 +504,7 @@ void Studio::hideOverlayChannel(int slot)
         return;
     closeOverlayFeed(overlays_[slot].pending);
     closeOverlayFeed(overlays_[slot].live);
+    updateMix(mixAmount_);
     emit overlayChannelsChanged();
 }
 
@@ -516,8 +569,10 @@ void Studio::pollOverlayChannels()
             changed = true;
         }
     }
-    if (changed)
+    if (changed) {
+        updateMix(mixAmount_);
         emit overlayChannelsChanged();
+    }
     if (!overlayPreview_)
         return;
     if (!overlayInputReady(overlayPreview_->cue.source)
@@ -557,6 +612,7 @@ bool Studio::handleOverlayError(GstMessage *message)
         for (auto *feed : {&channel.pending, &channel.live}) {
             if (belongs(*feed)) {
                 closeOverlayFeed(*feed);
+                updateMix(mixAmount_);
                 emit overlayChannelsChanged();
                 report(tr("An overlay source could not continue."));
                 return true;
@@ -611,7 +667,7 @@ bool Studio::readOverlayChannels(const QJsonValue &value, OverlayCues &cues,
             return false;
         const auto id = record.value("inputId");
         if (id.isUndefined()) {
-            if (cue.source != -1 && cue.source != 2 && cue.source != 3 && cue.source != 4)
+            if (cue.source != -1 && !(cue.source >= 0 && cue.source < builtInSourceCount) && sceneIndex(cue.source) < 0)
                 return false;
         } else {
             const auto found = std::find_if(inputs.begin(), inputs.end(), [&id](const auto &input) {

@@ -248,6 +248,7 @@ ApplicationWindow {
             exitDialog.open()
         } else {
             programDisplay.close()
+            secondaryDisplay.close()
             multiview.close()
         }
     }
@@ -255,6 +256,14 @@ ApplicationWindow {
     onDisplaysChanged: {
         if (programDisplay.visible && !displayNames.includes(outputDisplayName))
             programDisplay.close()
+        if (secondaryDisplay.visible && !displayNames.includes(secondOutputDisplayName))
+            secondaryDisplay.close()
+    }
+    property string secondOutputDisplayName: ""
+    function updateDisplayFeeds() {
+        if (!programDisplay || !secondaryDisplay) return
+        studio.setProgramDisplayActive((programDisplay.visible && programDisplay.programSource) || (secondaryDisplay.visible && secondaryDisplay.programSource))
+        studio.setPreviewDisplayActive((programDisplay.visible && !programDisplay.programSource) || (secondaryDisplay.visible && !secondaryDisplay.programSource))
     }
 
     function saveProject() {
@@ -285,6 +294,22 @@ ApplicationWindow {
         outputDisplayName = target.name
         programDisplay.screen = target
         programDisplay.showFullScreen()
+    }
+    function openOutputDisplay(output: int, index: int, program: bool) {
+        const target = displays[index]
+        const chosen = output === 0 ? programDisplay : secondaryDisplay
+        const other = output === 0 ? secondaryDisplay : programDisplay
+        if (!target || (other.visible && other.screen === target)) {
+            displayDialog.issue = "Choose a different monitor for each fullscreen output."
+            return false
+        }
+        chosen.programSource = program
+        chosen.screen = target
+        if (output === 0) outputDisplayName = target.name
+        else secondOutputDisplayName = target.name
+        chosen.showFullScreen()
+        updateDisplayFeeds()
+        return true
     }
 
     Connections {
@@ -1040,6 +1065,8 @@ ApplicationWindow {
         readonly property bool inPreview: input.audioOnly ? input.slot === studio.previewAudio : studio.previewAudio < 0 && input.slot === studio.preview
         readonly property var transport: studio.inputTransports[String(input.slot)] || { available: false, playing: false, loop: false, count: 1, index: 0 }
         readonly property var audio: studio.audioSettings[String(input.slot)] || { gain: 1, muted: false, follow: true }
+        readonly property int preferredOverlay: studio.inputOverlayChannels[String(input.slot)] || 0
+        readonly property var liveOverlays: studio.overlayChannels.map((channel, index) => channel.liveSource === input.slot ? index + 1 : 0).filter(Boolean)
         readonly property bool hasSound: studio.audioChannels.some(channel => channel.slot === input.slot && channel.hasAudio !== false)
         readonly property bool canPreview: input.loaded === undefined || input.available || onProgram || inPreview
         readonly property bool canRename: input.slot >= 2
@@ -1048,10 +1075,10 @@ ApplicationWindow {
         readonly property string kind: input.isScene ? "Scene" : input.screen ? "Screen" :
             input.audioOnly ? "Audio" : input.network ? "Network" : input.web ? "Browser" : input.image ? "Image" :
             input.slot === 3 || input.slot === 4 ? "Camera" : input.slot < 2 ? "Test signal" : "Video"
-        readonly property string tally: onProgram && inPreview ? "PGM / PVW" :
-            onProgram ? "PROGRAM" : inPreview ? "PREVIEW" : ""
+        readonly property string tally: (onProgram && inPreview ? "PGM / PVW" :
+            onProgram ? "PROGRAM" : inPreview ? "PREVIEW" : "") + (liveOverlays.length ? " OVL " + liveOverlays.join(",") : "")
         implicitWidth: 212
-        implicitHeight: editControls ? 244 : 142
+        implicitHeight: editControls ? 272 : 142
         padding: 4
         focusPolicy: Qt.StrongFocus
         Accessible.name: [input.name, kind, tally, input.state].filter(text => text).join(", ")
@@ -1069,6 +1096,12 @@ ApplicationWindow {
         ToolTip.visible: hovered && !!input.error
         ToolTip.text: input.error || ""
         Keys.onPressed: event => {
+            if (tile.editControls && !input.audioOnly && !event.isAutoRepeat && event.modifiers === Qt.NoModifier
+                && event.key >= Qt.Key_1 && event.key <= Qt.Key_8) {
+                studio.toggleInputOverlay(input.slot, event.key - Qt.Key_1)
+                event.accepted = true
+                return
+            }
             if (event.key === Qt.Key_Delete && tile.editControls && input.id && !input.isScene) {
                 studio.removeMediaInput(input.slot)
                 event.accepted = true
@@ -1137,7 +1170,7 @@ ApplicationWindow {
                     width: tallyLabel.implicitWidth + 12
                     height: 19
                     radius: 3
-                    color: tile.onProgram ? window.red : window.green
+                    color: tile.onProgram || tile.liveOverlays.length ? window.red : window.green
                     Label {
                         id: tallyLabel
                         anchors.centerIn: parent
@@ -1201,6 +1234,29 @@ ApplicationWindow {
                 }
             }
             InputTimeline { slot: tile.input.slot; visible: tile.editControls && !!tile.transport.available; Layout.fillWidth: true; Layout.preferredHeight: 34 }
+            RowLayout {
+                visible: tile.editControls && !tile.input.audioOnly
+                Layout.fillWidth: true; Layout.preferredHeight: 28; spacing: 2
+                InputButton {
+                    text: "O"; Layout.preferredWidth: 22
+                    hint: "Toggle preferred overlay " + (tile.preferredOverlay + 1) + " — " + tile.input.name
+                    onClicked: { studio.toggleInputOverlay(tile.input.slot); tile.forceActiveFocus() }
+                }
+                Repeater {
+                    model: 8
+                    delegate: InputButton {
+                        required property int index
+                        readonly property var channel: studio.overlayChannels[index] || ({})
+                        objectName: "liveforgeInputOverlay" + tile.input.slot + "_" + index
+                        Layout.fillWidth: true; Layout.preferredWidth: 20; Layout.minimumWidth: 18
+                        text: String(index + 1)
+                        font.bold: index === tile.preferredOverlay
+                        active: channel.liveSource === tile.input.slot || channel.pendingSource === tile.input.slot
+                        hint: "Overlay " + (index + 1) + " — " + tile.input.name + (active ? " · Remove / cancel" : " · Take and remember channel")
+                        onClicked: { studio.toggleInputOverlay(tile.input.slot, index); tile.forceActiveFocus() }
+                    }
+                }
+            }
             RowLayout {
                 visible: tile.editControls
                 Layout.fillWidth: true; Layout.preferredHeight: 27; spacing: 3
@@ -1420,13 +1476,27 @@ ApplicationWindow {
                         onTriggered: multiview.visible ? multiview.close() : multiview.show()
                     }
                     InputChoice {
-                        text: programDisplay.visible ? "Close Program display" : "Program display…"
+                        text: programDisplay.visible ? "Close fullscreen output 1" : "Fullscreen output 1..."
                         onTriggered: {
                             if (programDisplay.visible)
                                 programDisplay.close()
                             else {
                                 displayChoice.currentIndex = Math.max(0, Array.from(window.displays).findIndex(
                                     display => display.name !== window.screen.name))
+                                displayDialog.output = 0
+                                displayFeed.currentIndex = programDisplay.programSource ? 0 : 1
+                                displayDialog.open()
+                            }
+                        }
+                    }
+                    InputChoice {
+                        text: secondaryDisplay.visible ? "Close fullscreen output 2" : "Fullscreen output 2..."
+                        onTriggered: {
+                            if (secondaryDisplay.visible) secondaryDisplay.close()
+                            else {
+                                displayDialog.output = 1
+                                displayFeed.currentIndex = secondaryDisplay.programSource ? 0 : 1
+                                displayChoice.currentIndex = Math.max(0, Array.from(window.displays).findIndex(display => !programDisplay.visible || display !== programDisplay.screen))
                                 displayDialog.open()
                             }
                         }
@@ -1502,9 +1572,9 @@ ApplicationWindow {
                         objectName: "liveforgeTransitionFade"
                         Layout.fillWidth: true
                         compact: true
-                        text: studio.transitionStyle === "merge" ? "Merge" : "Fade"
+                        text: studio.transitionStyle.charAt(0).toUpperCase() + studio.transitionStyle.slice(1)
                         Accessible.description: studio.fadeMilliseconds + " milliseconds"
-                        enabled: window.canTake
+                        enabled: window.canTake && (studio.transitionStyle !== "stinger" || studio.stinger.ready)
                         onClicked: studio.take(studio.fadeMilliseconds)
                         ToolTip.visible: hovered
                         ToolTip.text: studio.fadeMilliseconds + " ms"
@@ -1646,6 +1716,7 @@ ApplicationWindow {
                         required property int index
                         input: window.visibleInputs[index] || { slot: -1, name: "" }
                         width: Math.max(212, Math.min(236, Math.floor((sourceStrip.width - 35) / 6)))
+                        height: Math.max(216, sourceStrip.height - 12)
                     }
                 }
                 Label {
@@ -1996,16 +2067,18 @@ ApplicationWindow {
 
     Window {
         id: programDisplay
-        title: "LiveForge Program"
+        title: "LiveForge Output 1 — " + (programSource ? "Program" : "Preview")
+        property bool programSource: true
+        onProgramSourceChanged: window.updateDisplayFeeds()
         objectName: "liveforgeProgramDisplay"
         transientParent: null
         visible: false
         color: "black"
         flags: Qt.Window | Qt.FramelessWindowHint
-        onVisibleChanged: studio.setProgramDisplayActive(visible)
+        onVisibleChanged: window.updateDisplayFeeds()
         VideoMonitor {
             anchors.fill: parent
-            program: true
+            program: programDisplay.programSource
             fullResolution: true
         }
         Shortcut {
@@ -2015,21 +2088,40 @@ ApplicationWindow {
         onClosing: window.outputDisplayName = ""
     }
 
+    Window {
+        id: secondaryDisplay
+        objectName: "liveforgeSecondaryDisplay"
+        title: "LiveForge Output 2 — " + (programSource ? "Program" : "Preview")
+        property bool programSource: false
+        onProgramSourceChanged: window.updateDisplayFeeds()
+        transientParent: null; visible: false; color: "black"
+        flags: Qt.Window | Qt.FramelessWindowHint
+        onVisibleChanged: window.updateDisplayFeeds()
+        VideoMonitor { anchors.fill: parent; program: secondaryDisplay.programSource; fullResolution: true }
+        Shortcut { sequence: "Escape"; onActivated: secondaryDisplay.close() }
+        onClosing: window.secondOutputDisplayName = ""
+    }
+
     Dialog {
         id: displayDialog
         anchors.centerIn: parent
         width: 400
-        title: "Program display"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        onAccepted: window.openProgramDisplay(displayChoice.currentIndex)
+        title: "Fullscreen output " + (output + 1)
+        property int output: 0
+        property string issue: ""
+        standardButtons: Dialog.Cancel
+        onOpened: issue = ""
         contentItem: ColumnLayout {
-            Label { text: "Choose a monitor for Program. Press Esc to close." }
+            Label { text: "Choose a feed and monitor. Press Esc on its window to close."; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+            ComboBox { id: displayFeed; model: ["Program", "Preview"]; Layout.fillWidth: true; Accessible.name: "Fullscreen video feed" }
             ComboBox {
                 id: displayChoice
                 Layout.fillWidth: true
                 model: window.displayNames
-                Accessible.name: "Program display monitor"
+                Accessible.name: "Fullscreen output monitor"
             }
+            Label { text: displayDialog.issue; visible: !!text; color: window.red; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+            ActionButton { text: "Open output"; onClicked: { if (window.openOutputDisplay(displayDialog.output, displayChoice.currentIndex, displayFeed.currentIndex === 0)) displayDialog.close() } }
         }
     }
 
@@ -2047,8 +2139,8 @@ ApplicationWindow {
                          && modelData.sequence !== "" && canRun()
                 function canRun(): bool {
                     switch (modelData.id) {
-                    case "cut":
-                    case "fade": return window.canTake
+                    case "cut": return window.canTake
+                    case "fade": return window.canTake && (studio.transitionStyle !== "stinger" || studio.stinger.ready)
                     case "blackout": return true
                     case "nextClip": return studio.playlistRunning && studio.nextPlaylistIndex >= 0
                         && studio.nextPlaylistIndex !== studio.playlistIndex
@@ -2179,27 +2271,55 @@ ApplicationWindow {
     Dialog {
         id: transitionDialog
         anchors.centerIn: parent
-        width: 400
+        width: 560
         title: "Transitions"
         standardButtons: Dialog.Ok | Dialog.Cancel
         onOpened: {
             fadeTime.value = studio.fadeMilliseconds
             fadeAudio.checked = studio.blackoutAudio
-            transitionStyleChoice.currentIndex = studio.transitionStyle === "merge" ? 1 : 0
+            transitionStyleChoice.currentIndex = ["fade", "merge", "stinger", "slide", "zoom", "fly", "wipe"].indexOf(studio.transitionStyle)
+            transitionDirectionChoice.currentIndex = ["left", "right", "up", "down"].indexOf(studio.transitionDirection)
+            stingerCut.value = studio.stinger.cutMs
+            stingerGain.value = studio.stinger.volume
         }
-        onAccepted: { studio.configureTransitions(fadeTime.value, fadeAudio.checked); studio.transitionStyle = transitionStyleChoice.currentIndex === 1 ? "merge" : "fade" }
+        onAccepted: {
+            studio.configureTransitions(fadeTime.value, fadeAudio.checked)
+            studio.transitionStyle = ["fade", "merge", "stinger", "slide", "zoom", "fly", "wipe"][transitionStyleChoice.currentIndex]
+            studio.transitionDirection = ["left", "right", "up", "down"][transitionDirectionChoice.currentIndex]
+        }
         contentItem: ColumnLayout {
             Label { text: "Automatic transition" }
-            ComboBox { id: transitionStyleChoice; Layout.fillWidth: true; model: ["Fade", "Merge matching scene layers"]; Accessible.name: "Automatic transition style" }
-            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "Merge: duplicate a scene, reposition its layers, then take between the two scenes. Shared layer identities animate position, size and opacity. Unmatched layers and different crops fade." }
+            ComboBox { id: transitionStyleChoice; Layout.fillWidth: true; model: ["Fade", "Merge matching scene layers", "Stinger", "Slide", "Zoom", "Fly", "Wipe"]; Accessible.name: "Automatic transition style" }
+            ComboBox { id: transitionDirectionChoice; visible: transitionStyleChoice.currentIndex === 3 || transitionStyleChoice.currentIndex >= 5; Layout.fillWidth: true; model: ["Move left", "Move right", "Move up", "Move down"]; Accessible.name: "Transition direction" }
+            Label { visible: transitionStyleChoice.currentIndex === 1; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "Merge: duplicate a scene, reposition its layers, then take between the two scenes. Shared layer identities animate position, size and opacity. Unmatched layers and different crops fade." }
             Label { text: "Duration in milliseconds" }
             SpinBox {
                 id: fadeTime
+                enabled: transitionStyleChoice.currentIndex !== 2
                 from: 100
                 to: 3000
                 stepSize: 10
                 editable: true
                 Accessible.name: "Auto fade duration"
+            }
+            ColumnLayout {
+                visible: transitionStyleChoice.currentIndex === 2
+                Layout.fillWidth: true
+                Label { Layout.fillWidth: true; elide: Text.ElideMiddle; text: studio.stinger.file || "No stinger selected" }
+                RowLayout {
+                    ActionButton { text: "Choose and prepare..."; enabled: studio.stinger.state !== "Preparing" && !studio.transitioning; onClicked: stingerPicker.open() }
+                    ActionButton { text: "Clear"; enabled: !studio.transitioning; onClicked: studio.clearStinger() }
+                }
+                Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: studio.stinger.state + (studio.stinger.ready ? " · " + studio.stinger.durationMs + " ms · " + (studio.stinger.hasAudio ? "With audio" : "Silent") : "") + (studio.stinger.error ? " · " + studio.stinger.error : ""); color: studio.stinger.error ? window.red : window.dim }
+                RowLayout {
+                    Label { text: "Cut point (ms)" }
+                    SpinBox { id: stingerCut; from: 0; to: 9999; editable: true; Accessible.name: "Stinger cut point in milliseconds" }
+                    Label { text: "Audio" }
+                    Slider { id: stingerGain; from: 0; to: 1; value: 1; Layout.fillWidth: true; Accessible.name: "Stinger audio volume" }
+                    Label { text: Math.round(stingerGain.value * 100) + "%" }
+                }
+                ActionButton { text: "Apply cut point and volume"; enabled: studio.stinger.ready && !studio.transitioning; onClicked: studio.configureStinger(stingerCut.value, stingerGain.value) }
+                Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "Choose a short video, with alpha if needed. Program switches at the cut point beneath the animation. Ready enables Stinger; Cut remains available. Up to 1080p, 10 seconds and 512 MiB decoded." }
             }
             CheckBox {
                 id: fadeAudio
@@ -2207,6 +2327,12 @@ ApplicationWindow {
                 text: "Fade Program audio with fade to black"
             }
         }
+    }
+    FileDialog {
+        id: stingerPicker
+        title: "Prepare a stinger video"
+        nameFilters: ["Video files (*.mov *.webm *.mkv *.mp4 *.avi)", "All files (*)"]
+        onAccepted: studio.prepareStinger(selectedFile, stingerCut.value, stingerGain.value)
     }
     Dialog {
         id: mediaDialog

@@ -191,6 +191,127 @@ bool verifyProductionComposition(Studio &studio, const QString &directory) {
     return true;
 }
 
+bool verifyInputOverlays(Studio &studio, const QString &directory, const QString &media) {
+    QDir().mkpath(directory); const QDir out(directory);
+    const auto local=[](const QString &p){return QUrl::fromLocalFile(p);};
+    const auto check=[](bool ok,const char *step){qInfo("%s %s",ok?"PASS":"FAIL",step);return ok;};
+    QImage green(640,360,QImage::Format_ARGB32); green.fill(Qt::transparent);
+    for(int y=30;y<100;++y) for(int x=30;x<140;++x) green.setPixelColor(x,y,Qt::green);
+    green.save(out.filePath("corner.png"));
+    const int graphic=studio.addMediaInput(local(out.filePath("corner.png")));
+    const int video=studio.addMediaInput(local(media));
+    if(graphic<0 || video<0) return false;
+    studio.setInputLoop(video,true); studio.configureInputAudio(video,1,false,true);
+    QImage program;
+    auto connection=QObject::connect(&studio,&Studio::monitorFrame,&studio,[&](bool live,const QImage &frame){if(live) program=frame;});
+    struct Disconnect {QMetaObject::Connection c; ~Disconnect(){QObject::disconnect(c);}} cleanup{connection};
+    const auto pixel=[&](double x,double y){return program.isNull()?QColor{}:program.pixelColor(int(x*program.width()),int(y*program.height()));};
+    studio.select(1); studio.take(); studio.select(0);
+    if(!check(wait([&]{return studio.audioLevels().value(QString::number(video)).toDouble()>.05;},6000),"overlay video/audio ready")) return false;
+    if(!check(studio.toggleInputOverlay(video,0) && wait([&]{return studio.overlayChannels()[0].toMap().value("liveSource").toInt()==video && pixel(.5,.5).red()>180;},5000),"input overlay reaches Program")) return false;
+    if(!check(studio.program()==1 && studio.preview()==0,"overlay preserves Preview and Program selections")) return false;
+    if(!check(studio.toggleInputOverlay(graphic,7) && wait([&]{return pixel(.1,.15).green()>200 && pixel(.5,.5).red()>180;},5000),"eight-channel stack preserves transparent pixels")) return false;
+    if(!check(studio.assignInputOverlay(graphic,3) && !studio.assignInputOverlay(graphic,8),"preferred channel and invalid channel")) return false;
+    const auto phase=[&](const QString &name) {
+        studio.recordTo(local(out.filePath(name+".mkv")));
+        if(!wait([&]{return studio.recordState()=="Recording";},6000)) return false;
+        hold(1500); studio.stopRecording(); return wait([&]{return studio.recordState()=="Idle";},7000);
+    };
+    if(!phase("single")) return false;
+    if(!check(studio.toggleInputOverlay(video,1) && wait([&]{return studio.overlayChannels()[1].toMap().value("liveSource").toInt()==video;},5000),"same input on two overlay channels")) return false;
+    if(!phase("shared")) return false;
+    studio.toggleInputOverlay(video,0); studio.toggleInputOverlay(video,1);
+    if(!check(wait([&]{return pixel(.5,.5).red()<20 && pixel(.1,.15).green()>200;},5000),"removing a channel preserves the other overlay")) return false;
+    if(!phase("hidden")) return false;
+    studio.editScene(0); studio.configureScene(video,-1,40,0,0,100);
+    const int scene=studio.sceneEditorSlot(); studio.select(0);
+    if(!check(studio.toggleInputOverlay(scene,2) && wait([&]{return pixel(.5,.5).red()>180;},5000),"off-air scene activates as an overlay")) return false;
+    studio.editScene(0);
+    if(!check(!studio.sceneEditable(),"on-air overlay scene editing is protected")) return false;
+    const auto project=local(out.filePath("overlay-inputs.lfproject")); studio.saveProject(project); studio.openProject(project);
+    const auto restoredChannels=studio.overlayChannels();
+    if(!check(studio.inputOverlayChannels().value(QString::number(graphic)).toInt()==3
+        && std::none_of(restoredChannels.cbegin(),restoredChannels.cend(),[](const auto &v){return v.toMap().value("live").toBool();}),"preferred channel restores with outputs off")) return false;
+    if(!check(studio.toggleInputOverlay(graphic) && wait([&]{return studio.overlayChannels()[3].toMap().value("liveSource").toInt()==graphic;},5000),"preferred overlay take after restore")) return false;
+    studio.hideOverlayChannel(3); studio.toggleInputOverlay(graphic,4); studio.toggleInputOverlay(graphic,4); hold(300);
+    return check(!studio.overlayChannels()[4].toMap().value("pending").toBool() && !studio.overlayChannels()[4].toMap().value("live").toBool(),"second press cancels a pending take");
+}
+
+bool verifyStinger(Studio &studio, const QString &directory, const QString &media) {
+    QDir().mkpath(directory); const QDir out(directory);
+    const auto local=[](const QString &p){return QUrl::fromLocalFile(p);};
+    const auto check=[](bool ok,const char *step){qInfo("%s %s",ok?"PASS":"FAIL",step);return ok;};
+    QImage still(640,360,QImage::Format_ARGB32);still.fill(Qt::red);still.save(out.filePath("red.png"));
+    still.fill(Qt::blue);still.save(out.filePath("blue.png"));
+    const int red=studio.addMediaInput(local(out.filePath("red.png"))),blue=studio.addMediaInput(local(out.filePath("blue.png")));
+    if(red<0 || blue<0) return false;
+    QImage program;auto connection=QObject::connect(&studio,&Studio::monitorFrame,&studio,[&](bool live,const QImage &frame){if(live) program=frame;});
+    struct Disconnect {QMetaObject::Connection c;~Disconnect(){QObject::disconnect(c);}} cleanup{connection};
+    const auto pixel=[&](double x,double y){return program.isNull()?QColor{}:program.pixelColor(int(program.width()*x),int(program.height()*y));};
+    studio.select(red);studio.take();studio.select(blue);studio.setTransitionStyle("stinger");
+    studio.take(500);
+    if(!check(!studio.transitioning() && studio.program()==red,"unprepared stinger cannot TAKE")) return false;
+    if(!check(studio.prepareStinger(local(media),1000,.5) && wait([&]{return studio.stinger().value("state").toString()!="Preparing";},32000)
+        && studio.stinger().value("ready").toBool(),"stinger predecoded with bounded cache")) {qWarning()<<studio.stinger();return false;}
+    const auto project=local(out.filePath("stinger.lfproject"));studio.saveProject(project);
+    studio.recordTo(local(out.filePath("stinger-program.mkv")));
+    if(!wait([&]{return studio.recordState()=="Recording";},6000)) return false;
+    hold(600);studio.take(500);hold(800);
+    if(!check(studio.transitioning() && pixel(.5,.5).green()>180 && pixel(.95,.95).red()>180,"stinger alpha and old picture before cut")) return false;
+    studio.take();
+    if(!check(studio.transitioning(),"repeated TAKE does not interrupt stinger")) return false;
+    hold(550);
+    if(!check(pixel(.5,.5).green()>180 && pixel(.95,.95).blue()>180,"stinger switches under animation at cut point")) return false;
+    if(!check(wait([&]{return !studio.transitioning() && pixel(.5,.5).blue()>180;},4000)
+        && studio.program()==blue && studio.preview()==red,"stinger completes Preview/Program swap")) return false;
+    hold(600);studio.stopRecording();if(!wait([&]{return studio.recordState()=="Idle";},7000))return false;
+    studio.take(500);
+    if(!check(wait([&]{return !studio.transitioning() && pixel(.5,.5).red()>180;},4000),"prepared stinger can be reused")) return false;
+    studio.openProject(project);
+    if(!check(studio.transitionStyle()=="stinger" && wait([&]{return studio.stinger().value("ready").toBool();},32000)
+        && studio.stinger().value("cutMs").toInt()==1000 && studio.stinger().value("volume").toDouble()==.5,"stinger path timing and volume restore and prewarm"))return false;
+    studio.clearStinger();return check(!studio.stinger().value("ready").toBool(),"stinger clear releases readiness");
+}
+
+bool verifyMotionTransitions(Studio &studio, const QString &directory) {
+    QDir().mkpath(directory); const QDir out(directory);
+    const auto local=[](const QString &p){return QUrl::fromLocalFile(p);};
+    QImage image(640,360,QImage::Format_ARGB32);image.fill(Qt::red);image.save(out.filePath("red.png"));
+    image.fill(Qt::blue);for(int y=0;y<360;++y)for(int x=0;x<320;++x)image.setPixelColor(x,y,Qt::green);image.save(out.filePath("split.png"));
+    const int red=studio.addMediaInput(local(out.filePath("red.png"))),split=studio.addMediaInput(local(out.filePath("split.png")));
+    if(red<0 || split<0)return false;
+    QImage program;auto connection=QObject::connect(&studio,&Studio::monitorFrame,&studio,[&](bool live,const QImage &frame){if(live)program=frame;});
+    struct Disconnect {QMetaObject::Connection c;~Disconnect(){QObject::disconnect(c);}} cleanup{connection};
+    const auto pixel=[&](double x,double y){return program.isNull()?QColor{}:program.pixelColor(int(program.width()*x),int(program.height()*y));};
+    for(const auto *style:{"slide","wipe","zoom","fly"}) {
+        for(const auto *direction:{"left","right","up","down"}) {
+            if(QByteArray(style)=="zoom" && QByteArray(direction)!="left")continue;
+            studio.select(red);studio.take();if(!wait([&]{return pixel(.5,.5).red()>200;},5000))return false;
+            studio.select(split);studio.setTransitionStyle(style);studio.setTransitionDirection(direction);studio.take(1400);hold(700);
+            bool visible=false;
+            if(QByteArray(style)=="slide" || QByteArray(style)=="wipe") {
+                if(QByteArray(direction)=="left") visible=pixel(.25,.5).red()>180 && (QByteArray(style)=="slide"?pixel(.75,.5).green():pixel(.75,.5).blue())>180;
+                if(QByteArray(direction)=="right") visible=pixel(.75,.5).red()>180 && (QByteArray(style)=="slide"?pixel(.25,.5).blue():pixel(.25,.5).green())>180;
+                if(QByteArray(direction)=="up") visible=pixel(.75,.25).red()>180 && pixel(.75,.75).blue()>180;
+                if(QByteArray(direction)=="down") visible=pixel(.75,.75).red()>180 && pixel(.75,.25).blue()>180;
+            } else if(QByteArray(style)=="zoom") visible=pixel(.05,.05).red()>180 && pixel(.4,.5).green()>70 && pixel(.6,.5).blue()>70;
+            else {
+                const double x=QByteArray(direction)=="left"?.9:QByteArray(direction)=="right"?.1:.5;
+                const double y=QByteArray(direction)=="up"?.9:QByteArray(direction)=="down"?.1:.5;
+                const auto p=pixel(x,y);visible=p.green()>50 || p.blue()>50;
+            }
+            program.save(out.filePath(QStringLiteral("%1-%2.png").arg(style,direction)));
+            if(!visible){qWarning("FAIL %s %s midpoint",style,direction);return false;}
+            studio.take();
+            if(!studio.transitioning() || !wait([&]{return !studio.transitioning() && pixel(.25,.5).green()>180 && pixel(.75,.5).blue()>180;},3000))return false;
+            if(studio.program()!=split || studio.preview()!=red)return false;
+            qInfo("PASS %s %s midpoint, completion and swap",style,direction);
+        }
+    }
+    const auto project=local(out.filePath("motion.lfproject"));studio.saveProject(project);studio.openProject(project);
+    return studio.transitionStyle()=="fly" && studio.transitionDirection()=="down";
+}
+
 bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringList &media) {
     if (media.size()!=2) return false;
     QDir().mkpath(directory); QDir out(directory);

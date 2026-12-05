@@ -1,5 +1,5 @@
 pkgname=liveforge
-pkgver=0.35.0
+pkgver=0.36.0
 pkgrel=1
 pkgdesc='LiveForge live production development preview'
 arch=('x86_64')

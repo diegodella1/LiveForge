@@ -1,10 +1,10 @@
 # LiveForge — Execution plan
 
-Updated for the 0.35.0 development source. The final product is an installable release accepted on Windows 11 and Ubuntu 24.04. Coverage is measured against the [PRD](PRD_LiveForge.md), [requirement matrix](docs/requirements.csv) and four production workflows below. M0–M6 deliver runnable increments and accumulated evidence; hardware and authorized-account validation are part of the work.
+Updated for the 0.36.0 development source. The final product is an installable release accepted on Windows 11 and Ubuntu 24.04. Coverage is measured against the [PRD](PRD_LiveForge.md), [requirement matrix](docs/requirements.csv) and four production workflows below. M0–M6 deliver runnable increments and accumulated evidence; hardware and authorized-account validation are part of the work.
 
 ## Current checkpoint
 
-0.35.0 adds source/master EQ and dynamics, per-scene-layer 3D LUTs, and Merge transitions using persistent layer UUIDs. The new processing checks exercise real GStreamer buffers and Program recordings. This is an M2 increment, not milestone closure: stingers with audio, remaining motion transitions, broader bus/channel routing, loudness/true-peak metering, advanced key/color/scopes and the sustained profiles remain open.
+0.36.0 continues M2 with direct per-input overlay channels, Follow audio without duplicate contributions, prepared alpha/audio stingers and directional motion transitions. M3 gains two independent full-resolution Program/Preview windows. These build on 0.35.0 source/master DSP, LUTs and UUID-based Merge. M2 remains open for complete bus/channel routing, loudness/true-peak metering, advanced key/color/scopes, auxiliary mixes and sustained/hardware acceptance; M3 still needs transport expansion, NDI and Production-profile qualification.
 
 The Windows 0.34.4 package passed short local checks for media input handling, capture, independent audio, browser interaction/audio isolation, transport/lists, timelines, ten-layer input compositions, persistence, startup/tool windows and RTMP reconnection while recording. These results do not close sustained production or cross-platform acceptance. See [validation](docs/validation.md) for commands, artifacts and limits, and [Releases](https://github.com/diegodella1/LiveForge/releases) for binaries actually published by CI.
 
@@ -12,9 +12,9 @@ The Windows 0.34.4 package passed short local checks for media input handling, c
 | --- | --- | --- |
 | Show preparation | Missing-media checks, runtime diagnostics, storage estimates, project recovery and relinking | Write-speed and per-destination encoder-capacity measurement |
 | Inputs and playback | Windows video/web/display fixes, up to 16 loaded inputs, audio-only sources, per-input transport, image/audio/video lists, seeks and durations | Wider codec/device qualification, configurable source profiles, sustained high-load measurements |
-| Composition | Six scenes, nesting/cycle rejection, scene color/key/LUT controls, UUID-based Merge transitions, input viewers and ten input overlay layers with transforms/crop | GPU rendering, despill, additional transitions, ticker/stingers, safe-area and remaining advanced effects |
+| Composition | Six scenes, nesting/cycle rejection, scene color/key/LUT controls, stinger/motion/UUID-based Merge transitions and direct 1–8 overlay takes, input viewers and ten input overlay layers with transforms/crop | GPU rendering, despill, ticker, safe-area and remaining advanced effects |
 | Audio | Source/master gain and mute, Follow video, Aux 1, PFL/AFL, Program delay, four mix-minus returns and source/master EQ/dynamics | Complete bus/channel matrix, loudness, multitrack and hardware validation |
-| Transport | RTMP/RTMPS key/status/errors/retry panel; SRT caller/listener/rendezvous; RTSP input | NDI, more independent destinations, fuller route metrics and specialized outputs |
+| Transport | RTMP/RTMPS key/status/errors/retry panel; SRT caller/listener/rendezvous; RTSP input and two Program/Preview fullscreen windows | NDI, more independent destinations, fuller route metrics and specialized outputs |
 | Guests | Four independently excluded audio returns | Zoom/Teams/Meet integrations, persistent participant identity and video returns |
 | Control and automation | Authenticated panel, HTTP v1 actions, browser MIDI learning, scheduled starts/preload and persistent cursor | WebSocket events, MIDI feedback/output, global shortcuts, PTZ/tally and broader transition/graphic/audio events |
 | Distribution | Windows package and local 0.34.4 evidence; previous Linux package/CI evidence | New-revision CI/package acceptance on both OSes, hardware qualification and release approval |

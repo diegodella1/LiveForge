@@ -63,8 +63,11 @@ def verify(binary, directory):
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-    run(str(binary.resolve()), "--overlay-test", str(directory / "show.liveforge"),
-        "--record", str(directory / "show.mkv"), "--bank-file", str(graphic), env=env, timeout=40)
+    result = subprocess.run([str(binary.resolve()), "--overlay-test", str(directory / "show.liveforge"),
+                             "--record", str(directory / "show.mkv"), "--bank-file", str(graphic)],
+                            env=env, timeout=40, capture_output=True)
+    (directory / "native.log").write_bytes(result.stdout + result.stderr)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
     recording = directory / "show-00000.mkv"
     opening, preview, edit, hidden, switch, blackout, restored = (
         frame_at(recording, time) for time in (0.8, 2.2, 3.7, 5.1, 6.5, 7.7, 8.8)

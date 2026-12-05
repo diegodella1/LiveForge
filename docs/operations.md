@@ -1,6 +1,6 @@
 # Operating LiveForge
 
-This guide describes the 0.35.0 development source. See [validation](validation.md) for tested platforms and [Releases](https://github.com/diegodella1/LiveForge/releases) for published installers. The UI and repository are maintained in English.
+This guide describes the 0.36.0 development source. See [validation](validation.md) for tested platforms and [Releases](https://github.com/diegodella1/LiveForge/releases) for published installers. The UI and repository are maintained in English.
 
 ## First cut
 
@@ -130,17 +130,35 @@ The scene inspector locks when its scene contributes to Program. Prepare scene c
 
 **Layouts… / Scene layouts…** applies compositions to chosen sources. **Save current layout…** stores a reusable local layout; Undo restores the previous scene composition.
 
-**Tools → Multiview…** shows Preview, Program and sources. Assign inputs to cells or Reset to automatic assignments; choices persist with the project. Clicking a source cues Preview. Fullscreen expands the view; Esc returns. **Program display…** opens Program on a chosen display.
+**Tools → Multiview…** shows Preview, Program and sources. Assign inputs to cells or Reset to automatic assignments; choices persist with the project. Clicking a source cues Preview. Fullscreen expands the view; Esc returns. **Tools → Fullscreen output 1… / Fullscreen output 2…** opens independent windows on selected monitors. Each can show Program or Preview at 1920×1080. Choose different monitors when both are visible. Esc closes the focused output; closing one leaves the other and Program processing running. Display removal closes the affected window. Display assignments are session-only and are not restored from projects; physical monitor hotplug/resolution qualification remains open.
 
 **Tools → Luma histogram…** analyzes Preview or Program.
 
+### Direct input overlays
+
+Every visual input card has **O** and **1–8** buttons. Press a number to take that input on the channel; press the same number again to remove it or cancel its pending take. Taking a different source on an occupied channel prepares its picture before replacing the current overlay. The input's full composition is used, including its layers; scene, image, browser, video, camera and test sources are supported when available. Audio-only sources use the mixer instead.
+
+The last numbered take becomes the input's preferred channel, saved by persistent input/scene identity. **O** toggles that preferred channel. Active/pending buttons are highlighted; the card's **OVL** tally lists live channels. With the card focused, keys **1–8** perform the same action; they are not global shortcuts and typing elsewhere does not invoke them. Input transport remains under its Play/Pause/Stop/Loop controls.
+
+Overlay takes do not change Preview or the underlying Program selection. On-air scene overlays protect their scenes and nested sources from editing. Clear prepared references in the Overlay desk before deleting a referenced input. Project restore recalls assignments with every overlay off air.
+
 ### Live graphics and title data
 
-**Graphics → Overlay channels…** manages eight independent channels. Prepare a title or source overlay, preview it, and take it live. Higher-numbered channels appear above lower ones; input overlays use video only and preserve available alpha.
+**Graphics → Overlay channels…** manages eight independent channels. Prepare a title or source overlay, preview it, and take it live. Higher-numbered channels appear above lower ones; visual overlays preserve available alpha. A source with **Follow video** contributes audio while visible in an overlay. It contributes once even if shared with Program or other overlay channels; its existing fader/mute still applies. Aux and guest-return routes retain their separate controls.
 
 **Title** offers headline/detail text. **Apply on air** updates a live title after preparation; **Remove from air** removes that channel. **Open graphic…** loads a PNG or local HTML into the legacy direct graphic channel. Try the original [lower-third example](../assets/lower-third.html).
 
 **Data…** binds local JSON with `headline`/`detail`, or CSV with those columns and one data row. Incomplete rewrites/read failures retain the last valid value. **Update title on air** enables automatic changes to an already-live title. Bindings persist in projects.
+
+## Stingers and motion transitions
+
+Open **Tools → Transition settings…** and choose the automatic transition. **Slide**, **Wipe** and **Fly** offer four directions with smoothstep easing; **Zoom** grows from the center. Wipe reveals original pixels instead of stretching them. The duration control applies to these transitions, Fade and Merge. The manual T-bar remains a Fade. A repeated Take is ignored until the active transition finishes and Preview/Program swap.
+
+For **Stinger**, choose a local video using **Choose and prepare…**. Preparation runs in the background, retaining straight alpha and normalizing playback to 30 fps/stereo 48 kHz. The status must be **Ready** before the automatic Stinger button can run; Cut remains available. Set **Cut point (ms)** to the point where the animation covers the picture change, set audio volume (0% mutes it), and press **Apply cut point and volume**. The source picture and its Follow audio switch at the cut point beneath the animation. Stinger audio feeds Program before its master processing; it is not automatically sent to Aux or guest returns. Fade to black covers the stinger too.
+
+Files must contain video at no more than 1920×1080, last at most ten seconds and fit the 512 MiB decoded video cache. A shorter or lower-resolution file is needed when the cache limit is exceeded. Embedded audio is trimmed to the animation duration. Native frame dimensions and alpha are cached; output scales to the project frame. This is an SDR/CPU implementation, not a guarantee for every alpha codec or heavy production load.
+
+Stinger paths are relative to the project where possible. Loading a project prepares the file again; a missing/invalid file leaves Stinger unavailable without silently substituting another transition. Clear and reload to refresh a file edited on disk. Schema 9 stores stinger settings, motion direction and preferred overlay channels; older projects still load.
 
 ## Recording
 
@@ -214,16 +232,16 @@ On Ubuntu 24.04:
 
 ```sh
 cpack --config build/CPackConfig.cmake -B dist
-sudo apt install ./dist/liveforge_0.35.0_amd64.deb
+sudo apt install ./dist/liveforge_0.36.0_amd64.deb
 ```
 
-These commands build/install your local source version; they do not assert that a public 0.35.0 DEB exists. APT resolves Qt/GStreamer dependencies. Install Chromium and Python for browser inputs.
+These commands build/install your local source version; they do not assert that a public 0.36.0 DEB exists. APT resolves Qt/GStreamer dependencies. Install Chromium and Python for browser inputs.
 
 On Arch/Omarchy, build the native package locally:
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.35.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.36.0-1-x86_64.pkg.tar.zst
 ```
 
 Use the application menu or `liveforge` to launch. Optional runtime/hardware dependencies must be installed and verified on the target machine.
@@ -244,7 +262,7 @@ The loader accepts a single 2–65 point `LUT_3D_SIZE` table, optional `TITLE`, 
 
 For **Merge**, duplicate a scene and change the duplicated layers’ positions, sizes or opacity. Open **Transition settings…**, select **Merge matching scene layers** and set a duration. Put the original on Program, select the copy in Preview and press **Merge**. Duplicated layers preserve UUID correspondence; shared sources with matching crops/rotation animate with smooth easing. Unmatched layers, changed sources/crops and non-scene takes use a fade. Nested parent/child takes also fade. Cut and manual T-bar retain their existing behavior. A repeated Take during an active transition is ignored, and completion returns the old Program to Preview. Scene layouts remain unchanged by animation.
 
-Projects using processing, LUTs or Merge save as schema 8 and require 0.35.0 or later. Older projects still open. Stinger video/audio transitions remain pending.
+Projects using processing, LUTs or Merge save as schema 8 and require 0.35.0 or later. Stingers, motion directions and preferred overlay channels use schema 9 and require 0.36.0 or later. Older projects still open.
 
 ## Build and verification
 

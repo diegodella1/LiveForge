@@ -1,6 +1,16 @@
 # Development checkpoint
 
-## Current source: 0.35.0
+## Current source: 0.36.0
+
+M2 now includes direct input overlays (1–8, preferred channel and live tally), scene/input-composition overlays with nonduplicated Follow audio, prepared alpha/audio stingers with a cut point, and directional Slide/Wipe/Fly plus Zoom. M3 now has two independent full-resolution Program/Preview display windows. Schema 9 preserves the new settings; reopening a project leaves outputs and overlays off air.
+
+Software checks and limits are recorded in [validation](validation.md). Complete bus/channel routing, loudness/true-peak metering, remaining key/color/scopes, auxiliary mixes and the two-hour Base profile keep M2 open. NDI, expanded output routes, multitrack and eight-hour Production qualification keep M3 open. Physical displays/capture/audio devices, clean Windows/Ubuntu installations and real-provider guest calls still require their own acceptance evidence.
+
+## Earlier increments
+
+These entries describe their original revisions. Use the current checkpoint above for present status.
+
+## 0.35.0 checkpoint
 
 Added source/master three-band parametric EQ, gate, stereo-linked compressor, sample-peak limiter, independent bypass and gain-reduction meters; per-scene-layer 3D LUTs; and UUID-based Merge transitions between duplicated scenes. A separate processing window keeps controls available beside the mixer. Schema 8 persists the new settings while preserving loading of older projects.
 

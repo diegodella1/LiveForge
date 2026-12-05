@@ -23,6 +23,7 @@
 #include <gst/gst.h>
 #include "browser_renderer.h"
 #include "audio_processor.h"
+#include "stinger.h"
 #include "cube_lut.h"
 #include "guest_return.h"
 #include "program_relay.h"
@@ -48,6 +49,8 @@ class Studio final : public QObject {
     Q_PROPERTY(bool screenCaptureAvailable READ screenCaptureAvailable CONSTANT)
     Q_PROPERTY(int fadeMilliseconds READ fadeMilliseconds NOTIFY statusChanged)
     Q_PROPERTY(QString transitionStyle READ transitionStyle WRITE setTransitionStyle NOTIFY statusChanged)
+    Q_PROPERTY(QString transitionDirection READ transitionDirection WRITE setTransitionDirection NOTIFY statusChanged)
+    Q_PROPERTY(QVariantMap stinger READ stinger NOTIFY statusChanged)
     Q_PROPERTY(int programAudioDelay READ programAudioDelay WRITE setProgramAudioDelay NOTIFY statusChanged)
     Q_PROPERTY(bool blackoutAudio READ blackoutAudio NOTIFY statusChanged)
     Q_PROPERTY(bool blackedOut READ blackedOut NOTIFY statusChanged)
@@ -107,6 +110,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QString sourceState READ sourceState NOTIFY statusChanged)
     Q_PROPERTY(QString overlayState READ overlayState NOTIFY statusChanged)
     Q_PROPERTY(QVariantList overlayChannels READ overlayChannels NOTIFY overlayChannelsChanged)
+    Q_PROPERTY(QVariantMap inputOverlayChannels READ inputOverlayChannels NOTIFY overlayChannelsChanged)
     Q_PROPERTY(bool auxiliaryClip READ auxiliaryClip WRITE setAuxiliaryClip NOTIFY statusChanged)
     Q_PROPERTY(bool auxiliaryMic READ auxiliaryMic WRITE setAuxiliaryMic NOTIFY statusChanged)
     Q_PROPERTY(int auxiliaryExcludedSource READ auxiliaryExcludedSource NOTIFY auxiliaryExcludedSourceChanged)
@@ -191,6 +195,9 @@ public:
     QString sourceState() const { return sourceState_; }
     QString overlayState() const { return overlayState_; }
     QVariantList overlayChannels() const;
+    QVariantMap inputOverlayChannels() const;
+    Q_INVOKABLE bool assignInputOverlay(int source, int channel);
+    Q_INVOKABLE bool toggleInputOverlay(int source, int channel = -1);
     bool auxiliaryClip() const { return clipAudio_.auxiliary; }
     bool auxiliaryMic() const { return microphoneAudio_.auxiliary; }
     int auxiliaryExcludedSource() const { return auxiliaryExcludedSource_; }
@@ -251,7 +258,13 @@ public:
     Q_INVOKABLE void toggleBlackout();
     Q_INVOKABLE void configureTransitions(int milliseconds, bool fadeProgramAudio);
     QString transitionStyle() const { return transitionStyle_; }
+    QVariantMap stinger() const;
+    Q_INVOKABLE bool prepareStinger(const QUrl &file, int cutMilliseconds, double volume = 1.0);
+    Q_INVOKABLE bool configureStinger(int cutMilliseconds, double volume) { return prepareStinger(QUrl::fromLocalFile(stingerPath_), cutMilliseconds, volume); }
+    Q_INVOKABLE void clearStinger();
     void setTransitionStyle(const QString &style);
+    QString transitionDirection() const { return transitionDirection_; }
+    void setTransitionDirection(const QString &direction);
     int programAudioDelay() const { return programAudioDelayMs_; }
     void setProgramAudioDelay(int milliseconds);
     Q_INVOKABLE int addMediaInput(const QUrl &url, bool load = true);
@@ -320,6 +333,7 @@ public:
     Q_INVOKABLE void clearOverlayChannel(int slot);
     Q_INVOKABLE void setTone(bool enabled);
     Q_INVOKABLE void setProgramDisplayActive(bool active);
+    Q_INVOKABLE void setPreviewDisplayActive(bool active);
     Q_INVOKABLE void setGain(double gain);
     double masterGain() const { return masterGain_; }
     bool masterMuted() const { return masterMuted_; }
@@ -416,6 +430,7 @@ signals:
     void channelOverlayPreview(const QImage &frame);
     void overlayChannelsChanged();
     void programDisplayFrame(const QImage &frame);
+    void previewDisplayFrame(const QImage &frame);
     void fatalError();
     void outputError();
 
@@ -554,6 +569,8 @@ private:
     using OverlayCues = std::array<OverlayCue, overlayCount>;
     struct MediaInput;
     bool overlaySlot(int slot) const;
+    QString overlayPreferenceKey(int source) const;
+    QVariantMap overlayPreferences_;
     QString overlayInputChannel(int slot) const;
     bool overlayInputReady(int slot) const;
     bool overlayInputLive(int slot) const;
@@ -738,6 +755,7 @@ private:
     bool readProject(const QUrl &url, bool recover, bool allowRundown = true);
     void resetProjectBaseline();
     void updateMix(double amount);
+    void updateTransitionPad(GstPad *pad, int source, double amount);
     void report(const QString &notice);
     void recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel = {},
                        bool auxiliary = false, const QString &isoAudioChannel = {}, int source = -1, int profile = 0);
@@ -863,6 +881,23 @@ private:
     bool blackoutAudio_ = true;
     int configuredFadeMilliseconds_ = 350;
     QString transitionStyle_ = QStringLiteral("fade");
+    QString transitionDirection_ = QStringLiteral("left");
+    std::shared_ptr<const StingerAsset> stingerAsset_;
+    std::shared_ptr<std::atomic_bool> stingerCancel_;
+    QFutureWatcher<std::shared_ptr<const StingerAsset>> stingerLoader_;
+    QString stingerPath_, stingerState_ = QStringLiteral("Empty"), stingerError_;
+    int stingerCutMs_ = 500, stingerFrame_ = 0;
+    qint64 stingerAudioFrame_ = 0;
+    double stingerVolume_ = 1;
+    bool stingerPlaying_ = false, stingerCut_ = false;
+    GstClockTime stingerOrigin_ = 0;
+    GstElement *stingerBin_ = nullptr, *stingerVideo_ = nullptr, *stingerAudio_ = nullptr;
+    GstPad *stingerVideoPad_ = nullptr, *stingerAudioPad_ = nullptr;
+    bool attachStinger();
+    void closeStinger();
+    bool startStinger();
+    void tickStinger();
+    GstClockTime engineTime() const;
     bool mergeActive_ = false;
     int programAudioDelayMs_ = 0;
     bool manualFade_ = false;
@@ -872,6 +907,7 @@ private:
     int program_ = 1;
     bool tone_ = false;
     bool displayActive_ = false;
+    bool previewDisplayActive_ = false;
     qreal peak_ = 0;
     QString notice_;
     QUrl projectUrl_;

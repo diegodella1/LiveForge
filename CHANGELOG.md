@@ -2,6 +2,17 @@
 
 These entries describe source revisions. Check [Releases](https://github.com/diegodella1/LiveForge/releases) for published binaries and [validation](docs/validation.md) for test scope.
 
+## 0.36.0
+
+- Input cards expose overlay buttons 1–8, active/pending tally and a preferred channel. `O` toggles the preferred channel; number keys act only on the focused card. Takes preserve the underlying Preview/Program selections.
+- Overlays accept scenes, test sources and input compositions. Audio-follow-video includes audible overlay sources once, even when the same input appears on multiple channels or in Program. Live scene overlays keep their editing protections.
+- Prepared file stingers with straight alpha, an explicit cut point, independent audio gain and reusable decoded media. Preparation is asynchronous and bounded to 1080p, ten seconds and a 512 MiB video cache; unavailable stingers cannot start an automatic take. Cut remains available.
+- Directional Slide, Wipe and Fly, plus centered Zoom, use smoothstep easing. Wipe reveals the original image without stretching it. Completed transitions restore full-size geometry and exchange Preview/Program.
+- Two independently closable fullscreen outputs can each show full-resolution Program or Preview on a selected monitor. Display loss closes the affected window; physical hotplug qualification remains open.
+- Schema 9 persists preferred overlay channels, stinger paths/timing/gain and transition direction. Older projects still load; projects using these features require a compatible version.
+- Normal mixing retains native input geometry and avoids redundant compositor renegotiation. Engine message batches are bounded and latency updates are coalesced to keep the interface responsive while rebuilding projects.
+- Added real Program pixel/audio, transition and Windows interface checks. M2/M3 sustained profiles, complete audio routing and hardware/platform acceptance remain open.
+
 ## 0.35.0
 
 - Source and master production audio: three-band parametric EQ, gate, stereo-linked compressor and sample-peak limiter. Independent bypass controls, persistent parameters and gain-reduction meters in a separate processing window.

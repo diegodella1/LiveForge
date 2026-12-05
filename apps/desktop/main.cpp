@@ -22,6 +22,7 @@
 #include <QPainter>
 #include <QFileInfo>
 #include <QSettings>
+#include <QKeyEvent>
 #include <QTemporaryDir>
 #include <algorithm>
 #include <array>
@@ -119,8 +120,10 @@ public:
         if (studio) {
             if (fullResolution_) {
                 connect(studio, &Studio::programDisplayFrame, this, [this](const QImage &image) {
-                    image_ = image;
-                    update();
+                    if (program_) { image_ = image; update(); }
+                });
+                connect(studio, &Studio::previewDisplayFrame, this, [this](const QImage &image) {
+                    if (!program_) { image_ = image; update(); }
                 });
             } else {
                 connect(studio, &Studio::monitorFrame, this, [this](bool program, const QImage &image) {
@@ -240,6 +243,7 @@ static QQuickItem *findVisualItem(QQuickItem *root, const QString &name)
 
 static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString &imagePath)
 {
+    qInfo("Input desk: opening fixture");
     const auto fail = [](const char *step) {
         std::fprintf(stderr, "Input desk check failed at %s.\n", step);
         return false;
@@ -248,6 +252,7 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
     const int slot = studio.addMediaInput(QUrl::fromLocalFile(imagePath));
     if (slot < 0)
         return fail("media import");
+    qInfo("Input desk: checking tabs");
     auto *root = window.contentItem();
     const auto suffix = QString::number(slot);
     const auto find = [root](const QString &name) { return findVisualItem(root, name); };
@@ -256,11 +261,12 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
         return item && item->property("hasPicture").toBool();
     };
     auto *tabs = find(QStringLiteral("liveforgeInputTabs"));
-    if (!tabs || !tabs->setProperty("currentIndex", 3)
+    if (!tabs || !tabs->setProperty("currentIndex", 4)
         || !waitFor([&] { return find(QStringLiteral("liveforgeInputTile5"))
                              && !find(QStringLiteral("liveforgeInputTile0")); }, 2000)
         || !tabs->setProperty("currentIndex", 0))
         return fail("input tabs");
+    qInfo("Input desk: checking thumbnails");
     const int program = studio.program();
     auto *menu = window.findChild<QObject *>(QStringLiteral("liveforgeInputActions"));
     auto *dialog = window.findChild<QObject *>(QStringLiteral("liveforgeRenameInput"));
@@ -268,8 +274,22 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
     QQuickItem *renameAction = nullptr;
     if (!menu || !dialog || !name || !waitFor([&] { return picture("0") && picture(suffix); }, 5000))
         return fail("thumbnail frames");
+    qInfo("Input desk: checking overlay controls");
     auto *tile = find(QStringLiteral("liveforgeInputTile") + suffix);
     auto *settings = find(QStringLiteral("liveforgeTileSettings") + suffix);
+    auto *overlay = find(QStringLiteral("liveforgeInputOverlay") + suffix + "_2");
+    const int previousPreview = studio.preview();
+    if (!tile || !overlay || !QMetaObject::invokeMethod(overlay, "clicked")
+        || !waitFor([&] { return studio.overlayChannels()[2].toMap().value("liveSource").toInt() == slot; }, 4000)
+        || studio.program() != program || studio.preview() != previousPreview)
+        return fail("input overlay button preserves selection");
+    tile->forceActiveFocus();
+    QKeyEvent overlayKey(QEvent::KeyPress, Qt::Key_3, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &overlayKey);
+    if (!waitFor([&] { return !studio.overlayChannels()[2].toMap().value("live").toBool(); }, 1000)
+        || studio.inputOverlayChannels().value(suffix).toInt() != 2)
+        return fail("focused input overlay number key");
+    qInfo("Input desk: checking rename and persistence");
     if (!tile || !settings || !QMetaObject::invokeMethod(tile, "clicked") || studio.preview() != slot
         || !QMetaObject::invokeMethod(settings, "clicked")
         || !QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, renameAction), Q_ARG(int, 1))
@@ -296,6 +316,7 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
     if (saved.value("name").toString() != "Studio slate" || studio.builtInInputNames().at(3) != "Wide camera"
         || studio.multiviewSources() != feeds || studio.programAudioDelay() != 48)
         return fail("project recall");
+    qInfo("Input desk: checking layouts");
     auto *layouts = window.findChild<QObject *>(QStringLiteral("liveforgeSceneLayouts"));
     auto *sourceB = window.findChild<QObject *>(QStringLiteral("liveforgeLayoutSourceB"));
     if (!layouts || !sourceB || !QMetaObject::invokeMethod(&window, "openSceneLayouts", Q_ARG(int, 0))
@@ -311,14 +332,18 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
     studio.redoSceneEdit();
     studio.transformLayer(2, 6, 0, 0, 0, 0);
     if (!studio.saveSceneLayout(5, QStringLiteral("Two sources"))
-        || studio.savedSceneLayouts().size() != 1)
+        || studio.savedSceneLayouts().size() != 1) {
+        qWarning() << "Saved layout state" << studio.sceneEditorSlot() << studio.preview() << studio.sceneEditable()
+                   << studio.savedSceneLayouts().size() << studio.notice();
         return fail("saved layout");
+    }
     studio.undoSceneEdit();
     if (!studio.applySavedSceneLayout(5, 0, {slot, 0}) || studio.scene().value("inset").toInt() != slot
         || studio.extraLayers().value(0).toMap().value("source").toInt() != 0
         || studio.layerTransforms().value(2).toMap().value("left").toInt() != 6)
         return fail("saved layout recall");
     auto *multiview = window.findChild<QQuickWindow *>(QStringLiteral("liveforgeMultiview"));
+    qInfo("Input desk: checking Multiview");
     if (!multiview)
         return fail("Multiview window");
     multiview->show();
@@ -326,10 +351,18 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
         const auto *mirror = findVisualItem(multiview->contentItem(), QStringLiteral("liveforgeInputThumbnail") + suffix);
         return picture("5") && picture(suffix) && mirror && mirror->property("hasPicture").toBool();
     }, 5000);
-    multiview->close();
-    if (!received)
+    if (!received) {
+        const auto *mirror = findVisualItem(multiview->contentItem(), QStringLiteral("liveforgeInputThumbnail") + suffix);
+        qWarning() << "Multiview state" << picture("5") << picture(suffix) << bool(mirror)
+                   << (mirror && mirror->property("hasPicture").toBool()) << studio.preview() << studio.notice();
+        window.grabWindow().save(QFileInfo(imagePath).dir().filePath("failed-input-desk.png"));
+        multiview->grabWindow().save(QFileInfo(imagePath).dir().filePath("failed-multiview.png"));
+        multiview->close();
         return fail("shared Multiview thumbnails");
+    }
+    multiview->close();
     auto *fade = find(QStringLiteral("liveforgeTransitionFade"));
+    qInfo("Input desk: checking transitions");
     auto *cut = find(QStringLiteral("liveforgeTransitionCut"));
     auto *toggle = find(QStringLiteral("liveforgeTransitionTbarToggle"));
     auto *tbar = find(QStringLiteral("liveforgeTransitionTbar"));
@@ -830,8 +863,10 @@ static bool probeOverlays(Studio &studio, const QString &image, const QString &p
         || !studio.prepareTitle(0, 0, QStringLiteral("Alex Moreno"), QStringLiteral("Studio host"))
         || !studio.prepareTitle(1, 1, QStringLiteral("2 : 1"), QStringLiteral("Second half"))
         || !studio.prepareOverlayInput(2, input, 2)
-        || !waitFor([&] { return studio.mediaInputs()[0].toMap().value("state").toString() == "Ready"; }, 4000))
+        || !waitFor([&] { return studio.mediaInputs()[0].toMap().value("state").toString() == "Ready"; }, 4000)) {
+        qWarning() << "Overlay setup failed" << studio.notice() << studio.mediaInputs();
         return false;
+    }
 
     QImage preview;
     QObject previewReceiver;
@@ -839,9 +874,14 @@ static bool probeOverlays(Studio &studio, const QString &image, const QString &p
         preview = frame;
     });
     studio.previewOverlay(2);
-    if (!waitFor([&] { return !preview.isNull(); }, 2500)
-        || preview.pixelColor(460, 253).alpha() < 200 || preview.pixelColor(535, 292).alpha() > 30)
+    // The composition tap starts asynchronously and can initially publish an
+    // empty frame. Wait for the expected opaque and transparent regions.
+    if (!waitFor([&] { return !preview.isNull() && preview.pixelColor(460, 253).alpha() >= 200
+        && preview.pixelColor(535, 292).alpha() <= 30; }, 2500)) {
+        preview.save(project + ".preview.png");
+        qWarning() << "Overlay preview alpha failed" << preview.size() << studio.notice();
         return false;
+    }
     studio.clearOverlayPreview();
     for (int slot = 0; slot < 3; ++slot)
         studio.takeOverlayChannel(slot);
@@ -1136,6 +1176,14 @@ int main(int argc, char **argv)
     parser.addOption(productionAudioTest);
     const QCommandLineOption audioRoutesTest("audio-routing-test", "Verify audio routes and monitoring after each output is ready.", "directory");
     parser.addOption(audioRoutesTest);
+    const QCommandLineOption inputOverlaysTest("input-overlays-test", "Verify per-input overlay routing, persistence and audio.", "directory");
+    parser.addOption(inputOverlaysTest);
+    const QCommandLineOption stingerTest("stinger-test", "Verify prepared stinger video, audio and cut timing.", "directory");
+    parser.addOption(stingerTest);
+    const QCommandLineOption motionTest("motion-transitions-test", "Verify directional transitions in actual Program frames.", "directory");
+    parser.addOption(motionTest);
+    const QCommandLineOption dualDisplaysTest("dual-displays-test", "Verify two independent fullscreen video feeds.", "directory");
+    parser.addOption(dualDisplaysTest);
     const QCommandLineOption productionCompositionTest("production-composition-test", "Verify 3D LUT pixels, alpha, persistence and Program.", "directory");
     parser.addOption(productionCompositionTest);
     parser.process(app);
@@ -1145,7 +1193,10 @@ int main(int argc, char **argv)
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
-        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, fixtureSettings->path());
+        // NativeFormat uses the registry on Windows and ignores setPath().
+        // Fixtures must not read or change the operator's saved layouts/shortcuts.
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, fixtureSettings->path());
     }
     if (splash) splash->stage(QStringLiteral("Preparing video and audio…"));
     Studio studio;
@@ -1428,6 +1479,12 @@ int main(int argc, char **argv)
     }
     if (parser.isSet(audioRoutesTest))
         return verifyAudioRoutes(studio, parser.value(audioRoutesTest), parser.values(bankFile)) ? 0 : 45;
+    if (parser.isSet(inputOverlaysTest))
+        return verifyInputOverlays(studio, parser.value(inputOverlaysTest), parser.values(bankFile).value(0)) ? 0 : 46;
+    if (parser.isSet(stingerTest))
+        return verifyStinger(studio, parser.value(stingerTest), parser.values(bankFile).value(0)) ? 0 : 47;
+    if (parser.isSet(motionTest))
+        return verifyMotionTransitions(studio, parser.value(motionTest)) ? 0 : 48;
     if (parser.isSet(productionCompositionTest))
         return verifyProductionComposition(studio, parser.value(productionCompositionTest)) ? 0 : 44;
     if (parser.isSet(productionAudioTest))
@@ -2709,6 +2766,30 @@ int main(int argc, char **argv)
             auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
             app.exit(window && window->grabWindow().save(parser.value(snapshot)) ? 0 : 8);
         });
+    }
+    if (parser.isSet(dualDisplaysTest)) {
+        auto *root = engine.rootObjects().constFirst();
+        auto *first = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeProgramDisplay"));
+        auto *second = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeSecondaryDisplay"));
+        if (!first || !second) return 49;
+        const QDir out(parser.value(dualDisplaysTest)); QDir().mkpath(out.path());
+        studio.select(0); studio.take(); studio.select(1);
+        QImage live, cue; int frames = 0;
+        const auto liveConnection = QObject::connect(&studio, &Studio::programDisplayFrame, &studio, [&](const QImage &frame) {live = frame; ++frames;});
+        const auto cueConnection = QObject::connect(&studio, &Studio::previewDisplayFrame, &studio, [&](const QImage &frame) {cue = frame;});
+        first->showFullScreen(); second->showFullScreen();
+        bool ok = waitFor([&] { return live.size() == QSize(1920,1080) && cue.size() == QSize(1920,1080); }, 6000);
+        if (ok) {
+            const auto bright = live.pixelColor(300,300), dark = cue.pixelColor(300,300);
+            ok = std::max({bright.red(),bright.green(),bright.blue()}) > 100 && std::max({dark.red(),dark.green(),dark.blue()}) < 20
+                && first->visibility() == QWindow::FullScreen && second->visibility() == QWindow::FullScreen
+                && first->grabWindow().save(out.filePath("output-1.png")) && second->grabWindow().save(out.filePath("output-2.png"));
+        }
+        second->close(); const int before = frames;
+        ok = ok && waitFor([&] { return frames > before + 5; }, 3000) && studio.program() == 0;
+        first->close(); QObject::disconnect(liveConnection); QObject::disconnect(cueConnection);
+        qInfo("%s independent 1080p Program/Preview windows and close isolation (software display check)", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 49;
     }
     if (parser.isSet(displaySnapshot)) {
         auto *root = engine.rootObjects().constFirst();

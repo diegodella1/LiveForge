@@ -55,6 +55,7 @@ constexpr int colorProjectVersion = 5;
 constexpr int chromaProjectVersion = 6;
 constexpr int lumaProjectVersion = 7;
 constexpr int productionProjectVersion = 8;
+constexpr int transitionProjectVersion = 9;
 constexpr int lumaKeyMode = 3;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
@@ -289,7 +290,7 @@ Studio::Studio(QObject *parent) : QObject(parent)
         emit transportChanged();
         probeNextInputDuration();
     });
-    QSettings settings(QStringLiteral("LiveForge"), QStringLiteral("LiveForge"));
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("LiveForge"), QStringLiteral("LiveForge"));
     savedSceneLayouts_ = settings.value(QStringLiteral("scenes/layouts")).toList();
     scenes_[0] = defaultScene(0);
     scenes_[1] = defaultScene(1);
@@ -349,6 +350,8 @@ Studio::Studio(QObject *parent) : QObject(parent)
 
 Studio::~Studio()
 {
+    if (stingerCancel_) stingerCancel_->store(true);
+    closeStinger();
     watchInput(-1);
     closeGuestReturns();
     closeMonitor(QStringLiteral("Idle"));
@@ -443,6 +446,8 @@ bool Studio::start()
         "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! clip_video_lanes.sink_0 "
         "intervideosrc name=clip_video_input_1 channel=lf-clip-1-v timeout=18446744073709551615 ! clip_video_lanes.sink_1 "
         "input-selector name=preview sync-streams=false ! tee name=preview_video "
+        "preview_video. ! queue max-size-buffers=2 leaky=downstream ! valve name=preview_display_gate drop=true "
+        "! videoconvert ! video/x-raw,format=BGRA ! appsink name=preview_display_view sync=false async=false max-buffers=1 drop=true "
         "intervideosrc channel=lf-graphic timeout=18446744073709551615 ! %3 "
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%4 "
         "appsrc name=graphic format=time is-live=true do-timestamp=true max-buffers=1 leaky-type=downstream "
@@ -469,7 +474,7 @@ bool Studio::start()
                                 "intervideosrc channel=lf-camera-1"};
         graph += QStringLiteral(
             "%1 ! %2 ! videocrop name=source_crop_%3 ! videoscale ! %2 ! tee name=canvas_raw_%3 canvas_raw_%3. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%3 sync-streams=false ! tee name=s%3 "
-            "s%3. ! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%3 "
+            "s%3. ! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! videocrop name=mix_crop_%3 ! mix.sink_%3 "
             "s%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%3 "
         ).arg(feed[index], video, QString::number(index));
         graph += thumbnailBranch(QStringLiteral("s%1").arg(index), QString::number(index));
@@ -502,7 +507,7 @@ bool Studio::start()
             "compositor name=%1 background=black force-live=true ignore-inactive-pads=true "
             "! valve name=%3_gate drop=true drop-mode=transform-to-gap "
             "! videoconvert ! %2 ! videocrop name=%3_crop ! videoscale ! %2 ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=%3 "
-            "%3. ! queue max-size-buffers=3 leaky=downstream ! mix.sink_%4 "
+            "%3. ! queue max-size-buffers=3 leaky=downstream ! videocrop name=mix_crop_%6 ! mix.sink_%4 "
             "%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%5 "
         ).arg(mixer, video, output, QString::number(sceneMixPad(scene)),
               QString::number(sceneSource + scene), QString::number(sceneSlots[scene]));
@@ -646,8 +651,13 @@ void Studio::take(int milliseconds)
     }
     if (!pipeline_ || playlistRunning_ || preview_ == program_ || transitioning())
         return;
+    const bool useStinger = milliseconds > 0 && transitionStyle_ == "stinger";
+    if (useStinger && (!stingerAsset_ || !stingerBin_)) {
+        report(tr("Prepare a stinger before using this transition.")); return;
+    }
     endSceneEdit();
     fadeTarget_ = preview_;
+    if (useStinger) { startStinger(); return; }
     cueProgramInputs(fadeTarget_);
     if (milliseconds <= 0) {
         finishTake();
@@ -695,8 +705,15 @@ void Studio::moveTBar(double position)
 
 void Studio::setTransitionStyle(const QString &style)
 {
-    if (transitioning() || (style != "fade" && style != "merge")) return;
+    if (transitioning() || !QStringList{"fade", "merge", "stinger", "slide", "zoom", "fly", "wipe"}.contains(style)) return;
     transitionStyle_ = style;
+    emit statusChanged();
+}
+
+void Studio::setTransitionDirection(const QString &direction)
+{
+    if (transitioning() || !QStringList{"left", "right", "up", "down"}.contains(direction)) return;
+    transitionDirection_ = direction;
     emit statusChanged();
 }
 
@@ -734,6 +751,10 @@ void Studio::toggleBlackout()
 
 void Studio::finishTake()
 {
+    if (stingerPlaying_) {
+        stingerPlaying_ = false;
+        if (stingerVideoPad_) g_object_set(stingerVideoPad_, "alpha", 0.0, nullptr);
+    }
     endSceneEdit();
     const int previousProgram = program_;
     program_ = fadeTarget_;
@@ -757,15 +778,10 @@ void Studio::updateMix(double amount)
     }
     updateSceneActivity();
     auto *compositor = element(pipeline_, "mix");
-    const auto updatePad = [&](int index, int pad) {
-        double alpha = index == program_ ? 1 : 0;
-        if (transitioning()) {
-            if (index == program_ && program_ > fadeTarget_)
-                alpha = 1 - amount;
-            if (index == fadeTarget_)
-                alpha = fadeTarget_ > program_ ? amount : 1;
-        }
-        setPadAlpha(compositor, pad, alpha);
+    const auto updatePad = [&](int index, int padIndex) {
+        auto *pad = gst_element_get_static_pad(compositor, (QByteArray("sink_") + QByteArray::number(padIndex)).constData());
+        updateTransitionPad(pad, index, amount);
+        if (pad) gst_object_unref(pad);
     };
     for (int slot = 0; slot < sceneSource; ++slot)
         updatePad(slot, slot);
@@ -781,10 +797,77 @@ void Studio::updateMix(double amount)
     updateMediaMix(amount);
 }
 
+void Studio::updateTransitionPad(GstPad *pad, int source, double amount)
+{
+    if (!pad) return;
+    double alpha = source == program_ ? 1 : 0;
+    int x = 0, y = 0, width = -1, height = -1;
+    int left = 0, right = 0, top = 0, bottom = 0;
+    guint order = guint(source);
+    const bool motion = fade_.isValid() && !stingerPlaying_
+        && (transitionStyle_ == "slide" || transitionStyle_ == "zoom" || transitionStyle_ == "fly" || transitionStyle_ == "wipe");
+    if (motion) {
+        width = frameWidth; height = frameHeight;
+        const double eased = amount * amount * (3 - 2 * amount);
+        alpha = source == program_ || source == fadeTarget_ ? 1 : 0;
+        order = source == fadeTarget_ ? 90u : 0u;
+        if (source == fadeTarget_) {
+            if (transitionStyle_ == "zoom" || transitionStyle_ == "fly") {
+                width = std::max(2, int(frameWidth * eased) & ~1);
+                height = std::max(2, int(frameHeight * eased) & ~1);
+                x = (frameWidth - width) / 2; y = (frameHeight - height) / 2;
+                alpha = eased;
+            }
+            if (transitionStyle_ == "slide" || transitionStyle_ == "fly") {
+                if (transitionDirection_ == "left") x += int(frameWidth * (1 - eased));
+                if (transitionDirection_ == "right") x -= int(frameWidth * (1 - eased));
+                if (transitionDirection_ == "up") y += int(frameHeight * (1 - eased));
+                if (transitionDirection_ == "down") y -= int(frameHeight * (1 - eased));
+            }
+            if (transitionStyle_ == "wipe") {
+                const int horizontal = std::min(frameWidth - 2, int(frameWidth * (1 - eased)) & ~1);
+                const int vertical = std::min(frameHeight - 2, int(frameHeight * (1 - eased)) & ~1);
+                if (transitionDirection_ == "left") x = left = horizontal;
+                if (transitionDirection_ == "right") right = horizontal;
+                if (transitionDirection_ == "up") y = top = vertical;
+                if (transitionDirection_ == "down") bottom = vertical;
+                width = frameWidth - left - right; height = frameHeight - top - bottom;
+                alpha = amount > 0 ? 1 : 0;
+            }
+        }
+    } else if (transitioning()) {
+        if (source == program_ && program_ > fadeTarget_) alpha = 1 - amount;
+        if (source == fadeTarget_) alpha = fadeTarget_ > program_ ? amount : 1;
+    }
+    g_object_set(pad, "alpha", alpha, nullptr);
+    int previousX, previousY, previousWidth, previousHeight;
+    guint previousOrder;
+    g_object_get(pad, "xpos", &previousX, "ypos", &previousY, "width", &previousWidth,
+                 "height", &previousHeight, "zorder", &previousOrder, nullptr);
+    // Geometry setters trigger allocation/caps work. Ordinary mixing and
+    // freshly attached sources must retain their native size without repeatedly
+    // renegotiating branches that share the same input tee.
+    if (previousX != x || previousY != y || previousWidth != width || previousHeight != height)
+        g_object_set(pad, "xpos", x, "ypos", y, "width", width, "height", height, nullptr);
+    if (previousOrder != order) g_object_set(pad, "zorder", order, nullptr);
+    auto *crop = element(mediaInput(source) ? mediaInput(source)->bin : pipeline_, (QByteArray("mix_crop_") + QByteArray::number(source)).constData());
+    if (crop) {
+        int oldLeft, oldRight, oldTop, oldBottom;
+        g_object_get(crop, "left", &oldLeft, "right", &oldRight, "top", &oldTop, "bottom", &oldBottom, nullptr);
+        if (oldLeft != left || oldRight != right || oldTop != top || oldBottom != bottom)
+            g_object_set(crop, "left", left, "right", right, "top", top, "bottom", bottom, nullptr);
+        gst_object_unref(crop);
+    }
+}
+
 double Studio::audioFollowGain(int slot, bool follow, double amount) const
 {
     if (!follow)
         return 1.0;
+    // A source contributes once even when it appears in Program and several overlays.
+    if (std::any_of(overlays_.cbegin(), overlays_.cend(), [this, slot](const auto &channel) {
+        return channel.live && usesSource(channel.live->cue.source, slot);
+    })) return 1.0;
     const double current = usesSource(program_, slot) ? 1.0 : 0.0;
     if (!transitioning())
         return current;
@@ -934,7 +1017,7 @@ void Studio::removeScene(int slot)
         report(tr("Take the scene off Program before removing it."));
         return;
     }
-    if (canvasReferences(slot) || std::any_of(scenes_.begin(), scenes_.end(), [slot](const auto &scene) { return scene.references(slot); })) {
+    if (overlayReferences(slot) || canvasReferences(slot) || std::any_of(scenes_.begin(), scenes_.end(), [slot](const auto &scene) { return scene.references(slot); })) {
         report(tr("Remove this scene from the layers that reference it before deleting it."));
         return;
     }
@@ -942,6 +1025,7 @@ void Studio::removeScene(int slot)
         select(blackSource);
     discardSceneHistoryForSource(slot);
     resetInputCanvas(slot);
+    overlayPreferences_.remove(scenes_[index].id);
     scenes_[index] = {};
     sceneHistory_[index] = {};
     sceneOrder_.removeOne(index);
@@ -1148,7 +1232,7 @@ bool Studio::saveSceneLayout(int slot, const QString &name)
 
     auto presets = savedSceneLayouts_;
     presets.append(QVariantMap{{"name", label}, {"layers", layers}, {"sourceCount", sources}});
-    QSettings settings(QStringLiteral("LiveForge"), QStringLiteral("LiveForge"));
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("LiveForge"), QStringLiteral("LiveForge"));
     settings.setValue(QStringLiteral("scenes/layouts"), presets);
     settings.sync();
     if (settings.status() != QSettings::NoError)
@@ -1799,6 +1883,14 @@ void Studio::setProgramDisplayActive(bool active)
     g_object_set(gate, "drop", !active, nullptr);
     gst_object_unref(gate);
     displayActive_ = active;
+}
+
+void Studio::setPreviewDisplayActive(bool active)
+{
+    if (!pipeline_) return;
+    auto *gate = element(pipeline_, "preview_display_gate");
+    g_object_set(gate, "drop", !active, nullptr); gst_object_unref(gate);
+    previewDisplayActive_ = active;
 }
 
 void Studio::setTone(bool enabled)
@@ -3678,7 +3770,9 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         processingUsed = processingUsed || settings.toMap().value("processing").toMap() != AudioProcessing::defaults();
     bool lutUsed = false;
     for (const auto &scene : scenes_) for (const auto &color : scene.colors) lutUsed = lutUsed || !color.lutPath.isEmpty();
-    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma || processingUsed || lutUsed || transitionStyle_ != "fade";
+    const bool extendedTransitions = !stingerPath_.isEmpty() || !overlayPreferences_.isEmpty()
+        || (transitionStyle_ != "fade" && transitionStyle_ != "merge") || transitionDirection_ != "left";
+    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma || processingUsed || lutUsed || transitionStyle_ != "fade" || extendedTransitions;
     int projectVersion = planned ? rundownProjectVersion : legacyProjectVersion;
     if (hasLuma)
         projectVersion = lumaProjectVersion;
@@ -3786,6 +3880,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
             cameraAssignments.append(QJsonObject{{"id", camera.key}, {"name", camera.name}});
     }
     if (processingUsed || lutUsed || transitionStyle_ != "fade") projectVersion = productionProjectVersion;
+    if (extendedTransitions) projectVersion = transitionProjectVersion;
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
@@ -3800,6 +3895,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
                         {"inputs", inputs},
                         {"inputFraming", QJsonObject::fromVariantMap(inputFraming_)},
                         {"inputCanvases", QJsonObject::fromVariantMap(inputCanvases_)},
+                        {"inputOverlayChannels", QJsonObject::fromVariantMap(overlayPreferences_)},
                         {"overlays", saveOverlayChannels()},
                         {"scene", first.value("scene")},
                         {"scenes", sceneCollection},
@@ -3808,6 +3904,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
                         {"auxiliaryMic", auxiliaryMic()},
                         {"fadeMilliseconds", configuredFadeMilliseconds_},
                         {"transitionStyle", transitionStyle_},
+                        {"transitionDirection", transitionDirection_},
+                        {"stinger", QJsonObject{{"file", relative(stingerPath_)}, {"cutMs", stingerCutMs_}, {"volume", stingerVolume_}}},
                         {"blackoutAudio", blackoutAudio_},
                         {"playlist", playlist},
                         {"playlistRepeat", playlistRepeat_},
@@ -3955,7 +4053,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > productionProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > transitionProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -3990,8 +4088,30 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         }
     }
     const auto projectFolder = QFileInfo(file).dir();
+    const auto preferredOverlays = project.value("inputOverlayChannels");
+    if (!preferredOverlays.isUndefined() && !preferredOverlays.isObject()) return false;
+    const auto restoredOverlayPreferences = preferredOverlays.toObject().toVariantMap();
+    for (auto i = restoredOverlayPreferences.cbegin(); i != restoredOverlayPreferences.cend(); ++i) {
+        bool ok = false; const double channel = i.value().toDouble(&ok);
+        const bool builtIn = i.key().size() == 9 && i.key().startsWith("builtin:")
+            && i.key().back() >= QLatin1Char('0') && i.key().back() <= QLatin1Char('4');
+        if ((!builtIn && QUuid(i.key()).isNull()) || !ok || !std::isfinite(channel)
+            || channel < 0 || channel >= overlayCount || channel != int(channel)) return false;
+    }
     const auto restoredStyle = project.value("transitionStyle").toString("fade");
-    if (restoredStyle != "fade" && restoredStyle != "merge") { report(tr("Invalid transition style.")); return false; }
+    if (!QStringList{"fade", "merge", "stinger", "slide", "zoom", "fly", "wipe"}.contains(restoredStyle)) { report(tr("Invalid transition style.")); return false; }
+    const auto restoredDirection = project.value("transitionDirection").toString("left");
+    if (!QStringList{"left", "right", "up", "down"}.contains(restoredDirection)) return false;
+    const auto stingerField = project.value("stinger");
+    if (!stingerField.isUndefined() && !stingerField.isObject()) return false;
+    const auto savedStinger = stingerField.toObject();
+    if ((!savedStinger.value("file").isUndefined() && !savedStinger.value("file").isString())
+        || (!savedStinger.value("cutMs").isUndefined() && !savedStinger.value("cutMs").isDouble())
+        || (!savedStinger.value("volume").isUndefined() && !savedStinger.value("volume").isDouble())) return false;
+    const auto stingerFile = savedStinger.value("file").toString();
+    const int stingerCut = savedStinger.value("cutMs").toInt(500);
+    const double stingerVolume = savedStinger.value("volume").toDouble(1);
+    if (stingerCut < 0 || stingerCut >= 10000 || !std::isfinite(stingerVolume) || stingerVolume < 0 || stingerVolume > 1) return false;
     const auto mixerField = project.value("audioMixer");
     const auto mixerSettings = mixerField.toObject();
     const double restoredMaster = mixerSettings.value("masterGain").toDouble(1.0);
@@ -4414,6 +4534,10 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         report(tr("Invalid overlay configuration."));
         return false;
     }
+    for (const auto &cue : restoredOverlays) {
+        const int index = sceneIndex(cue.source);
+        if (index >= 0 && restored[index].id.isEmpty()) return false;
+    }
     std::array<OverlayChannel::Data, overlayCount> restoredData;
     const auto dataLinks = project.value("overlayData").toObject();
     for (int slot = 0; slot < overlayCount; ++slot) {
@@ -4426,6 +4550,8 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         restoredData[slot].followOnAir = link.value("followOnAir").toBool();
     }
     resetOverlayChannels({});
+    if (stingerPlaying_) finishTake();
+    clearStinger();
     stopPlaylist();
     stopListening();
     closeGuestReturns();
@@ -4464,6 +4590,14 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     configureTransitions(project.value("fadeMilliseconds").toInt(350),
                          project.value("blackoutAudio").toBool(true));
     setTransitionStyle(restoredStyle);
+    setTransitionDirection(restoredDirection);
+    if (!stingerFile.isEmpty()) {
+        const auto path = projectFolder.absoluteFilePath(stingerFile);
+        if (!prepareStinger(QUrl::fromLocalFile(path), stingerCut, stingerVolume)) {
+            stingerPath_ = path; stingerCutMs_ = stingerCut; stingerVolume_ = stingerVolume;
+            stingerState_ = "Error"; stingerError_ = tr("Stinger unavailable. Choose and prepare its file again.");
+        }
+    }
     setProgramAudioDelay(project.value("programAudioDelayMs").toInt());
     setAuxiliaryClip(project.value("auxiliaryClip").toBool(auxiliaryClip()));
     setAuxiliaryMic(project.value("auxiliaryMic").toBool(auxiliaryMic()));
@@ -4509,6 +4643,8 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     clearMediaInputs();
     mediaInputs_ = std::move(restoredInputs);
     inputFraming_ = restoredFraming;
+    overlayPreferences_ = restoredOverlayPreferences;
+    emit overlayChannelsChanged();
     for (int slot = 0; slot < firstMediaSlot + mediaLibraryLimit; ++slot)
         if (!mediaInput(slot))
             applyInputFraming(slot);
@@ -5746,8 +5882,10 @@ void Studio::pullFrame(const char *name, bool program, bool fullResolution)
     gst_object_unref(sink);
     if (picture.isNull())
         return;
-    if (fullResolution)
-        emit programDisplayFrame(picture);
+    if (fullResolution) {
+        if (program) emit programDisplayFrame(picture);
+        else emit previewDisplayFrame(picture);
+    }
     else
         emit monitorFrame(program, picture);
 }
@@ -5774,7 +5912,8 @@ void Studio::tick()
         if (progress >= 1)
             blackoutFade_.invalidate();
     }
-    if (fade_.isValid()) {
+    if (stingerPlaying_) tickStinger();
+    else if (fade_.isValid()) {
         const double amount = double(fade_.elapsed()) / fadeDuration_;
         if (amount >= 1)
             finishTake();
@@ -5802,7 +5941,12 @@ void Studio::tick()
     pollSrt();
     pollMonitor();
     pollGuestReturns();
-    while (auto *item = message(pipeline_)) {
+    bool latencyChanged = false;
+    // A project rebuild can post thousands of state/latency messages. Bound
+    // this batch so QML timers and input events still get an event-loop turn.
+    for (int handled = 0; handled < 256; ++handled) {
+        auto *item = message(pipeline_);
+        if (!item) break;
         if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_ERROR) {
             if (handleOverlayError(item)) {
                 gst_message_unref(item);
@@ -5827,19 +5971,22 @@ void Studio::tick()
             resetOverlayChannels({});
             clearMediaInputs();
             clearNestedSceneLinks();
+            closeStinger();
             release(pipeline_);
             emit fatalError();
             return;
         }
-        if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_LATENCY)
-            gst_bin_recalculate_latency(GST_BIN(pipeline_));
+        if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_LATENCY) latencyChanged = true;
         const auto *data = gst_message_get_structure(item);
         if (data && gst_structure_has_name(data, "level"))
             updateLevel(item, data);
         gst_message_unref(item);
     }
+    if (latencyChanged) gst_bin_recalculate_latency(GST_BIN(pipeline_));
     pullFrame("preview_video_view", false);
     pullFrame("program_view", true);
     if (displayActive_)
         pullFrame("display_view", true, true);
+    if (previewDisplayActive_)
+        pullFrame("preview_display_view", false, true);
 }

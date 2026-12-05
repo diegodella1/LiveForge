@@ -66,6 +66,13 @@ def verify(args):
 
     system = json.loads(app('runtime', '--system-check'))
     assert all(c['available'] for c in system['checks'] if c['required'] or c['id'] == 'browser'), system
+    if args.operator_only:
+        still = output / 'operator-red.png'
+        media('-f', 'lavfi', '-i', 'color=red:s=640x360', '-frames:v', 1, still)
+        app('input-overlays-ui', '--input-tiles-test', still)
+        app('dual-displays', '--dual-displays-test', output / 'dual-displays')
+        app('operator-panels', '--panels-test', output / 'panels', '--bank-file', still)
+        return
     if args.stream_only:
         import socket, time
         with socket.socket() as probe:
@@ -132,6 +139,8 @@ def verify(args):
             app('canvas', '--input-canvas-test', output / 'canvas', '--bank-file', first, '--bank-file', second)
             app('stream-errors', '--stream-status-test')
             app('canvas-panels', '--panels-test', output / 'panels', '--bank-file', red_image, '--bank-file', blue_image)
+            app('input-overlays-ui', '--input-tiles-test', red_image)
+            app('dual-displays', '--dual-displays-test', output / 'dual-displays')
             return
         app('transport', '--input-transport-test', output / 'transport', '--bank-file', first,
             '--bank-file', second, '--bank-file', red_image, '--bank-file', blue_image, '--bank-file', song)
@@ -222,6 +231,7 @@ if __name__ == '__main__':
     parser.add_argument('--transport', action='store_true')
     parser.add_argument('--transport-only', action='store_true')
     parser.add_argument('--canvas-only', action='store_true')
+    parser.add_argument('--operator-only', action='store_true', help='Input buttons/keys, fullscreen outputs and panels')
     parser.add_argument('--stream-only', action='store_true')
     parser.add_argument('--receiver-ffmpeg', type=Path, help='FFmpeg with native RTMP listen support')
     parser.add_argument('--desktop-only', action='store_true')

@@ -62,6 +62,21 @@ def verify(args):
               'eq_change_db': 20*math.log10(eq/dry), 'graded_program_rgb': [r,g,b]}
     (output / 'measurements.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     print('PASS recorded LUT output, alpha, on-air lock and project restore', flush=True)
+    red = output / 'overlay-video.mp4'
+    media('-f', 'lavfi', '-i', 'color=red:size=640x360:rate=30', '-i', tone, '-t', 20,
+          '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', red)
+    app('input-overlays', '--input-overlays-test', output / 'input-overlays', '--bank-file', red)
+    overlay_peaks = {}
+    for name in ('single', 'shared', 'hidden'):
+        pcm = media('-ss', '0.6', '-i', output / f'input-overlays/{name}-00000.mkv', '-t', '0.4',
+                    '-vn', '-ar', 48000, '-ac', 2, '-f', 'f32le', '-')
+        overlay_peaks[name] = max(map(abs, array.array('f', pcm)))
+    assert overlay_peaks['single'] > .3, overlay_peaks
+    assert .9 < overlay_peaks['shared'] / overlay_peaks['single'] < 1.1, overlay_peaks
+    assert overlay_peaks['hidden'] < .001, overlay_peaks
+    report['overlay_audio_peaks'] = overlay_peaks
+    (output / 'measurements.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+    print('PASS input overlays: numbered routes, alpha, persistence and nonduplicated Follow audio', flush=True)
 
 
 if __name__ == '__main__':

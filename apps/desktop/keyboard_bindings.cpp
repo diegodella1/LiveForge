@@ -27,7 +27,7 @@ KeyboardBindings::Profile KeyboardBindings::defaults()
 
 KeyboardBindings::KeyboardBindings() : profile_(defaults())
 {
-    const auto saved = QSettings(QStringLiteral("LiveForge"), QStringLiteral("LiveForge")).value(settingsKey).toMap();
+    const auto saved = QSettings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("LiveForge"), QStringLiteral("LiveForge")).value(settingsKey).toMap();
     auto restored = profile_;
     for (size_t index = 0; index < restored.size(); ++index) {
         const auto value = saved.constFind(QLatin1String(ids[index]));
@@ -83,7 +83,7 @@ QString KeyboardBindings::apply(const Profile &profile)
     QVariantMap saved;
     for (size_t index = 0; index < profile.size(); ++index)
         saved.insert(QLatin1String(ids[index]), profile[index].toString());
-    QSettings settings(QStringLiteral("LiveForge"), QStringLiteral("LiveForge"));
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("LiveForge"), QStringLiteral("LiveForge"));
     settings.setValue(settingsKey, saved);
     settings.sync();
     if (settings.status() != QSettings::NoError)

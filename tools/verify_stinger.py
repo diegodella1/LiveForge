@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Check an alpha stinger and its audio in the real Program recording."""
+import argparse
+import array
+import json
+import os
+from pathlib import Path
+import subprocess
+
+
+def verify(args):
+    out = args.directory.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    env = os.environ.copy()
+    if args.runtime_dir:
+        env['PATH'] = str(args.runtime_dir.resolve()) + os.pathsep + env['PATH']
+    env.update(QT_QPA_PLATFORM=args.qt_platform, QT_QUICK_BACKEND='software', QT_FORCE_STDERR_LOGGING='1')
+    ffmpeg = str(args.ffmpeg.resolve()) if args.ffmpeg else 'ffmpeg'
+    def media(*values):
+        return subprocess.check_output([ffmpeg, '-v', 'error', *map(str, values)], env=env, timeout=45)
+    def native(flag, directory, log, *values, timeout=100):
+        try:
+            result = subprocess.run([str(args.binary.resolve()), flag, str(directory), *map(str, values)],
+                                    env=env, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            log.write_bytes((error.stdout or b'') + (error.stderr or b''))
+            raise
+        log.write_bytes(result.stdout + result.stderr)
+        assert result.returncode == 0, result.stderr.decode(errors='replace')
+    transparent = bytes(640 * 360 * 4)
+    opaque = bytearray(b'\x00\xff\x00\xff' * (640 * 360))
+    for y in range(324, 360):
+        opaque[(y * 640 + 576) * 4:(y * 640 + 640) * 4] = bytes(64 * 4)
+    raw = out / 'stinger.bgra'
+    with raw.open('wb') as stream:
+        for frame in range(60):
+            stream.write(opaque if 12 <= frame < 48 else transparent)
+    clip = out / 'stinger.mov'
+    media('-f', 'rawvideo', '-pixel_format', 'bgra', '-video_size', '640x360', '-framerate', 30, '-i', raw,
+          '-f', 'lavfi', '-i', 'sine=frequency=1700:sample_rate=48000', '-t', 2,
+          '-c:v', 'qtrle', '-pix_fmt', 'argb', '-c:a', 'pcm_s16le', clip)
+    native('--stinger-test', out / 'native', out / 'native.log', '--bank-file', clip)
+    recording = out / 'native/stinger-program-00000.mkv'
+    peaks = {}
+    for name, second in [('before', .15), ('stinger', 1.2), ('after', 2.95)]:
+        pcm = media('-ss', second, '-i', recording, '-t', '0.15', '-vn', '-ar', 48000, '-ac', 2, '-f', 'f32le', '-')
+        peaks[name] = max(map(abs, array.array('f', pcm)))
+    assert peaks['before'] < .001 and peaks['after'] < .001, peaks
+    assert .058 < peaks['stinger'] < .068, peaks  # 0.125 sine amplitude * 50% gain, allowing AAC overshoot
+    print('PASS prewarm, alpha, cut point, repeated Take, reuse, persistence and recorded stinger audio')
+    silent = out / 'silent.mov'
+    media('-i', clip, '-an', '-c:v', 'copy', silent)
+    native('--stinger-test', out / 'silent', out / 'silent.log', '--bank-file', silent)
+    pcm = media('-i', out / 'silent/stinger-program-00000.mkv', '-vn', '-ar', 48000, '-ac', 2, '-f', 'f32le', '-')
+    peaks['silent'] = max(map(abs, array.array('f', pcm)))
+    assert peaks['silent'] < .001, peaks
+    (out / 'measurements.json').write_text(json.dumps(peaks, indent=2), encoding='utf-8')
+    print('PASS video-only stinger preparation, reuse and silent Program audio')
+    native('--motion-transitions-test', out / 'motion', out / 'motion.log', timeout=80)
+    print('PASS slide, wipe, zoom and fly: directional pixels, repeated Take, swap and persistence')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('binary', type=Path)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('--runtime-dir', type=Path)
+    parser.add_argument('--ffmpeg', type=Path)
+    parser.add_argument('--qt-platform', default='offscreen')
+    verify(parser.parse_args())

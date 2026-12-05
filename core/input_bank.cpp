@@ -345,7 +345,7 @@ bool Studio::attachMediaInput(MediaInput &input)
     const auto audioChannel = channel(input.channelToken, 'a');
     auto graph = QStringLiteral(
         "intervideosrc channel=%1 timeout=%5 ! %2 ! videocrop name=input_crop ! videoscale ! %2 ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=image allow-not-linked=true "
-        "image. ! queue name=main_out max-size-buffers=3 leaky=downstream "
+        "image. ! videocrop name=mix_crop_%6 ! queue name=main_out max-size-buffers=3 leaky=downstream "
         "image. ! queue name=preview_out max-size-buffers=2 leaky=downstream "
         "interaudiosrc channel=%3 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
         "! audioconvert ! %4,format=F32LE ! lfaudioprocessor name=input_processor ! level name=input_meter interval=100000000 ! volume name=input_trim ! tee name=audio_routes "
@@ -1240,6 +1240,7 @@ void Studio::removeMediaInput(int slot)
     }
     discardSceneHistoryForSource(slot);
     detachMediaInput(**found);
+    overlayPreferences_.remove((*found)->id);
     mediaInputs_.erase(found);
     inputCanvases_.remove(QString::number(slot));
     canvasStructures_.remove(slot);
@@ -1437,15 +1438,8 @@ void Studio::updateMediaMix(double amount)
         if (!input->bin)
             continue;
         const int slot = input->slot;
-        double alpha = slot == program_ ? 1.0 : 0.0;
-        if (transitioning()) {
-            if (slot == program_ && program_ > fadeTarget_)
-                alpha = 1 - amount;
-            if (slot == fadeTarget_)
-                alpha = fadeTarget_ > program_ ? amount : 1.0;
-        }
         const auto gain = audioFollowGain(slot, input->audio.follow, amount);
-        g_object_set(input->links[0].pad, "alpha", alpha, nullptr);
+        updateTransitionPad(input->links[0].pad, slot, amount);
         g_object_set(input->gain, "mute", !input->decoder || gain == 0.0, "volume", gain, nullptr);
     }
 }
