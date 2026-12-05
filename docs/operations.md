@@ -97,6 +97,14 @@ Enable **Aux 1** on channels needed in the auxiliary mix. **Aux 1 excludes** rem
 
 Up to four returns can run independently. They honor source gains/mutes and exclude their assigned guest. Temporary disconnection preserves source identity; deleting the source stops its return. Recorder B's Aux 1 exclusion is separate. Verify routes and restart required outputs after reopening a project.
 
+### Meeting capture
+
+For a Zoom, Teams or Meet session that you have permission to broadcast, use **Add input… → Screen or window…** to capture the meeting picture. Select the meeting window where the platform picker supports it. If the picker offers displays only, use a dedicated display and keep notifications and private content off it. Prepare the capture in Preview and name the input for its content, for example **Teams window capture**.
+
+Add the meeting audio on one separate input. Use an available dedicated audio route where possible, and listen to it in PFL before sending it to Program. If that input contains the whole meeting mix, individual participants in that mix cannot be excluded independently. Use each guest's separate incoming source for a dedicated mix-minus return where available.
+
+Before taking the picture live, confirm consent, names, screen-share framing, audio sync and the return path with the guests. Rehearse ending and reselecting the capture, muting a guest, and restoring the picture after a disconnect. Capture feeds the visible meeting composition and any audio routed to LiveForge.
+
 ## Browser inputs
 
 Windows uses installed Edge/Chrome with temporary profiles and bundled Python. Linux uses Chromium and Python. Remote pages accept public HTTPS on port 443; local HTML can use resources from its own directory. Both can provide alpha video.
