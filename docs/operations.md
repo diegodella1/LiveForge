@@ -4,6 +4,8 @@ This guide describes the 0.36.0 development source. See [validation](validation.
 
 ## First cut
 
+To rehearse with a prepared shot, copy the [First Show example folder](../examples/first-show) with its MP4 and PNG. Open **First-show.lfproject** from the copy. Program opens on Black and the practice scene opens in Preview. The scene uses color bars and a moving inset clip with a 750 Hz tone. The transparent graphic is available in Graphics.
+
 1. Launch LiveForge from the application menu or the built executable. A loading screen shows initialization stages.
 2. Select **Color bars** in **Preview**, then press **Cut** to put it on **Program**.
 3. Use **Add input…** to add a source. Select a visual input to prepare it in Preview, then use **Cut**, **Fade** or the **T-bar** to take it live.

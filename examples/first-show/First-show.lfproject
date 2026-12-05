@@ -1,0 +1,29 @@
+{
+    "schemaVersion": 1,
+    "preview": 5,
+    "clip": "signal.mp4",
+    "clipLoop": true,
+    "graphic": "frame.png",
+    "cameraAssignments": [null, null],
+    "scenes": [
+        {
+            "id": "dcbab94e-520f-4b70-b878-54c351afd520",
+            "slot": 5,
+            "name": "Practice shot",
+            "layerIds": [
+                "43cb64d9-a153-4029-85c9-b5de9db8d444",
+                "b019fe2c-2df1-44a0-a170-b182eb28b9bf",
+                "e1803f56-6188-4877-855b-67d14f094756",
+                "4ee5586f-274d-470e-935f-bdaaa3ae409d"
+            ],
+            "scene": {
+                "background": 0,
+                "inset": 2,
+                "size": 55,
+                "horizontal": 90,
+                "vertical": 90,
+                "opacity": 100
+            }
+        }
+    ]
+}

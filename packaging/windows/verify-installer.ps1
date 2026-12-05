@@ -58,7 +58,8 @@ $systemCheck = Get-Content "$work/liveforge-out.log" -Raw | ConvertFrom-Json
 if (!$systemCheck.gstreamer -or !$systemCheck.checks) {
     throw 'The installed app did not report its media components.'
 }
-Invoke-LiveForge '--ui-snapshot workspace.png'
+Copy-Item (Join-Path $PSScriptRoot '../../examples/first-show') -Destination $work.FullName -Recurse
+Invoke-LiveForge '--project first-show/First-show.lfproject --ui-snapshot workspace.png'
 if ((Get-Item "$work/workspace.png").Length -lt 1024) {
     throw 'The installed app did not render the workspace.'
 }
