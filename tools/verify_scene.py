@@ -74,7 +74,7 @@ def verify_nested_scene(binary, directory, env):
         assert r > 220 and g < 25 and b > 220, (description, x, y, r, g, b)
     assert max(sample(recorded, 160, 90)) < 15, "The nested PiP covered the center of Program"
     original, = levels(nested_clip, 1, (750,))
-    mixed, = levels(recording, 1, (750,))
+    mixed, = levels(recording, 1, (750,), align_to_recording=True)
     assert 0.7 < mixed / original < 1.4, (original, mixed)
     saved = json.loads(nested_project.read_text())
     child, middle, parent = saved["scenes"]

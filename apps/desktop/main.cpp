@@ -785,34 +785,44 @@ static bool probeNestedScenes(Studio &studio, const QString &clip, const QString
         return false;
     cyclicProject.close();
     studio.openProject(local(cyclicProject.fileName()));
-    if (studio.notice().isEmpty() || studio.preview() != parent || studio.program() != 1)
+    if (studio.notice().isEmpty() || studio.preview() != parent || studio.program() != 1) {
+        qWarning() << "Cyclic project rejection changed the switcher state" << studio.notice()
+                   << studio.preview() << studio.program();
         return false;
+    }
     bool previewReady = false;
+    QColor nestedColor, directColor;
     const auto monitor = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &frame) {
             if (program || frame.isNull())
                 return;
-            const auto nested = frame.pixelColor(frame.width() / 8, frame.height() * 7 / 36);
-            const auto direct = frame.pixelColor(frame.width() * 7 / 8, frame.height() * 5 / 6);
+            nestedColor = frame.pixelColor(frame.width() / 8, frame.height() * 7 / 36);
+            directColor = frame.pixelColor(frame.width() * 7 / 8, frame.height() * 5 / 6);
             const auto magenta = [](const QColor &color) {
                 return color.red() > 220 && color.green() < 25 && color.blue() > 220;
             };
-            previewReady = magenta(nested) && magenta(direct);
+            previewReady = magenta(nestedColor) && magenta(directColor);
         });
     const bool previewComposed = waitFor([&] { return previewReady; }, 6500);
     QObject::disconnect(monitor);
     if (!previewComposed) {
-        qWarning("Preview did not show both insets before the nested scene Take");
+        qWarning() << "Preview did not show both insets before the nested scene Take"
+                   << nestedColor << directColor << studio.sourceState() << studio.notice();
         return false;
     }
     studio.take();
     studio.editScene(0);
     studio.configureScene(0, -1, 40, 0, 0, 100);
-    if (studio.sceneEditable() || studio.scene() != before || studio.program() != parent)
+    if (studio.sceneEditable() || studio.scene() != before || studio.program() != parent) {
+        qWarning() << "Nested scene did not stay locked on Program after Take" << studio.notice()
+                   << studio.program();
         return false;
+    }
     studio.recordTo(local(recording));
-    if (!waitFor([&] { return studio.recordState() == "Recording"; }, 4000))
+    if (!waitFor([&] { return studio.recordState() == "Recording"; }, 4000)) {
+        qWarning() << "Nested Program recording did not start" << studio.recordState() << studio.notice();
         return false;
+    }
     // Take restarts a newly introduced clip. Keep recording through the restart
     // so the verifier can check both the picture near the cut and settled audio.
     waitFor([] { return false; }, 4200);
@@ -2619,8 +2629,13 @@ int main(int argc, char **argv)
     if (engine.rootObjects().isEmpty())
         return 1;
     if (splash) { splash->close(); splash.reset(); }
-    if (parser.isSet(startupProject))
+    if (parser.isSet(startupProject)) {
         studio.openProject(QUrl::fromLocalFile(QFileInfo(parser.value(startupProject)).absoluteFilePath()));
+        if ((parser.isSet(snapshot) || parser.isSet(multiviewSnapshot)) && !studio.hasProject()) {
+            std::fprintf(stderr, "Could not open the project for the snapshot: %s\n", qPrintable(studio.notice()));
+            return 8;
+        }
+    }
     if (parser.isSet(inputTilesTest)) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         if (!window || !probeInputTiles(studio, *window, QFileInfo(parser.value(inputTilesTest)).absoluteFilePath())) {

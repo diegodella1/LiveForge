@@ -68,7 +68,8 @@ typedef struct { GstVideoFilterClass parent; } LiveForgeLutClass;
 G_DEFINE_TYPE(LiveForgeLut, live_forge_lut, GST_TYPE_VIDEO_FILTER)
 static GstFlowReturn lutFrame(GstVideoFilter *filter, GstVideoFrame *frame) {
     const auto cube = reinterpret_cast<LiveForgeLut *>(filter)->cube->load();
-    if (!cube) return GST_FLOW_OK;
+    if (!cube || GST_VIDEO_FRAME_FORMAT(frame) != GST_VIDEO_FORMAT_BGRA)
+        return GST_FLOW_OK;
     auto *data = static_cast<guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(frame,0));
     const int stride = GST_VIDEO_FRAME_PLANE_STRIDE(frame,0);
     for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(frame); ++y) {
@@ -81,14 +82,32 @@ static GstFlowReturn lutFrame(GstVideoFilter *filter, GstVideoFrame *frame) {
     }
     return GST_FLOW_OK;
 }
+static GstCaps *lutCaps(GstBaseTransform *transform, GstPadDirection, GstCaps *caps, GstCaps *filter)
+{
+    // An inactive LUT leaves the native scene format in place. An active LUT
+    // needs packed RGB and straight alpha for per-pixel grading.
+    auto *supported = gst_caps_ref(caps);
+    if (reinterpret_cast<LiveForgeLut *>(transform)->cube->load()) {
+        auto *bgra = gst_caps_from_string("video/x-raw,format=BGRA");
+        gst_caps_unref(supported);
+        supported = gst_caps_intersect_full(caps, bgra, GST_CAPS_INTERSECT_FIRST);
+        gst_caps_unref(bgra);
+    }
+    if (!filter)
+        return supported;
+    auto *filtered = gst_caps_intersect_full(filter, supported, GST_CAPS_INTERSECT_FIRST);
+    gst_caps_unref(supported);
+    return filtered;
+}
 static void lutFinalize(GObject *object) {
     delete reinterpret_cast<LiveForgeLut *>(object)->cube;
     G_OBJECT_CLASS(live_forge_lut_parent_class)->finalize(object);
 }
 static void live_forge_lut_class_init(LiveForgeLutClass *klass) {
     G_OBJECT_CLASS(klass)->finalize = lutFinalize;
+    GST_BASE_TRANSFORM_CLASS(klass)->transform_caps = lutCaps;
     GST_VIDEO_FILTER_CLASS(klass)->transform_frame_ip = lutFrame;
-    auto *caps = gst_caps_from_string("video/x-raw,format=BGRA,width=[1,2147483647],height=[1,2147483647],framerate=[0/1,2147483647/1]");
+    auto *caps = gst_caps_from_string(GST_VIDEO_CAPS_MAKE(GST_VIDEO_FORMATS_ALL));
     auto *element = GST_ELEMENT_CLASS(klass);
     for (auto direction : {GST_PAD_SINK, GST_PAD_SRC})
         gst_element_class_add_pad_template(element, gst_pad_template_new(direction == GST_PAD_SINK ? "sink" : "src", direction, GST_PAD_ALWAYS, caps));
@@ -98,11 +117,21 @@ static void live_forge_lut_class_init(LiveForgeLutClass *klass) {
 static void live_forge_lut_init(LiveForgeLut *self) {
     self->cube = new std::atomic<CubeRef>;
     gst_base_transform_set_in_place(GST_BASE_TRANSFORM(self), TRUE);
+    gst_base_transform_set_passthrough(GST_BASE_TRANSFORM(self), TRUE);
 }
 namespace ColorLut {
 bool registerElement() { return gst_element_register(nullptr,"lfcubelut",GST_RANK_NONE,live_forge_lut_get_type()); }
 void configure(GstElement *element, CubeRef cube) {
-    if (element && G_TYPE_CHECK_INSTANCE_TYPE(element,live_forge_lut_get_type()))
-        reinterpret_cast<LiveForgeLut *>(element)->cube->store(std::move(cube));
+    if (!element || !G_TYPE_CHECK_INSTANCE_TYPE(element, live_forge_lut_get_type()))
+        return;
+    auto *lut = reinterpret_cast<LiveForgeLut *>(element);
+    const bool enabled = bool(cube);
+    const auto previous = lut->cube->exchange(std::move(cube));
+    if (enabled != bool(previous)) {
+        auto *transform = GST_BASE_TRANSFORM(element);
+        gst_base_transform_set_passthrough(transform, !enabled);
+        gst_base_transform_reconfigure_src(transform);
+        gst_base_transform_reconfigure_sink(transform);
+    }
 }
 }

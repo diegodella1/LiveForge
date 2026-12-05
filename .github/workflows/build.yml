@@ -32,26 +32,49 @@ jobs:
             build/liveforge --ui-snapshot build/missing-runtime.png 2>build/missing-runtime.log
           grep -F 'Media engine unavailable. Missing ' build/missing-runtime.log
           test -s build/missing-runtime.png
-      - run: |
+      - name: Verify the Ubuntu production workflows
+        run: |
+          mkdir -p build/check-logs
+          failed=0
+          check() {
+            local name="$1"
+            shift
+            if "$@" >"build/check-logs/$name.log" 2>&1; then
+              echo "PASS $name"
+            else
+              echo "::error::$name failed"
+              failed=1
+            fi
+            cat "build/check-logs/$name.log"
+          }
           ffmpeg -v error -f lavfi -i smptebars=size=640x360 -frames:v 1 -threads 1 build/tile-fixture.png
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-tiles-test build/tile-fixture.png
-          python3 tools/verify_av.py build/liveforge
-          python3 tools/verify_dual_record.py build/liveforge build/dual-record
-          python3 tools/verify_iso.py build/liveforge build/iso-check
-          python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
-          python3 tools/verify_network_input.py build/liveforge build/srt-input-check
-          python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
-          python3 tools/verify_scene.py build/liveforge build/scene-check
-          python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
-          python3 tools/verify_media_library.py build/liveforge build/media-library-check
-          python3 tools/verify_playlist.py build/liveforge build/playlist-check
-          python3 tools/verify_rundown.py build/liveforge build/rundown-check
-          python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
-          python3 tools/verify_production_processing.py build/liveforge build/production-processing-check
-          python3 tools/verify_stinger.py build/liveforge build/transition-check
-          python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
-          python3 tools/verify_overlays.py build/liveforge build/overlay-check
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
+          check input-tiles env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-tiles-test build/tile-fixture.png
+          check av python3 tools/verify_av.py build/liveforge
+          check dual-record python3 tools/verify_dual_record.py build/liveforge build/dual-record
+          check iso python3 tools/verify_iso.py build/liveforge build/iso-check
+          check concurrent-streams python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
+          check srt-input python3 tools/verify_network_input.py build/liveforge build/srt-input-check
+          check rtsp-input python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
+          check scene python3 tools/verify_scene.py build/liveforge build/scene-check
+          check dual-scene python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
+          check media-library python3 tools/verify_media_library.py build/liveforge build/media-library-check
+          check playlist python3 tools/verify_playlist.py build/liveforge build/playlist-check
+          check rundown python3 tools/verify_rundown.py build/liveforge build/rundown-check
+          check input-audio python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
+          check production-processing python3 tools/verify_production_processing.py build/liveforge build/production-processing-check
+          check transition python3 tools/verify_stinger.py build/liveforge build/transition-check
+          check guest-returns python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
+          check overlay python3 tools/verify_overlays.py build/liveforge build/overlay-check
+          check project-history env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ubuntu-check-logs
+          path: |
+            build/check-logs/*.log
+            build/failed-*.png
+          if-no-files-found: ignore
       - run: cpack --config build/CPackConfig.cmake -B dist
       - name: Install and launch the Ubuntu package
         run: |
@@ -62,6 +85,31 @@ jobs:
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
           python3 -c 'import json; from pathlib import Path; data = json.loads(Path("build/installed-av/session.timeline.json").read_text()); assert data["state"] == "closed" and data["segments"][0]["file"] == "session-00000.mkv", data'
           python3 packaging/installer_sbom.py dist/*.deb dist/ubuntu-x64.spdx.json
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --project-history build/installed.lfproject
+          sha256sum build/installed.lfproject > build/installed-project.sha256
+          sudo apt-get purge -y liveforge
+          test ! -e /usr/bin/liveforge
+          test ! -e /usr/share/applications/liveforge.desktop
+          sha256sum -c build/installed-project.sha256
+      - name: Upgrade the Ubuntu package with an existing project
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+        run: |
+          mkdir -p build/upgrade
+          previous=build/upgrade/liveforge_0.34.0_amd64.deb
+          curl --fail --show-error --silent --location --retry 2 --max-time 120 \
+            https://github.com/diegodella1/LiveForge/releases/download/v0.34.0/liveforge_0.34.0_amd64.deb \
+            --output "$previous"
+          echo "900cb49d653b5dee82739e66bb426584c4cf7218fb4d783bfbe5b7d4f7db1f80  $previous" | sha256sum -c -
+          sudo apt-get install -y "./$previous"
+          /usr/bin/liveforge --project-history build/upgrade/previous.lfproject
+          sha256sum build/upgrade/previous.lfproject > build/upgrade/project.sha256
+          sudo apt-get install -y ./dist/*.deb
+          /usr/bin/liveforge --project build/upgrade/previous.lfproject --ui-snapshot build/upgrade/migrated.png
+          test -s build/upgrade/migrated.png
+          sudo apt-get purge -y liveforge
+          sha256sum -c build/upgrade/project.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: ubuntu-installer
@@ -72,6 +120,8 @@ jobs:
   windows:
     runs-on: windows-2025
     timeout-minutes: 20
+    outputs:
+      installer: ${{ steps.installer-artifact.outcome }}
     defaults:
       run:
         shell: msys2 {0}
@@ -95,15 +145,24 @@ jobs:
             mingw-w64-ucrt-x86_64-ca-certificates
             mingw-w64-ucrt-x86_64-nsis
             mingw-w64-ucrt-x86_64-python
-      - run: cmake --preset release && cmake --build --preset release
-      - name: Verify production audio, LUTs, overlays and transitions
-        run: |
-          python tools/verify_production_processing.py build/liveforge.exe build/production-processing-check
-          python tools/verify_stinger.py build/liveforge.exe build/transition-check
+      - id: compile
+        run: cmake --preset release && cmake --build --preset release
+      - name: Verify production audio, LUTs and overlays
+        run: python tools/verify_production_processing.py build/liveforge.exe build/production-processing-check
+      - name: Verify transitions
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_stinger.py build/liveforge.exe build/transition-check
+      - name: Verify nested scene recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_scene.py build/liveforge.exe build/nested-scene-check --nested-only
       - name: Assemble the Windows setup executable
+        id: setup
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         timeout-minutes: 8
         run: bash packaging/windows/build-installer.sh
       - uses: actions/upload-artifact@v4
+        id: installer-artifact
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         with:
           name: windows-installer
           path: |
@@ -112,20 +171,21 @@ jobs:
           if-no-files-found: error
   verify-windows-installer:
     needs: windows
+    if: ${{ !cancelled() && needs.windows.outputs.installer == 'success' }}
     runs-on: windows-2025
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: windows-installer
           path: dist
-      - name: Install, launch and record on a fresh runner
+      - name: Verify clean install, recording, upgrade and uninstall
         shell: pwsh
         run: ./packaging/windows/verify-installer.ps1
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [ubuntu, verify-windows-installer]
+    needs: [ubuntu, windows, verify-windows-installer]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

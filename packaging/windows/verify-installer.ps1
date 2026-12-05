@@ -63,6 +63,8 @@ if ((Get-Item "$work/workspace.png").Length -lt 1024) {
     throw 'The installed app did not render the workspace.'
 }
 Invoke-LiveForge '--project-history history.liveforge'
+$project = Join-Path $work.FullName 'history.liveforge'
+$projectHash = (Get-FileHash $project -Algorithm SHA256).Hash
 Invoke-LiveForge '--smoke 6 --record program.mkv'
 if ((Get-Item "$work/program-00000.mkv").Length -lt 10000) {
     throw 'The installed app did not produce a Program recording.'
@@ -73,13 +75,45 @@ if ($timeline.version -ne 1 -or $timeline.state -ne 'closed' -or !$timeline.cloc
     throw 'The installed app did not finalize the Program timeline.'
 }
 
-Write-Host 'Uninstalling LiveForge'
-$uninstall = Start-Process (Join-Path $installRoot 'Uninstall.exe') -ArgumentList '/S' -PassThru
-Wait-ForProcess $uninstall 'Windows uninstall' 45
-$until = (Get-Date).AddSeconds(20)
-while ((Test-Path $binary) -and (Get-Date) -lt $until) {
-    Start-Sleep -Milliseconds 200
+function Uninstall-LiveForge {
+    Write-Host 'Uninstalling LiveForge'
+    $uninstall = Start-Process (Join-Path $installRoot 'Uninstall.exe') -ArgumentList '/S' -PassThru
+    Wait-ForProcess $uninstall 'Windows uninstall' 45
+    $until = (Get-Date).AddSeconds(20)
+    $shortcut = Join-Path $menu 'LiveForge.lnk'
+    while (((Test-Path $binary) -or (Test-Path $shortcut)) -and (Get-Date) -lt $until) {
+        Start-Sleep -Milliseconds 200
+    }
+    if ((Test-Path $binary) -or (Test-Path $shortcut)) {
+        throw 'LiveForge or its Start menu shortcut survived uninstall.'
+    }
 }
-if (Test-Path $binary) {
-    throw 'Windows uninstall failed.'
+
+$binaryHash = (Get-FileHash $binary -Algorithm SHA256).Hash
+Uninstall-LiveForge
+if (!(Test-Path $project) -or (Get-FileHash $project -Algorithm SHA256).Hash -ne $projectHash) {
+    throw 'The saved project changed during uninstall.'
+}
+
+$previous = Join-Path $work.FullName 'LiveForge-0.34.0-windows-x64-setup.exe'
+Invoke-WebRequest -Uri 'https://github.com/diegodella1/LiveForge/releases/download/v0.34.0/LiveForge-0.34.0-windows-x64-setup.exe' `
+    -OutFile $previous -TimeoutSec 120
+if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne '0d5b4e7947041a9c77cb22f24c303ab46beece3e43dbd56ed595505a5036842a') {
+    throw 'The previous LiveForge installer checksum is incorrect.'
+}
+Wait-ForProcess (Start-Process $previous -ArgumentList '/S' -PassThru) 'Previous Windows setup' 120
+Invoke-LiveForge '--project-history previous.lfproject'
+$previousProject = Join-Path $work.FullName 'previous.lfproject'
+$previousProjectHash = (Get-FileHash $previousProject -Algorithm SHA256).Hash
+Wait-ForProcess (Start-Process $installer.FullName -ArgumentList '/S' -PassThru) 'Windows upgrade' 120
+if ((Get-FileHash $binary -Algorithm SHA256).Hash -ne $binaryHash) {
+    throw 'The upgrade did not install the same LiveForge executable as the clean setup.'
+}
+Invoke-LiveForge '--project previous.lfproject --ui-snapshot migrated.png'
+if ((Get-Item "$work/migrated.png").Length -lt 1024) {
+    throw 'The upgraded app did not render the workspace with the previous project.'
+}
+Uninstall-LiveForge
+if (!(Test-Path $previousProject) -or (Get-FileHash $previousProject -Algorithm SHA256).Hash -ne $previousProjectHash) {
+    throw 'The previous project changed during upgrade or uninstall.'
 }

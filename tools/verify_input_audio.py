@@ -17,10 +17,12 @@ def tone(file, color, frequency):
         "-t", "12", "-c:v", "libx264", "-c:a", "aac", str(file))
 
 
-def levels(file, second, frequencies=(600, 1000), channel=None):
-    # Routing is measured inside decoded audio. The A/V and timeline checks
-    # cover startup timestamps and gaps separately.
-    filters = [f"atrim=start_sample={round(second * 48000)}:end_sample={round(second * 48000) + 9600}"]
+def levels(file, second, frequencies=(600, 1000), channel=None, *, align_to_recording=False):
+    # When comparing with picture, preserve the audio start offset and any
+    # gaps instead of treating the first decoded audio sample as time zero.
+    filters = ["aresample=48000:async=1:first_pts=0"] if align_to_recording else []
+    start_sample = round(second * 48000)
+    filters.append(f"atrim=start_sample={start_sample}:end_sample={start_sample + 9600}")
     if channel is not None:
         filters.append(f"pan=mono|c0=c{channel}")
     pcm = run("ffmpeg", "-v", "error", "-i", str(file), "-vn", "-af", ",".join(filters),

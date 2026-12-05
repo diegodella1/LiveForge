@@ -347,14 +347,26 @@ bool verifyMotionTransitions(Studio &studio, const QString &directory) {
     image.fill(Qt::blue);for(int y=0;y<360;++y)for(int x=0;x<320;++x)image.setPixelColor(x,y,Qt::green);image.save(out.filePath("split.png"));
     const int red=studio.addMediaInput(local(out.filePath("red.png"))),split=studio.addMediaInput(local(out.filePath("split.png")));
     if(red<0 || split<0)return false;
-    QImage program;auto connection=QObject::connect(&studio,&Studio::monitorFrame,&studio,[&](bool live,const QImage &frame){if(live)program=frame;});
+    QImage program, preview;
+    const auto connection = QObject::connect(&studio, &Studio::monitorFrame, &studio,
+        [&](bool live, const QImage &frame) { (live ? program : preview) = frame; });
     struct Disconnect {QMetaObject::Connection c;~Disconnect(){QObject::disconnect(c);}} cleanup{connection};
     const auto pixel=[&](double x,double y){return program.isNull()?QColor{}:program.pixelColor(int(program.width()*x),int(program.height()*y));};
     for(const auto *style:{"slide","wipe","zoom","fly"}) {
         for(const auto *direction:{"left","right","up","down"}) {
             if(QByteArray(style)=="zoom" && QByteArray(direction)!="left")continue;
             studio.select(red);studio.take();if(!wait([&]{return pixel(.5,.5).red()>200;},5000))return false;
-            studio.select(split);studio.setTransitionStyle(style);studio.setTransitionDirection(direction);studio.take(1400);hold(700);
+            preview = {};
+            studio.select(split);
+            if (!wait([&] {
+                return !preview.isNull()
+                    && preview.pixelColor(preview.width() / 4, preview.height() / 2).green() > 180
+                    && preview.pixelColor(preview.width() * 3 / 4, preview.height() / 2).blue() > 180;
+            }, 5000)) {
+                qWarning("Split source did not reach Preview for %s %s", style, direction);
+                return false;
+            }
+            studio.setTransitionStyle(style);studio.setTransitionDirection(direction);studio.take(1400);hold(700);
             bool visible=false;
             if(QByteArray(style)=="slide" || QByteArray(style)=="wipe") {
                 if(QByteArray(direction)=="left") visible=pixel(.25,.5).red()>180 && (QByteArray(style)=="slide"?pixel(.75,.5).green():pixel(.75,.5).blue())>180;

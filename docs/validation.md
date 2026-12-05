@@ -1,5 +1,11 @@
 # Development validation
 
+## Nested scenes and installer qualification
+
+On Omarchy, the `f74b71b` nested-scene probe passed once and failed on subsequent runs. Audio analysis now pads the leading interval from packet timestamps before comparing the 750 Hz tone with the picture at the same position. In three diagnostic captures, audio started 1.90–2.14 seconds into the file. The recorded video ended 4.59 seconds before the requested stop in one capture. An inactive LUT now passes the input pixel format through without requiring a round trip through BGRA. Two exploratory runs with that change recorded 94 and 110 frames, compared with 61 in an earlier failing capture. Both still failed the synchronized check. The standalone LUT assertions, including alpha preservation, live negotiation and project reload, passed. The wider composition suite still failed at the Merge midpoint.
+
+The Omarchy rundown probe passed scheduling, ready cues, hard interruption, fallback and restart without replaying confirmed takes. A project saved using the binary extracted from the published 0.34.0 DEB opened in the current source build and retained its SHA-256. The snapshot command returned an error for a missing project, so the installer checks can detect a failed load. CI now exercises upgrade from that version and checks project retention after uninstall. The Windows and Ubuntu workflow changes require platform execution before they count as installer acceptance. [Published upgrade fixture](https://github.com/diegodella1/LiveForge/releases/tag/v0.34.0)
+
 ## Streaming audio selection
 
 The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. The RTMP sender also delivered Aux 7 before and after a local receiver restart. The decoded network captures isolated the Aux 7 tone from the 440 Hz Program pilot. Recorder A isolated the Program pilot and finalized an 11.38-second recording during the RTMP reconnect test. Both RTMP captures and the local recording decoded successfully with increasing audio and video packet timestamps. Cancelling the RTMP retry prevented a second connection and finalized an 11.48-second Program recording.
