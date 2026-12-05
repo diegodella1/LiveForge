@@ -34,6 +34,8 @@ La corrida instrumentada de 30 minutos en Ubuntu usa `f016e0a` y genera un infor
 
 La traza posterior en Ubuntu mostró que el medidor de origen y el de Program cayeron juntos entre las muestras de 420 y 825 ms tras Take. El dispositivo PCM de Aux 7 y la grabación de Aux 7 pasaron en Windows con clips sintéticos de duración suficiente para evitar el reinicio por fin de archivo. Continúa la investigación del rebobinado de Clip y la negociación de la miniatura en Multiview. [Traza de audio de Ubuntu](https://github.com/diegodella1/LiveForge/actions/runs/47581737566/job/145867499262) [Aux 7 en Windows](https://github.com/diegodella1/LiveForge/actions/runs/47581737566/job/145867499440)
 
+El banco de 30 minutos de `f016e0a` pasó en Ubuntu con 60 pulsos y un desfase de −30 a −20 ms. El banco de dos horas de `a1b10b9` está en ejecución en el mismo tipo de runner. También sigue la comparación de 30 minutos con la conversión de monitores inactiva. La corrida 56 de Windows pasó las pruebas de fuente y la aceptación del instalador. La corrida 57 verificó además que el SHA-256 y la lista instalada de paquetes coinciden con el inventario SPDX. El ensayo anidado de Windows volvió a fallar en la corrida 57. La aceptación física y la licencia de LiveForge siguen abiertas. [Banco de referencia](https://github.com/diegodella1/LiveForge/actions/runs/47580698958/artifacts/15959592155) [Comparación de 30 minutos](https://github.com/diegodella1/LiveForge/actions/runs/47582611046) [Banco de dos horas](https://github.com/diegodella1/LiveForge/actions/runs/47583957247) [Instalador y SPDX de Windows](https://github.com/diegodella1/LiveForge/actions/runs/47583660840/job/145876457718)
+
 ## Secuencia de trabajo
 
 | Hito | Trabajo sin equipos | Aceptación pendiente de acceso |
