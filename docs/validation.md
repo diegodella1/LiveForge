@@ -6,7 +6,15 @@ On `5b87e5f`, CI passed the ISO probe on Ubuntu and Windows, including source au
 
 The 90% action and 80% title guides rendered inside the letterboxed Preview picture in the Omarchy scene-inspector snapshot. The headless probe checked that toggling the guide setting hid and restored both guides while Program stayed on its previous source. See `build/local/frame-guides/scene.png`.
 
-In the sustained `9f408b0` run, `ffprobe` counted video packets in finalized segments on the shared recording clock between seconds 120 and 240. Program contained 2481 of the nominal 3600 packets and had gaps up to 300 ms. Clip ISO contained 3600 packets and had a largest interval of 34 ms. The next measurement needs counts at the Program compositor output and on both sides of the shared encoder to locate the loss. The benchmark continued after this sample. See `build/ubuntu-24.04/revision-9f408b0/sustained/closed-segments-120-240.json`.
+Windows CI for `fd276cf` passed the scene safe-area snapshot, stereo bus/PCM routing, transitions and ISO. The nested-scene recording showed both insets at one second. The 750 Hz amplitude was 955 at one second and 4093 at two seconds. FFmpeg detected a silent interval from 0.133 to 1.153 seconds relative to its input start. The recording manifest counted 138 video frames with zero estimated missing frames. [Windows diagnostics](https://github.com/diegodella1/LiveForge/actions/runs/47579553677/artifacts/15958360707)
+
+In the sustained `9f408b0` run, `ffprobe` counted video packets in finalized segments on the shared recording clock between seconds 120 and 240. Program contained 2481 of the nominal 3600 packets and had gaps up to 300 ms. Clip ISO contained 3600 packets and had a largest interval of 34 ms. The benchmark continued after this sample. See `build/ubuntu-24.04/revision-9f408b0/sustained/closed-segments-120-240.json`.
+
+Revision `a78fe91` adds per-recording counts at the raw Program tap, shared encoder input, encoded relay tap and recording input. The short A/V probe now checks that those counts survive recording finalization on both CI platforms. A repeat of the sustained benchmark with this instrumentation can show where the recorded frame count drops. [CI run for `a78fe91`](https://github.com/diegodella1/LiveForge/actions/runs/47579969291)
+
+Windows CI passed the short Program counter probe. Reanalyzing the saved 70-second Ubuntu fixture with packet continuity reporting found 2085 timestamped Program packets and 2059 ISO packets, with a maximum 34 ms interval in both recordings. All nine flash and tone pairs remained within 1.5 ms. See `build/local/sync-packet-reanalysis/sync-report.json`. [Windows counter check](https://github.com/diegodella1/LiveForge/actions/runs/47579969291/job/145861966916)
+
+Ubuntu CI for `fd276cf` passed the scene guide snapshot, ISO, nested scenes and the full transition suite. The input-desk check reproduced the Multiview thumbnail failure with a GStreamer negotiation error. The broad operator-window probe failed after the viewer guide toggle had passed. A dedicated input viewer probe checks toggle state and geometry on both platforms. [Ubuntu diagnostics](https://github.com/diegodella1/LiveForge/actions/runs/47579553677/artifacts/15957134925)
 
 ## Stereo bus channel maps
 

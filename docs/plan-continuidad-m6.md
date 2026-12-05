@@ -26,6 +26,10 @@ En CI de `1878806` pasaron la escena anidada y la matriz estéreo en ambos siste
 
 La corrida 46 pasó ISO en Ubuntu y Windows, y la prueba de escritorio que incluye Multiview pasó en Ubuntu. Pasaron instalación, grabación, actualización y desinstalación de ambos paquetes. Las dos fallas de la corrida fueron el timeout de stinger en Ubuntu y el nivel de Aux 7 en la captura PCM de Windows. La próxima corrida conserva los logs nativos de stinger y las muestras PCM para distinguir fallas de arranque, señal y cierre. [Logs y paquetes de la corrida 46](https://github.com/diegodella1/LiveForge/actions/runs/47578411125)
 
+Entre los segundos 120 y 240 del banco en curso, se contaron 2481 paquetes de video en Program y 3600 en el ISO sobre el mismo reloj. `a78fe91` agrega cuatro contadores por grabación para ubicar la pérdida entre la mezcla de Program, el encoder compartido y la grabación. El ensayo corto de A/V comprueba los contadores de los manifiestos cerrados en CI. Tras el banco actual, repetir con el binario instrumentado y comparar los contadores con los paquetes grabados. [CI de la instrumentación](https://github.com/diegodella1/LiveForge/actions/runs/47579969291)
+
+Windows pasó las guías de escena, buses y PCM, transiciones e ISO en `fd276cf`. La grabación de escenas anidadas mostró los dos recuadros a tiempo y un intervalo de silencio que terminó cerca del segundo 1,15. El tono de 750 Hz recuperó su nivel antes del segundo 2. Comparar el audio antes y después del seek de Take para ubicar la interrupción. [Grabaciones y logs de Windows](https://github.com/diegodella1/LiveForge/actions/runs/47579553677/artifacts/15958360707)
+
 ## Secuencia de trabajo
 
 | Hito | Trabajo sin equipos | Aceptación pendiente de acceso |

@@ -1187,7 +1187,8 @@ int main(int argc, char **argv)
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
     parser.addOptions({mixerControlsTest, browserInteractionTest});
     const QCommandLineOption panelsTest("panels-test", "Verify independent non-modal operator windows.", "directory");
-    parser.addOption(panelsTest);
+    const QCommandLineOption inputViewerGuidesTest("input-viewer-guides-test", "Verify safe-area guides in the input viewer.");
+    parser.addOptions({panelsTest, inputViewerGuidesTest});
     const QCommandLineOption screenProbe("screen-probe", "Verify screen capture, stopping it and restoring a project.",
                                          "project path");
     const QCommandLineOption sceneTest("scene-test", "Verify a configured scene and write its project.", "path");
@@ -2783,6 +2784,28 @@ int main(int argc, char **argv)
         }
         studio.configureLayer(0, 0, 35, 10, 10, 85, true);
     }
+    if (parser.isSet(inputViewerGuidesTest)) {
+        auto *viewer = engine.rootObjects().constFirst()->findChild<QQuickWindow *>(QStringLiteral("liveforgeInputCanvas"));
+        if (!viewer || !QMetaObject::invokeMethod(viewer, "open"))
+            return 28;
+        auto *action = findVisualItem(viewer->contentItem(), QStringLiteral("liveforgeActionSafeBounds"));
+        auto *title = findVisualItem(viewer->contentItem(), QStringLiteral("liveforgeTitleSafeBounds"));
+        const int program = studio.program();
+        const auto correctSize = [](const QQuickItem *guide, qreal ratio) {
+            const auto *picture = guide->parentItem();
+            return picture && picture->width() > 0 && picture->height() > 0
+                && guide->width() == qRound(picture->width() * ratio)
+                && guide->height() == qRound(picture->height() * ratio);
+        };
+        const bool passed = action && title && !action->isVisible() && !title->isVisible()
+            && viewer->setProperty("showSafeAreas", true)
+            && waitFor([&] { return action->isVisible() && title->isVisible()
+                                  && correctSize(action, .90) && correctSize(title, .80); }, 1000)
+            && viewer->setProperty("showSafeAreas", false)
+            && !action->isVisible() && !title->isVisible() && studio.program() == program;
+        std::fprintf(stderr, "Input viewer safe-area guides: %s\n", passed ? "PASS" : "FAIL");
+        return passed ? 0 : 28;
+    }
     if (parser.isSet(panelsTest)) {
         auto *root = engine.rootObjects().constFirst();
         for (const auto &path : parser.values(bankFile)) {
@@ -2807,16 +2830,6 @@ int main(int argc, char **argv)
             auto *panel = root->findChild<QQuickWindow *>(QString::fromLatin1(name));
             if (!panel || panel->modality() != Qt::NonModal || !QMetaObject::invokeMethod(panel, "open"))
                 return 28;
-            if (panel->objectName() == "liveforgeInputCanvas") {
-                auto *actionBounds = findVisualItem(panel->contentItem(), QStringLiteral("liveforgeActionSafeBounds"));
-                auto *titleBounds = findVisualItem(panel->contentItem(), QStringLiteral("liveforgeTitleSafeBounds"));
-                if (!actionBounds || !titleBounds || actionBounds->isVisible() || titleBounds->isVisible()
-                    || !panel->setProperty("showSafeAreas", true)
-                    || !waitFor([&] { return actionBounds->isVisible() && titleBounds->isVisible(); }, 1000)) {
-                    qWarning("The input viewer safe-area guides did not follow the viewer toggle.");
-                    return 28;
-                }
-            }
             if (panel->objectName() == "liveforgeAudioProcessing") {
                 QMetaObject::invokeMethod(panel, "reload");
                 QMetaObject::invokeMethod(panel, "change", Q_ARG(QVariant, QVariant("bypass")), Q_ARG(QVariant, QVariant(false)));

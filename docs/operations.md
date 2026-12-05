@@ -186,6 +186,8 @@ Each recorder writes `name.timeline.json` beside its MKVs. Compare recordings sh
 
 The manifest identifies source, audio bus, closed segments, video profile, encoded frames and estimated missing frames. `requested_stop_ns` records the stop request in the file's local timeline; `video_tail_gap_ns` measures the finalized video's tail-to-request gap. These manifests support alignment and diagnostics; consult measured A/V limits before treating a profile as certified.
 
+Program recordings also count raw video at the Program tap, pushes accepted by the shared encoder input, encoded video at the relay tap, and pushes accepted by the recording input. Compare those counts with `encoded_frames` in the finalized manifest. A queue can accept a push and later discard a buffer under load. Startup, keyframe recovery and frames still in flight at stop can also produce differences.
+
 ## Streaming
 
 In the RTMP/RTMPS panel or SRT dialog, choose **Audio bus** before starting the output. Both outputs carry Program video and can use different audio mixes. Program audio remains the default. RTMP reconnects reuse the selected bus.

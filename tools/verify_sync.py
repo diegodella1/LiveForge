@@ -47,6 +47,27 @@ def flash_times(frames):
     return [current for previous, current in zip([-10.0, *frames], frames) if current - previous > 0.25]
 
 
+def video_packet_metrics(segments, fps):
+    timestamps = []
+    for segment in segments:
+        output = run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
+                     "-show_entries", "packet=pts_time", "-of", "json", str(segment),
+                     stdout=subprocess.PIPE).stdout
+        timestamps.extend(float(packet["pts_time"]) for packet in json.loads(output).get("packets", [])
+                          if "pts_time" in packet)
+    timestamps.sort()
+    # Segment timestamps stay on the recorder clock. Sorting also accounts for encoded frame reordering.
+    intervals = [round((after - before) * 1000, 3) for before, after in zip(timestamps, timestamps[1:])]
+    return {
+        "packets_with_pts": len(timestamps),
+        "nominal_fps": fps,
+        "first_pts_seconds": timestamps[0] if timestamps else None,
+        "last_pts_seconds": timestamps[-1] if timestamps else None,
+        "largest_interval_ms": max(intervals) if intervals else None,
+        "intervals_over_1_5_frames": sum(interval > 1500 / fps for interval in intervals),
+    }
+
+
 def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0, fixture=None):
     directory.mkdir(parents=True, exist_ok=False)
     clip = fixture.resolve() if fixture else directory / "flash-beep.mp4"
@@ -109,6 +130,7 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
     if metadata:
         result["program_video"] = metadata.get("video", {})
         result["program_video_tail_gap_ns"] = metadata.get("video_tail_gap_ns")
+    result["program_video_packets"] = video_packet_metrics(segments, result.get("program_video", {}).get("fps", 30))
     iso_missing = []
     if compare_iso:
         iso = json.loads((directory / "clip-iso.timeline.json").read_text())
@@ -117,8 +139,10 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
         result["iso_video"] = iso.get("video", {})
         result["iso_video_tail_gap_ns"] = iso.get("video_tail_gap_ns")
         delay = (iso["offset_ns"] - metadata["offset_ns"]) / 1e9
-        iso_frames = sorted(delay + frame for marker in iso["segments"] for frame in
-                            white_frames(["-copyts", "-i", str(directory / marker["file"])]))
+        iso_segments = [directory / marker["file"] for marker in iso["segments"]]
+        result["iso_video_packets"] = video_packet_metrics(iso_segments, result["iso_video"].get("fps", 30))
+        iso_frames = sorted(delay + frame for segment in iso_segments for frame in
+                            white_frames(["-copyts", "-i", str(segment)]))
         iso_flashes = flash_times(iso_frames)
         _, _, iso_missing = match_events(iso_flashes, beeps, 0.5)
         result["iso_flashes_on_program_clock_seconds"] = iso_flashes
