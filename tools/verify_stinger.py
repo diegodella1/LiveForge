@@ -16,7 +16,8 @@ def verify(args):
     env = os.environ.copy()
     if args.runtime_dir:
         env['PATH'] = str(args.runtime_dir.resolve()) + os.pathsep + env['PATH']
-    env.update(QT_QPA_PLATFORM=args.qt_platform, QT_QUICK_BACKEND='software', QT_FORCE_STDERR_LOGGING='1')
+    env.update(QT_QPA_PLATFORM=args.qt_platform, QT_QUICK_BACKEND='software',
+               QT_FORCE_STDERR_LOGGING='1', LIVEFORGE_TRACE_SHUTDOWN='1')
     ffmpeg = str(args.ffmpeg.resolve()) if args.ffmpeg else 'ffmpeg'
     def media(*values):
         return subprocess.check_output([ffmpeg, '-v', 'error', *map(str, values)], env=env, timeout=45)

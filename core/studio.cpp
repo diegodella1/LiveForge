@@ -359,6 +359,12 @@ Studio::Studio(QObject *parent) : QObject(parent)
 
 Studio::~Studio()
 {
+    const bool traceShutdown = qEnvironmentVariableIsSet("LIVEFORGE_TRACE_SHUTDOWN");
+    const auto trace = [traceShutdown](const char *step) {
+        if (traceShutdown)
+            qInfo("Studio shutdown: %s", step);
+    };
+    trace("stopping auxiliary outputs");
     if (stingerCancel_) stingerCancel_->store(true);
     watchInput(-1);
     closeGuestReturns();
@@ -379,10 +385,12 @@ Studio::~Studio()
     for (auto &output : isolated_)
         releaseOutput(output);
     // Stop the shared consumers before tearing down their dynamic source pads.
+    trace("stopping the shared media pipeline");
     if (pipeline_)
         gst_element_set_state(pipeline_, GST_STATE_NULL);
     closeStinger();
     resetOverlayChannels({});
+    trace("releasing separate source pipelines");
     release(preload_.pipeline);
     release(clip_);
     release(mic_);
@@ -390,6 +398,7 @@ Studio::~Studio()
         release(camera.sound);
         release(camera.pipeline);
     }
+    trace("releasing dynamic source pads");
     clearMediaInputs();
     clearNestedSceneLinks();
     release(pipeline_);
@@ -405,6 +414,7 @@ Studio::~Studio()
         gst_object_unref(device);
     if (monitorOutput_)
         gst_object_unref(monitorOutput_);
+    trace("complete");
 }
 
 QString Studio::thumbnailBranch(const QString &tee, const QString &suffix)
