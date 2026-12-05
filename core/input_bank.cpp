@@ -367,10 +367,13 @@ bool Studio::attachMediaInput(MediaInput &input)
             if (input.hasAlpha()) {
                 const auto gate = outlet + "_gate";
                 graph += QStringLiteral(
-                    "image. ! valve name=%1 drop=true drop-mode=transform-to-gap "
+                    // Isolate each scene's transforms so a second scene cannot
+                    // stall the shared image tee when Preview and Program both use it.
+                    "image. ! valve name=%1 drop=true drop-mode=forward-sticky-events "
+                    "! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
                     "! videocrop name=%2_crop ! videoflip name=%2_rotate ! videobalance name=%2_color ! videoconvert ! lfcubelut name=%2_lut ! videoconvert "
                     "! videoscale ! video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1 "
-                    "! queue name=%2 max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+                    "! identity name=%2 silent=true "
                 ).arg(gate, outlet);
                 targets.append(QStringLiteral("scene_mixer_%1").arg(scene));
                 gates.append(gate);

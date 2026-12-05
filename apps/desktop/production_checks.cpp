@@ -202,7 +202,7 @@ bool verifyProductionComposition(Studio &studio, const QString &directory) {
     if (!check(wait([&] { return blue(preview) && !studio.layerColors()[0].toMap().value("lutPath").toString().isEmpty(); }, 6000),
                "relative LUT path and project restore")) {
         qWarning() << "Restored scene LUT" << studio.notice() << studio.preview() << studio.sceneEditorSlot()
-                   << studio.layerColors().value(0).toMap().value("lutPath")
+                   << studio.layerColors().value(0).toMap().value("lutPath") << studio.mediaInputs()
                    << (preview.isNull() ? QColor{} : preview.pixelColor(preview.width() / 2, preview.height() / 2));
         return false;
     }
@@ -227,11 +227,26 @@ bool verifyProductionComposition(Studio &studio, const QString &directory) {
         const auto pixel = program.pixelColor(int(x * program.width()), program.height() / 2);
         return pixel.red() > 200 && pixel.blue() < 30;
     };
-    if (!check(wait([&] { return studio.program() == original && redAt(.15) && !redAt(.5); }, 5000),
-               "merge begins with the layer at the left")) return false;
+    if (!check(wait([&] {
+        return studio.program() == original && redAt(.15) && !redAt(.5) && !preview.isNull()
+            && preview.pixelColor(int(preview.width() * .85), preview.height() / 2).red() > 200;
+    }, 5000), "merge starts with the two scene positions visible")) {
+        preview.save(out.filePath("merge-preview-failure.png"));
+        program.save(out.filePath("merge-program-failure.png"));
+        qWarning() << "Merge prerequisites" << original << target << studio.program() << studio.preview()
+                   << studio.scene() << studio.mediaInputs() << studio.notice();
+        return false;
+    }
     studio.take(2000);
-    if (!check(wait([&] { return studio.transitioning() && redAt(.5); }, 2000),
-               "merge moves corresponding layer through center")) return false;
+    int midpointRed = 0;
+    if (!check(wait([&] {
+        if (studio.transitioning() && !program.isNull())
+            midpointRed = std::max(midpointRed, program.pixelColor(program.width() / 2, program.height() / 2).red());
+        return studio.transitioning() && redAt(.5);
+    }, 2000), "merge moves corresponding layer through center")) {
+        qWarning() << "Merge center maximum red" << midpointRed << studio.program() << studio.preview() << studio.notice();
+        return false;
+    }
     studio.take(); // Repeated TAKE must not disturb the transition.
     if (!check(studio.transitioning(),"repeated TAKE ignored during merge")) return false;
     if (!check(wait([&]{return !studio.transitioning();},3000) && studio.program()==target && studio.preview()==original,"merge completion swaps Preview and Program")) return false;

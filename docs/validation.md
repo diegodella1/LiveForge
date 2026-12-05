@@ -1,5 +1,9 @@
 # Development validation
 
+## Scene compositor timing investigation
+
+On Omarchy, a dynamically enabled scene compositor was observed producing frames near running time 0–2 seconds while its source inputs were already near 9 seconds. A live clock input aligns scene startup to the first received frame. Scene image branches and compositor output now use short leaky queues, and Merge animation avoids reconnecting inputs or reconfiguring effects each tick. The isolated LUT and Merge probe passed once, including the recorded Program scene, image restore, midpoint, and selection swap. The full production suite still failed at the Merge midpoint, and the nested-scene recording pixel check still failed, despite passing the structural and PiP checks. Keep composition acceptance open. [GStreamer aggregator start-time modes](https://gstreamer.freedesktop.org/documentation/base/gstaggregator.html#GstAggregatorStartTimeSelection)
+
 ## Program loudness and true peak
 
 The Omarchy production audio probe measured a 997 Hz stereo reference at −20.01 LUFS integrated and −20.00 LUFS short-term. After eight seconds of silence, integrated loudness remained within 0.18 LU and short-term returned no reading. A 12 kHz inter-sample fixture measured −1.83 dBTP with sample peaks near −4.95 dBFS. The probe checked reset and confirmed readings from the live Program mix. Recorded source EQ, master limiting, and live bypass passed. The independent operator windows check passed. The full production processing suite remains open: the LUT path restored, but Preview intermittently stayed black on replay. An isolated run got through LUT restore and failed the Merge image check. Platform and sustained-load qualification remain open. [ITU-R BS.1770-5](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-5-202311-I!!PDF-E.pdf)

@@ -843,7 +843,7 @@ private:
     void pullFrame(const char *name, bool program, bool fullResolution = false);
     static QString thumbnailBranch(const QString &tee, const QString &suffix);
     void finishTake();
-    bool applyScene(int index);
+    bool applyScene(int index, bool geometryOnly = false);
     bool connectNestedScene(int scene, int branch, int source);
     void disconnectNestedScene(int scene, int branch);
     void clearNestedSceneLinks();

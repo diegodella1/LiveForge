@@ -527,9 +527,14 @@ bool Studio::start()
                 "! %1.sink_%4 "
             ).arg(selector, mixer, QString::number(branch), QString::number(nestedScenePad), chroma);
         }
+        // A live black clock input drives each scene from the first timestamp it receives,
+        // including scenes enabled after the engine has already been running.
         graph += QStringLiteral(
-            "compositor name=%1 background=black force-live=true ignore-inactive-pads=true "
+            "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=16,height=16,framerate=30/1 "
+            "! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! %1.sink_4 "
+            "compositor name=%1 background=black start-time-selection=first ignore-inactive-pads=true "
             "! valve name=%3_gate drop=true drop-mode=transform-to-gap "
+            "! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream "
             "! videoconvert ! %2 ! videocrop name=%3_crop ! videoscale ! %2 ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=%3 "
             "%3. ! queue max-size-buffers=3 leaky=downstream ! videocrop name=mix_crop_%6 ! mix.sink_%4 "
             "%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%5 "
@@ -602,8 +607,13 @@ bool Studio::start()
         gst_object_unref(pad);
     }
     gst_object_unref(compositor);
-    for (int index = 0; index < int(sceneSlots.size()); ++index)
+    for (int index = 0; index < int(sceneSlots.size()); ++index) {
+        const auto name = QByteArray("scene_mixer_") + QByteArray::number(index);
+        auto *sceneMixer = element(pipeline_, name.constData());
+        setPadAlpha(sceneMixer, sceneBranchCount, 0);
+        gst_object_unref(sceneMixer);
         applyScene(index);
+    }
     updateMix(1);
     select(0);
     // Force-live mixers can run during preroll. Give them the same clock epoch
@@ -797,8 +807,8 @@ void Studio::updateMix(double amount)
 {
     mixAmount_ = amount;
     if (mergeActive_ && transitioning()) {
-        applyScene(sceneIndex(program_));
-        applyScene(sceneIndex(fadeTarget_));
+        applyScene(sceneIndex(program_), true);
+        applyScene(sceneIndex(fadeTarget_), true);
     }
     updateSceneActivity();
     auto *compositor = element(pipeline_, "mix");
@@ -1694,7 +1704,7 @@ bool Studio::connectNestedScene(int scene, int branch, int source)
     return linked;
 }
 
-bool Studio::applyScene(int index)
+bool Studio::applyScene(int index, bool geometryOnly)
 {
     const auto activate = [this, index](int source, int branch) {
         if (const auto *input = mediaInput(source)) {
@@ -1714,9 +1724,11 @@ bool Studio::applyScene(int index)
         gst_object_unref(selector);
     };
     const auto &entry = scenes_[index];
-    for (int branch = 0; branch < sceneBranchCount; ++branch) {
-        if (!connectNestedScene(index, branch, entry.layerAt(branch).source))
-            return false;
+    if (!geometryOnly) {
+        for (int branch = 0; branch < sceneBranchCount; ++branch) {
+            if (!connectNestedScene(index, branch, entry.layerAt(branch).source))
+                return false;
+        }
     }
     const auto mixer = QByteArray("scene_mixer_") + QByteArray::number(index);
     auto *compositor = element(pipeline_, mixer.constData());
@@ -1764,10 +1776,22 @@ bool Studio::applyScene(int index)
                 cropped.transpose();
             visibleImage = cropped.scaled(width, height, Qt::KeepAspectRatio);
         }
-        g_object_set(pad, "zorder", guint(branch), "width", visibleImage.width(), "height", visibleImage.height(),
-                     "xpos", (frameWidth - width) * layer.x / 100 + (width - visibleImage.width()) / 2,
-                     "ypos", (frameHeight - height) * layer.y / 100 + (height - visibleImage.height()) / 2,
-                     "alpha", visible ? layer.opacity / 100.0 : 0.0, nullptr);
+        const int x = (frameWidth - width) * layer.x / 100 + (width - visibleImage.width()) / 2;
+        const int y = (frameHeight - height) * layer.y / 100 + (height - visibleImage.height()) / 2;
+        const double alpha = visible ? layer.opacity / 100.0 : 0.0;
+        int oldWidth, oldHeight, oldX, oldY;
+        guint oldOrder;
+        double oldAlpha;
+        g_object_get(pad, "width", &oldWidth, "height", &oldHeight, "xpos", &oldX, "ypos", &oldY,
+                     "alpha", &oldAlpha, "zorder", &oldOrder, nullptr);
+        if (oldWidth != visibleImage.width() || oldHeight != visibleImage.height())
+            g_object_set(pad, "width", visibleImage.width(), "height", visibleImage.height(), nullptr);
+        if (oldX != x || oldY != y)
+            g_object_set(pad, "xpos", x, "ypos", y, nullptr);
+        if (oldAlpha != alpha)
+            g_object_set(pad, "alpha", alpha, nullptr);
+        if (oldOrder != guint(branch))
+            g_object_set(pad, "zorder", guint(branch), nullptr);
     };
     const auto configureTransform = [](GstElement *container, const QByteArray &name, const LayerTransform &transform) {
         auto *crop = element(container, (name + "_crop").constData());
@@ -1837,17 +1861,20 @@ bool Studio::applyScene(int index)
     };
     for (int branch = 0; branch < sceneBranchCount; ++branch) {
         const auto layer = entry.layerAt(branch);
-        activate(layer.source < 0 ? blackSource : layer.source, branch);
+        if (!geometryOnly)
+            activate(layer.source < 0 ? blackSource : layer.source, branch);
         const auto *selected = mediaInput(layer.source);
         const bool still = selected && selected->hasAlpha() && selected->bin;
         const bool visible = layer.source >= 0 && layer.visible;
         const auto &transform = entry.transforms[branch];
         const auto &color = entry.colors[branch];
         const auto name = sceneInputName(index, branch).toLatin1();
-        configureTransform(pipeline_, name, transform);
-        configureColor(pipeline_, name, color);
-        if (chromaAvailable_)
-            configureKey(name, branch, still ? LayerChroma{} : entry.chroma[branch]);
+        if (!geometryOnly) {
+            configureTransform(pipeline_, name, transform);
+            configureColor(pipeline_, name, color);
+            if (chromaAvailable_)
+                configureKey(name, branch, still ? LayerChroma{} : entry.chroma[branch]);
+        }
         const auto padName = QByteArray("sink_") + QByteArray::number(branch);
         auto *pad = gst_element_get_static_pad(compositor, padName.constData());
         place(pad, layer, branch, visible && !still, transform);
@@ -1858,13 +1885,14 @@ bool Studio::applyScene(int index)
             if (link.gate)
                 place(link.pad, layer, branch, visible && input.get() == selected, transform);
         }
-        if (still) {
+        if (still && !geometryOnly) {
             configureTransform(selected->bin, name + "_out", transform);
             configureColor(selected->bin, name + "_out", color);
         }
     }
     gst_object_unref(compositor);
-    updateSceneActivity(true);
+    if (!geometryOnly)
+        updateSceneActivity(true);
     return true;
 }
 
