@@ -787,6 +787,24 @@ static bool probeNestedScenes(Studio &studio, const QString &clip, const QString
     studio.openProject(local(cyclicProject.fileName()));
     if (studio.notice().isEmpty() || studio.preview() != parent || studio.program() != 1)
         return false;
+    bool previewReady = false;
+    const auto monitor = QObject::connect(&studio, &Studio::monitorFrame, &studio,
+        [&](bool program, const QImage &frame) {
+            if (program || frame.isNull())
+                return;
+            const auto nested = frame.pixelColor(frame.width() / 8, frame.height() * 7 / 36);
+            const auto direct = frame.pixelColor(frame.width() * 7 / 8, frame.height() * 5 / 6);
+            const auto magenta = [](const QColor &color) {
+                return color.red() > 220 && color.green() < 25 && color.blue() > 220;
+            };
+            previewReady = magenta(nested) && magenta(direct);
+        });
+    const bool previewComposed = waitFor([&] { return previewReady; }, 6500);
+    QObject::disconnect(monitor);
+    if (!previewComposed) {
+        qWarning("Preview did not show both insets before the nested scene Take");
+        return false;
+    }
     studio.take();
     studio.editScene(0);
     studio.configureScene(0, -1, 40, 0, 0, 100);
@@ -795,7 +813,9 @@ static bool probeNestedScenes(Studio &studio, const QString &clip, const QString
     studio.recordTo(local(recording));
     if (!waitFor([&] { return studio.recordState() == "Recording"; }, 4000))
         return false;
-    waitFor([] { return false; }, 1600);
+    // Take restarts a newly introduced clip. Keep recording through the restart
+    // so the verifier can check both the picture near the cut and settled audio.
+    waitFor([] { return false; }, 4200);
     studio.stopRecording();
     return waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
 }
