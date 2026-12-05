@@ -20,6 +20,8 @@ El rundown corto pasó agenda, fallback y reinicio sin duplicar tomas. El instal
 
 El instalador Windows de `9f408b0` repitió con éxito esos chequeos de paquete en Windows Server 2025. En esa misma revisión, la suite de Ubuntu falló en el destello del ISO y la de Windows en el nivel de audio de la escena anidada. `1878806` agrega la matriz estéreo de Program y Aux 1–7, verificada en Omarchy con grabaciones y PCM de dos buses, y ajusta la ubicación del destello en el fixture de ISO. [Instalador Windows de `9f408b0`](https://github.com/diegodella1/LiveForge/actions/runs/47575706020/artifacts/15956363383) [CI de `1878806`](https://github.com/diegodella1/LiveForge/actions/runs/47576973339)
 
+En CI de `1878806` pasaron la escena anidada y la matriz estéreo en ambos sistemas. Ubuntu pasó la alineación del destello y falló por nivel de audio bajo en el ISO. Multiview volvió a perder una miniatura por un error interno del flujo. Retomar esas dos fallas en Ubuntu con los logs de la corrida 45. El instalador Windows de `1878806` pasó instalación, grabación, actualización y desinstalación. [CI de Ubuntu](https://github.com/diegodella1/LiveForge/actions/runs/47576973339/job/145852416164) [Instalador Windows de `1878806`](https://github.com/diegodella1/LiveForge/actions/runs/47576973339/artifacts/15957570317)
+
 ## Secuencia de trabajo
 
 | Hito | Trabajo sin equipos | Aceptación pendiente de acceso |
