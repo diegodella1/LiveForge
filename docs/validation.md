@@ -1,5 +1,11 @@
 # Development validation
 
+## ISO continuity, Multiview and safe areas
+
+On `5b87e5f`, CI passed the ISO probe on Ubuntu and Windows, including source audio and the common Program/ISO timeline after Take. Ubuntu also passed the input desktop and Multiview probe. The remaining Ubuntu source failure was a 100-second native stinger timeout. The remaining Windows failure was the Aux 7 level in the PCM device probe. The installer checks passed on both runners. [CI run and installer artifacts](https://github.com/diegodella1/LiveForge/actions/runs/47578411125)
+
+The 90% action and 80% title guides rendered inside the letterboxed Preview picture in the Omarchy scene-inspector snapshot. The headless probe checked that toggling the guide setting hid and restored both guides while Program stayed on its previous source. See `build/local/frame-guides/scene.png`.
+
 ## Stereo bus channel maps
 
 Program and Aux 1–7 each have four independent stereo routes in Audio device outputs. An unchanged project uses identity routing. A project with custom bus matrices restores them with the existing source matrices. The Omarchy audio routing probe recorded the 600 Hz and 1000 Hz tones on Program left and muted Program right. Aux 7 carried its assigned tone on the right in Recorder B and in the PCM output probe while Aux 1 retained its routing. The operator panel rendered all eight controls. The same routing probe passed in Windows CI at `1878806`. The Windows Server 2025 installer job also passed installation, recording, upgrade from 0.34.0 and uninstall. Multichannel and physical-device validation remain open. [Windows routing tests](https://github.com/diegodella1/LiveForge/actions/runs/47576973339/job/145852415917) [Windows installer verification](https://github.com/diegodella1/LiveForge/actions/runs/47576973339/job/145854388171)

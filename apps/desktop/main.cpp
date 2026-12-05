@@ -2765,6 +2765,15 @@ int main(int argc, char **argv)
             qWarning("The selected layer did not appear on Preview.");
             return 17;
         }
+        auto *actionBounds = findVisualItem(window->contentItem(), QStringLiteral("liveforgeActionSafeBounds"));
+        auto *titleBounds = findVisualItem(window->contentItem(), QStringLiteral("liveforgeTitleSafeBounds"));
+        if (!actionBounds || !titleBounds || !actionBounds->isVisible() || !titleBounds->isVisible()
+            || actionBounds->width() <= titleBounds->width() || titleBounds->width() <= 0
+            || !inspector->setProperty("showSafeAreas", false) || actionBounds->isVisible() || titleBounds->isVisible()
+            || !inspector->setProperty("showSafeAreas", true) || !actionBounds->isVisible() || !titleBounds->isVisible()) {
+            qWarning("The Preview action-safe and title-safe guides did not follow the editor toggle.");
+            return 17;
+        }
         auto *alignment = inspector->findChild<QObject *>(QStringLiteral("liveforgeHorizontalAlignment"));
         if (!alignment || !QMetaObject::invokeMethod(alignment, "activated", Q_ARG(int, 2))
             || studio.extraLayers().constFirst().toMap().value("x").toInt() != 50
@@ -2798,6 +2807,16 @@ int main(int argc, char **argv)
             auto *panel = root->findChild<QQuickWindow *>(QString::fromLatin1(name));
             if (!panel || panel->modality() != Qt::NonModal || !QMetaObject::invokeMethod(panel, "open"))
                 return 28;
+            if (panel->objectName() == "liveforgeInputCanvas") {
+                auto *actionBounds = findVisualItem(panel->contentItem(), QStringLiteral("liveforgeActionSafeBounds"));
+                auto *titleBounds = findVisualItem(panel->contentItem(), QStringLiteral("liveforgeTitleSafeBounds"));
+                if (!actionBounds || !titleBounds || actionBounds->isVisible() || titleBounds->isVisible()
+                    || !panel->setProperty("showSafeAreas", true)
+                    || !waitFor([&] { return actionBounds->isVisible() && titleBounds->isVisible(); }, 1000)) {
+                    qWarning("The input viewer safe-area guides did not follow the viewer toggle.");
+                    return 28;
+                }
+            }
             if (panel->objectName() == "liveforgeAudioProcessing") {
                 QMetaObject::invokeMethod(panel, "reload");
                 QMetaObject::invokeMethod(panel, "change", Q_ARG(QVariant, QVariant("bypass")), Q_ARG(QVariant, QVariant(false)));

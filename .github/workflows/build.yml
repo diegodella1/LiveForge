@@ -51,6 +51,8 @@ jobs:
           }
           ffmpeg -v error -f lavfi -i smptebars=size=640x360 -frames:v 1 -threads 1 build/tile-fixture.png
           check input-tiles env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 build/liveforge --input-tiles-test build/tile-fixture.png
+          check scene-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --show-layers --ui-snapshot build/scene-guides.png
+          check input-viewer-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --panels-test build/operator-panels
           check av python3 tools/verify_av.py build/liveforge
           check dual-record python3 tools/verify_dual_record.py build/liveforge build/dual-record
           check iso python3 tools/verify_iso.py build/liveforge build/iso-check
@@ -76,10 +78,13 @@ jobs:
           path: |
             build/check-logs/*.log
             build/failed-*.png
+            build/scene-guides.png
+            build/operator-panels/liveforgeInputCanvas.png
             build/iso-check/*.timeline.json
             build/iso-check/isolated-*.mkv
             build/scene-check/nested*.timeline.json
             build/scene-check/nested-*.mkv
+            build/transition-check/*.log
           if-no-files-found: ignore
       - id: deb
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -174,6 +179,24 @@ jobs:
       - name: Verify isolated source recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_iso.py build/liveforge.exe build/iso-check
+      - name: Verify scene safe areas in the desktop editor
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --show-layers --ui-snapshot build/scene-guides.png
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-check-evidence
+          path: |
+            build/scene-guides.png
+            build/input-audio-check/routing.log
+            build/input-audio-check/device-*.pcm
+            build/input-audio-check/aux-6*.mkv
+            build/iso-check/*.timeline.json
+            build/iso-check/isolated-*.mkv
+            build/nested-scene-check/nested*.timeline.json
+            build/nested-scene-check/nested-*.mkv
+            build/transition-check/*.log
+          if-no-files-found: ignore
       - name: Assemble the Windows setup executable
         id: setup
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}

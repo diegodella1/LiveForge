@@ -53,6 +53,8 @@ Order, intervals, selected item and loop settings are saved. Reopened lists rema
 
 Click **⛶** on a visual card to open its independent full-resolution viewer. **Full screen** expands the window. **Edit layers** shows the composition controls.
 
+**Safe areas** displays centered guides for the action area at 90% and the title area at 80% of the image in the viewer.
+
 - **Base** modifies the original source picture.
 - Choose another loaded visual source and click **Add layer** to overlay it. Each input supports up to ten overlay layers in addition to its base.
 - Select a layer, drag its outline to move it, or drag the bottom-right corner to scale it. Numeric controls set X/Y position, scale, opacity and cropping on each edge.
@@ -123,6 +125,8 @@ Up to six scene slots are available. **Add input… → Scene** creates one; its
 ### Scene editing in Preview
 
 **Edit scene** opens the scene inspector for **Base**, **PiP**, **Layer 3** and **Layer 4**. These four scene branches are distinct from an input's ten overlay layers. Select a branch in the inspector or click its Preview outline.
+
+Use **Safe areas** to show or hide the 90% action and 80% title guides in the editor's Preview.
 
 - Drag the outline/corner for position/scale. Use alignment controls to center or align edges.
 - **Crop and rotate** exposes edge cropping and 90° rotations. **Reset transform** resets those properties.

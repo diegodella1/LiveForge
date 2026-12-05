@@ -1294,6 +1294,32 @@ ApplicationWindow {
         }
     }
 
+    component SafeAreaGuides: Item {
+        Rectangle {
+            objectName: "liveforgeActionSafeBounds"
+            anchors.centerIn: parent
+            width: Math.round(parent.width * 0.90)
+            height: Math.round(parent.height * 0.90)
+            color: "transparent"
+            border.color: "#bfffffff"
+        }
+        Rectangle {
+            objectName: "liveforgeTitleSafeBounds"
+            anchors.centerIn: parent
+            width: Math.round(parent.width * 0.80)
+            height: Math.round(parent.height * 0.80)
+            color: "transparent"
+            border.color: "#d9ffdb80"
+        }
+    }
+
+    component SafeAreaSwitch: CheckBox {
+        text: "Safe areas"
+        Accessible.description: "Show action bounds at 90% and title bounds at 80% of the picture."
+        ToolTip.visible: hovered
+        ToolTip.text: Accessible.description
+    }
+
     component MonitorCard: Rectangle {
         id: card
         required property bool program
@@ -1361,13 +1387,9 @@ ApplicationWindow {
                             width: Math.min(parent.width, parent.height * 16 / 9)
                             height: width * 9 / 16
                             enabled: studio.sceneEditable
-                            Rectangle {
-                                anchors.centerIn: parent
-                                width: parent.width * 0.9
-                                height: parent.height * 0.9
-                                color: "transparent"
-                                border.color: "#aaffffff"
-                                visible: sceneInspector.selectedLayer > 0
+                            SafeAreaGuides {
+                                anchors.fill: parent
+                                visible: sceneInspector.showSafeAreas
                             }
                             Repeater {
                                 model: 4
@@ -3069,6 +3091,7 @@ ApplicationWindow {
         parent: monitorRow
         title: window.inputLabel(studio.sceneEditorSlot)
         property int selectedLayer: 1
+        property bool showSafeAreas: true
         cropAvailable: settings.source >= 0
         readonly property var layerSettings: [
             { source: studio.scene.background, size: 100, x: 0, y: 0, visible: true },
@@ -3130,6 +3153,10 @@ ApplicationWindow {
             LayerTab { text: "PiP"; Accessible.name: "Picture-in-picture layer" }
             LayerTab { text: "Layer 3" }
             LayerTab { text: "Layer 4"; Accessible.name: "Layer 4, top" }
+        }
+        SafeAreaSwitch {
+            checked: sceneInspector.showSafeAreas
+            onToggled: sceneInspector.showSafeAreas = checked
         }
         ColumnLayout {
             Layout.fillWidth: true
@@ -4311,6 +4338,7 @@ ApplicationWindow {
         property int slot: 0
         property int selectedLayer: 0
         property bool editing: true
+        property bool showSafeAreas: false
         readonly property var layers: studio.inputCanvases[String(slot)] || [{source: slot, x: 0, y: 0, scale: 100, opacity: 100, left: 0, right: 0, top: 0, bottom: 0, visible: true}]
         readonly property var selected: layers[Math.min(selectedLayer, layers.length - 1)] || {}
         readonly property var sources: window.switcherSources.filter(input => input.slot !== slot && !input.audioOnly && input.available !== false)
@@ -4323,6 +4351,7 @@ ApplicationWindow {
             RowLayout {
                 Label { text: studio.inputName(inputCanvasPanel.slot); font.bold: true; Layout.fillWidth: true }
                 CheckBox { text: "Edit layers"; checked: inputCanvasPanel.editing; onToggled: inputCanvasPanel.editing = checked }
+                SafeAreaSwitch { checked: inputCanvasPanel.showSafeAreas; onToggled: inputCanvasPanel.showSafeAreas = checked }
                 ActionButton { text: "Full screen"; onClicked: inputCanvasPanel.visibility === Window.FullScreen ? inputCanvasPanel.showNormal() : inputCanvasPanel.showFullScreen() }
             }
             Rectangle {
@@ -4332,6 +4361,7 @@ ApplicationWindow {
                 Layout.preferredHeight: width * 9 / 16
                 color: "#080b0a"; clip: true
                 VideoMonitor { id: canvasPicture; thumbnail: true; anchors.fill: parent }
+                SafeAreaGuides { anchors.fill: parent; visible: inputCanvasPanel.showSafeAreas }
                 Timer { interval: 50; repeat: true; running: inputCanvasPanel.visible; onTriggered: canvasPicture.refreshInput(inputCanvasPanel.slot) }
                 Rectangle {
                     id: selectedBounds

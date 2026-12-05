@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 
 def verify(args):
@@ -24,7 +25,10 @@ def verify(args):
             result = subprocess.run([str(args.binary.resolve()), flag, str(directory), *map(str, values)],
                                     env=env, capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired as error:
-            log.write_bytes((error.stdout or b'') + (error.stderr or b''))
+            output = (error.stdout or b'') + (error.stderr or b'')
+            log.write_bytes(output)
+            if output:
+                print(output[-4096:].decode(errors='replace'), file=sys.stderr)
             raise
         log.write_bytes(result.stdout + result.stderr)
         assert result.returncode == 0, result.stderr.decode(errors='replace')

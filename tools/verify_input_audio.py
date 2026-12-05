@@ -96,7 +96,9 @@ def verify(binary, directory):
     first_aux_leak, first_aux_tone = device_tones(1, 0)
     seventh_aux_tone, seventh_aux_leak = device_tones(7, 1)
     assert first_aux_leak < first * 0.05 and first_aux_tone > second * 1.5
-    assert 0.54 < seventh_aux_tone / first < 0.66 and seventh_aux_leak < second * 0.05
+    assert 0.54 < seventh_aux_tone / first < 0.66 and seventh_aux_leak < second * 0.05, {
+        "program_reference": first, "aux7_right": seventh_aux_tone, "aux1_leak_on_aux7": seventh_aux_leak,
+    }
     assert max(device_tones(7, 0)) < first * 0.05
     print("PASS independent Program and Aux 7 channel matrices in restored projects, recordings and device output")
     print(f"PASS independent gain, mute, meters, follow, PFL/AFL, Aux 1 mix-minus and project reload; 600/1000 Hz "

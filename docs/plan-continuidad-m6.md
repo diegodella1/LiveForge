@@ -24,6 +24,8 @@ En CI de `1878806` pasaron la escena anidada y la matriz estéreo en ambos siste
 
 `5b87e5f` conserva el playhead de las fuentes grabadas por un ISO al hacer Take y normaliza la imagen con alfa al formato de Preview. Compiló en Omarchy. La corrida 46 verifica ambas correcciones y conserva las grabaciones sintéticas de las regresiones de ISO y escenas para diagnóstico. Cuando termine el banco de dos horas, `tools/verify_sync.py --analyze-only` permite medir la grabación existente con los parámetros originales y generar un informe incluso si falla la continuidad entre segmentos. [CI de `5b87e5f`](https://github.com/diegodella1/LiveForge/actions/runs/47578411125)
 
+La corrida 46 pasó ISO en Ubuntu y Windows, y la prueba de escritorio que incluye Multiview pasó en Ubuntu. Pasaron instalación, grabación, actualización y desinstalación de ambos paquetes. Las dos fallas de la corrida fueron el timeout de stinger en Ubuntu y el nivel de Aux 7 en la captura PCM de Windows. La próxima corrida conserva los logs nativos de stinger y las muestras PCM para distinguir fallas de arranque, señal y cierre. [Logs y paquetes de la corrida 46](https://github.com/diegodella1/LiveForge/actions/runs/47578411125)
+
 ## Secuencia de trabajo
 
 | Hito | Trabajo sin equipos | Aceptación pendiente de acceso |
