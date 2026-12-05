@@ -2,7 +2,7 @@
 
 ## Streaming audio selection
 
-The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. Recorder A continued recording Program with the 440 Hz pilot and without Aux 7. The test checks the decoded audio from both callers and the finalized Program timeline. RTMP and SRT share the selected-bus relay; RTMP alternate-bus reception and reconnect still require a separate run.
+The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. The RTMP sender also delivered Aux 7 before and after a local receiver restart. The decoded network captures isolated the Aux 7 tone from the 440 Hz Program pilot. Recorder A isolated the Program pilot and finalized an 11.38-second recording during the RTMP reconnect test. Both RTMP captures and the local recording decoded successfully with increasing audio and video packet timestamps. Cancelling the RTMP retry prevented a second connection and finalized an 11.48-second Program recording.
 
 ## Scene compositor timing investigation
 

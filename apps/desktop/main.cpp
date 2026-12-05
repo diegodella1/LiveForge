@@ -1105,6 +1105,7 @@ int main(int argc, char **argv)
     const QCommandLineOption secondaryHd("secondary-hd", "Use the 720p profile for Recorder B and ISO in the smoke test.");
     const QCommandLineOption overlappingOutputs("overlapping-outputs", "Keep the production probe outputs running together.");
     const QCommandLineOption stream("local-rtmp", "Optional loopback RTMP receiver for the smoke test.", "url");
+    const QCommandLineOption rtmpAuxTone("rtmp-aux-tone", "Use this test file on Aux 7 for loopback RTMP.", "path");
     const QCommandLineOption srt("local-srt", "Optional loopback SRT receiver for the smoke test.", "url");
     const QCommandLineOption srtListenerTest("srt-listener-test", "Verify loopback listeners while Program records.", "port");
     const QCommandLineOption clip("clip", "Optional local video for the smoke test.", "path");
@@ -1188,7 +1189,7 @@ int main(int argc, char **argv)
     const QCommandLineOption browserSource("browser-source", "Browser input used during a recording smoke test.", "file or HTTPS URL");
     const QCommandLineOption browserProject("browser-project", "Save and reopen the browser input project.", "path");
     const QCommandLineOption dualSceneTest("dual-scene-test", "Duplicate and edit a scene while the original is on air.");
-    parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, sceneColorTest, sceneChromaTest, micProbe, screenProbe, iso, smoke, recording, stream, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
+    parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, sceneColorTest, sceneChromaTest, micProbe, screenProbe, iso, smoke, recording, stream, rtmpAuxTone, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
                        manual, audioDelay, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
@@ -2241,13 +2242,29 @@ int main(int argc, char **argv)
             return 2;
         if (isoWithAudio && !isoTest)
             return 2;
+        int rtmpAudioBus = 0;
+        if (parser.isSet(rtmpAuxTone)) {
+            if (!parser.isSet(stream) || parser.isSet(clip) || !playlist.isEmpty()
+                || bankScenario || libraryScenario || audioScenario)
+                return 2;
+            const int tone = studio.addAudioInput(QUrl::fromLocalFile(parser.value(rtmpAuxTone)));
+            if (tone < 0)
+                return 2;
+            rtmpAudioBus = 7;
+            studio.setInputLoop(tone, true);
+            studio.setProgramSend(tone, false);
+            studio.setBusSend(tone, rtmpAudioBus, true);
+            studio.playInput(tone, true);
+            if (!waitFor([&] { return studio.audioLevels().value(QString::number(tone)).toDouble() > .1; }, 6000))
+                return 2;
+        }
         QTimer::singleShot(150, &app, [&] {
             studio.setTone(playlist.isEmpty() && !parser.isSet(clip) && !bankScenario && !libraryScenario && !audioScenario);
             if (playlist.isEmpty())
                 studio.take();
             studio.recordTo(QUrl::fromLocalFile(parser.value(recording)), primaryProfile);
             if (parser.isSet(stream))
-                studio.streamTo(parser.value(stream), !expectStreamLoss);
+                studio.streamTo(parser.value(stream), !expectStreamLoss, rtmpAudioBus);
             if (parser.isSet(srt))
                 studio.sendSrt(parser.value(srt));
         });

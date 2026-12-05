@@ -2,6 +2,8 @@
 
 Baseline for the comparison is LiveForge 0.36.0. The [vMix 29 guide](https://hwww.vmix.com/help29/) is the source for vMix behavior. LiveForge commitments and test evidence live in the [execution plan](../EXECUTION_PLAN.md), [requirement matrix](requirements.csv), and [validation log](validation.md).
 
+When a LiveForge interaction or feature behavior is unsettled, consult the corresponding vMix 29 workflow before choosing defaults, control placement, and state feedback. Verify the resulting behavior through LiveForge’s normal operator workflow.
+
 ## Overlay operation
 
 - In vMix, the numbered control on an input takes it to the corresponding overlay channel. Clicking again removes it. Right-click can cue an overlay in Preview, where the next Cut or transition can take it to Output. Channel settings define presentation separately from input selection, including fullscreen or PiP, entry/exit effect, and optional timeout. [Input controls](https://hwww.vmix.com/help29/Overlay.html) · [Channel settings](https://hwww.vmix.com/help29/Overlay2.html)

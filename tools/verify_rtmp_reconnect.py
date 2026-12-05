@@ -10,6 +10,7 @@ import subprocess
 import time
 
 from verify_av import run
+from verify_input_audio import levels
 
 
 def receiver_command(port, target, nginx):
@@ -89,18 +90,21 @@ def verify(binary, directory, cancel, nginx=None):
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    tone = directory / "auxiliary-tone.wav"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=1250:sample_rate=48000",
+        "-t", "30", str(tone))
     sender = None
     try:
         with receiver(port, original, nginx) as first:
             time.sleep(0.5)
             sender = subprocess.Popen([
                 str(binary.resolve()), "--smoke", "12", "--record", str(directory / "session.mkv"),
-                "--local-rtmp", endpoint, "--cancel-stream-retry" if cancel else "--expect-stream-recovery",
+                "--local-rtmp", endpoint, "--rtmp-aux-tone", str(tone),
+                "--cancel-stream-retry" if cancel else "--expect-stream-recovery",
             ], env=env)
             wait_media(original, sender, first)
-            if nginx:
-                # The first keyframe can reach the byte threshold before both tracks are established.
-                time.sleep(1.2)
+            # The first keyframe can reach the byte threshold before both tracks are established.
+            time.sleep(1.2)
         time.sleep(1.6)
         with receiver(port, resumed, nginx) as second:
             if not cancel:
@@ -123,6 +127,11 @@ def verify(binary, directory, cancel, nginx=None):
                                      stdout=subprocess.PIPE).stdout)["packets"]
             times = [float(packet["dts_time"]) for packet in packets]
             assert len(times) >= 15 and all(a < b for a, b in zip(times, times[1:])), (media, track)
+    for capture in [original] + ([] if cancel else [resumed]):
+        program, auxiliary = levels(capture, 0.15, (440, 1250))
+        assert auxiliary > 500 and program < auxiliary * 0.05, (capture, program, auxiliary)
+    program, auxiliary = levels(recording, 1.0, (440, 1250))
+    assert program > 500 and auxiliary < program * 0.05, (recording, program, auxiliary)
     duration = float(run("ffprobe", "-v", "error", "-show_entries", "format=duration",
                          "-of", "csv=p=0", str(recording), stdout=subprocess.PIPE).stdout)
     assert duration >= 10.5, duration
