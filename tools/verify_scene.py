@@ -25,15 +25,18 @@ def sample(image, x, y):
     return pixel
 
 
-def verify(binary, directory):
+def verify(binary, directory, nested_only=False):
     directory.mkdir(parents=True, exist_ok=False)
-    clip = directory / "inset.mp4"
-    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
-        "-c:v", "libx264", "-t", "7", str(clip))
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    if nested_only:
+        verify_nested_scene(binary, directory, env)
+        return
+    clip = directory / "inset.mp4"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
+        "-c:v", "libx264", "-t", "7", str(clip))
     project = directory / "scene.lfproject"
     run(str(binary.resolve()), "--smoke", "8", "--record", str(directory / "program.mkv"),
         "--clip", str(clip), "--scene-test", str(project), env=env, timeout=28)
@@ -51,6 +54,11 @@ def verify(binary, directory):
     }, saved
     print("PASS recorded PiP placement and opacity, Preview isolation, and Program edit lock")
 
+    verify_nested_scene(binary, directory, env)
+    verify_scene_effects(binary, directory, env)
+
+
+def verify_nested_scene(binary, directory, env):
     nested_clip = directory / "nested-clip.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
         "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000", "-t", "12",
@@ -60,9 +68,10 @@ def verify(binary, directory):
         "--record", str(directory / "nested.mkv"), env=env, timeout=28)
     recording = directory / "nested-00000.mkv"
     recorded = frame(recording, 1)
-    for x, y in ((40, 35), (280, 150)):
+    assert recorded, "The nested Program recording has no video frame at 1 s"
+    for description, x, y in (("nested inset", 40, 35), ("direct inset", 280, 150)):
         r, g, b = sample(recorded, x, y)
-        assert r > 220 and g < 25 and b > 220, (x, y, r, g, b)
+        assert r > 220 and g < 25 and b > 220, (description, x, y, r, g, b)
     assert max(sample(recorded, 160, 90)) < 15, "The nested PiP covered the center of Program"
     original, = levels(nested_clip, 1, (750,))
     mixed, = levels(recording, 1, (750,))
@@ -73,6 +82,8 @@ def verify(binary, directory):
     assert parent["scene"]["backgroundSceneId"] == middle["id"], saved
     print("PASS three-level nested scene, cycle rejection and a single copy of the shared audio")
 
+
+def verify_scene_effects(binary, directory, env):
     color_clip = directory / "color.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=640x360:r=30",
         "-c:v", "libx264", "-t", "12", str(color_clip))
@@ -136,5 +147,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--nested-only", action="store_true", help="Run only the three-level Program recording.")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve())
+    verify(args.binary, args.directory.resolve(), args.nested_only)
