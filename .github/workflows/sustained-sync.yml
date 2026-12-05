@@ -2,6 +2,12 @@ name: Measure sustained Program and ISO sync
 
 on:
   workflow_dispatch:
+    inputs:
+      minutes:
+        description: Synthetic recording duration in minutes
+        type: choice
+        default: '30'
+        options: ['30', '120']
   push:
     branches: [main]
     paths: [.github/workflows/sustained-sync.yml, CMakeLists.txt]
@@ -13,7 +19,7 @@ jobs:
   ubuntu-software:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[sync-check]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: ${{ inputs.minutes == '120' && 155 || 55 }}
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and media runtime
@@ -26,11 +32,13 @@ jobs:
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
       - name: Compile release binary
         run: cmake --preset release && cmake --build --preset release
-      - name: Compare synthetic pulses for 30 minutes
+      - name: Compare synthetic pulses
+        env:
+          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || '1800' }}
         run: |
           set -o pipefail
           python3 tools/verify_sync.py build/liveforge build/sustained-sync \
-            --seconds 1800 --period 30 --compare-iso 2>&1 | tee build/sustained-sync.log
+            --seconds "$RECORDING_SECONDS" --period 30 --compare-iso 2>&1 | tee build/sustained-sync.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
