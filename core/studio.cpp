@@ -57,6 +57,7 @@ constexpr int lumaProjectVersion = 7;
 constexpr int productionProjectVersion = 8;
 constexpr int transitionProjectVersion = 9;
 constexpr int routingProjectVersion = 10;
+constexpr int auxiliaryTapProjectVersion = 11;
 constexpr int lumaKeyMode = 3;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
@@ -437,13 +438,13 @@ bool Studio::start()
         "interaudiosrc channel=lf-clip-1-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
         "! clip_audio_lanes.sink_1 "
         "input-selector name=clip_audio_lanes sync-streams=false "
-        "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=clip_processor ! level name=clip_meter interval=100000000 ! volume name=clip_trim ! tee name=clip_audio "
-        "clip_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=clip_volume mute=true ! audio_mix. "
-        "clip_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_clip mute=true ! aux_mix. "
+        "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=clip_processor ! level name=clip_meter interval=100000000 ! tee name=clip_tap clip_tap. ! volume name=clip_trim ! "
+        "queue max-size-time=200000000 leaky=downstream ! volume name=clip_volume mute=true ! audio_mix. "
+        "clip_tap. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_clip mute=true ! aux_mix. "
         "interaudiosrc channel=lf-microphone latency-time=20000000 buffer-time=60000000 period-time=10000000 "
-        "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=mic_processor ! level name=mic_meter interval=100000000 ! volume name=mic_volume mute=true ! tee name=mic_audio "
-        "mic_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=mic_program ! audio_mix. "
-        "mic_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_mic mute=true ! aux_mix. "
+        "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=mic_processor ! level name=mic_meter interval=100000000 ! tee name=mic_tap mic_tap. ! volume name=mic_volume mute=true ! "
+        "queue max-size-time=200000000 leaky=downstream ! volume name=mic_program ! audio_mix. "
+        "mic_tap. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_mic mute=true ! aux_mix. "
         "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! clip_video_lanes.sink_0 "
         "intervideosrc name=clip_video_input_1 channel=lf-clip-1-v timeout=18446744073709551615 ! clip_video_lanes.sink_1 "
         "input-selector name=preview sync-streams=false ! tee name=preview_video "
@@ -460,10 +461,10 @@ bool Studio::start()
         graph += QStringLiteral(
             "interaudiosrc channel=lf-camera-audio-%1 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
             "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=camera_processor_%1 ! level name=camera_audio_meter_%1 interval=100000000 "
-            "! volume name=camera_audio_trim_%1 ! tee name=camera_audio_mix_%1 "
-            "camera_audio_mix_%1. ! queue max-size-time=200000000 leaky=downstream "
+            "! tee name=camera_audio_tap_%1 camera_audio_tap_%1. ! volume name=camera_audio_trim_%1 ! "
+            "queue max-size-time=200000000 leaky=downstream "
             "! volume name=camera_audio_gate_%1 mute=true ! audio_mix. "
-            "camera_audio_mix_%1. ! queue max-size-time=200000000 leaky=downstream "
+            "camera_audio_tap_%1. ! queue max-size-time=200000000 leaky=downstream "
             "! volume name=camera_audio_aux_%1 mute=true ! aux_mix. "
         ).arg(QString::number(slot), audio);
     }
@@ -1871,6 +1872,16 @@ void Studio::setAuxiliarySend(int slot, bool enabled)
     emit statusChanged();
 }
 
+void Studio::setAuxiliaryPreFader(int slot, bool enabled)
+{
+    auto *audio = inputAudio(slot);
+    if (!audio || audio->auxiliaryPreFader == enabled)
+        return;
+    audio->auxiliaryPreFader = enabled;
+    applyInputAudio(slot);
+    emit audioSettingsChanged();
+}
+
 void Studio::setAuxiliaryExcludedSource(int slot)
 {
     if (slot == auxiliaryExcludedSource_ || (slot != noAuxiliaryExclusion && !inputAudio(slot)))
@@ -1967,7 +1978,8 @@ QVariantList Studio::audioChannels() const
 QVariantMap Studio::audioValues(const InputAudio &settings)
 {
     return {{"gain", settings.gain}, {"muted", settings.muted}, {"follow", settings.follow},
-            {"auxiliary", settings.auxiliary}, {"processing", settings.processing}, {"program", settings.program}};
+            {"auxiliary", settings.auxiliary}, {"processing", settings.processing}, {"program", settings.program},
+            {"auxiliaryPreFader", settings.auxiliaryPreFader}};
 }
 
 bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings, int projectVersion)
@@ -1984,6 +1996,9 @@ bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings, int 
     const auto program = data.value("program");
     if (!program.isUndefined() && (!program.isBool() || (!program.toBool() && projectVersion < routingProjectVersion)))
         return false;
+    const auto preFader = data.value("auxiliaryPreFader");
+    if (!preFader.isUndefined() && (!preFader.isBool() || (preFader.toBool() && projectVersion < auxiliaryTapProjectVersion)))
+        return false;
     auto processing = AudioProcessing::defaults();
     const auto processingField = data.value("processing");
     if (!processingField.isUndefined()) {
@@ -1991,7 +2006,7 @@ bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings, int 
         processing = processingField.toObject().toVariantMap();
         if (!AudioProcessing::validate(processing)) return false;
     }
-    settings = {gain, data.value("muted").toBool(), data.value("follow").toBool(), 0.0, auxiliary.toBool(), processing, program.toBool(true)};
+    settings = {gain, data.value("muted").toBool(), data.value("follow").toBool(), 0.0, auxiliary.toBool(), processing, program.toBool(true), preFader.toBool()};
     return true;
 }
 
@@ -2037,6 +2052,13 @@ bool Studio::sendsAuxiliary(int slot, const InputAudio &settings) const
     return settings.auxiliary && slot != auxiliaryExcludedSource_;
 }
 
+void Studio::applyAuxiliarySend(GstElement *send, int slot, const InputAudio &settings) const
+{
+    const bool microphoneOffline = slot == microphoneAudioSlot && micState_ != tr("Live");
+    g_object_set(send, "volume", settings.auxiliaryPreFader ? 1.0 : settings.gain,
+                 "mute", !sendsAuxiliary(slot, settings) || settings.muted || microphoneOffline, nullptr);
+}
+
 void Studio::applyInputAudio(int slot)
 {
     applyAudioProcessing(slot);
@@ -2055,7 +2077,7 @@ void Studio::applyInputAudio(int slot)
             gst_object_unref(program);
         }
         auto *aux = element(pipeline_, mic ? "aux_mic" : "aux_clip");
-        g_object_set(aux, "mute", !sendsAuxiliary(slot, settings), nullptr);
+        applyAuxiliarySend(aux, slot, settings);
         gst_object_unref(aux);
     } else if (slot >= firstCamera && slot < sceneSource) {
         auto *trim = element(pipeline_, qPrintable(QStringLiteral("camera_audio_trim_%1").arg(slot - firstCamera)));
@@ -2063,11 +2085,11 @@ void Studio::applyInputAudio(int slot)
         g_object_set(trim, "volume", audio.gain, "mute", audio.muted, nullptr);
         gst_object_unref(trim);
         auto *aux = element(pipeline_, qPrintable(QStringLiteral("camera_audio_aux_%1").arg(slot - firstCamera)));
-        g_object_set(aux, "mute", !sendsAuxiliary(slot, audio), nullptr);
+        applyAuxiliarySend(aux, slot, audio);
         gst_object_unref(aux);
     } else if (const auto *input = mediaInput(slot); input && input->audioTrim) {
         g_object_set(input->audioTrim, "volume", input->audio.gain, "mute", input->audio.muted, nullptr);
-        g_object_set(input->auxiliaryGain, "mute", !sendsAuxiliary(slot, input->audio), nullptr);
+        applyAuxiliarySend(input->auxiliaryGain, slot, input->audio);
     }
 }
 
@@ -2458,9 +2480,11 @@ void Studio::setMicrophone(bool enabled)
 {
     if (!pipeline_ || (enabled && mic_))
         return;
-    auto *volume = element(pipeline_, "mic_volume");
-    g_object_set(volume, "mute", TRUE, nullptr);
-    gst_object_unref(volume);
+    for (const char *name : {"mic_volume", "aux_mic"}) {
+        auto *volume = element(pipeline_, name);
+        g_object_set(volume, "mute", TRUE, nullptr);
+        gst_object_unref(volume);
+    }
     if (!enabled) {
         release(mic_);
         micStarting_.invalidate();
@@ -2677,9 +2701,10 @@ void Studio::loadClip(const QUrl &url)
         report(tr("Select an existing local video."));
         return;
     }
-    if (sourceOnAir(clipSource) || (clip_ && !clipAudio_.muted && clipAudio_.gain > 0.0
-        && ((clipAudio_.program && !clipAudio_.follow) || (backupRecord_.pipeline && backupRecord_.auxiliary
-                                  && sendsAuxiliary(clipSource, clipAudio_))))) {
+    const bool programAudio = clipAudio_.program && !clipAudio_.follow && clipAudio_.gain > 0.0;
+    const bool auxiliaryAudio = backupRecord_.pipeline && backupRecord_.auxiliary
+        && sendsAuxiliary(clipSource, clipAudio_) && (clipAudio_.auxiliaryPreFader || clipAudio_.gain > 0.0);
+    if (sourceOnAir(clipSource) || (clip_ && !clipAudio_.muted && (programAudio || auxiliaryAudio))) {
         report(tr("Remove the clip from Program and recording audio before replacing it."));
         return;
     }
@@ -3791,16 +3816,18 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     });
     bool processingUsed = masterProcessing_ != AudioProcessing::defaults();
     bool routingUsed = false;
+    bool preFaderUsed = false;
     for (const auto &settings : audioSettings()) {
         const auto audio = settings.toMap();
         processingUsed = processingUsed || audio.value("processing").toMap() != AudioProcessing::defaults();
         routingUsed = routingUsed || !audio.value("program", true).toBool();
+        preFaderUsed = preFaderUsed || audio.value("auxiliaryPreFader").toBool();
     }
     bool lutUsed = false;
     for (const auto &scene : scenes_) for (const auto &color : scene.colors) lutUsed = lutUsed || !color.lutPath.isEmpty();
     const bool extendedTransitions = !stingerPath_.isEmpty() || !overlayPreferences_.isEmpty()
         || (transitionStyle_ != "fade" && transitionStyle_ != "merge") || transitionDirection_ != "left";
-    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma || processingUsed || routingUsed || lutUsed || transitionStyle_ != "fade" || extendedTransitions;
+    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma || processingUsed || routingUsed || preFaderUsed || lutUsed || transitionStyle_ != "fade" || extendedTransitions;
     int projectVersion = planned ? rundownProjectVersion : legacyProjectVersion;
     if (hasLuma)
         projectVersion = lumaProjectVersion;
@@ -3910,6 +3937,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (processingUsed || lutUsed || transitionStyle_ != "fade") projectVersion = productionProjectVersion;
     if (extendedTransitions) projectVersion = transitionProjectVersion;
     if (routingUsed) projectVersion = routingProjectVersion;
+    if (preFaderUsed) projectVersion = auxiliaryTapProjectVersion;
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
@@ -4082,7 +4110,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > routingProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > auxiliaryTapProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;

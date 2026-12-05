@@ -324,13 +324,16 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.setAuxiliarySend(first,true); studio.setAuxiliarySend(second,true); studio.setAuxiliaryExcludedSource(first);
     const auto project=QUrl::fromLocalFile(out.filePath("mix.liveforge"));
     studio.setProgramSend(second, false);
+    studio.setAuxiliaryPreFader(second, true);
     studio.saveProject(project);
     studio.setProgramSend(second, true);
+    studio.setAuxiliaryPreFader(second, false);
     studio.openProject(project);
     const auto restored = studio.audioSettings().value(QString::number(second)).toMap();
-    if (!check(restored.value("auxiliary").toBool() && !restored.value("program", true).toBool(),
-               "Aux-only send survives project restore")) return false;
+    if (!check(restored.value("auxiliary").toBool() && !restored.value("program", true).toBool()
+               && restored.value("auxiliaryPreFader").toBool(), "pre-fader Aux-only send survives project restore")) return false;
     studio.setProgramSend(second, true);
+    studio.setAuxiliaryPreFader(second, false);
     if (!check(studio.auxiliaryExcludedSource()==first && studio.audioSettings().value(QString::number(second)).toMap().value("gain").toDouble()==.5,"audio routing project restore")) return false;
     studio.select(first); studio.take();
     if (!check(wait([&]{return studio.audioLevels().value(QString::number(first)).toDouble()>.2 && studio.audioLevels().value(QString::number(second)).toDouble()>.2;},6000),"both source meters")) return false;
@@ -342,10 +345,12 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
         return wait([&]{return studio.recordState()=="Idle" && studio.backupRecordState()=="Idle";},9000);
     };
     if (!check(recordPhase(0),"Program and Aux baseline")) return false;
+    studio.setAuxiliaryPreFader(second, true);
     studio.configureInputAudio(second,.5,true,false);
     if (!check(studio.probeMonitor(second) && wait([&]{return studio.monitorState()=="Listening" && studio.monitorPeak()>.3;},3000),"PFL hears muted source")) return false;
     if (!check(studio.probeMonitor(second,true) && wait([&]{return studio.monitorState()=="Listening" && studio.monitorPeak()<.01;},3000),"AFL respects mute")) return false;
     if (!check(recordPhase(1),"muted Program and Aux")) return false;
+    studio.setAuxiliaryPreFader(second, false);
     studio.configureInputAudio(first,.25,false,true); studio.configureInputAudio(second,.5,false,false);
     if (!check(wait([&]{return studio.monitorState()=="Listening" && studio.monitorPeak()>.3;},3000),"AFL follows unmute")) return false;
     if (!check(studio.probeAuxiliaryMonitor() && wait([&]{return studio.monitorState()=="Listening" && studio.monitorPeak()>.2;},3000),"Aux monitor")) return false;
@@ -354,5 +359,8 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.select(1); studio.take();
     if (!check(recordPhase(3),"Follow video cut")) return false;
     studio.setProgramSend(second, false);
-    return check(recordPhase(4), "Aux-only input while Program records");
+    if (!check(recordPhase(4), "Aux-only input while Program records")) return false;
+    studio.setAuxiliaryPreFader(second, true);
+    studio.configureInputAudio(second, 0.0, false, false);
+    return check(recordPhase(5), "pre-fader Aux 1 stays audible at zero source fader");
 }

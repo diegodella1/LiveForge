@@ -110,6 +110,7 @@ ApplicationWindow {
                 framingPanel.slot = slot; framingPanel.open()
             }})
         actions.push({ label: "Audio mixer…", enabled: true, run: () => micDialog.open() })
+        actions.push({ label: "Audio buses…", enabled: true, run: () => audioBusPanel.open() })
         if (input && input.web)
             actions.unshift({ label: "Interact with page…", enabled: input.loaded, run: () => {
                 browserPanel.slot = slot; browserPanel.open()
@@ -4614,6 +4615,54 @@ ApplicationWindow {
     }
 
     ToolPanel {
+        id: audioBusPanel
+        objectName: "liveforgeAudioBusManager"
+        title: "Audio buses"
+        width: 600
+        panelContent: ColumnLayout {
+            spacing: 6
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "Source"; Layout.fillWidth: true; font.bold: true }
+                Label { text: "Program"; Layout.preferredWidth: 88; font.bold: true }
+                Label { text: "Aux 1"; Layout.preferredWidth: 68; font.bold: true }
+                Label { text: "Aux 1 tap"; Layout.preferredWidth: 142; font.bold: true }
+            }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: window.edge }
+            Repeater {
+                model: studio.audioChannels.filter(source => source.hasAudio !== false)
+                delegate: RowLayout {
+                    id: sendRow
+                    required property var modelData
+                    readonly property var settings: studio.audioSettings[String(modelData.slot)] || ({})
+                    Layout.fillWidth: true
+                    Label { text: sendRow.modelData.name; elide: Text.ElideRight; Layout.fillWidth: true }
+                    CheckBox {
+                        Layout.preferredWidth: 88
+                        checked: sendRow.settings.program !== false
+                        Accessible.name: "Send " + sendRow.modelData.name + " to Program"
+                        onToggled: studio.setProgramSend(sendRow.modelData.slot, checked)
+                    }
+                    CheckBox {
+                        Layout.preferredWidth: 68
+                        checked: sendRow.settings.auxiliary === true
+                        Accessible.name: "Send " + sendRow.modelData.name + " to Aux 1"
+                        onToggled: studio.setAuxiliarySend(sendRow.modelData.slot, checked)
+                    }
+                    ComboBox {
+                        Layout.preferredWidth: 142
+                        enabled: sendRow.settings.auxiliary === true
+                        model: ["Post-fader", "Pre-fader"]
+                        currentIndex: sendRow.settings.auxiliaryPreFader ? 1 : 0
+                        Accessible.name: "Aux 1 fader mode for " + sendRow.modelData.name
+                        onActivated: studio.setAuxiliaryPreFader(sendRow.modelData.slot, currentIndex === 1)
+                    }
+                }
+            }
+        }
+    }
+
+    ToolPanel {
         id: micDialog
         objectName: "liveforgeAudioMixer"
         width: 1140
@@ -4647,6 +4696,7 @@ ApplicationWindow {
                     onMoved: studio.setGain(value)
                 }
                 Label { text: Math.round(studio.masterGain * 100) + "%"; Layout.preferredWidth: 42 }
+                ActionButton { text: "Audio buses…"; onClicked: audioBusPanel.open() }
                 ActionButton { text: "Processing..."; onClicked: processingPanel.editChannel(-100, "Master") }
                 ActionButton {
                     text: studio.masterMuted ? "Master muted" : "Mute master"

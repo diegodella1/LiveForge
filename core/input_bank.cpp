@@ -299,7 +299,8 @@ bool Studio::mediaInputOnAir(const MediaInput &input) const
     const bool sendingAudio = input.decoder && input.hasAudio() && !input.paused && input.state != tr("Ended");
     return sourceOnAir(input.slot) || (sendingAudio && input.audio.program && !input.audio.follow
         && !input.audio.muted && input.audio.gain > 0.0)
-        || (sendingAudio && sendsAuxiliary(input.slot, input.audio) && backupRecord_.pipeline
+        || (sendingAudio && !input.audio.muted && (input.audio.auxiliaryPreFader || input.audio.gain > 0.0)
+            && sendsAuxiliary(input.slot, input.audio) && backupRecord_.pipeline
             && backupRecord_.auxiliary);
 }
 
@@ -348,9 +349,9 @@ bool Studio::attachMediaInput(MediaInput &input)
         "image. ! videocrop name=mix_crop_%6 ! queue name=main_out max-size-buffers=3 leaky=downstream "
         "image. ! queue name=preview_out max-size-buffers=2 leaky=downstream "
         "interaudiosrc channel=%3 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
-        "! audioconvert ! %4,format=F32LE ! lfaudioprocessor name=input_processor ! level name=input_meter interval=100000000 ! volume name=input_trim ! tee name=audio_routes "
-        "audio_routes. ! volume name=input_gain mute=true ! queue name=audio_out max-size-time=200000000 leaky=downstream "
-        "audio_routes. ! volume name=auxiliary_gain mute=true ! queue name=aux_out max-size-time=200000000 leaky=downstream "
+        "! audioconvert ! %4,format=F32LE ! lfaudioprocessor name=input_processor ! level name=input_meter interval=100000000 ! tee name=audio_tap "
+        "audio_tap. ! volume name=input_trim ! volume name=input_gain mute=true ! queue name=audio_out max-size-time=200000000 leaky=downstream "
+        "audio_tap. ! volume name=auxiliary_gain mute=true ! queue name=aux_out max-size-time=200000000 leaky=downstream "
     ).arg(videoChannel, QString::fromLatin1(input.hasAlpha() ? imageVideo : LiveForgeMedia::video),
           audioChannel, QString::fromLatin1(LiveForgeMedia::audio),
           input.network ? QStringLiteral("1000000000") : QStringLiteral("18446744073709551615"), QString::number(input.slot));
@@ -443,7 +444,7 @@ bool Studio::attachMediaInput(MediaInput &input)
     input.audioMeter = gst_bin_get_by_name(GST_BIN(bin), "input_meter");
     input.auxiliaryGain = gst_bin_get_by_name(GST_BIN(bin), "auxiliary_gain");
     g_object_set(input.audioTrim, "volume", input.audio.gain, "mute", input.audio.muted, nullptr);
-    g_object_set(input.auxiliaryGain, "mute", !sendsAuxiliary(input.slot, input.audio), nullptr);
+    applyAuxiliarySend(input.auxiliaryGain, input.slot, input.audio);
     if (!gst_element_sync_state_with_parent(bin)) {
         detachMediaInput(input);
         return false;

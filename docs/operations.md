@@ -75,7 +75,7 @@ Input-level changes apply live to Preview, Program and outputs using that input.
 
 Avoid capturing the same audio twice through both system capture and a dedicated channel.
 
-Each mixer row has independent **Program** and **Aux 1** sends. To create an Aux-only source, leave its fader up, enable Aux 1 and turn off Program. The source fader and mute still apply to both sends. Follow video applies only to Program and keeps its setting while that send is off. PFL can still audition the source. The Program send is saved per source. Older projects default to Program enabled, and a project with an explicit Program exclusion requires schema 10 support.
+Open **Audio buses…** from the mixer to edit sends in a compact matrix. Each source has independent **Program** and **Aux 1** sends. To create an Aux-only source, leave its fader up, enable Aux 1 and turn off Program. The **Post-fader** Aux 1 mode follows the source fader. **Pre-fader** sends the processed source at unity before that fader. Both modes respect source mute and the Aux 1 exclusion. The four guest returns continue to use post-fader source signals. Follow video applies only to Program and keeps its setting while that send is off. PFL can still audition the source. The Program send is saved per source. Older projects default to Program enabled, and a project with an explicit Program exclusion requires schema 10 support. A project with a pre-fader Aux 1 setting requires schema 11 support.
 
 ### Aux 1 and Program audio delay
 
