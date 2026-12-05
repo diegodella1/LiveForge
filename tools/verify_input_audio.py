@@ -75,7 +75,7 @@ def verify(binary, directory):
     assert max(levels(pre_fader_recording, 0.8, channel=1)) < first * 0.05
     assert pre_excluded < first * 0.05 and 0.85 < pre_tone / first < 1.15, (pre_excluded, pre_tone)
     aux_seven, leaked_aux_one = levels(directory / "aux-6-00000.mkv", 0.8)
-    assert 0.18 < aux_seven / first < 0.32 and leaked_aux_one < second * 0.05, (aux_seven, leaked_aux_one)
+    assert 0.54 < aux_seven / first < 0.66 and leaked_aux_one < second * 0.05, (aux_seven, leaked_aux_one)
     timeline = json.loads((directory / "aux-6.timeline.json").read_text())
     assert timeline["audio"] == "aux7", timeline["audio"]
     print(f"PASS independent gain, mute, meters, follow, PFL/AFL, Aux 1 mix-minus and project reload; 600/1000 Hz "

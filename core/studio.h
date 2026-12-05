@@ -365,6 +365,8 @@ public:
     Q_INVOKABLE void renameAudioBus(int bus, const QString &name);
     Q_INVOKABLE void recordBackupBus(const QUrl &url, int bus, int profile);
     Q_INVOKABLE void setAuxiliaryPreFader(int slot, bool enabled);
+    Q_INVOKABLE void setBusPreFader(int slot, int bus, bool enabled);
+    Q_INVOKABLE void setBusLevel(int slot, int bus, double level);
     Q_INVOKABLE void setInputChannelRoute(int slot, int route, bool enabled);
     Q_INVOKABLE void setAuxiliaryExcludedSource(int slot);
     Q_INVOKABLE void listenTo(int slot, bool afterFader = false);
@@ -600,6 +602,11 @@ private:
     static bool readOverlayChannels(const QJsonValue &value, OverlayCues &cues,
                                     const std::vector<std::unique_ptr<MediaInput>> &inputs);
 
+    struct AuxiliaryRoute {
+        bool preFader = false;
+        double level = 1.0;
+    };
+
     struct InputAudio {
         double gain = 1.0;
         bool muted = false;
@@ -608,9 +615,10 @@ private:
         bool auxiliary = false;
         QVariantMap processing = AudioProcessing::defaults();
         bool program = true;
-        bool auxiliaryPreFader = false;
+
         int channelMatrix = AudioProcessing::identityMatrix;
         int extraAuxiliarySends = 0;
+        std::array<AuxiliaryRoute, LiveForgeMedia::auxiliaryBusCount> auxiliaryRoutes{};
     };
 
     static constexpr int microphoneAudioSlot = -1;
@@ -622,6 +630,7 @@ private:
     static bool readAudioValues(const QJsonValue &value, InputAudio &settings, int projectVersion);
     InputAudio *inputAudio(int slot);
     bool sendsAuxiliary(int slot, const InputAudio &settings, int bus = 1) const;
+    double auxiliarySendGain(int slot, const InputAudio &settings, int bus) const;
     void applyAuxiliarySend(GstElement *send, int slot, const InputAudio &settings, int bus = 1) const;
     void applyExtraAuxiliarySends(GstElement *bin, const QByteArray &prefix, int slot, const InputAudio &settings) const;
     static QString extraAuxiliaryBranches(const QString &tap, const QString &prefix, bool inMediaBin = false);

@@ -4618,8 +4618,14 @@ ApplicationWindow {
         id: audioBusPanel
         objectName: "liveforgeAudioBusManager"
         title: "Audio buses"
-        width: 1080
-        minimumWidth: 960
+        width: 1230
+        minimumWidth: 1120
+        function renameSelected() {
+            const index = selectedAux.currentIndex
+            studio.renameAudioBus(index + 1, busName.text)
+            selectedAux.currentIndex = index
+            busName.clear()
+        }
         panelContent: ColumnLayout {
             spacing: 6
             RowLayout {
@@ -4636,18 +4642,12 @@ ApplicationWindow {
                     maximumLength: 48
                     placeholderText: "Rename selected bus"
                     Accessible.name: "Name for selected auxiliary bus"
-                    onAccepted: {
-                        studio.renameAudioBus(selectedAux.currentIndex + 1, text)
-                        clear()
-                    }
+                    onAccepted: audioBusPanel.renameSelected()
                 }
                 ActionButton {
                     compact: true
                     text: "Rename"
-                    onClicked: {
-                        studio.renameAudioBus(selectedAux.currentIndex + 1, busName.text)
-                        busName.clear()
-                    }
+                    onClicked: audioBusPanel.renameSelected()
                 }
                 ActionButton {
                     compact: true
@@ -4677,7 +4677,12 @@ ApplicationWindow {
                         }
                     }
                 }
-                Label { text: "Aux tap"; Layout.preferredWidth: 142; font.bold: true }
+                Label {
+                    text: studio.audioBusNames[selectedAux.currentIndex + 1] || ""
+                    Layout.preferredWidth: 286
+                    elide: Text.ElideRight
+                    font.bold: true
+                }
                 RowLayout {
                     spacing: 0
                     Repeater {
@@ -4699,6 +4704,12 @@ ApplicationWindow {
                     id: sendRow
                     required property var modelData
                     readonly property var settings: studio.audioSettings[String(modelData.slot)] || ({})
+                    readonly property int busIndex: selectedAux.currentIndex
+                    readonly property var route: settings.auxiliaryRoutes && busIndex >= 0 ? settings.auxiliaryRoutes[busIndex]
+                        : ({ preFader: settings.auxiliaryPreFader === true, level: 1 })
+                    readonly property bool busEnabled: busIndex >= 0 && (busIndex === 0
+                        ? settings.auxiliary === true
+                        : ((settings.extraAuxiliarySends ?? 0) & (1 << (busIndex - 1))) !== 0)
                     Layout.fillWidth: true
                     Label { text: sendRow.modelData.name; elide: Text.ElideRight; Layout.fillWidth: true }
                     CheckBox {
@@ -4724,13 +4735,28 @@ ApplicationWindow {
                             }
                         }
                     }
-                    ComboBox {
-                        Layout.preferredWidth: 142
-                        enabled: sendRow.settings.auxiliary === true || !!sendRow.settings.extraAuxiliarySends
-                        model: ["Post-fader", "Pre-fader"]
-                        currentIndex: sendRow.settings.auxiliaryPreFader ? 1 : 0
-                        Accessible.name: "Aux fader mode for " + sendRow.modelData.name
-                        onActivated: studio.setAuxiliaryPreFader(sendRow.modelData.slot, currentIndex === 1)
+                    RowLayout {
+                        Layout.preferredWidth: 286
+                        Layout.minimumWidth: 286
+                        Layout.maximumWidth: 286
+                        enabled: sendRow.busEnabled
+                        ComboBox {
+                            Layout.preferredWidth: 128
+                            model: ["Post-fader", "Pre-fader"]
+                            currentIndex: sendRow.route.preFader ? 1 : 0
+                            Accessible.name: "Fader mode for " + sendRow.modelData.name
+                            onActivated: studio.setBusPreFader(sendRow.modelData.slot, sendRow.busIndex + 1, currentIndex === 1)
+                        }
+                        SpinBox {
+                            Layout.fillWidth: true
+                            from: 0
+                            to: 100
+                            value: Math.round(sendRow.route.level * 100)
+                            editable: true
+                            Accessible.name: "Send level percent for " + sendRow.modelData.name
+                            onValueModified: studio.setBusLevel(sendRow.modelData.slot, sendRow.busIndex + 1, value / 100)
+                        }
+                        Label { text: "%" }
                     }
                     RowLayout {
                         spacing: 0

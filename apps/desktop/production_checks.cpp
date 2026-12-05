@@ -333,6 +333,8 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.setAuxiliarySend(first,true); studio.setAuxiliarySend(second,true); studio.setAuxiliaryExcludedSource(first);
     const auto project=QUrl::fromLocalFile(out.filePath("mix.liveforge"));
     studio.setBusSend(first, 7, true);
+    studio.setBusPreFader(first, 7, true);
+    studio.setBusLevel(first, 7, 0.6);
     studio.renameAudioBus(7, QStringLiteral("Production return"));
     studio.setProgramSend(second, false);
     studio.setAuxiliaryPreFader(second, true);
@@ -344,8 +346,14 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.setInputChannelRoute(second, 2, false);
     studio.setInputChannelRoute(second, 3, true);
     studio.setBusSend(first, 7, false);
+    studio.setBusPreFader(first, 7, false);
+    studio.setBusLevel(first, 7, 1.0);
     studio.renameAudioBus(7, {});
     studio.openProject(project);
+    const auto aux7 = studio.audioSettings().value(QString::number(first)).toMap()
+                          .value("auxiliaryRoutes").toList().value(6).toMap();
+    if (!check(aux7.value("preFader").toBool() && aux7.value("level").toDouble() == 0.6,
+               "Aux 7 tap and level restored")) return false;
     const auto restored = studio.audioSettings().value(QString::number(second)).toMap();
     if (!check(restored.value("auxiliary").toBool() && !restored.value("program", true).toBool()
                && restored.value("auxiliaryPreFader").toBool() && restored.value("channelMatrix").toInt() == 5,
@@ -385,5 +393,5 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.configureInputAudio(second, 0.0, false, false);
     studio.setInputChannelRoute(second, 3, false);
     if (!check(recordPhase(5), "pre-fader Aux 1 sends only left audio at zero source fader")) return false;
-    return check(recordPhase(6, 7), "Recorder B takes restored Aux 7 route");
+    return check(recordPhase(6, 7), "Recorder B takes restored pre-fader Aux 7 route at independent level");
 }

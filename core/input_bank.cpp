@@ -299,8 +299,8 @@ bool Studio::mediaInputOnAir(const MediaInput &input) const
     const bool sendingAudio = input.decoder && input.hasAudio() && !input.paused && input.state != tr("Ended");
     return sourceOnAir(input.slot) || (sendingAudio && input.audio.program && !input.audio.follow
         && !input.audio.muted && input.audio.gain > 0.0)
-        || (sendingAudio && !input.audio.muted && (input.audio.auxiliaryPreFader || input.audio.gain > 0.0)
-            && sendsAuxiliary(input.slot, input.audio, backupRecord_.audioBus) && backupRecord_.pipeline);
+        || (sendingAudio && backupRecord_.pipeline
+            && auxiliarySendGain(input.slot, input.audio, backupRecord_.audioBus) > 0.0);
 }
 
 Studio::MediaInput *Studio::mediaInput(int slot) const
