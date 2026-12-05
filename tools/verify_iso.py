@@ -44,8 +44,8 @@ def verify(binary, directory):
     clip = directory / "clip.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
         "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000",
-        # The audio mode re-cues the clip on Take at 2.2 s and stops the ISO at
-        # 4.3 s. Keep the flash after the initial Preview and inside the ISO.
+        # The clip opens at 1.2 s and is taken at 2.2 s in audio mode. A source
+        # already recording to ISO should play through the Take without a seek.
         "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,1.55,1.79)'",
         "-c:v", "libx264", "-c:a", "aac", "-t", "6", str(clip))
     bank = directory / "bank.mp4"
@@ -93,7 +93,9 @@ def verify(binary, directory):
             library_time = timeline(directory / "library.mkv", "source")
             assert library_time["clock_id"] == main_time["clock_id"], library_time
             assert library_time["offset_ns"] > iso_time["offset_ns"], library_time
-            alignment = flash(program) - (delay + flash(isolated))
+            iso_flash = flash(isolated)
+            assert iso_flash < 2.15, f"Taking the clip appears to have restarted the ISO, flash at {iso_flash:.3f} s"
+            alignment = flash(program) - (delay + iso_flash)
             assert abs(alignment) < 0.15, f"Program and ISO flash differ by {alignment:.3f} s"
             tracks = inspect(library)
             assert {track["codec_type"] for track in tracks["streams"]} == {"video", "audio"}, tracks

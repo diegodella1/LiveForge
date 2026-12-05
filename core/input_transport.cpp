@@ -359,11 +359,14 @@ void Studio::restartInput(int slot)
 
 void Studio::cueProgramInputs(int target)
 {
-    // Sources already audible/on air continue; newly taken files start at zero.
-    if (usesSource(target, clipSource) && !usesSource(program_, clipSource))
+    // Keep the current playhead when another output is already recording the source.
+    const auto needsCue = [this, target](int source) {
+        return usesSource(target, source) && !usesSource(program_, source) && !isoActive(source);
+    };
+    if (needsCue(clipSource))
         restartInput(clipSource);
     for (const auto &input : mediaInputs_)
-        if (usesSource(target, input->slot) && !usesSource(program_, input->slot))
+        if (needsCue(input->slot))
             restartInput(input->slot);
 }
 

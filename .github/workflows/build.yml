@@ -22,7 +22,8 @@ jobs:
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg \
             python3-gi gir1.2-gst-rtsp-server-1.0
-      - run: cmake --preset release && cmake --build --preset release
+      - id: compile
+        run: cmake --preset release && cmake --build --preset release
       - name: Open the switcher with a missing GStreamer runtime
         run: |
           mkdir -p build/empty-gst-plugins
@@ -33,6 +34,7 @@ jobs:
           grep -F 'Media engine unavailable. Missing ' build/missing-runtime.log
           test -s build/missing-runtime.png
       - name: Verify the Ubuntu production workflows
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           mkdir -p build/check-logs
           failed=0
@@ -48,7 +50,7 @@ jobs:
             cat "build/check-logs/$name.log"
           }
           ffmpeg -v error -f lavfi -i smptebars=size=640x360 -frames:v 1 -threads 1 build/tile-fixture.png
-          check input-tiles env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-tiles-test build/tile-fixture.png
+          check input-tiles env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 build/liveforge --input-tiles-test build/tile-fixture.png
           check av python3 tools/verify_av.py build/liveforge
           check dual-record python3 tools/verify_dual_record.py build/liveforge build/dual-record
           check iso python3 tools/verify_iso.py build/liveforge build/iso-check
@@ -74,9 +76,17 @@ jobs:
           path: |
             build/check-logs/*.log
             build/failed-*.png
+            build/iso-check/*.timeline.json
+            build/iso-check/isolated-*.mkv
+            build/scene-check/nested*.timeline.json
+            build/scene-check/nested-*.mkv
           if-no-files-found: ignore
-      - run: cpack --config build/CPackConfig.cmake -B dist
+      - id: deb
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: cpack --config build/CPackConfig.cmake -B dist
       - name: Install and launch the Ubuntu package
+        id: clean-install
+        if: ${{ !cancelled() && steps.deb.outcome == 'success' }}
         run: |
           sudo apt-get install -y ./dist/*.deb
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --system-check > build/system-check.json
@@ -92,6 +102,8 @@ jobs:
           test ! -e /usr/share/applications/liveforge.desktop
           sha256sum -c build/installed-project.sha256
       - name: Upgrade the Ubuntu package with an existing project
+        id: upgrade
+        if: ${{ !cancelled() && steps.clean-install.outcome == 'success' }}
         env:
           QT_QPA_PLATFORM: offscreen
           QT_QUICK_BACKEND: software
@@ -111,6 +123,7 @@ jobs:
           sudo apt-get purge -y liveforge
           sha256sum -c build/upgrade/project.sha256
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.upgrade.outcome == 'success' }}
         with:
           name: ubuntu-installer
           path: |
@@ -158,6 +171,9 @@ jobs:
       - name: Verify nested scene recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_scene.py build/liveforge.exe build/nested-scene-check --nested-only
+      - name: Verify isolated source recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_iso.py build/liveforge.exe build/iso-check
       - name: Assemble the Windows setup executable
         id: setup
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}

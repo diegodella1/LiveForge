@@ -673,6 +673,18 @@ void Studio::select(int index)
         gst_object_unref(pad);
         gst_object_unref(selector);
     }
+    // Only the selected alpha input needs to convert to Preview's common format.
+    const auto setPreviewConversion = [this](int slot, bool enabled) {
+        const auto *input = mediaInput(slot);
+        if (!input || !input->bin || !input->hasAlpha())
+            return;
+        auto *gate = element(input->bin, "preview_convert_gate");
+        g_object_set(gate, "drop", !enabled, nullptr);
+        gst_object_unref(gate);
+    };
+    if (preview_ != index)
+        setPreviewConversion(preview_, false);
+    setPreviewConversion(index, true);
     preview_ = index;
     updateSceneActivity();
     emit selectionChanged();
