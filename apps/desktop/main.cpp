@@ -814,9 +814,9 @@ static bool probeNestedScenes(Studio &studio, const QString &clip, const QString
     takeTime.start();
     const auto logAudio = [&] {
         const auto clipPeak = studio.audioLevels().value(QStringLiteral("2")).toDouble();
-        std::fprintf(stderr, "Nested audio at %lld ms: clip %.3f, Program %.3f, recorder %s\n",
-                     static_cast<long long>(takeTime.elapsed()), clipPeak, studio.peak(),
-                     qPrintable(studio.recordState()));
+        qInfo("Nested audio at %lld ms: clip %.3f, Program %.3f, recorder %s",
+              static_cast<long long>(takeTime.elapsed()), clipPeak, studio.peak(),
+              qPrintable(studio.recordState()));
     };
     logAudio();
     QTimer audioTrace;

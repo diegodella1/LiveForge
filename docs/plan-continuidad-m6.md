@@ -32,6 +32,8 @@ Windows pasó las guías de escena, buses y PCM, transiciones e ISO en `fd276cf`
 
 La corrida instrumentada de 30 minutos en Ubuntu usa `f016e0a` y genera un informe con el desfase A/V, el intervalo máximo entre paquetes y los contadores de Program e ISO. El banco local de dos horas continúa en paralelo con `9f408b0`. [Banco instrumentado](https://github.com/diegodella1/LiveForge/actions/runs/47580698958) [CI del visor](https://github.com/diegodella1/LiveForge/actions/runs/47580620633)
 
+La traza posterior en Ubuntu mostró que el medidor de origen y el de Program cayeron juntos entre las muestras de 420 y 825 ms tras Take. El dispositivo PCM de Aux 7 y la grabación de Aux 7 pasaron en Windows con clips sintéticos de duración suficiente para evitar el reinicio por fin de archivo. Continúa la investigación del rebobinado de Clip y la negociación de la miniatura en Multiview. [Traza de audio de Ubuntu](https://github.com/diegodella1/LiveForge/actions/runs/47581737566/job/145867499262) [Aux 7 en Windows](https://github.com/diegodella1/LiveForge/actions/runs/47581737566/job/145867499440)
+
 ## Secuencia de trabajo
 
 | Hito | Trabajo sin equipos | Aceptación pendiente de acceso |

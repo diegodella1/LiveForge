@@ -64,8 +64,14 @@ def verify_nested_scene(binary, directory, env):
         "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000", "-t", "12",
         "-c:v", "libx264", "-c:a", "aac", str(nested_clip))
     nested_project = directory / "nested.lfproject"
-    run(str(binary.resolve()), "--nested-scene-test", str(nested_project), "--clip", str(nested_clip),
-        "--record", str(directory / "nested.mkv"), env=env, timeout=28)
+    trace = directory / "nested.log"
+    try:
+        with trace.open("wb") as output:
+            run(str(binary.resolve()), "--nested-scene-test", str(nested_project), "--clip", str(nested_clip),
+                "--record", str(directory / "nested.mkv"), env={**env, "QT_FORCE_STDERR_LOGGING": "1"},
+                timeout=28, stdout=output, stderr=subprocess.STDOUT)
+    finally:
+        print(trace.read_text(encoding="utf-8", errors="replace"), end="")
     recording = directory / "nested-00000.mkv"
     recorded = frame(recording, 1)
     assert recorded, "The nested Program recording has no video frame at 1 s"

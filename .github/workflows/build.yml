@@ -83,6 +83,7 @@ jobs:
             build/iso-check/isolated-*.mkv
             build/scene-check/nested*.timeline.json
             build/scene-check/nested-*.mkv
+            build/scene-check/nested.log
             build/transition-check/*.log
           if-no-files-found: ignore
       - id: deb
@@ -201,6 +202,7 @@ jobs:
             build/iso-check/isolated-*.mkv
             build/nested-scene-check/nested*.timeline.json
             build/nested-scene-check/nested-*.mkv
+            build/nested-scene-check/nested.log
             build/transition-check/*.log
           if-no-files-found: ignore
       - name: Assemble the Windows setup executable
