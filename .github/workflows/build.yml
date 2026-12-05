@@ -14,7 +14,7 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y file ninja-build qt6-base-dev qt6-declarative-dev \
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y file gdb ninja-build qt6-base-dev qt6-declarative-dev \
             qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
             qml6-module-qtquick-controls qml6-module-qtquick-templates \
             qml6-module-qtquick-dialogs qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript \
@@ -67,7 +67,7 @@ jobs:
           check rundown python3 tools/verify_rundown.py build/liveforge build/rundown-check
           check input-audio python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
           check production-processing python3 tools/verify_production_processing.py build/liveforge build/production-processing-check
-          check transition python3 tools/verify_stinger.py build/liveforge build/transition-check
+          check transition python3 tools/verify_stinger.py build/liveforge build/transition-check --trace-hang
           check guest-returns python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
           check overlay python3 tools/verify_overlays.py build/liveforge build/overlay-check
           check project-history env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge

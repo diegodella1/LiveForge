@@ -22,17 +22,27 @@ def verify(args):
     def media(*values):
         return subprocess.check_output([ffmpeg, '-v', 'error', *map(str, values)], env=env, timeout=45)
     def native(flag, directory, log, *values, timeout=100):
-        try:
-            result = subprocess.run([str(args.binary.resolve()), flag, str(directory), *map(str, values)],
-                                    env=env, capture_output=True, timeout=timeout)
-        except subprocess.TimeoutExpired as error:
-            output = (error.stdout or b'') + (error.stderr or b'')
-            log.write_bytes(output)
-            if output:
-                print(output[-4096:].decode(errors='replace'), file=sys.stderr)
-            raise
-        log.write_bytes(result.stdout + result.stderr)
-        assert result.returncode == 0, result.stderr.decode(errors='replace')
+        with subprocess.Popen([str(args.binary.resolve()), flag, str(directory), *map(str, values)],
+                              env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    if args.trace_hang:
+                        with log.with_suffix('.backtrace.log').open('wb') as trace:
+                            subprocess.run(["sudo", "-n", "gdb", "--batch", "--nx", "-p", str(process.pid),
+                                            "-ex", "set debuginfod enabled off", "-ex", "thread apply all bt 20"],
+                                           stdout=trace, stderr=subprocess.STDOUT, timeout=20, check=False)
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    print(f"Could not collect the backtrace: {error}", file=sys.stderr)
+                finally:
+                    process.kill()
+                    stdout, stderr = process.communicate()
+                    log.write_bytes(stdout + stderr)
+                print((stdout + stderr)[-4096:].decode(errors='replace'), file=sys.stderr)
+                raise
+        log.write_bytes(stdout + stderr)
+        assert process.returncode == 0, stderr.decode(errors='replace')
     transparent = bytes(640 * 360 * 4)
     opaque = bytearray(b'\x00\xff\x00\xff' * (640 * 360))
     for y in range(324, 360):
@@ -80,4 +90,5 @@ if __name__ == '__main__':
     parser.add_argument('--runtime-dir', type=Path)
     parser.add_argument('--ffmpeg', type=Path)
     parser.add_argument('--qt-platform', default='offscreen')
+    parser.add_argument('--trace-hang', action='store_true', help='Collect a GDB backtrace through sudo after a timeout.')
     verify(parser.parse_args())
