@@ -47,16 +47,17 @@ def flash_times(frames):
     return [current for previous, current in zip([-10.0, *frames], frames) if current - previous > 0.25]
 
 
-def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0):
+def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0, fixture=None):
     directory.mkdir(parents=True, exist_ok=False)
-    clip = directory / "flash-beep.mp4"
-    flash = f"gte(t,{first_pulse})*lt(mod(t-{first_pulse},{period}),0.13)"
-    beep = f"gte(t\\,{first_pulse})*lt(mod(t-{first_pulse}\\,{period})\\,0.13)"
-    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-        "color=c=black:s=640x360:r=30,"
-        f"drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='{flash}'",
-        "-f", "lavfi", "-i", f"aevalsrc=({beep})*0.65*sin(2*PI*1000*t):s=48000",
-        "-t", str(seconds - 1), "-c:v", "libx264", "-c:a", "aac", str(clip))
+    clip = fixture.resolve() if fixture else directory / "flash-beep.mp4"
+    if fixture is None:
+        flash = f"gte(t,{first_pulse})*lt(mod(t-{first_pulse},{period}),0.13)"
+        beep = f"gte(t\\,{first_pulse})*lt(mod(t-{first_pulse}\\,{period})\\,0.13)"
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+            "color=c=black:s=640x360:r=30,"
+            f"drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='{flash}'",
+            "-f", "lavfi", "-i", f"aevalsrc=({beep})*0.65*sin(2*PI*1000*t):s=48000",
+            "-t", str(seconds - 1), "-c:v", "libx264", "-c:a", "aac", str(clip))
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
@@ -129,6 +130,7 @@ if __name__ == "__main__":
     parser.add_argument("--program-audio-delay", type=int, default=0, metavar="MS")
     parser.add_argument("--compare-iso", action="store_true",
                         help="Record the input in parallel to locate flashes missing from Program.")
+    parser.add_argument("--fixture", type=Path, help="Reuse a generated clip with the same duration and pulse settings.")
     args = parser.parse_args()
     if not 9 <= args.seconds <= 7200 or args.period < 2:
         parser.error("duration must be 9–7200 seconds and period at least 2 seconds")
@@ -136,6 +138,8 @@ if __name__ == "__main__":
         parser.error("first pulse must fall between second 3 and three seconds before the end")
     if not 0 <= args.program_audio_delay <= 500:
         parser.error("Program audio delay must be between 0 and 500 ms")
+    if args.fixture is not None and not args.fixture.is_file():
+        parser.error("the fixture file does not exist")
     offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse,
-                     args.compare_iso, args.program_audio_delay)
+                     args.compare_iso, args.program_audio_delay, args.fixture)
     raise SystemExit(max(map(abs, offsets)) > args.tolerance_ms)
