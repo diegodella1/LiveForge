@@ -59,6 +59,7 @@ constexpr int transitionProjectVersion = 9;
 constexpr int routingProjectVersion = 10;
 constexpr int auxiliaryTapProjectVersion = 11;
 constexpr int channelMatrixProjectVersion = 12;
+constexpr int auxiliaryBusesProjectVersion = 13;
 constexpr int lumaKeyMode = 3;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
@@ -468,6 +469,18 @@ bool Studio::start()
             "camera_audio_tap_%1. ! queue max-size-time=200000000 leaky=downstream "
             "! volume name=camera_audio_aux_%1 mute=true ! aux_mix. "
         ).arg(QString::number(slot), audio);
+    }
+    for (int bus = 2; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+        graph += QStringLiteral("audiomixer name=aux_mix_%1 force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
+                                 "! audioconvert ! %2,format=F32LE ! queue max-size-time=250000000 leaky=downstream "
+                                 "! appsink name=aux_audio_tap_%1 sync=false async=false max-buffers=25 drop=true ")
+                     .arg(QString::number(bus), audio);
+    }
+    graph += extraAuxiliaryBranches("clip_tap", "clip_send");
+    graph += extraAuxiliaryBranches("mic_tap", "mic_send");
+    for (int slot = 0; slot < int(camera_.size()); ++slot) {
+        graph += extraAuxiliaryBranches(QStringLiteral("camera_audio_tap_%1").arg(slot),
+                                        QStringLiteral("camera_send_%1").arg(slot));
     }
     for (int index = 0; index < sceneSource; ++index) {
         const QString feed[] = {"videotestsrc is-live=true pattern=smpte",
@@ -1873,6 +1886,45 @@ void Studio::setAuxiliarySend(int slot, bool enabled)
     emit statusChanged();
 }
 
+QStringList Studio::audioBusNames() const
+{
+    QStringList names{tr("Program")};
+    for (int bus = 1; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+        const auto &name = auxiliaryBusNames_[bus - 1];
+        names.append(name.isEmpty() ? tr("Aux %1").arg(bus) : name);
+    }
+    return names;
+}
+
+void Studio::renameAudioBus(int bus, const QString &name)
+{
+    if (bus < 1 || bus > LiveForgeMedia::auxiliaryBusCount || name.size() > 48)
+        return;
+    const auto clean = name.simplified();
+    if (auxiliaryBusNames_[bus - 1] == clean)
+        return;
+    auxiliaryBusNames_[bus - 1] = clean;
+    emit audioBusNamesChanged();
+}
+
+void Studio::setBusSend(int slot, int bus, bool enabled)
+{
+    if (bus == 1) {
+        setAuxiliarySend(slot, enabled);
+        return;
+    }
+    auto *audio = inputAudio(slot);
+    if (!audio || bus < 2 || bus > LiveForgeMedia::auxiliaryBusCount)
+        return;
+    const int bit = 1 << (bus - 2);
+    const int next = enabled ? audio->extraAuxiliarySends | bit : audio->extraAuxiliarySends & ~bit;
+    if (next == audio->extraAuxiliarySends)
+        return;
+    audio->extraAuxiliarySends = next;
+    applyInputAudio(slot);
+    emit audioSettingsChanged();
+}
+
 void Studio::setAuxiliaryPreFader(int slot, bool enabled)
 {
     auto *audio = inputAudio(slot);
@@ -1980,7 +2032,8 @@ QVariantMap Studio::audioValues(const InputAudio &settings)
 {
     return {{"gain", settings.gain}, {"muted", settings.muted}, {"follow", settings.follow},
             {"auxiliary", settings.auxiliary}, {"processing", settings.processing}, {"program", settings.program},
-            {"auxiliaryPreFader", settings.auxiliaryPreFader}, {"channelMatrix", settings.channelMatrix}};
+            {"auxiliaryPreFader", settings.auxiliaryPreFader}, {"channelMatrix", settings.channelMatrix},
+            {"extraAuxiliarySends", settings.extraAuxiliarySends}};
 }
 
 bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings, int projectVersion)
@@ -2005,6 +2058,11 @@ bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings, int 
     if (channelMatrix < 0 || channelMatrix > AudioProcessing::matrixMask
         || (channelMatrix != AudioProcessing::identityMatrix && projectVersion < channelMatrixProjectVersion))
         return false;
+    const auto sends = data.value("extraAuxiliarySends");
+    const int extraSends = sends.isUndefined() ? 0 : sends.toInt(-1);
+    if (extraSends < 0 || extraSends >= (1 << (LiveForgeMedia::auxiliaryBusCount - 1))
+        || (extraSends != 0 && projectVersion < auxiliaryBusesProjectVersion))
+        return false;
     auto processing = AudioProcessing::defaults();
     const auto processingField = data.value("processing");
     if (!processingField.isUndefined()) {
@@ -2012,7 +2070,7 @@ bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings, int 
         processing = processingField.toObject().toVariantMap();
         if (!AudioProcessing::validate(processing)) return false;
     }
-    settings = {gain, data.value("muted").toBool(), data.value("follow").toBool(), 0.0, auxiliary.toBool(), processing, program.toBool(true), preFader.toBool(), channelMatrix};
+    settings = {gain, data.value("muted").toBool(), data.value("follow").toBool(), 0.0, auxiliary.toBool(), processing, program.toBool(true), preFader.toBool(), channelMatrix, extraSends};
     return true;
 }
 
@@ -2053,16 +2111,51 @@ Studio::InputAudio *Studio::inputAudio(int slot)
     return input ? &input->audio : nullptr;
 }
 
-bool Studio::sendsAuxiliary(int slot, const InputAudio &settings) const
+bool Studio::sendsAuxiliary(int slot, const InputAudio &settings, int bus) const
 {
-    return settings.auxiliary && slot != auxiliaryExcludedSource_;
+    if (bus == 1)
+        return settings.auxiliary && slot != auxiliaryExcludedSource_;
+    return bus >= 2 && bus <= LiveForgeMedia::auxiliaryBusCount
+        && (settings.extraAuxiliarySends & (1 << (bus - 2)));
 }
 
-void Studio::applyAuxiliarySend(GstElement *send, int slot, const InputAudio &settings) const
+void Studio::applyAuxiliarySend(GstElement *send, int slot, const InputAudio &settings, int bus) const
 {
     const bool microphoneOffline = slot == microphoneAudioSlot && micState_ != tr("Live");
     g_object_set(send, "volume", settings.auxiliaryPreFader ? 1.0 : settings.gain,
-                 "mute", !sendsAuxiliary(slot, settings) || settings.muted || microphoneOffline, nullptr);
+                 "mute", !sendsAuxiliary(slot, settings, bus) || settings.muted || microphoneOffline, nullptr);
+}
+
+QString Studio::extraAuxiliaryBranches(const QString &tap, const QString &prefix, bool inMediaBin)
+{
+    QString graph;
+    for (int bus = 2; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+        const auto id = QString::number(bus);
+        graph += QStringLiteral("%1. ! valve name=%2_gate_%3 drop=true "
+                                 "! queue max-size-time=200000000 leaky=downstream "
+                                 "! volume name=%2_%3 mute=true ").arg(tap, prefix, id);
+        if (!inMediaBin)
+            graph += QStringLiteral("! aux_mix_%1. ").arg(id);
+    }
+    return graph;
+}
+
+void Studio::applyExtraAuxiliarySends(GstElement *bin, const QByteArray &prefix, int slot, const InputAudio &settings) const
+{
+    for (int bus = 2; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+        const auto id = QByteArray::number(bus);
+        const auto name = prefix + '_' + id;
+        auto *send = element(bin, name.constData());
+        applyAuxiliarySend(send, slot, settings, bus);
+        gst_object_unref(send);
+        const auto gateName = prefix + "_gate_" + id;
+        auto *gate = element(bin, gateName.constData());
+        const bool microphoneOffline = slot == microphoneAudioSlot && micState_ != tr("Live");
+        const bool active = sendsAuxiliary(slot, settings, bus) && !settings.muted && !microphoneOffline
+            && (settings.auxiliaryPreFader || settings.gain > 0.0);
+        g_object_set(gate, "drop", !active, nullptr);
+        gst_object_unref(gate);
+    }
 }
 
 void Studio::applyInputAudio(int slot)
@@ -2085,6 +2178,7 @@ void Studio::applyInputAudio(int slot)
         auto *aux = element(pipeline_, mic ? "aux_mic" : "aux_clip");
         applyAuxiliarySend(aux, slot, settings);
         gst_object_unref(aux);
+        applyExtraAuxiliarySends(pipeline_, mic ? "mic_send" : "clip_send", slot, settings);
     } else if (slot >= firstCamera && slot < sceneSource) {
         auto *trim = element(pipeline_, qPrintable(QStringLiteral("camera_audio_trim_%1").arg(slot - firstCamera)));
         const auto &audio = camera_[slot - firstCamera].audio;
@@ -2093,9 +2187,11 @@ void Studio::applyInputAudio(int slot)
         auto *aux = element(pipeline_, qPrintable(QStringLiteral("camera_audio_aux_%1").arg(slot - firstCamera)));
         applyAuxiliarySend(aux, slot, audio);
         gst_object_unref(aux);
+        applyExtraAuxiliarySends(pipeline_, "camera_send_" + QByteArray::number(slot - firstCamera), slot, audio);
     } else if (const auto *input = mediaInput(slot); input && input->audioTrim) {
         g_object_set(input->audioTrim, "volume", input->audio.gain, "mute", input->audio.muted, nullptr);
         applyAuxiliarySend(input->auxiliaryGain, slot, input->audio);
+        applyExtraAuxiliarySends(input->bin, "input_send", slot, input->audio);
     }
 }
 
@@ -2122,6 +2218,10 @@ GstElement *Studio::monitorTap(int slot, bool afterFader) const
         return nullptr;
     if (slot == auxiliaryMonitorSlot)
         return element(pipeline_, "aux_mix");
+    if (slot < auxiliaryMonitorSlot && slot > auxiliaryMonitorSlot - LiveForgeMedia::auxiliaryBusCount) {
+        const auto mixer = QByteArray("aux_mix_") + QByteArray::number(1 + auxiliaryMonitorSlot - slot);
+        return element(pipeline_, mixer.constData());
+    }
     if (slot == microphoneAudioSlot && mic_ && micState_ == tr("Live"))
         return element(pipeline_, afterFader ? "mic_program" : "mic_meter");
     if (slot == clipSource && clip_)
@@ -2140,6 +2240,12 @@ void Studio::listenTo(int slot, bool afterFader)
         stopListening();
     else
         startMonitor(slot, afterFader, false);
+}
+
+void Studio::listenToBus(int bus)
+{
+    if (bus >= 1 && bus <= LiveForgeMedia::auxiliaryBusCount)
+        listenTo(auxiliaryMonitorSlot - (bus - 1));
 }
 
 void Studio::listenToAuxiliary()
@@ -2495,6 +2601,7 @@ void Studio::setMicrophone(bool enabled)
         release(mic_);
         micStarting_.invalidate();
         micState_ = tr("Idle");
+        applyInputAudio(microphoneAudioSlot);
         emit statusChanged();
         return;
     }
@@ -2708,8 +2815,8 @@ void Studio::loadClip(const QUrl &url)
         return;
     }
     const bool programAudio = clipAudio_.program && !clipAudio_.follow && clipAudio_.gain > 0.0;
-    const bool auxiliaryAudio = backupRecord_.pipeline && backupRecord_.auxiliary
-        && sendsAuxiliary(clipSource, clipAudio_) && (clipAudio_.auxiliaryPreFader || clipAudio_.gain > 0.0);
+    const bool auxiliaryAudio = backupRecord_.pipeline && backupRecord_.audioBus > 0
+        && sendsAuxiliary(clipSource, clipAudio_, backupRecord_.audioBus) && (clipAudio_.auxiliaryPreFader || clipAudio_.gain > 0.0);
     if (sourceOnAir(clipSource) || (clip_ && !clipAudio_.muted && (programAudio || auxiliaryAudio))) {
         report(tr("Remove the clip from Program and recording audio before replacing it."));
         return;
@@ -3483,8 +3590,8 @@ bool Studio::checkCameraEdit(int slot)
         return false;
     }
     if (sourceOnAir(firstCamera + slot)
-        || (backupRecord_.pipeline && backupRecord_.auxiliary && camera_[slot].sound
-            && sendsAuxiliary(firstCamera + slot, camera_[slot].audio))) {
+        || (backupRecord_.pipeline && backupRecord_.audioBus > 0 && camera_[slot].sound
+            && sendsAuxiliary(firstCamera + slot, camera_[slot].audio, backupRecord_.audioBus))) {
         report(tr("Remove the camera from Program and recording audio before changing the assignment."));
         return false;
     }
@@ -3824,11 +3931,18 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     bool routingUsed = false;
     bool preFaderUsed = false;
     bool channelMatrixUsed = false;
+    bool extraSendsUsed = false;
+    QJsonArray busNames;
+    for (const auto &name : auxiliaryBusNames_)
+        busNames.append(name);
+    const bool customBusNames = std::any_of(auxiliaryBusNames_.begin(), auxiliaryBusNames_.end(),
+                                            [](const auto &name) { return !name.isEmpty(); });
     for (const auto &settings : audioSettings()) {
         const auto audio = settings.toMap();
         processingUsed = processingUsed || audio.value("processing").toMap() != AudioProcessing::defaults();
         routingUsed = routingUsed || !audio.value("program", true).toBool();
         preFaderUsed = preFaderUsed || audio.value("auxiliaryPreFader").toBool();
+        extraSendsUsed = extraSendsUsed || audio.value("extraAuxiliarySends").toInt() != 0;
         channelMatrixUsed = channelMatrixUsed
             || audio.value("channelMatrix", AudioProcessing::identityMatrix).toInt() != AudioProcessing::identityMatrix;
     }
@@ -3836,7 +3950,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     for (const auto &scene : scenes_) for (const auto &color : scene.colors) lutUsed = lutUsed || !color.lutPath.isEmpty();
     const bool extendedTransitions = !stingerPath_.isEmpty() || !overlayPreferences_.isEmpty()
         || (transitionStyle_ != "fade" && transitionStyle_ != "merge") || transitionDirection_ != "left";
-    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma || processingUsed || routingUsed || preFaderUsed || channelMatrixUsed || lutUsed || transitionStyle_ != "fade" || extendedTransitions;
+    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma || processingUsed || routingUsed || preFaderUsed || channelMatrixUsed || extraSendsUsed || customBusNames || lutUsed || transitionStyle_ != "fade" || extendedTransitions;
     int projectVersion = planned ? rundownProjectVersion : legacyProjectVersion;
     if (hasLuma)
         projectVersion = lumaProjectVersion;
@@ -3948,6 +4062,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (routingUsed) projectVersion = routingProjectVersion;
     if (preFaderUsed) projectVersion = auxiliaryTapProjectVersion;
     if (channelMatrixUsed) projectVersion = channelMatrixProjectVersion;
+    if (extraSendsUsed || customBusNames) projectVersion = auxiliaryBusesProjectVersion;
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
@@ -4011,6 +4126,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
             starts.append(Rundown::toJson(start));
         project.insert("rundown", QJsonObject{{"armed", rundownArmed_ && !disarmRundown}, {"starts", starts}});
     }
+    if (customBusNames)
+        project.insert("auxiliaryBusNames", busNames);
     if (const auto *excluded = mediaInput(auxiliaryExcludedSource_))
         project.insert("auxiliaryExcludedSource", excluded->id);
     else if (auxiliaryExcludedSource_ != noAuxiliaryExclusion)
@@ -4120,7 +4237,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > channelMatrixProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > auxiliaryBusesProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -4326,6 +4443,20 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         return -2;
     };
     selection = resolveSource(project.value("previewInputId"), selection);
+    decltype(auxiliaryBusNames_) restoredBusNames{};
+    const auto busNames = project.value("auxiliaryBusNames");
+    if (!busNames.isUndefined()) {
+        const auto names = busNames.toArray();
+        if (projectVersion < auxiliaryBusesProjectVersion || names.size() != LiveForgeMedia::auxiliaryBusCount
+            || std::any_of(names.begin(), names.end(), [](const auto &name) {
+                return !name.isString() || name.toString().size() > 48;
+            })) {
+            report(tr("Invalid auxiliary bus names."));
+            return false;
+        }
+        for (qsizetype index = 0; index < names.size(); ++index)
+            restoredBusNames[size_t(index)] = names[index].toString();
+    }
     int restoredExclusion = noAuxiliaryExclusion;
     const auto excluded = project.value("auxiliaryExcludedSource");
     if (!excluded.isUndefined()) {
@@ -4632,6 +4763,8 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     setMultiviewSources(restoredMultiview);
     setMicrophone(false);
     auxiliaryExcludedSource_ = restoredExclusion;
+    auxiliaryBusNames_ = restoredBusNames;
+    emit audioBusNamesChanged();
     clipAudio_ = restoredClip;
     masterMuted_ = restoredMasterMuted;
     masterProcessing_ = restoredProcessing;
@@ -4964,7 +5097,7 @@ QVariantMap Studio::recordingStorage(const QUrl &folder, int recordings, int pro
 
 void Studio::recordBackupTo(const QUrl &url, bool auxiliary, int profile)
 {
-    recordVideoTo(backupRecord_, url, {}, auxiliary, {}, -1, profile);
+    recordBackupBus(url, auxiliary ? 1 : 0, profile);
 }
 
 void Studio::recordIsoTo(const QUrl &url, int source, bool includeAudio, int profile)
@@ -5048,7 +5181,13 @@ bool Studio::isRecordingPathInUse(const QString &location) const
         || std::any_of(isolated_.begin(), isolated_.end(), usesLocation);
 }
 
-void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel, bool auxiliary,
+void Studio::recordBackupBus(const QUrl &url, int bus, int profile)
+{
+    if (bus >= 0 && bus <= LiveForgeMedia::auxiliaryBusCount)
+        recordVideoTo(backupRecord_, url, {}, bus, {}, -1, profile);
+}
+
+void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel, int audioBus,
                            const QString &isoAudioChannel, int source, int profile)
 {
     if (!pipeline_ || output.pipeline || !url.isLocalFile() || url.toLocalFile().isEmpty())
@@ -5088,7 +5227,7 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.location = location;
     output.source = source;
     output.sourceAudio = !isoAudioChannel.isEmpty();
-    output.auxiliary = auxiliary;
+    output.audioBus = audioBus;
     output.recordingProfile = profile;
     output.videoStats = std::make_unique<RecordingVideoStats>();
     output.timelinePath = directory.absoluteFilePath(timelineFile);
@@ -5097,7 +5236,7 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.timelineStop = GST_CLOCK_TIME_NONE;
     output.timelineSegments = {};
     output.timelineWarning = false;
-    startOutput(output, true, location, isoChannel, auxiliary, isoAudioChannel);
+    startOutput(output, true, location, isoChannel, audioBus, isoAudioChannel);
 }
 
 void Studio::startStream(const QString &server, const QString &key, bool reconnect)
@@ -5183,7 +5322,7 @@ void Studio::sendSrtMode(const QString &url, const QString &requestedMode)
 }
 
 void Studio::startOutput(Output &output, bool recording, const QString &destination,
-                         const QString &isoChannel, bool auxiliary, const QString &isoAudioChannel)
+                         const QString &isoChannel, int audioBus, const QString &isoAudioChannel)
 {
     const bool srt = &output == &srt_;
     const int route = programRoute(output);
@@ -5354,7 +5493,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             output.timelineOrigin = now;
         const auto audioDelay = GstClockTime(programAudioDelayMs_) * GST_MSECOND;
         if (!relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
-                          auxiliary, output.recordingProfile, !srt || !srtListener_, audioDelay)) {
+                          audioBus, output.recordingProfile, !srt || !srtListener_, audioDelay)) {
             releaseOutput(output);
             if (&output == &stream_)
                 streamUrl_.clear();
@@ -5713,7 +5852,7 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
         return;
     const auto audioRoute = output.source >= 0
         ? (output.sourceAudio ? QStringLiteral("source") : QStringLiteral("none"))
-        : (output.auxiliary ? QStringLiteral("aux1") : QStringLiteral("program"));
+        : (output.audioBus > 0 ? QStringLiteral("aux%1").arg(output.audioBus) : QStringLiteral("program"));
     const auto &profile = ::recordingProfiles[output.recordingProfile];
     const QJsonObject videoInfo{
         {"width", profile.width}, {"height", profile.height}, {"fps", outputFramesPerSecond},

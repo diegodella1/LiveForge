@@ -13,7 +13,7 @@
 class ProgramRelay {
 public:
     void attach(GstElement *program);
-    bool start(int slot, GstElement *destination, GstClockTime origin, bool auxiliary, int profile,
+    bool start(int slot, GstElement *destination, GstClockTime origin, int audioBus, int profile,
                bool receiverReady, GstClockTime audioDelay);
     void setReceiverReady(int slot, bool ready);
     void stop(int slot, bool drain);
@@ -26,7 +26,7 @@ private:
         GstClockTime origin = 0;
         GstClockTime firstVideoPts = GST_CLOCK_TIME_NONE;
         int profile = -1;
-        bool auxiliary = false;
+        int audioBus = 0;
         bool receiverReady = true;
         GstClockTime audioDelay = 0;
         bool needsKeyframe = true;
@@ -43,7 +43,7 @@ private:
         bool requestKeyframe = false;
     };
 
-    enum class Track { RawVideo, EncodedVideo, ProgramAudio, AuxiliaryAudio };
+    enum class Track { RawVideo, EncodedVideo, Audio };
     bool prepareEncoder(int profile);
     GstFlowReturn forward(GstAppSink *sink, Track track, int profile = -1);
     void forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts);

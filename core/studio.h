@@ -57,6 +57,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList mediaInputs READ mediaInputs NOTIFY mediaInputsChanged)
     Q_PROPERTY(QVariantList cameraInputs READ cameraInputs NOTIFY cameraInputsChanged)
     Q_PROPERTY(QVariantList audioChannels READ audioChannels NOTIFY audioChannelsChanged)
+    Q_PROPERTY(QStringList audioBusNames READ audioBusNames NOTIFY audioBusNamesChanged)
     Q_PROPERTY(QVariantMap audioSettings READ audioSettings NOTIFY audioSettingsChanged)
     Q_PROPERTY(QVariantMap audioProcessingReduction READ audioProcessingReduction NOTIFY meterChanged)
     Q_PROPERTY(double masterGain READ masterGain WRITE setGain NOTIFY audioSettingsChanged)
@@ -144,6 +145,7 @@ public:
     QVariantList mediaInputs() const;
     QVariantList cameraInputs() const;
     QVariantList audioChannels() const;
+    QStringList audioBusNames() const;
     QVariantMap audioSettings() const;
     QVariantMap audioProcessingReduction() const;
     Q_INVOKABLE bool configureAudioProcessing(int slot, const QVariantMap &changes);
@@ -175,7 +177,7 @@ public:
     QString monitorState() const { return monitorState_; }
     int monitorSource() const { return monitorSource_; }
     bool monitorAfterFader() const { return monitorAfterFader_; }
-    bool monitorAuxiliary() const { return monitorSource_ == auxiliaryMonitorSlot; }
+    bool monitorAuxiliary() const { return monitorSource_ <= auxiliaryMonitorSlot && monitorSource_ > auxiliaryMonitorSlot - LiveForgeMedia::auxiliaryBusCount; }
     qreal monitorPeak() const { return monitorPeak_; }
     double monitorVolume() const { return monitorVolume_; }
     QString monitorOutputName() const;
@@ -358,6 +360,10 @@ public:
     Q_INVOKABLE void configureInputAudio(int slot, double gain, bool muted, bool follow);
     Q_INVOKABLE void setProgramSend(int slot, bool enabled);
     Q_INVOKABLE void setAuxiliarySend(int slot, bool enabled);
+    Q_INVOKABLE void setBusSend(int slot, int bus, bool enabled);
+    Q_INVOKABLE void listenToBus(int bus);
+    Q_INVOKABLE void renameAudioBus(int bus, const QString &name);
+    Q_INVOKABLE void recordBackupBus(const QUrl &url, int bus, int profile);
     Q_INVOKABLE void setAuxiliaryPreFader(int slot, bool enabled);
     Q_INVOKABLE void setInputChannelRoute(int slot, int route, bool enabled);
     Q_INVOKABLE void setAuxiliaryExcludedSource(int slot);
@@ -416,6 +422,7 @@ signals:
     void desktopTargetRequested(const QString &inputId, const QVariantList &targets);
     void cameraInputsChanged();
     void audioChannelsChanged();
+    void audioBusNamesChanged();
     void statusChanged();
     void meterChanged();
     void audioSettingsChanged();
@@ -603,17 +610,21 @@ private:
         bool program = true;
         bool auxiliaryPreFader = false;
         int channelMatrix = AudioProcessing::identityMatrix;
+        int extraAuxiliarySends = 0;
     };
 
     static constexpr int microphoneAudioSlot = -1;
     static constexpr int noAuxiliaryExclusion = -2;
     static constexpr int auxiliaryMonitorSlot = -3;
     int auxiliaryExcludedSource_ = noAuxiliaryExclusion;
+    std::array<QString, LiveForgeMedia::auxiliaryBusCount> auxiliaryBusNames_{};
     static QVariantMap audioValues(const InputAudio &settings);
     static bool readAudioValues(const QJsonValue &value, InputAudio &settings, int projectVersion);
     InputAudio *inputAudio(int slot);
-    bool sendsAuxiliary(int slot, const InputAudio &settings) const;
-    void applyAuxiliarySend(GstElement *send, int slot, const InputAudio &settings) const;
+    bool sendsAuxiliary(int slot, const InputAudio &settings, int bus = 1) const;
+    void applyAuxiliarySend(GstElement *send, int slot, const InputAudio &settings, int bus = 1) const;
+    void applyExtraAuxiliarySends(GstElement *bin, const QByteArray &prefix, int slot, const InputAudio &settings) const;
+    static QString extraAuxiliaryBranches(const QString &tap, const QString &prefix, bool inMediaBin = false);
     void applyInputAudio(int slot);
     GstElement *audioProcessor(int slot) const;
     void applyAudioProcessing(int slot);
@@ -681,7 +692,7 @@ private:
         std::unique_ptr<MediaInput> replacement;
         QElapsedTimer replacementStarted;
         // Program, Preview, the scene branches, then Program and Aux audio.
-        std::array<InputLink, 4 + sceneSlots.size() * sceneBranchCount> links{};
+        std::array<InputLink, 3 + LiveForgeMedia::auxiliaryBusCount + sceneSlots.size() * sceneBranchCount> links{};
     };
 
     static constexpr int firstMediaSlot = 8;
@@ -749,7 +760,7 @@ private:
         QElapsedTimer opening;
         int source = -1;
         bool sourceAudio = false;
-        bool auxiliary = false;
+        int audioBus = 0;
         int recordingProfile = 0;
         std::unique_ptr<RecordingVideoStats> videoStats;
         QString timelinePath;
@@ -768,9 +779,9 @@ private:
     void updateTransitionPad(GstPad *pad, int source, double amount);
     void report(const QString &notice);
     void recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel = {},
-                       bool auxiliary = false, const QString &isoAudioChannel = {}, int source = -1, int profile = 0);
+                       int audioBus = 0, const QString &isoAudioChannel = {}, int source = -1, int profile = 0);
     void startOutput(Output &output, bool recording, const QString &destination,
-                     const QString &isoChannel = {}, bool auxiliary = false, const QString &isoAudioChannel = {});
+                     const QString &isoChannel = {}, int audioBus = 0, const QString &isoAudioChannel = {});
     void pollRecording(Output &output);
     void updateRecordingSegment(Output &output, const GstStructure *message, bool opened);
     void writeRecordingTimeline(Output &output, const QString &state);

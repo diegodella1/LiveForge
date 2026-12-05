@@ -332,6 +332,8 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.configureInputAudio(second,.5,false,false);
     studio.setAuxiliarySend(first,true); studio.setAuxiliarySend(second,true); studio.setAuxiliaryExcludedSource(first);
     const auto project=QUrl::fromLocalFile(out.filePath("mix.liveforge"));
+    studio.setBusSend(first, 7, true);
+    studio.renameAudioBus(7, QStringLiteral("Production return"));
     studio.setProgramSend(second, false);
     studio.setAuxiliaryPreFader(second, true);
     studio.setInputChannelRoute(second, 2, true);
@@ -341,6 +343,8 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.setAuxiliaryPreFader(second, false);
     studio.setInputChannelRoute(second, 2, false);
     studio.setInputChannelRoute(second, 3, true);
+    studio.setBusSend(first, 7, false);
+    studio.renameAudioBus(7, {});
     studio.openProject(project);
     const auto restored = studio.audioSettings().value(QString::number(second)).toMap();
     if (!check(restored.value("auxiliary").toBool() && !restored.value("program", true).toBool()
@@ -353,9 +357,10 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     if (!check(studio.auxiliaryExcludedSource()==first && studio.audioSettings().value(QString::number(second)).toMap().value("gain").toDouble()==.5,"audio routing project restore")) return false;
     studio.select(first); studio.take();
     if (!check(wait([&]{return studio.audioLevels().value(QString::number(first)).toDouble()>.2 && studio.audioLevels().value(QString::number(second)).toDouble()>.2;},6000),"both source meters")) return false;
-    const auto recordPhase=[&](int phase){
+    if (!check(studio.audioBusNames().value(7) == QStringLiteral("Production return"), "Aux 7 name restored")) return false;
+    const auto recordPhase=[&](int phase, int bus = 1){
         studio.recordTo(QUrl::fromLocalFile(out.filePath(QStringLiteral("mix-%1.mkv").arg(phase))));
-        studio.recordBackupTo(QUrl::fromLocalFile(out.filePath(QStringLiteral("aux-%1.mkv").arg(phase))),true,0);
+        studio.recordBackupBus(QUrl::fromLocalFile(out.filePath(QStringLiteral("aux-%1.mkv").arg(phase))), bus, 0);
         if (!wait([&]{return studio.recordState()=="Recording" && studio.backupRecordState()=="Recording";},7000)) return false;
         hold(1500); studio.stopRecording(); studio.stopBackupRecording();
         return wait([&]{return studio.recordState()=="Idle" && studio.backupRecordState()=="Idle";},9000);
@@ -379,5 +384,6 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.setAuxiliaryPreFader(second, true);
     studio.configureInputAudio(second, 0.0, false, false);
     studio.setInputChannelRoute(second, 3, false);
-    return check(recordPhase(5), "pre-fader Aux 1 sends only left audio at zero source fader");
+    if (!check(recordPhase(5), "pre-fader Aux 1 sends only left audio at zero source fader")) return false;
+    return check(recordPhase(6, 7), "Recorder B takes restored Aux 7 route");
 }

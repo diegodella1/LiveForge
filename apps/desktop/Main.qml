@@ -1442,7 +1442,7 @@ ApplicationWindow {
             ActionButton {
                 compact: true
                 text: studio.monitorState === "Listening" || studio.monitorState === "Starting"
-                      ? (studio.monitorAuxiliary ? "Audio · Aux 1" : studio.monitorAfterFader ? "Audio · AFL" : "Audio · PFL") :
+                      ? (studio.monitorAuxiliary ? "Audio · " + studio.audioBusNames[-studio.monitorSource - 2] : studio.monitorAfterFader ? "Audio · AFL" : "Audio · PFL") :
                       studio.microphoneState === "Live" ? "Audio · Mic live" :
                       studio.microphoneState === "Starting" ? "Audio · Starting" : "Audio…"
                 accent: studio.microphoneState === "Live"
@@ -4618,16 +4618,66 @@ ApplicationWindow {
         id: audioBusPanel
         objectName: "liveforgeAudioBusManager"
         title: "Audio buses"
-        width: 810
-        minimumWidth: 700
+        width: 1080
+        minimumWidth: 960
         panelContent: ColumnLayout {
             spacing: 6
             RowLayout {
                 Layout.fillWidth: true
+                ComboBox {
+                    id: selectedAux
+                    Layout.preferredWidth: 170
+                    model: studio.audioBusNames.slice(1)
+                    Accessible.name: "Auxiliary bus"
+                }
+                EditorField {
+                    id: busName
+                    Layout.fillWidth: true
+                    maximumLength: 48
+                    placeholderText: "Rename selected bus"
+                    Accessible.name: "Name for selected auxiliary bus"
+                    onAccepted: {
+                        studio.renameAudioBus(selectedAux.currentIndex + 1, text)
+                        clear()
+                    }
+                }
+                ActionButton {
+                    compact: true
+                    text: "Rename"
+                    onClicked: {
+                        studio.renameAudioBus(selectedAux.currentIndex + 1, busName.text)
+                        busName.clear()
+                    }
+                }
+                ActionButton {
+                    compact: true
+                    readonly property bool listening: studio.monitorSource === -3 - selectedAux.currentIndex
+                    accent: listening
+                    text: listening ? "Stop listening" : "Listen"
+                    onClicked: studio.listenToBus(selectedAux.currentIndex + 1)
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
                 Label { text: "Source"; Layout.fillWidth: true; font.bold: true }
                 Label { text: "Program"; Layout.preferredWidth: 88; font.bold: true }
-                Label { text: "Aux 1"; Layout.preferredWidth: 68; font.bold: true }
-                Label { text: "Aux 1 tap"; Layout.preferredWidth: 142; font.bold: true }
+                RowLayout {
+                    spacing: 0
+                    Repeater {
+                        model: studio.audioBusNames.length - 1
+                        delegate: Label {
+                            required property int index
+                            Layout.preferredWidth: 47
+                            text: String(index + 1)
+                            font.bold: true
+                            horizontalAlignment: Text.AlignHCenter
+                            HoverHandler { id: busHeaderHover }
+                            ToolTip.visible: busHeaderHover.hovered
+                            ToolTip.text: studio.audioBusNames[index + 1]
+                        }
+                    }
+                }
+                Label { text: "Aux tap"; Layout.preferredWidth: 142; font.bold: true }
                 RowLayout {
                     spacing: 0
                     Repeater {
@@ -4657,18 +4707,29 @@ ApplicationWindow {
                         Accessible.name: "Send " + sendRow.modelData.name + " to Program"
                         onToggled: studio.setProgramSend(sendRow.modelData.slot, checked)
                     }
-                    CheckBox {
-                        Layout.preferredWidth: 68
-                        checked: sendRow.settings.auxiliary === true
-                        Accessible.name: "Send " + sendRow.modelData.name + " to Aux 1"
-                        onToggled: studio.setAuxiliarySend(sendRow.modelData.slot, checked)
+                    RowLayout {
+                        spacing: 0
+                        Repeater {
+                            model: studio.audioBusNames.length - 1
+                            delegate: CheckBox {
+                                required property int index
+                                Layout.preferredWidth: 47
+                                leftPadding: 8
+                                checked: index === 0 ? sendRow.settings.auxiliary === true
+                                    : ((sendRow.settings.extraAuxiliarySends ?? 0) & (1 << (index - 1))) !== 0
+                                Accessible.name: "Send " + sendRow.modelData.name + " to " + studio.audioBusNames[index + 1]
+                                ToolTip.visible: hovered
+                                ToolTip.text: studio.audioBusNames[index + 1]
+                                onToggled: studio.setBusSend(sendRow.modelData.slot, index + 1, checked)
+                            }
+                        }
                     }
                     ComboBox {
                         Layout.preferredWidth: 142
-                        enabled: sendRow.settings.auxiliary === true
+                        enabled: sendRow.settings.auxiliary === true || !!sendRow.settings.extraAuxiliarySends
                         model: ["Post-fader", "Pre-fader"]
                         currentIndex: sendRow.settings.auxiliaryPreFader ? 1 : 0
-                        Accessible.name: "Aux 1 fader mode for " + sendRow.modelData.name
+                        Accessible.name: "Aux fader mode for " + sendRow.modelData.name
                         onActivated: studio.setAuxiliaryPreFader(sendRow.modelData.slot, currentIndex === 1)
                     }
                     RowLayout {
@@ -4853,8 +4914,8 @@ ApplicationWindow {
                 }
                 ActionButton {
                     compact: true
-                    accent: studio.monitorAuxiliary
-                    text: accent ? "Stop Aux 1 monitor" : "Listen to Aux 1"
+                    accent: studio.monitorSource === -3
+                    text: (accent ? "Stop listening to " : "Listen to ") + studio.audioBusNames[1]
                     onClicked: studio.listenToAuxiliary()
                 }
                 Item { Layout.fillWidth: true }
@@ -5075,7 +5136,7 @@ ApplicationWindow {
             ComboBox {
                 id: backupAudio
                 Layout.fillWidth: true
-                model: ["Program mix", "Aux 1"]
+                model: studio.audioBusNames
                 Accessible.name: "Recorder B audio bus"
             }
             Label {
@@ -5103,9 +5164,11 @@ ApplicationWindow {
         defaultSuffix: "mkv"
         nameFilters: ["Matroska video (*.mkv)"]
         onAccepted: {
-            studio.auxiliaryClip = backupClip.checked
-            studio.auxiliaryMic = backupMic.checked
-            studio.recordBackupTo(selectedFile, backupAudio.currentIndex === 1, backupProfile.currentIndex)
+            if (backupAudio.currentIndex === 1) {
+                studio.auxiliaryClip = backupClip.checked
+                studio.auxiliaryMic = backupMic.checked
+            }
+            studio.recordBackupBus(selectedFile, backupAudio.currentIndex, backupProfile.currentIndex)
         }
     }
     Dialog {

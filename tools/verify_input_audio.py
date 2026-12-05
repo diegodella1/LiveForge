@@ -2,6 +2,7 @@
 """Measure independent audio levels and follow-video in a Program recording."""
 import argparse
 from array import array
+import json
 import math
 import os
 from pathlib import Path
@@ -17,10 +18,13 @@ def tone(file, color, frequency):
 
 
 def levels(file, second, frequencies=(600, 1000), channel=None):
-    select = [] if channel is None else ["-af", f"pan=mono|c0=c{channel}"]
-    pcm = run("ffmpeg", "-v", "error", "-i", str(file), "-ss", str(second), "-t", "0.2",
-              "-vn", *select, "-ar", "48000", "-ac", "1", "-f", "s16le", "-",
-              stdout=subprocess.PIPE).stdout
+    # Routing is measured inside decoded audio. The A/V and timeline checks
+    # cover startup timestamps and gaps separately.
+    filters = [f"atrim=start_sample={round(second * 48000)}:end_sample={round(second * 48000) + 9600}"]
+    if channel is not None:
+        filters.append(f"pan=mono|c0=c{channel}")
+    pcm = run("ffmpeg", "-v", "error", "-i", str(file), "-vn", "-af", ",".join(filters),
+              "-ar", "48000", "-ac", "1", "-f", "s16le", "-", stdout=subprocess.PIPE).stdout
     return tone_levels(pcm, frequencies)
 
 
@@ -70,6 +74,10 @@ def verify(binary, directory):
     pre_excluded, pre_tone = levels(pre_fader_recording, 0.8, channel=0)
     assert max(levels(pre_fader_recording, 0.8, channel=1)) < first * 0.05
     assert pre_excluded < first * 0.05 and 0.85 < pre_tone / first < 1.15, (pre_excluded, pre_tone)
+    aux_seven, leaked_aux_one = levels(directory / "aux-6-00000.mkv", 0.8)
+    assert 0.18 < aux_seven / first < 0.32 and leaked_aux_one < second * 0.05, (aux_seven, leaked_aux_one)
+    timeline = json.loads((directory / "aux-6.timeline.json").read_text())
+    assert timeline["audio"] == "aux7", timeline["audio"]
     print(f"PASS independent gain, mute, meters, follow, PFL/AFL, Aux 1 mix-minus and project reload; 600/1000 Hz "
           f"amplitudes: {first:.1f}/{second:.1f}, {red_only:.1f}/{muted:.1f}, "
           f"{reduced:.1f}/{restored:.1f}, {faded:.1f}/{still_on:.1f}")

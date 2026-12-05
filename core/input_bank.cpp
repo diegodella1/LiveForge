@@ -300,8 +300,7 @@ bool Studio::mediaInputOnAir(const MediaInput &input) const
     return sourceOnAir(input.slot) || (sendingAudio && input.audio.program && !input.audio.follow
         && !input.audio.muted && input.audio.gain > 0.0)
         || (sendingAudio && !input.audio.muted && (input.audio.auxiliaryPreFader || input.audio.gain > 0.0)
-            && sendsAuxiliary(input.slot, input.audio) && backupRecord_.pipeline
-            && backupRecord_.auxiliary);
+            && sendsAuxiliary(input.slot, input.audio, backupRecord_.audioBus) && backupRecord_.pipeline);
 }
 
 Studio::MediaInput *Studio::mediaInput(int slot) const
@@ -355,6 +354,7 @@ bool Studio::attachMediaInput(MediaInput &input)
     ).arg(videoChannel, QString::fromLatin1(input.hasAlpha() ? imageVideo : LiveForgeMedia::video),
           audioChannel, QString::fromLatin1(LiveForgeMedia::audio),
           input.network ? QStringLiteral("1000000000") : QStringLiteral("18446744073709551615"), QString::number(input.slot));
+    graph += extraAuxiliaryBranches("audio_tap", "input_send", true);
     graph += thumbnailBranch(QStringLiteral("image"), QString::number(input.slot));
 
     QStringList outputs{"main_out", "preview_out"};
@@ -388,6 +388,11 @@ bool Studio::attachMediaInput(MediaInput &input)
     outputs.append("aux_out");
     targets.append("aux_mix");
     gates.append(QString{});
+    for (int bus = 2; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+        outputs.append(QStringLiteral("input_send_%1").arg(bus));
+        targets.append(QStringLiteral("aux_mix_%1").arg(bus));
+        gates.append(QString{});
+    }
 
     GError *error = nullptr;
     auto *bin = gst_parse_bin_from_description(graph.toUtf8().constData(), FALSE, &error);
@@ -446,6 +451,7 @@ bool Studio::attachMediaInput(MediaInput &input)
     input.auxiliaryGain = gst_bin_get_by_name(GST_BIN(bin), "auxiliary_gain");
     g_object_set(input.audioTrim, "volume", input.audio.gain, "mute", input.audio.muted, nullptr);
     applyAuxiliarySend(input.auxiliaryGain, input.slot, input.audio);
+    applyExtraAuxiliarySends(bin, "input_send", input.slot, input.audio);
     if (!gst_element_sync_state_with_parent(bin)) {
         detachMediaInput(input);
         return false;

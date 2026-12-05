@@ -33,11 +33,21 @@ void ProgramRelay::attach(GstElement *program)
         return static_cast<ProgramRelay *>(data)->forward(sink, Track::RawVideo);
     });
     attachTap("program_audio_tap", +[](GstAppSink *sink, gpointer data) {
-        return static_cast<ProgramRelay *>(data)->forward(sink, Track::ProgramAudio);
+        return static_cast<ProgramRelay *>(data)->forward(sink, Track::Audio, 0);
     });
     attachTap("aux_audio_tap", +[](GstAppSink *sink, gpointer data) {
-        return static_cast<ProgramRelay *>(data)->forward(sink, Track::AuxiliaryAudio);
+        return static_cast<ProgramRelay *>(data)->forward(sink, Track::Audio, 1);
     });
+    for (int bus = 2; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+        const auto name = QByteArray("aux_audio_tap_") + QByteArray::number(bus);
+        auto *sink = GST_APP_SINK(gst_bin_get_by_name(GST_BIN(program), name.constData()));
+        g_object_set_data(G_OBJECT(sink), "liveforge-bus", GINT_TO_POINTER(bus));
+        attachTap(name.constData(), +[](GstAppSink *sample, gpointer data) {
+            const int bus = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(sample), "liveforge-bus"));
+            return static_cast<ProgramRelay *>(data)->forward(sample, Track::Audio, bus);
+        });
+        gst_object_unref(sink);
+    }
 }
 
 bool ProgramRelay::prepareEncoder(int profile)
@@ -90,7 +100,7 @@ bool ProgramRelay::prepareEncoder(int profile)
     return true;
 }
 
-bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin, bool auxiliary, int profile,
+bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin, int audioBus, int profile,
                          bool receiverReady, GstClockTime audioDelay)
 {
     if (!prepareEncoder(profile))
@@ -101,7 +111,7 @@ bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin,
     gst_app_src_set_max_buffers(video, videoQueueLimit);
     {
         std::lock_guard lock(mutex_);
-        routes_[slot] = {video, audio, origin, GST_CLOCK_TIME_NONE, profile, auxiliary, receiverReady, audioDelay};
+        routes_[slot] = {video, audio, origin, GST_CLOCK_TIME_NONE, profile, audioBus, receiverReady, audioDelay};
         auto &encoder = encoders_[profile];
         if (!GST_CLOCK_TIME_IS_VALID(encoder.startPts))
             encoder.startPts = origin;
@@ -278,7 +288,7 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
                     if (track == Track::EncodedVideo) {
                         if (route.profile == profile)
                             forwardEncoded(route, buffer, pts, dts);
-                    } else if (route.auxiliary == (track == Track::AuxiliaryAudio)) {
+                    } else if (route.audioBus == profile) {
                         forwardAudio(route, buffer, pts, dts);
                     }
                 }
