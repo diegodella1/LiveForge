@@ -22,6 +22,8 @@ El instalador Windows de `9f408b0` repitió con éxito esos chequeos de paquete 
 
 En CI de `1878806` pasaron la escena anidada y la matriz estéreo en ambos sistemas. Ubuntu pasó la alineación del destello y falló por nivel de audio bajo en el ISO. Multiview volvió a perder una miniatura por un error interno del flujo. Retomar esas dos fallas en Ubuntu con los logs de la corrida 45. El instalador Windows de `1878806` pasó instalación, grabación, actualización y desinstalación. [CI de Ubuntu](https://github.com/diegodella1/LiveForge/actions/runs/47576973339/job/145852416164) [Instalador Windows de `1878806`](https://github.com/diegodella1/LiveForge/actions/runs/47576973339/artifacts/15957570317)
 
+`5b87e5f` conserva el playhead de las fuentes grabadas por un ISO al hacer Take y normaliza la imagen con alfa al formato de Preview. Compiló en Omarchy. La corrida 46 verifica ambas correcciones y conserva las grabaciones sintéticas de las regresiones de ISO y escenas para diagnóstico. Cuando termine el banco de dos horas, `tools/verify_sync.py --analyze-only` permite medir la grabación existente con los parámetros originales y generar un informe incluso si falla la continuidad entre segmentos. [CI de `5b87e5f`](https://github.com/diegodella1/LiveForge/actions/runs/47578411125)
+
 ## Secuencia de trabajo
 
 | Hito | Trabajo sin equipos | Aceptación pendiente de acceso |

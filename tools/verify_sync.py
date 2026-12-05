@@ -66,11 +66,16 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
     delay_options = ["--program-audio-delay", str(audio_delay_ms)] if audio_delay_ms else []
     run(str(binary.resolve()), "--smoke", str(seconds), "--record", str(directory / "sync.mkv"),
         "--clip", str(clip), *iso_options, *delay_options, env=env, timeout=seconds + 25)
+    return analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms)
+
+
+def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms):
     segments = sorted(directory.glob("sync-*.mkv"))
     if not segments:
         raise RuntimeError("No Program recording")
     manifest = directory / "sync.timeline.json"
     metadata = None
+    marker_gaps_ms = []
     if manifest.exists():
         metadata = json.loads(manifest.read_text())
         assert metadata["state"] == "closed", metadata
@@ -79,7 +84,7 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
         assert all(0 <= segment["start_ns"] < segment["end_ns"] for segment in markers), markers
         for before, after in zip(markers, markers[1:]):
             assert before["start_ns"] < after["start_ns"], markers
-            assert abs(before["end_ns"] - after["start_ns"]) < 100_000_000, markers
+            marker_gaps_ms.append((after["start_ns"] - before["end_ns"]) / 1_000_000)
     listing = directory / "segments.ffconcat"
     listing.write_text("ffconcat version 1.0\n" + "".join(f"file {path.name}\n" for path in segments))
     source = ["-f", "concat", "-i", str(listing)]
@@ -91,16 +96,26 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
              if event == "end" and next_event == "start"]
     offsets, unmatched_flashes, unmatched_beeps = match_events(flashes, beeps, min(period / 2, 0.5))
     expected = 1 + int((seconds - first_pulse - 3) // period)
+    absolute_offsets = sorted(map(abs, offsets))
+    p95_index = (95 * len(absolute_offsets) + 99) // 100 - 1
     result = {"seconds": seconds, "period": period, "segments": len(segments), "program_audio_delay_ms": audio_delay_ms,
               "first_pulse_seconds": first_pulse,
               "flashes": len(flashes), "beeps": len(beeps), "expected_at_least": expected,
               "unmatched_video_seconds": unmatched_flashes, "unmatched_audio_seconds": unmatched_beeps,
-              "audio_minus_video_ms": offsets}
+              "audio_minus_video_ms": offsets,
+              "absolute_av_offset_p95_ms": absolute_offsets[p95_index] if offsets else None,
+              "absolute_av_offset_max_ms": absolute_offsets[-1] if offsets else None,
+              "program_segment_marker_gaps_ms": marker_gaps_ms}
+    if metadata:
+        result["program_video"] = metadata.get("video", {})
+        result["program_video_tail_gap_ns"] = metadata.get("video_tail_gap_ns")
     iso_missing = []
     if compare_iso:
         iso = json.loads((directory / "clip-iso.timeline.json").read_text())
         if not metadata or iso["clock_id"] != metadata["clock_id"] or iso["state"] != "closed":
             raise RuntimeError("Program and ISO did not finalize on the same recording clock")
+        result["iso_video"] = iso.get("video", {})
+        result["iso_video_tail_gap_ns"] = iso.get("video_tail_gap_ns")
         delay = (iso["offset_ns"] - metadata["offset_ns"]) / 1e9
         iso_frames = sorted(delay + frame for marker in iso["segments"] for frame in
                             white_frames(["-copyts", "-i", str(directory / marker["file"])]))
@@ -112,6 +127,8 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
             beep for beep in unmatched_beeps if any(abs(flash - beep) <= 0.5 for flash in iso_flashes)
         ]
     (directory / "sync-report.json").write_text(json.dumps(result, indent=2) + "\n")
+    if any(abs(gap) >= 100 for gap in marker_gaps_ms):
+        raise RuntimeError(f"Program segment marker gap or overlap reached 100 ms in {directory / 'sync-report.json'}")
     if len(offsets) < expected or unmatched_flashes or unmatched_beeps or iso_missing:
         raise RuntimeError(f"Unpaired or missing events in {directory / 'sync-report.json'}")
     print(f"A/V across {len(offsets)} events: {min(offsets):+.1f} to {max(offsets):+.1f} ms")
@@ -120,7 +137,7 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
+    parser.add_argument("binary", type=Path, nargs="?")
     parser.add_argument("directory", type=Path)
     parser.add_argument("--seconds", type=int, default=9)
     parser.add_argument("--period", type=int, default=10)
@@ -131,6 +148,7 @@ if __name__ == "__main__":
     parser.add_argument("--compare-iso", action="store_true",
                         help="Record the input in parallel to locate flashes missing from Program.")
     parser.add_argument("--fixture", type=Path, help="Reuse a generated clip with the same duration and pulse settings.")
+    parser.add_argument("--analyze-only", action="store_true", help="Analyze recordings already saved in the directory.")
     args = parser.parse_args()
     if not 9 <= args.seconds <= 7200 or args.period < 2:
         parser.error("duration must be 9–7200 seconds and period at least 2 seconds")
@@ -140,6 +158,12 @@ if __name__ == "__main__":
         parser.error("Program audio delay must be between 0 and 500 ms")
     if args.fixture is not None and not args.fixture.is_file():
         parser.error("the fixture file does not exist")
-    offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse,
-                     args.compare_iso, args.program_audio_delay, args.fixture)
+    if args.analyze_only:
+        offsets = analyze(args.directory.resolve(), args.seconds, args.period, args.first_pulse,
+                          args.compare_iso, args.program_audio_delay)
+    else:
+        if args.binary is None:
+            parser.error("a LiveForge binary is required to record a session")
+        offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse,
+                         args.compare_iso, args.program_audio_delay, args.fixture)
     raise SystemExit(max(map(abs, offsets)) > args.tolerance_ms)
