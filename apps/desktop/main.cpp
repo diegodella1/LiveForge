@@ -2728,7 +2728,7 @@ int main(int argc, char **argv)
             if (auto *panel = root->findChild<QObject *>(QStringLiteral("liveforgeInputList")))
                 panel->setProperty("slot", listSlot);
         }
-        for (const auto &name : {"liveforgeMediaLibrary", "liveforgeAudioMixer", "liveforgeAudioBusManager", "liveforgePlaylist", "liveforgeOverlayDesk",
+        for (const auto &name : {"liveforgeMediaLibrary", "liveforgeAudioMixer", "liveforgeAudioBusManager", "liveforgeBusDeviceOutputs", "liveforgePlaylist", "liveforgeOverlayDesk",
                                  "liveforgeInputFraming", "liveforgeBrowserInteraction", "liveforgeInputList", "liveforgeInputCanvas", "liveforgeStreamSettings", "liveforgeAudioProcessing"}) {
             auto *panel = root->findChild<QQuickWindow *>(QString::fromLatin1(name));
             if (!panel || panel->modality() != Qt::NonModal || !QMetaObject::invokeMethod(panel, "open"))

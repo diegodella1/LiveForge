@@ -359,6 +359,7 @@ Studio::~Studio()
     closeStinger();
     watchInput(-1);
     closeGuestReturns();
+    closeBusDeviceRoutes();
     closeMonitor(QStringLiteral("Idle"));
     timer_.stop();
     rundownTimer_.stop();
@@ -392,6 +393,8 @@ Studio::~Studio()
     for (auto *device : monitorOutputs_)
         gst_object_unref(device);
     for (auto *device : guestOutputs_)
+        gst_object_unref(device);
+    for (auto *device : busDevices_)
         gst_object_unref(device);
     if (monitorOutput_)
         gst_object_unref(monitorOutput_);
@@ -2333,6 +2336,104 @@ void Studio::selectMonitorOutput(int index)
     emit monitorChanged();
 }
 
+QStringList Studio::busOutputDevices()
+{
+    return audioDeviceLabels("Audio/Sink", busDevices_, {}).mid(1);
+}
+
+QVariantList Studio::busDeviceRoutes() const
+{
+    QVariantList results;
+    for (const auto &route : busOutputs_) {
+        QString state;
+        switch (route.output.state()) {
+        case GuestReturn::State::Idle: state = tr("Idle"); break;
+        case GuestReturn::State::Starting: state = tr("Starting"); break;
+        case GuestReturn::State::Sending: state = tr("Sending"); break;
+        case GuestReturn::State::Error: state = tr("Error"); break;
+        }
+        results.append(QVariantMap{{"active", route.output.active()}, {"state", state}, {"device", route.deviceName}});
+    }
+    return results;
+}
+
+void Studio::startBusDeviceRoute(int bus, int device)
+{
+    if (device >= 0 && device < busDevices_.size())
+        startBusDeviceRoute(bus, busDevices_[device], {});
+}
+
+bool Studio::probeBusDeviceRoute(int bus, const QString &path)
+{
+    return startBusDeviceRoute(bus, nullptr, path);
+}
+
+bool Studio::startBusDeviceRoute(int bus, GstDevice *device, const QString &probePath)
+{
+    if (!pipeline_ || bus < 0 || bus >= int(busOutputs_.size()))
+        return false;
+    auto &route = busOutputs_[bus];
+    if (route.output.active())
+        return false;
+    const auto name = device ? gstDeviceLabel(device) : probePath;
+    const auto usesOutput = [&name](const auto &other) {
+        return other.output.active() && other.deviceName == name;
+    };
+    if (std::any_of(busOutputs_.begin(), busOutputs_.end(), usesOutput)
+        || std::any_of(guestRoutes_.begin(), guestRoutes_.end(), usesOutput)) {
+        report(tr("Choose an output device that is not already in use by a bus or guest return."));
+        return false;
+    }
+
+    route.deviceName = name;
+    auto *tap = bus == 0 ? element(pipeline_, "master_meter")
+                         : monitorTap(auxiliaryMonitorSlot - (bus - 1), false);
+    if (tap) {
+        if (route.output.start(device, probePath))
+            route.output.updateSources({{bus, tap}});
+        gst_object_unref(tap);
+    }
+    if (!route.output.active())
+        report(tr("Could not start the output for %1.").arg(audioBusNames().value(bus)));
+    else
+        report({});
+    emit busDeviceRoutesChanged();
+    return route.output.active();
+}
+
+void Studio::stopBusDeviceRoute(int bus)
+{
+    if (bus < 0 || bus >= int(busOutputs_.size()))
+        return;
+    busOutputs_[bus].output.stop();
+    busOutputs_[bus].deviceName.clear();
+    emit busDeviceRoutesChanged();
+}
+
+void Studio::closeBusDeviceRoutes()
+{
+    for (auto &route : busOutputs_) {
+        route.output.stop();
+        route.deviceName.clear();
+    }
+    emit busDeviceRoutesChanged();
+}
+
+void Studio::pollBusDeviceRoutes()
+{
+    bool changed = false;
+    for (int bus = 0; bus < int(busOutputs_.size()); ++bus) {
+        auto &output = busOutputs_[bus].output;
+        if (!output.poll())
+            continue;
+        changed = true;
+        if (output.state() == GuestReturn::State::Error)
+            report(tr("The output device for %1 stopped.").arg(audioBusNames().value(bus)));
+    }
+    if (changed)
+        emit busDeviceRoutesChanged();
+}
+
 QStringList Studio::guestReturnOutputs()
 {
     return audioDeviceLabels("Audio/Sink", guestOutputs_, {}).mid(1);
@@ -2383,11 +2484,13 @@ bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const Q
         return false;
     }
     const auto output = device ? gstDeviceLabel(device) : probePath;
-    for (const auto &other : guestRoutes_) {
-        if (other.output.active() && other.deviceName == output) {
-            report(tr("Choose an audio output used only by this guest return."));
-            return false;
-        }
+    const auto usesOutput = [&output](const auto &other) {
+        return other.output.active() && other.deviceName == output;
+    };
+    if (std::any_of(guestRoutes_.begin(), guestRoutes_.end(), usesOutput)
+        || std::any_of(busOutputs_.begin(), busOutputs_.end(), usesOutput)) {
+        report(tr("Choose an output device that is not already in use by a bus or guest return."));
+        return false;
     }
     route.exclude = exclude;
     route.mediaId = input ? input->id : QString{};
@@ -4811,6 +4914,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     stopPlaylist();
     stopListening();
     closeGuestReturns();
+    closeBusDeviceRoutes();
     builtInInputNames_ = std::move(restoredSourceNames);
     emit builtInInputNamesChanged();
     const auto multiview = project.value("multiviewSources").toArray();
@@ -6205,6 +6309,7 @@ void Studio::tick()
     pollSrt();
     pollMonitor();
     pollGuestReturns();
+    pollBusDeviceRoutes();
     bool latencyChanged = false;
     // A project rebuild can post thousands of state/latency messages. Bound
     // this batch so QML timers and input events still get an event-loop turn.
@@ -6225,6 +6330,7 @@ void Studio::tick()
             stopSrt();
             stopListening();
             closeGuestReturns();
+            closeBusDeviceRoutes();
             stopRecording();
             stopBackupRecording();
             stopIso();

@@ -79,6 +79,8 @@ Open **Audio buses…** from the mixer to edit sends in a compact matrix. Each s
 
 The four **L → L**, **R → L**, **L → R**, and **R → R** controls map the source's stereo channels before processing. For a left-only microphone, enable both left-source routes and clear the right-source routes. Selecting both sources for one destination averages them. Routing applies to Program, Aux 1, monitoring and guest mixes. Source ISOs keep the original source signal. Custom channel maps require project schema 12 support.
 
+From **Audio buses… → Device outputs…**, select an audio device for Program or an auxiliary and click **Send**. Several buses can feed different devices at once. **Stop** disconnects just that send. Refresh the list after connecting a device. Active device sends stop when another project opens and must be started again. Keep guest return devices dedicated to their guest to preserve mix-minus.
+
 ### Aux 1 and Program audio delay
 
 Enable **Aux 1** on channels needed in the auxiliary mix. **Aux 1 excludes** removes one selected source regardless of its send setting. **Listen to Aux 1** monitors that mix. Recorder B can record Aux 1. The exclusion persists in the project.

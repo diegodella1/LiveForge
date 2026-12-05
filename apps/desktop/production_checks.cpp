@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QThread>
@@ -393,5 +394,22 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.configureInputAudio(second, 0.0, false, false);
     studio.setInputChannelRoute(second, 3, false);
     if (!check(recordPhase(5), "pre-fader Aux 1 sends only left audio at zero source fader")) return false;
-    return check(recordPhase(6, 7), "Recorder B takes restored pre-fader Aux 7 route at independent level");
+    if (!check(recordPhase(6, 7), "Recorder B takes restored pre-fader Aux 7 route at independent level"))
+        return false;
+    const auto auxOne = out.filePath("device-aux1.pcm");
+    const auto auxSeven = out.filePath("device-aux7.pcm");
+    if (!check(studio.probeBusDeviceRoute(1, auxOne) && studio.probeBusDeviceRoute(7, auxSeven)
+               && !studio.probeBusDeviceRoute(0, auxOne), "separate bus outputs with duplicate-device rejection"))
+        return false;
+    constexpr qint64 halfSecond = 48000 * 2 * sizeof(qint16) / 2;
+    if (!check(wait([&] { return QFileInfo(auxOne).size() >= 2 * halfSecond
+                               && QFileInfo(auxSeven).size() >= 2 * halfSecond; }, 4000), "both bus device taps deliver PCM"))
+        return false;
+    studio.stopBusDeviceRoute(1);
+    const auto stoppedAt = QFileInfo(auxOne).size();
+    const auto continuingAt = QFileInfo(auxSeven).size();
+    const bool independent = wait([&] { return QFileInfo(auxSeven).size() >= continuingAt + halfSecond; }, 3000)
+        && QFileInfo(auxOne).size() == stoppedAt;
+    studio.stopBusDeviceRoute(7);
+    return check(independent, "stopping one bus output keeps the other running");
 }

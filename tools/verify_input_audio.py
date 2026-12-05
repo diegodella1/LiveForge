@@ -78,6 +78,17 @@ def verify(binary, directory):
     assert 0.54 < aux_seven / first < 0.66 and leaked_aux_one < second * 0.05, (aux_seven, leaked_aux_one)
     timeline = json.loads((directory / "aux-6.timeline.json").read_text())
     assert timeline["audio"] == "aux7", timeline["audio"]
+    def device_tones(bus, channel):
+        pcm = (directory / f"device-aux{bus}.pcm").read_bytes()
+        samples = array("h", pcm)
+        start = 24000
+        mono = samples[start * 2 + channel:(start + 9600) * 2:2]
+        return tone_levels(mono.tobytes(), (600, 1000))
+
+    first_aux_leak, first_aux_tone = device_tones(1, 0)
+    seventh_aux_tone, seventh_aux_leak = device_tones(7, 0)
+    assert first_aux_leak < first * 0.05 and first_aux_tone > second * 1.5
+    assert 0.54 < seventh_aux_tone / first < 0.66 and seventh_aux_leak < second * 0.05
     print(f"PASS independent gain, mute, meters, follow, PFL/AFL, Aux 1 mix-minus and project reload; 600/1000 Hz "
           f"amplitudes: {first:.1f}/{second:.1f}, {red_only:.1f}/{muted:.1f}, "
           f"{reduced:.1f}/{restored:.1f}, {faded:.1f}/{still_on:.1f}")

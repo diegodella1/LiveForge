@@ -4615,6 +4615,70 @@ ApplicationWindow {
     }
 
     ToolPanel {
+        id: busOutputPanel
+        objectName: "liveforgeBusDeviceOutputs"
+        title: "Audio device outputs"
+        width: 650
+        property var devices: []
+        onOpened: devices = studio.busOutputDevices()
+        panelContent: ColumnLayout {
+            spacing: 6
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    text: busOutputPanel.devices.length ? "" : "No audio output devices detected"
+                }
+                ActionButton {
+                    compact: true
+                    text: "Refresh devices"
+                    onClicked: busOutputPanel.devices = studio.busOutputDevices()
+                }
+            }
+            Repeater {
+                model: studio.audioBusNames.length
+                delegate: RowLayout {
+                    id: outputRow
+                    required property int index
+                    readonly property var route: studio.busDeviceRoutes[index]
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.preferredWidth: 120
+                        text: studio.audioBusNames[outputRow.index]
+                        elide: Text.ElideRight
+                    }
+                    ComboBox {
+                        id: selectedDevice
+                        Layout.fillWidth: true
+                        visible: !outputRow.route.active
+                        model: busOutputPanel.devices
+                        Accessible.name: "Device for " + studio.audioBusNames[outputRow.index]
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: outputRow.route.active
+                        text: outputRow.route.device
+                        elide: Text.ElideRight
+                    }
+                    Label { Layout.preferredWidth: 62; text: outputRow.route.state }
+                    ActionButton {
+                        compact: true
+                        Layout.preferredWidth: 72
+                        text: outputRow.route.active ? "Stop" : "Send"
+                        enabled: outputRow.route.active || selectedDevice.currentIndex >= 0
+                        onClicked: {
+                            if (outputRow.route.active)
+                                studio.stopBusDeviceRoute(outputRow.index)
+                            else
+                                studio.startBusDeviceRoute(outputRow.index, selectedDevice.currentIndex)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ToolPanel {
         id: audioBusPanel
         objectName: "liveforgeAudioBusManager"
         title: "Audio buses"
@@ -4655,6 +4719,11 @@ ApplicationWindow {
                     accent: listening
                     text: listening ? "Stop listening" : "Listen"
                     onClicked: studio.listenToBus(selectedAux.currentIndex + 1)
+                }
+                ActionButton {
+                    compact: true
+                    text: "Device outputs…"
+                    onClicked: busOutputPanel.open()
                 }
             }
             RowLayout {

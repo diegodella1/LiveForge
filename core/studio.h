@@ -58,6 +58,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList cameraInputs READ cameraInputs NOTIFY cameraInputsChanged)
     Q_PROPERTY(QVariantList audioChannels READ audioChannels NOTIFY audioChannelsChanged)
     Q_PROPERTY(QStringList audioBusNames READ audioBusNames NOTIFY audioBusNamesChanged)
+    Q_PROPERTY(QVariantList busDeviceRoutes READ busDeviceRoutes NOTIFY busDeviceRoutesChanged)
     Q_PROPERTY(QVariantMap audioSettings READ audioSettings NOTIFY audioSettingsChanged)
     Q_PROPERTY(QVariantMap audioProcessingReduction READ audioProcessingReduction NOTIFY meterChanged)
     Q_PROPERTY(double masterGain READ masterGain WRITE setGain NOTIFY audioSettingsChanged)
@@ -146,6 +147,7 @@ public:
     QVariantList cameraInputs() const;
     QVariantList audioChannels() const;
     QStringList audioBusNames() const;
+    QVariantList busDeviceRoutes() const;
     QVariantMap audioSettings() const;
     QVariantMap audioProcessingReduction() const;
     Q_INVOKABLE bool configureAudioProcessing(int slot, const QVariantMap &changes);
@@ -363,6 +365,10 @@ public:
     Q_INVOKABLE void setBusSend(int slot, int bus, bool enabled);
     Q_INVOKABLE void listenToBus(int bus);
     Q_INVOKABLE void renameAudioBus(int bus, const QString &name);
+    Q_INVOKABLE QStringList busOutputDevices();
+    Q_INVOKABLE void startBusDeviceRoute(int bus, int device);
+    Q_INVOKABLE void stopBusDeviceRoute(int bus);
+    bool probeBusDeviceRoute(int bus, const QString &path);
     Q_INVOKABLE void recordBackupBus(const QUrl &url, int bus, int profile);
     Q_INVOKABLE void setAuxiliaryPreFader(int slot, bool enabled);
     Q_INVOKABLE void setBusPreFader(int slot, int bus, bool enabled);
@@ -425,6 +431,7 @@ signals:
     void cameraInputsChanged();
     void audioChannelsChanged();
     void audioBusNamesChanged();
+    void busDeviceRoutesChanged();
     void statusChanged();
     void meterChanged();
     void audioSettingsChanged();
@@ -652,6 +659,15 @@ private:
     };
     std::array<GuestRoute, 4> guestRoutes_;
     QList<GstDevice *> guestOutputs_;
+    struct BusDeviceRoute {
+        GuestReturn output;
+        QString deviceName;
+    };
+    std::array<BusDeviceRoute, 1 + LiveForgeMedia::auxiliaryBusCount> busOutputs_;
+    QList<GstDevice *> busDevices_;
+    bool startBusDeviceRoute(int bus, GstDevice *device, const QString &probePath);
+    void closeBusDeviceRoutes();
+    void pollBusDeviceRoutes();
 
     struct MediaInput {
         int slot = -1;
