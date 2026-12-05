@@ -810,6 +810,7 @@ private:
         int audioBus = 0;
         int recordingProfile = 0;
         std::unique_ptr<RecordingVideoStats> videoStats;
+        std::shared_ptr<ProgramRelay::VideoCounts> programVideoCounts;
         QString timelinePath;
         QString timelineSource;
         GstClockTime timelineOrigin = GST_CLOCK_TIME_NONE;

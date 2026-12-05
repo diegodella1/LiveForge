@@ -30,6 +30,12 @@ def verify(binary, directory, seconds):
     run(str(binary), "--smoke", str(seconds), "--record", str(directory / "session.mkv"),
         env=env, timeout=seconds + 20)
     recording = directory / "session-00000.mkv"
+    manifest = json.loads((directory / "session.timeline.json").read_text(encoding="utf-8"))
+    assert manifest["state"] == "closed" and manifest["segments"][0]["file"] == recording.name, manifest
+    counts = manifest["video"]
+    assert 0 < counts["program_encoder_input_accepted"] <= counts["program_raw_at_tap"], counts
+    assert 0 < counts["program_output_input_accepted"] <= counts["program_encoded_at_tap"], counts
+    assert 0 < counts["encoded_frames"] <= counts["program_output_input_accepted"], counts
     data = json.loads(run(
         "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json",
         str(recording), stdout=subprocess.PIPE,
@@ -57,6 +63,7 @@ def verify(binary, directory, seconds):
     peak = re.search(r"max_volume: (-?[\d.]+) dB", levels)
     assert peak and -35 < float(peak.group(1)) < -8, levels
     print(f"PASS {recording} · {duration:.3f} s · preview isolated · fade to black · AAC with test tone")
+    print(f"Program video counters: {counts}")
 
 
 if __name__ == "__main__":

@@ -115,7 +115,7 @@ bool ProgramRelay::prepareEncoder(int profile)
 }
 
 bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin, int audioBus, int profile,
-                         bool receiverReady, GstClockTime audioDelay)
+                         bool receiverReady, GstClockTime audioDelay, std::shared_ptr<VideoCounts> counts)
 {
     if (!prepareEncoder(profile))
         return false;
@@ -126,6 +126,7 @@ bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin,
     {
         std::lock_guard lock(mutex_);
         routes_[slot] = {video, audio, origin, GST_CLOCK_TIME_NONE, profile, audioBus, receiverReady, audioDelay};
+        routes_[slot].videoCounts = std::move(counts);
         auto &encoder = encoders_[profile];
         if (!GST_CLOCK_TIME_IS_VALID(encoder.startPts))
             encoder.startPts = origin;
@@ -226,6 +227,8 @@ void ProgramRelay::poll()
 
 void ProgramRelay::forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts)
 {
+    if (route.videoCounts)
+        route.videoCounts->encodedAtTap.fetch_add(1, std::memory_order_relaxed);
     // Bound each destination independently. After a gap, resume on a keyframe with headers.
     if (gst_app_src_get_current_level_buffers(route.video) >= videoQueueLimit) {
         route.needsKeyframe = true;
@@ -244,6 +247,8 @@ void ProgramRelay::forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime 
     if (route.needsKeyframe)
         GST_BUFFER_FLAG_SET(copy, GST_BUFFER_FLAG_DISCONT);
     if (gst_app_src_push_buffer(route.video, copy) == GST_FLOW_OK) {
+        if (route.videoCounts)
+            route.videoCounts->acceptedByOutputInput.fetch_add(1, std::memory_order_relaxed);
         if (!GST_CLOCK_TIME_IS_VALID(route.firstVideoPts)) {
             route.firstVideoPts = pts;
             for (auto *audio : route.audioBeforeVideo) {
@@ -291,9 +296,19 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
         if (GST_CLOCK_TIME_IS_VALID(pts)) {
             std::lock_guard lock(mutex_);
             if (track == Track::RawVideo) {
+                std::array<bool, LiveForgeMedia::recordingProfiles.size()> accepted{};
                 for (const auto &encoder : encoders_) {
-                    if (encoder.input && GST_CLOCK_TIME_IS_VALID(encoder.startPts) && pts >= encoder.startPts)
-                        gst_app_src_push_buffer(encoder.input, withRunningTime(buffer, pts, dts, 0));
+                    if (!encoder.input || !GST_CLOCK_TIME_IS_VALID(encoder.startPts) || pts < encoder.startPts)
+                        continue;
+                    accepted[encoder.profile] =
+                        gst_app_src_push_buffer(encoder.input, withRunningTime(buffer, pts, dts, 0)) == GST_FLOW_OK;
+                }
+                for (auto &route : routes_) {
+                    if (!route.videoCounts || !route.receiverReady || pts < route.origin)
+                        continue;
+                    route.videoCounts->rawAtTap.fetch_add(1, std::memory_order_relaxed);
+                    if (accepted[route.profile])
+                        route.videoCounts->acceptedByEncoderInput.fetch_add(1, std::memory_order_relaxed);
                 }
             } else {
                 for (auto &route : routes_) {

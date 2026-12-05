@@ -98,7 +98,6 @@ jobs:
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --ui-snapshot build/installed.png
           test -s build/installed.png
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
-          python3 -c 'import json; from pathlib import Path; data = json.loads(Path("build/installed-av/session.timeline.json").read_text()); assert data["state"] == "closed" and data["segments"][0]["file"] == "session-00000.mkv", data'
           python3 packaging/installer_sbom.py dist/*.deb dist/ubuntu-x64.spdx.json
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --project-history build/installed.lfproject
           sha256sum build/installed.lfproject > build/installed-project.sha256
@@ -167,6 +166,9 @@ jobs:
         run: cmake --preset release && cmake --build --preset release
       - name: Verify production audio, LUTs and overlays
         run: python tools/verify_production_processing.py build/liveforge.exe build/production-processing-check
+      - name: Verify Program recording and video counters
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_av.py build/liveforge.exe --directory build/program-av
       - name: Verify audio routing and bus channel maps
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_input_audio.py build/liveforge.exe build/input-audio-check
@@ -188,6 +190,7 @@ jobs:
           name: windows-check-evidence
           path: |
             build/scene-guides.png
+            build/program-av/session.timeline.json
             build/input-audio-check/routing.log
             build/input-audio-check/device-*.pcm
             build/input-audio-check/aux-6*.mkv

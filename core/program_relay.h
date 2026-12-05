@@ -4,7 +4,9 @@
 #include "loudness_meter.h"
 
 #include <array>
+#include <atomic>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
@@ -13,9 +15,18 @@
 // Studio owns encoder lifetime on its control thread. Streaming callbacks acquire the relay mutex.
 class ProgramRelay {
 public:
+    // Counts are scoped to one recording route and its Program clock origin.
+    // A successful appsrc push does not guarantee that a leaky queue will retain the buffer.
+    struct VideoCounts {
+        std::atomic<quint64> rawAtTap{0};
+        std::atomic<quint64> acceptedByEncoderInput{0};
+        std::atomic<quint64> encodedAtTap{0};
+        std::atomic<quint64> acceptedByOutputInput{0};
+    };
+
     void attach(GstElement *program);
     bool start(int slot, GstElement *destination, GstClockTime origin, int audioBus, int profile,
-               bool receiverReady, GstClockTime audioDelay);
+               bool receiverReady, GstClockTime audioDelay, std::shared_ptr<VideoCounts> counts = {});
     void setReceiverReady(int slot, bool ready);
     void stop(int slot, bool drain);
     void poll();
@@ -35,6 +46,7 @@ private:
         bool needsKeyframe = true;
         bool requestedKeyframe = false;
         std::deque<GstBuffer *> audioBeforeVideo;
+        std::shared_ptr<VideoCounts> videoCounts;
     };
 
     struct Encoder {

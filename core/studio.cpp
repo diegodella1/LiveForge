@@ -5487,6 +5487,7 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.audioBus = audioBus;
     output.recordingProfile = profile;
     output.videoStats = std::make_unique<RecordingVideoStats>();
+    output.programVideoCounts.reset();
     output.timelinePath = directory.absoluteFilePath(timelineFile);
     output.timelineSource = source >= 0 ? inputName(source) : tr("Program");
     output.timelineOrigin = GST_CLOCK_TIME_NONE;
@@ -5756,11 +5757,14 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         output.opening.start();
     if (route >= 0) {
         const auto now = gst_element_get_current_running_time(pipeline_);
-        if (recording)
+        if (recording) {
             output.timelineOrigin = now;
+            output.programVideoCounts = std::make_shared<ProgramRelay::VideoCounts>();
+        }
         const auto audioDelay = GstClockTime(programAudioDelayMs_) * GST_MSECOND;
         if (!relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
-                          output.audioBus, output.recordingProfile, !srt || !srtListener_, audioDelay)) {
+                          output.audioBus, output.recordingProfile, !srt || !srtListener_, audioDelay,
+                          output.programVideoCounts)) {
             releaseOutput(output);
             if (&output == &stream_)
                 streamUrl_.clear();
@@ -6121,13 +6125,19 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
         ? (output.sourceAudio ? QStringLiteral("source") : QStringLiteral("none"))
         : (output.audioBus > 0 ? QStringLiteral("aux%1").arg(output.audioBus) : QStringLiteral("program"));
     const auto &profile = ::recordingProfiles[output.recordingProfile];
-    const QJsonObject videoInfo{
+    QJsonObject videoInfo{
         {"width", profile.width}, {"height", profile.height}, {"fps", outputFramesPerSecond},
         {"kbps", profile.videoKbps},
         {"encoder", output.source >= 0 ? QStringLiteral("source") : QStringLiteral("shared_program")},
         {"encoded_frames", qint64(output.videoStats->encodedFrames.load(std::memory_order_relaxed))},
         {"estimated_missing_frames", qint64(output.videoStats->estimatedMissingFrames.load(std::memory_order_relaxed))},
     };
+    if (const auto &counts = output.programVideoCounts) {
+        videoInfo.insert("program_raw_at_tap", qint64(counts->rawAtTap.load(std::memory_order_relaxed)));
+        videoInfo.insert("program_encoder_input_accepted", qint64(counts->acceptedByEncoderInput.load(std::memory_order_relaxed)));
+        videoInfo.insert("program_encoded_at_tap", qint64(counts->encodedAtTap.load(std::memory_order_relaxed)));
+        videoInfo.insert("program_output_input_accepted", qint64(counts->acceptedByOutputInput.load(std::memory_order_relaxed)));
+    }
     QJsonObject metadata{{"version", 1}, {"clock_id", recordingClockId_},
                          {"clock_utc", recordingClockUtc_}, {"offset_ns", qint64(output.timelineOrigin)},
                          {"source", output.timelineSource}, {"source_slot", output.source}, {"audio", audioRoute},
