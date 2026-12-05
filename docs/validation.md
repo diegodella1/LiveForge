@@ -1,5 +1,9 @@
 # Development validation
 
+## Program and Aux 1 send matrix
+
+The Omarchy development build passed `tools/verify_input_audio.py` with synthetic 600 Hz and 1000 Hz inputs. The check restored an Aux-only source from a saved project, then measured simultaneous Program and Aux recordings with Program send disabled. The source remained present on Aux 1 and absent from Program. The earlier gain, mute, Follow video, monitoring, and Aux exclusion assertions also passed. Physical devices and sustained load still require separate qualification.
+
 ## 0.36.0 input overlays, stingers and dual outputs
 
 The final Windows installer is `LiveForge-0.36.0-windows-x64-setup.exe`, 129,433,857 bytes, SHA-256 `D0918FC618A78F213F47C6A4602AF807B4422F5BA287A5775F6C532A3C8080C6`. Its portable application matches the final source executable: `AC11218D3EB4CC0157F374635C99C60C160B510BB519BEFAD2E8372A39AB11EC`. The local build includes an SPDX dependency inventory; published releases and remote CI status are separate evidence.

@@ -4616,9 +4616,9 @@ ApplicationWindow {
     ToolPanel {
         id: micDialog
         objectName: "liveforgeAudioMixer"
-        width: 1080
+        width: 1140
         title: "Audio mixer"
-        minimumWidth: 1020
+        minimumWidth: 1080
         readonly property var auxiliaryExclusions: {
             const channels = [{ name: "None", slot: -2 }].concat(studio.audioChannels)
             if (!channels.some(channel => channel.slot === studio.auxiliaryExcludedSource))
@@ -4718,6 +4718,7 @@ ApplicationWindow {
                     CheckBox {
                         Layout.preferredWidth: 150
                         visible: channel.modelData.canFollow
+                        enabled: channel.settings.program !== false
                         checked: channel.settings.follow
                         text: "Follow video"
                         Accessible.name: "Follow video for " + channel.modelData.name
@@ -4725,6 +4726,13 @@ ApplicationWindow {
                                                               channel.settings.muted, checked)
                     }
                     Item { visible: !channel.modelData.canFollow; Layout.preferredWidth: 150 }
+                    CheckBox {
+                        Layout.preferredWidth: 100
+                        checked: channel.settings.program !== false
+                        text: "Program"
+                        Accessible.name: "Send " + channel.modelData.name + " to Program"
+                        onToggled: studio.setProgramSend(channel.modelData.slot, checked)
+                    }
                     CheckBox {
                         Layout.minimumWidth: 88
                         Layout.preferredWidth: 88

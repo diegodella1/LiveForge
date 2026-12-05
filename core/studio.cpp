@@ -56,6 +56,7 @@ constexpr int chromaProjectVersion = 6;
 constexpr int lumaProjectVersion = 7;
 constexpr int productionProjectVersion = 8;
 constexpr int transitionProjectVersion = 9;
+constexpr int routingProjectVersion = 10;
 constexpr int lumaKeyMode = 3;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
@@ -441,7 +442,7 @@ bool Studio::start()
         "clip_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_clip mute=true ! aux_mix. "
         "interaudiosrc channel=lf-microphone latency-time=20000000 buffer-time=60000000 period-time=10000000 "
         "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=mic_processor ! level name=mic_meter interval=100000000 ! volume name=mic_volume mute=true ! tee name=mic_audio "
-        "mic_audio. ! queue max-size-time=200000000 leaky=downstream ! audio_mix. "
+        "mic_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=mic_program ! audio_mix. "
         "mic_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_mic mute=true ! aux_mix. "
         "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! clip_video_lanes.sink_0 "
         "intervideosrc name=clip_video_input_1 channel=lf-clip-1-v timeout=18446744073709551615 ! clip_video_lanes.sink_1 "
@@ -790,7 +791,7 @@ void Studio::updateMix(double amount)
     gst_object_unref(compositor);
     auto *volume = element(pipeline_, "clip_volume");
     const auto clipGain = audioFollowGain(clipSource, clipAudio_.follow, amount);
-    g_object_set(volume, "mute", !clip_ || clipGain == 0, "volume", clipGain, nullptr);
+    g_object_set(volume, "mute", !clip_ || !clipAudio_.program || clipGain == 0, "volume", clipGain, nullptr);
     gst_object_unref(volume);
     for (int slot = 0; slot < int(camera_.size()); ++slot)
         updateCameraAudio(slot);
@@ -1844,6 +1845,21 @@ bool Studio::applyScene(int index)
     return true;
 }
 
+void Studio::setProgramSend(int slot, bool enabled)
+{
+    auto *audio = inputAudio(slot);
+    if (!audio || audio->program == enabled)
+        return;
+    audio->program = enabled;
+    if (pipeline_) {
+        if (slot == microphoneAudioSlot)
+            applyInputAudio(slot);
+        else
+            updateMix(mixAmount_);
+    }
+    emit audioSettingsChanged();
+}
+
 void Studio::setAuxiliarySend(int slot, bool enabled)
 {
     auto *audio = inputAudio(slot);
@@ -1951,10 +1967,10 @@ QVariantList Studio::audioChannels() const
 QVariantMap Studio::audioValues(const InputAudio &settings)
 {
     return {{"gain", settings.gain}, {"muted", settings.muted}, {"follow", settings.follow},
-            {"auxiliary", settings.auxiliary}, {"processing", settings.processing}};
+            {"auxiliary", settings.auxiliary}, {"processing", settings.processing}, {"program", settings.program}};
 }
 
-bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings)
+bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings, int projectVersion)
 {
     if (value.isUndefined())
         return true;
@@ -1965,6 +1981,9 @@ bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings)
         return false;
     if (!auxiliary.isUndefined() && !auxiliary.isBool())
         return false;
+    const auto program = data.value("program");
+    if (!program.isUndefined() && (!program.isBool() || (!program.toBool() && projectVersion < routingProjectVersion)))
+        return false;
     auto processing = AudioProcessing::defaults();
     const auto processingField = data.value("processing");
     if (!processingField.isUndefined()) {
@@ -1972,7 +1991,7 @@ bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings)
         processing = processingField.toObject().toVariantMap();
         if (!AudioProcessing::validate(processing)) return false;
     }
-    settings = {gain, data.value("muted").toBool(), data.value("follow").toBool(), 0.0, auxiliary.toBool(), processing};
+    settings = {gain, data.value("muted").toBool(), data.value("follow").toBool(), 0.0, auxiliary.toBool(), processing, program.toBool(true)};
     return true;
 }
 
@@ -2030,6 +2049,11 @@ void Studio::applyInputAudio(int slot)
         g_object_set(volume, "volume", settings.gain,
                      "mute", settings.muted || (mic && micState_ != tr("Live")), nullptr);
         gst_object_unref(volume);
+        if (mic) {
+            auto *program = element(pipeline_, "mic_program");
+            g_object_set(program, "mute", !settings.program, nullptr);
+            gst_object_unref(program);
+        }
         auto *aux = element(pipeline_, mic ? "aux_mic" : "aux_clip");
         g_object_set(aux, "mute", !sendsAuxiliary(slot, settings), nullptr);
         gst_object_unref(aux);
@@ -2071,7 +2095,7 @@ GstElement *Studio::monitorTap(int slot, bool afterFader) const
     if (slot == auxiliaryMonitorSlot)
         return element(pipeline_, "aux_mix");
     if (slot == microphoneAudioSlot && mic_ && micState_ == tr("Live"))
-        return element(pipeline_, afterFader ? "mic_volume" : "mic_meter");
+        return element(pipeline_, afterFader ? "mic_program" : "mic_meter");
     if (slot == clipSource && clip_)
         return element(pipeline_, afterFader ? "clip_volume" : "clip_meter");
     if (slot >= firstCamera && slot < sceneSource && camera_[slot - firstCamera].sound)
@@ -2654,7 +2678,7 @@ void Studio::loadClip(const QUrl &url)
         return;
     }
     if (sourceOnAir(clipSource) || (clip_ && !clipAudio_.muted && clipAudio_.gain > 0.0
-        && (!clipAudio_.follow || (backupRecord_.pipeline && backupRecord_.auxiliary
+        && ((clipAudio_.program && !clipAudio_.follow) || (backupRecord_.pipeline && backupRecord_.auxiliary
                                   && sendsAuxiliary(clipSource, clipAudio_))))) {
         report(tr("Remove the clip from Program and recording audio before replacing it."));
         return;
@@ -3386,7 +3410,7 @@ void Studio::updateCameraAudio(int slot)
     const auto &camera = camera_[slot];
     auto *gate = element(pipeline_, qPrintable(QStringLiteral("camera_audio_gate_%1").arg(slot)));
     const auto gain = audioFollowGain(firstCamera + slot, camera.audio.follow, mixAmount_);
-    g_object_set(gate, "mute", !camera.sound || !camera.pipeline || gain == 0.0, "volume", gain, nullptr);
+    g_object_set(gate, "mute", !camera.sound || !camera.pipeline || !camera.audio.program || gain == 0.0, "volume", gain, nullptr);
     gst_object_unref(gate);
 }
 
@@ -3766,13 +3790,17 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         });
     });
     bool processingUsed = masterProcessing_ != AudioProcessing::defaults();
-    for (const auto &settings : audioSettings())
-        processingUsed = processingUsed || settings.toMap().value("processing").toMap() != AudioProcessing::defaults();
+    bool routingUsed = false;
+    for (const auto &settings : audioSettings()) {
+        const auto audio = settings.toMap();
+        processingUsed = processingUsed || audio.value("processing").toMap() != AudioProcessing::defaults();
+        routingUsed = routingUsed || !audio.value("program", true).toBool();
+    }
     bool lutUsed = false;
     for (const auto &scene : scenes_) for (const auto &color : scene.colors) lutUsed = lutUsed || !color.lutPath.isEmpty();
     const bool extendedTransitions = !stingerPath_.isEmpty() || !overlayPreferences_.isEmpty()
         || (transitionStyle_ != "fade" && transitionStyle_ != "merge") || transitionDirection_ != "left";
-    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma || processingUsed || lutUsed || transitionStyle_ != "fade" || extendedTransitions;
+    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma || processingUsed || routingUsed || lutUsed || transitionStyle_ != "fade" || extendedTransitions;
     int projectVersion = planned ? rundownProjectVersion : legacyProjectVersion;
     if (hasLuma)
         projectVersion = lumaProjectVersion;
@@ -3881,6 +3909,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     }
     if (processingUsed || lutUsed || transitionStyle_ != "fade") projectVersion = productionProjectVersion;
     if (extendedTransitions) projectVersion = transitionProjectVersion;
+    if (routingUsed) projectVersion = routingProjectVersion;
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
@@ -4053,7 +4082,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > transitionProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > routingProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -4146,10 +4175,10 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     InputAudio restoredMicrophone{1.0, false, false, 0.0};
     std::array<InputAudio, 2> restoredCameraAudio;
     if ((!mixerField.isUndefined() && !mixerField.isObject())
-        || !readAudioValues(mixerSettings.value("clip"), restoredClip)
-        || !readAudioValues(mixerSettings.value("microphone"), restoredMicrophone)
-        || !readAudioValues(mixerSettings.value("cameraA"), restoredCameraAudio[0])
-        || !readAudioValues(mixerSettings.value("cameraB"), restoredCameraAudio[1])) {
+        || !readAudioValues(mixerSettings.value("clip"), restoredClip, projectVersion)
+        || !readAudioValues(mixerSettings.value("microphone"), restoredMicrophone, projectVersion)
+        || !readAudioValues(mixerSettings.value("cameraA"), restoredCameraAudio[0], projectVersion)
+        || !readAudioValues(mixerSettings.value("cameraB"), restoredCameraAudio[1], projectVersion)) {
         report(tr("Invalid project audio settings."));
         return false;
     }
@@ -4191,7 +4220,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         input->slot = slot;
         input->id = id;
         input->name = name;
-        if (!readAudioValues(item.value("audio"), input->audio)) {
+        if (!readAudioValues(item.value("audio"), input->audio, projectVersion)) {
             report(tr("Invalid audio settings for input %1.").arg(name));
             return false;
         }

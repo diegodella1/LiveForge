@@ -356,6 +356,7 @@ public:
     Q_INVOKABLE void setMicrophone(bool enabled);
     Q_INVOKABLE void setMicrophoneGain(double gain);
     Q_INVOKABLE void configureInputAudio(int slot, double gain, bool muted, bool follow);
+    Q_INVOKABLE void setProgramSend(int slot, bool enabled);
     Q_INVOKABLE void setAuxiliarySend(int slot, bool enabled);
     Q_INVOKABLE void setAuxiliaryExcludedSource(int slot);
     Q_INVOKABLE void listenTo(int slot, bool afterFader = false);
@@ -597,6 +598,7 @@ private:
         double peak = 0.0;
         bool auxiliary = false;
         QVariantMap processing = AudioProcessing::defaults();
+        bool program = true;
     };
 
     static constexpr int microphoneAudioSlot = -1;
@@ -604,7 +606,7 @@ private:
     static constexpr int auxiliaryMonitorSlot = -3;
     int auxiliaryExcludedSource_ = noAuxiliaryExclusion;
     static QVariantMap audioValues(const InputAudio &settings);
-    static bool readAudioValues(const QJsonValue &value, InputAudio &settings);
+    static bool readAudioValues(const QJsonValue &value, InputAudio &settings, int projectVersion);
     InputAudio *inputAudio(int slot);
     bool sendsAuxiliary(int slot, const InputAudio &settings) const;
     void applyInputAudio(int slot);

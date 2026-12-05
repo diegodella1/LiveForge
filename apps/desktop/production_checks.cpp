@@ -323,7 +323,14 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.configureInputAudio(second,.5,false,false);
     studio.setAuxiliarySend(first,true); studio.setAuxiliarySend(second,true); studio.setAuxiliaryExcludedSource(first);
     const auto project=QUrl::fromLocalFile(out.filePath("mix.liveforge"));
-    studio.saveProject(project); studio.openProject(project);
+    studio.setProgramSend(second, false);
+    studio.saveProject(project);
+    studio.setProgramSend(second, true);
+    studio.openProject(project);
+    const auto restored = studio.audioSettings().value(QString::number(second)).toMap();
+    if (!check(restored.value("auxiliary").toBool() && !restored.value("program", true).toBool(),
+               "Aux-only send survives project restore")) return false;
+    studio.setProgramSend(second, true);
     if (!check(studio.auxiliaryExcludedSource()==first && studio.audioSettings().value(QString::number(second)).toMap().value("gain").toDouble()==.5,"audio routing project restore")) return false;
     studio.select(first); studio.take();
     if (!check(wait([&]{return studio.audioLevels().value(QString::number(first)).toDouble()>.2 && studio.audioLevels().value(QString::number(second)).toDouble()>.2;},6000),"both source meters")) return false;
@@ -345,5 +352,7 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.stopListening();
     if (!check(recordPhase(2),"changed fader levels")) return false;
     studio.select(1); studio.take();
-    return check(recordPhase(3),"Follow video cut");
+    if (!check(recordPhase(3),"Follow video cut")) return false;
+    studio.setProgramSend(second, false);
+    return check(recordPhase(4), "Aux-only input while Program records");
 }

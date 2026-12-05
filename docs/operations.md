@@ -75,6 +75,8 @@ Input-level changes apply live to Preview, Program and outputs using that input.
 
 Avoid capturing the same audio twice through both system capture and a dedicated channel.
 
+Each mixer row has independent **Program** and **Aux 1** sends. To create an Aux-only source, leave its fader up, enable Aux 1 and turn off Program. The source fader and mute still apply to both sends. Follow video applies only to Program and keeps its setting while that send is off. PFL can still audition the source. The Program send is saved per source. Older projects default to Program enabled, and a project with an explicit Program exclusion requires schema 10 support.
+
 ### Aux 1 and Program audio delay
 
 Enable **Aux 1** on channels needed in the auxiliary mix. **Aux 1 excludes** removes one selected source regardless of its send setting. **Listen to Aux 1** monitors that mix. Recorder B can record Aux 1. The exclusion persists in the project.

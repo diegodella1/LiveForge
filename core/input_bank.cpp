@@ -297,7 +297,7 @@ bool Studio::sceneReferencesMedia(int slot) const
 bool Studio::mediaInputOnAir(const MediaInput &input) const
 {
     const bool sendingAudio = input.decoder && input.hasAudio() && !input.paused && input.state != tr("Ended");
-    return sourceOnAir(input.slot) || (sendingAudio && !input.audio.follow
+    return sourceOnAir(input.slot) || (sendingAudio && input.audio.program && !input.audio.follow
         && !input.audio.muted && input.audio.gain > 0.0)
         || (sendingAudio && sendsAuxiliary(input.slot, input.audio) && backupRecord_.pipeline
             && backupRecord_.auxiliary);
@@ -1075,7 +1075,8 @@ int Studio::duplicateMediaInput(int slot)
     const int duplicate = addMediaInput(mediaUrl(*input), false);
     if (duplicate >= 0) {
         auto *copy = mediaInput(duplicate);
-        copy->audio = {audio.gain, audio.muted, audio.follow, 0.0, audio.auxiliary};
+        copy->audio = audio;
+        copy->audio.peak = 0.0;
         copy->audioOnly = input->audioOnly;
         copy->loop = input->loop;
         copy->files = input->files;
@@ -1165,7 +1166,8 @@ bool Studio::changeMediaSource(const QString &id, const QUrl &url)
     next->loaded = input.loaded;
     if (input.audioOnly && !next->web && !next->image)
         next->audioOnly = true;
-    next->audio = {input.audio.gain, input.audio.muted, input.audio.follow, 0.0, input.audio.auxiliary};
+    next->audio = input.audio;
+    next->audio.peak = 0.0;
     if (next->audioOnly)
         next->audio.follow = false;
     if (!next->loaded) {
@@ -1400,8 +1402,9 @@ void Studio::pollMediaInputs()
                 continue;
             rejection = tr("The replacement source did not return a picture.");
         } else {
-            const auto &audio = entry->audio;
-            next.audio = {audio.gain, audio.muted, next.audioOnly ? false : audio.follow, 0.0, audio.auxiliary, audio.processing};
+            next.audio = entry->audio;
+            next.audio.peak = 0.0;
+            next.audio.follow = !next.audioOnly && next.audio.follow;
             if (!attachMediaInput(next))
                 rejection = tr("Could not attach the replacement source.");
         }
@@ -1440,6 +1443,6 @@ void Studio::updateMediaMix(double amount)
         const int slot = input->slot;
         const auto gain = audioFollowGain(slot, input->audio.follow, amount);
         updateTransitionPad(input->links[0].pad, slot, amount);
-        g_object_set(input->gain, "mute", !input->decoder || gain == 0.0, "volume", gain, nullptr);
+        g_object_set(input->gain, "mute", !input->decoder || !input->audio.program || gain == 0.0, "volume", gain, nullptr);
     }
 }
