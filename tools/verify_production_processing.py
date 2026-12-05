@@ -58,6 +58,16 @@ def verify(args):
     offset = (90*320+160)*3
     r, g, b = frame[offset:offset+3]
     assert b > 200 and r < 35 and g < 35, (r, g, b)
+    merge = media('-i', output / 'composition/merge-program-00000.mkv',
+                  '-vf', 'scale=64:36', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-')
+    frame_bytes = 64 * 36 * 3
+    next_frame = 0
+    for column in (9, 32, 54):
+        pixel = (18 * 64 + column) * 3
+        first_match = next((offset for offset in range(next_frame, len(merge), frame_bytes)
+                            if merge[offset + pixel] > 200 and merge[offset + pixel + 2] < 30), None)
+        assert first_match is not None, f"Recorded Merge layer did not reach column {column}"
+        next_frame = first_match + frame_bytes
     report = {'program_peaks': {'dry': dry, 'source_eq': eq, 'master_limit': limited, 'bypass': restored},
               'eq_change_db': 20*math.log10(eq/dry), 'graded_program_rgb': [r,g,b]}
     (output / 'measurements.json').write_text(json.dumps(report, indent=2), encoding='utf-8')

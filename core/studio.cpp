@@ -699,6 +699,21 @@ void Studio::take(int milliseconds)
     }
     mergeActive_ = transitionStyle_ == "merge" && sceneIndex(program_) >= 0 && sceneIndex(fadeTarget_) >= 0
         && !usesSource(program_, fadeTarget_) && !usesSource(fadeTarget_, program_);
+    mergeSingleScene_ = false;
+    if (mergeActive_) {
+        const auto &from = scenes_[sceneIndex(program_)];
+        const auto &to = scenes_[sceneIndex(fadeTarget_)];
+        // A duplicate with only geometry/opacity edits can animate in Program
+        // without superimposing two independently scheduled compositor feeds.
+        mergeSingleScene_ = from.layerIds == to.layerIds && from.transforms == to.transforms
+            && from.colors == to.colors && from.chroma == to.chroma;
+        for (int branch = 0; mergeSingleScene_ && branch < sceneBranchCount; ++branch) {
+            const auto current = from.layerAt(branch);
+            const auto next = to.layerAt(branch);
+            mergeSingleScene_ = current.source == next.source && current.visible == next.visible
+                && (current.opacity > 0) == (next.opacity > 0);
+        }
+    }
     fadeDuration_ = std::clamp(milliseconds, 100, 3000);
     fade_.start();
     updateMix(0);
@@ -796,6 +811,7 @@ void Studio::finishTake()
     manualFade_ = false;
     if (mergeActive_) {
         mergeActive_ = false;
+        mergeSingleScene_ = false;
         if (sceneIndex(previousProgram) >= 0) applyScene(sceneIndex(previousProgram));
         if (sceneIndex(program_) >= 0) applyScene(sceneIndex(program_));
     }
@@ -869,7 +885,7 @@ void Studio::updateTransitionPad(GstPad *pad, int source, double amount)
                 alpha = amount > 0 ? 1 : 0;
             }
         }
-    } else if (transitioning()) {
+    } else if (transitioning() && !mergeSingleScene_) {
         if (source == program_ && program_ > fadeTarget_) alpha = 1 - amount;
         if (source == fadeTarget_) alpha = fadeTarget_ > program_ ? amount : 1;
     }

@@ -2,6 +2,8 @@
 
 ## Scene compositor timing investigation
 
+A follow-up Merge check animated scene duplicates with matching source/effect layouts on the Program compositor while Preview kept the target active. The isolated composition probe passed and the encoded Program recording showed the red layer at the left, center, and right in order. The production-wide run was interrupted after its audio checks, so it did not provide a complete composition result. The previously observed nested-scene recording defect remains open.
+
 On Omarchy, a dynamically enabled scene compositor was observed producing frames near running time 0–2 seconds while its source inputs were already near 9 seconds. A live clock input aligns scene startup to the first received frame. Scene image branches and compositor output now use short leaky queues, and Merge animation avoids reconnecting inputs or reconfiguring effects each tick. The isolated LUT and Merge probe passed once, including the recorded Program scene, image restore, midpoint, and selection swap. The full production suite still failed at the Merge midpoint, and the nested-scene recording pixel check still failed, despite passing the structural and PiP checks. Keep composition acceptance open. [GStreamer aggregator start-time modes](https://gstreamer.freedesktop.org/documentation/base/gstaggregator.html#GstAggregatorStartTimeSelection)
 
 ## Program loudness and true peak

@@ -957,6 +957,7 @@ private:
     void tickStinger();
     GstClockTime engineTime() const;
     bool mergeActive_ = false;
+    bool mergeSingleScene_ = false;
     int programAudioDelayMs_ = 0;
     bool manualFade_ = false;
     int fadeDuration_ = 0;
