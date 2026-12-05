@@ -980,6 +980,7 @@ private:
     bool tone_ = false;
     bool displayActive_ = false;
     bool previewDisplayActive_ = false;
+    bool monitorFeedsActive_ = false;
     qreal peak_ = 0;
     QString notice_;
     QUrl projectUrl_;

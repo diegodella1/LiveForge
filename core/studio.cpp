@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QLocale>
+#include <QMetaMethod>
 #include <QRandomGenerator>
 #include <QSaveFile>
 #include <QSettings>
@@ -548,7 +549,8 @@ bool Studio::start()
     }
     for (const auto &branch : {QStringLiteral("program"), QStringLiteral("preview_video")}) {
         graph += branch + QStringLiteral(
-            ". ! queue max-size-buffers=2 leaky=downstream ! videoscale "
+            ". ! valve name=%1_monitor_gate drop=true drop-mode=forward-sticky-events "
+            "! queue max-size-buffers=2 leaky=downstream ! videoscale "
             "! video/x-raw,width=640,height=360 ! videoconvert ! video/x-raw,format=BGRA ! appsink name=%1_view sync=false async=false "
             "max-buffers=1 drop=true "
         ).arg(branch);
@@ -560,6 +562,7 @@ bool Studio::start()
         report(tr("Media engine unavailable. %1").arg(error));
         return false;
     }
+    monitorFeedsActive_ = false;
 
     for (const auto *name : {"clip_video_input_0", "clip_video_input_1"}) {
         auto *source = element(pipeline_, name);
@@ -6494,8 +6497,19 @@ void Studio::tick()
         gst_message_unref(item);
     }
     if (latencyChanged) gst_bin_recalculate_latency(GST_BIN(pipeline_));
-    pullFrame("preview_video_view", false);
-    pullFrame("program_view", true);
+    const bool monitorFeedsRequested = isSignalConnected(QMetaMethod::fromSignal(&Studio::monitorFrame));
+    if (monitorFeedsRequested != monitorFeedsActive_) {
+        for (const auto *name : {"preview_video_monitor_gate", "program_monitor_gate"}) {
+            auto *gate = element(pipeline_, name);
+            g_object_set(gate, "drop", !monitorFeedsRequested, nullptr);
+            gst_object_unref(gate);
+        }
+        monitorFeedsActive_ = monitorFeedsRequested;
+    }
+    if (monitorFeedsActive_) {
+        pullFrame("preview_video_view", false);
+        pullFrame("program_view", true);
+    }
     if (displayActive_)
         pullFrame("display_view", true, true);
     if (previewDisplayActive_)
