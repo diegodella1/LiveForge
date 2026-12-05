@@ -149,6 +149,9 @@ jobs:
         run: cmake --preset release && cmake --build --preset release
       - name: Verify production audio, LUTs and overlays
         run: python tools/verify_production_processing.py build/liveforge.exe build/production-processing-check
+      - name: Verify audio routing and bus channel maps
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_input_audio.py build/liveforge.exe build/input-audio-check
       - name: Verify transitions
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_stinger.py build/liveforge.exe build/transition-check

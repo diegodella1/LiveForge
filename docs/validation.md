@@ -1,5 +1,9 @@
 # Development validation
 
+## Stereo bus channel maps
+
+Program and Aux 1–7 each have four independent stereo routes in Audio device outputs. An unchanged project uses identity routing. A project with custom bus matrices restores them with the existing source matrices. The Omarchy audio routing probe recorded the 600 Hz and 1000 Hz tones on Program left and muted Program right. Aux 7 carried its assigned tone on the right in Recorder B and in the PCM output probe while Aux 1 retained its routing. The operator panel rendered all eight controls. Multichannel and physical-device validation remain open.
+
 ## Nested scenes and installer qualification
 
 On Omarchy, the `f74b71b` nested-scene probe passed once and failed on subsequent runs. Audio analysis now pads the leading interval from packet timestamps before comparing the 750 Hz tone with the picture at the same position. In three diagnostic captures, audio started 1.90–2.14 seconds into the file. The recorded video ended 4.59 seconds before the requested stop in one capture. An inactive LUT now passes the input pixel format through without requiring a round trip through BGRA. Two exploratory runs with that change recorded 94 and 110 frames, compared with 61 in an earlier failing capture. Both still failed the synchronized check. The standalone LUT assertions, including alpha preservation, live negotiation and project reload, passed. The wider composition suite still failed at the Merge midpoint.
@@ -13,6 +17,12 @@ The Ubuntu container passed input tiles, Multiview and switcher controls. The ne
 Ubuntu loopback passed simultaneous RTMP/SRT output with recording through RTMP loss, separation of Aux 7 for successive SRT callers, and the SRT input recovery probe. The RTSP input recovered the expected video but the recording had no audio samples in the later recovery window. See `rtmp.log`, `srt.log` and `rtsp.log` under `build/ubuntu-24.04/`.
 
 After changing shutdown to stop the shared media graph before freeing dynamic source pads, the native Ubuntu stinger probe completed and exited within 45 seconds. The previous build logged the same native assertions but timed out on process exit. See `build/ubuntu-24.04/shutdown/run.log`.
+
+Revision `9f408b0` passed the full Ubuntu stinger and motion-transition suite in `build/ubuntu-24.04/shutdown/`. The recorded 1700 Hz RMS-equivalent amplitude was 0.06247 after the 50% gain, with silence before and after and throughout the video-only stinger. The 70-second Program/ISO benchmark run alongside package tests failed before pulse analysis. The manifest reported 86 estimated missing frames and a 633 ms difference between adjacent segment markers. `ffprobe` showed contiguous video at the segment boundary and gaps of up to 267 ms within the first segment. The serial repeat detected all nine flashes and tones, matched the ISO pulses, and measured −1.5 to −1.1 ms A/V offset. The serial RTSP retry also passed video and audio recovery. The serial reports are in `build/ubuntu-24.04/revision-9f408b0/retry/`.
+
+The `9f408b0` Ubuntu package is in `build/ubuntu-24.04/revision-9f408b0/` with SHA-256 `d8bd1c6afb001bbb0825006cafb3153c2fdf22b32f4f1fb03542716ff34141a2`. A recording check run alongside the synthetic sync benchmark failed at the picture before the fade. The repeat with no other local media check running passed with 5.371 seconds of H.264/AAC. The same repeat verified installation, upgrade from 0.34.0, project retention on uninstall, and generated an SPDX inventory. See `retry/run.log` and `SHA256SUMS`. [CI for `9f408b0`](https://github.com/diegodella1/LiveForge/actions/runs/47575706020)
+
+CI for `624d544` passed the Windows build, production DSP/composition, transitions and the nested-scene recording. The independent Windows Server 2025 runner installed the package, ran the desktop and recording checks, upgraded the published 0.34.0 package, and preserved the saved project through uninstall. The Ubuntu runner passed 16 of its 18 source checks. Its ISO source-audio run missed the white flash, and its nested-scene recording played the shared tone below the expected level. [Windows installer verification](https://github.com/diegodella1/LiveForge/actions/runs/47575245351/job/145848875157) [Ubuntu source suite](https://github.com/diegodella1/LiveForge/actions/runs/47575245351/job/145846963847)
 
 ## Streaming audio selection
 

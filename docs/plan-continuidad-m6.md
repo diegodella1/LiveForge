@@ -12,7 +12,11 @@ Los chequeos de instalación ahora usan la versión publicada `v0.34.0` como ori
 
 El `.deb` generado con `624d544` pasó instalación, arranque, grabación y desinstalación en un contenedor Ubuntu 24.04. También pasó la actualización real desde 0.34.0 con apertura y conservación del proyecto. Ese entorno pasó escritorio, Multiview y controles del switcher. La escena anidada siguió fallando en Preview y la prueba de stinger agotó su tiempo durante la salida del proceso. Los logs y el inventario SPDX están en `build/ubuntu-24.04/`. [CI de la rama de validación](https://github.com/diegodella1/LiveForge/actions/runs/47575245351)
 
-El siguiente paso es repetir escenas con audio y video alineados y diagnosticar la demora del clip al hacer Take. Completar las pruebas de paquetes en las plataformas correspondientes y actualizar `docs/validation.md` con los artefactos. El rundown corto pasó agenda, fallback y reinicio sin duplicar tomas. Todavía se requiere el perfil Canal de 72 horas.
+El `.deb` de `9f408b0` con el cierre del motor corregido pasó instalación, grabación corta, actualización y desinstalación en la repetición en serie. Está en `build/ubuntu-24.04/revision-9f408b0/` con su inventario SPDX y checksums. [CI de `9f408b0`](https://github.com/diegodella1/LiveForge/actions/runs/47575706020)
+
+El siguiente paso técnico es comparar los PTS del mixer de escena y del `program_audio_tap` al reabrir el proyecto y hacer Take. En el banco sintético de 70 segundos se observaron pérdidas bajo carga concurrente, y la repetición en serie midió de −1,5 a −1,1 ms de desfase en los nueve pulsos. RTSP pasó la recuperación de audio y video en la repetición en serie. El banco sintético Program/ISO de dos horas usa el binario fijo de `9f408b0` y deja sus resultados en `build/ubuntu-24.04/revision-9f408b0/sustained/`.
+
+El rundown corto pasó agenda, fallback y reinicio sin duplicar tomas. El instalador Windows de `624d544` pasó el ensayo de instalación, grabación, actualización y desinstalación en CI. Todavía se requieren los perfiles largos de producción y Canal, la validación en Windows 11 y las pruebas con equipos e invitados del plan. [Verificación del instalador Windows](https://github.com/diegodella1/LiveForge/actions/runs/47575245351/job/145848875157)
 
 ## Secuencia de trabajo
 

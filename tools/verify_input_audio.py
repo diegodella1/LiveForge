@@ -57,6 +57,10 @@ def verify(binary, directory):
     if result.returncode:
         raise RuntimeError(result.stderr.decode(errors="replace"))
     first, second = levels(directory / "mix-0-00000.mkv", 0.8)
+    program_left = levels(directory / "mix-7-00000.mkv", 0.8, channel=0)
+    program_right = levels(directory / "mix-7-00000.mkv", 0.8, channel=1)
+    assert program_left[0] > first * 0.85 and program_left[1] > second * 0.85, program_left
+    assert max(program_right) < second * 0.05, program_right
     red_only, muted = levels(directory / "mix-1-00000.mkv", 0.8)
     reduced, restored = levels(directory / "mix-2-00000.mkv", 0.8)
     faded, still_on = levels(directory / "mix-3-00000.mkv", 0.8)
@@ -76,7 +80,9 @@ def verify(binary, directory):
     pre_excluded, pre_tone = levels(pre_fader_recording, 0.8, channel=0)
     assert max(levels(pre_fader_recording, 0.8, channel=1)) < first * 0.05
     assert pre_excluded < first * 0.05 and 0.85 < pre_tone / first < 1.15, (pre_excluded, pre_tone)
-    aux_seven, leaked_aux_one = levels(directory / "aux-6-00000.mkv", 0.8)
+    aux_seven_recording = directory / "aux-6-00000.mkv"
+    aux_seven, leaked_aux_one = levels(aux_seven_recording, 0.8, channel=1)
+    assert max(levels(aux_seven_recording, 0.8, channel=0)) < first * 0.05
     assert 0.54 < aux_seven / first < 0.66 and leaked_aux_one < second * 0.05, (aux_seven, leaked_aux_one)
     timeline = json.loads((directory / "aux-6.timeline.json").read_text())
     assert timeline["audio"] == "aux7", timeline["audio"]
@@ -88,9 +94,11 @@ def verify(binary, directory):
         return tone_levels(mono.tobytes(), (600, 1000))
 
     first_aux_leak, first_aux_tone = device_tones(1, 0)
-    seventh_aux_tone, seventh_aux_leak = device_tones(7, 0)
+    seventh_aux_tone, seventh_aux_leak = device_tones(7, 1)
     assert first_aux_leak < first * 0.05 and first_aux_tone > second * 1.5
     assert 0.54 < seventh_aux_tone / first < 0.66 and seventh_aux_leak < second * 0.05
+    assert max(device_tones(7, 0)) < first * 0.05
+    print("PASS independent Program and Aux 7 channel matrices in restored projects, recordings and device output")
     print(f"PASS independent gain, mute, meters, follow, PFL/AFL, Aux 1 mix-minus and project reload; 600/1000 Hz "
           f"amplitudes: {first:.1f}/{second:.1f}, {red_only:.1f}/{muted:.1f}, "
           f"{reduced:.1f}/{restored:.1f}, {faded:.1f}/{still_on:.1f}")

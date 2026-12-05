@@ -56,6 +56,44 @@ void Studio::setInputChannelRoute(int slot, int route, bool enabled)
     emit audioSettingsChanged();
 }
 
+QVariantList Studio::audioBusChannelMatrices() const
+{
+    QVariantList values;
+    for (const int matrix : audioBusChannelMatrices_)
+        values.append(matrix);
+    return values;
+}
+
+GstElement *Studio::audioBusProcessor(int bus) const
+{
+    if (!pipeline_ || bus < 0 || bus >= int(audioBusChannelMatrices_.size()))
+        return nullptr;
+    const auto name = bus == 0 ? QByteArray("program_channel_map") : QByteArray("aux_channel_map_") + QByteArray::number(bus);
+    return gst_bin_get_by_name(GST_BIN(pipeline_), name.constData());
+}
+
+void Studio::applyAudioBusChannelMatrix(int bus)
+{
+    if (auto *processor = audioBusProcessor(bus)) {
+        AudioProcessing::setChannelMatrix(processor, audioBusChannelMatrices_[bus]);
+        gst_object_unref(processor);
+    }
+}
+
+void Studio::setAudioBusChannelRoute(int bus, int route, bool enabled)
+{
+    if (bus < 0 || bus >= int(audioBusChannelMatrices_.size()) || route < 0 || route >= 4)
+        return;
+    auto &matrix = audioBusChannelMatrices_[bus];
+    const int bit = 1 << route;
+    const int next = enabled ? matrix | bit : matrix & ~bit;
+    if (next == matrix)
+        return;
+    matrix = next;
+    applyAudioBusChannelMatrix(bus);
+    emit audioBusChannelMatricesChanged();
+}
+
 QVariantMap Studio::audioProcessingReduction() const
 {
     QVariantMap result;

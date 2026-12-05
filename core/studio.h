@@ -58,6 +58,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList cameraInputs READ cameraInputs NOTIFY cameraInputsChanged)
     Q_PROPERTY(QVariantList audioChannels READ audioChannels NOTIFY audioChannelsChanged)
     Q_PROPERTY(QStringList audioBusNames READ audioBusNames NOTIFY audioBusNamesChanged)
+    Q_PROPERTY(QVariantList audioBusChannelMatrices READ audioBusChannelMatrices NOTIFY audioBusChannelMatricesChanged)
     Q_PROPERTY(QVariantList busDeviceRoutes READ busDeviceRoutes NOTIFY busDeviceRoutesChanged)
     Q_PROPERTY(QVariantMap audioSettings READ audioSettings NOTIFY audioSettingsChanged)
     Q_PROPERTY(QVariantMap audioProcessingReduction READ audioProcessingReduction NOTIFY meterChanged)
@@ -150,6 +151,7 @@ public:
     QVariantList cameraInputs() const;
     QVariantList audioChannels() const;
     QStringList audioBusNames() const;
+    QVariantList audioBusChannelMatrices() const;
     QVariantList busDeviceRoutes() const;
     QVariantMap audioSettings() const;
     QVariantMap audioProcessingReduction() const;
@@ -383,6 +385,7 @@ public:
     Q_INVOKABLE void setBusPreFader(int slot, int bus, bool enabled);
     Q_INVOKABLE void setBusLevel(int slot, int bus, double level);
     Q_INVOKABLE void setInputChannelRoute(int slot, int route, bool enabled);
+    Q_INVOKABLE void setAudioBusChannelRoute(int bus, int route, bool enabled);
     Q_INVOKABLE void setAuxiliaryExcludedSource(int slot);
     Q_INVOKABLE void listenTo(int slot, bool afterFader = false);
     Q_INVOKABLE void listenToAuxiliary();
@@ -440,6 +443,7 @@ signals:
     void cameraInputsChanged();
     void audioChannelsChanged();
     void audioBusNamesChanged();
+    void audioBusChannelMatricesChanged();
     void loudnessTargetsChanged();
     void busDeviceRoutesChanged();
     void statusChanged();
@@ -643,6 +647,11 @@ private:
     static constexpr int auxiliaryMonitorSlot = -3;
     int auxiliaryExcludedSource_ = noAuxiliaryExclusion;
     std::array<QString, LiveForgeMedia::auxiliaryBusCount> auxiliaryBusNames_{};
+    std::array<int, LiveForgeMedia::auxiliaryBusCount + 1> audioBusChannelMatrices_ = [] {
+        std::array<int, LiveForgeMedia::auxiliaryBusCount + 1> matrices;
+        matrices.fill(AudioProcessing::identityMatrix);
+        return matrices;
+    }();
     static QVariantMap audioValues(const InputAudio &settings);
     static bool readAudioValues(const QJsonValue &value, InputAudio &settings, int projectVersion);
     InputAudio *inputAudio(int slot);
@@ -655,6 +664,8 @@ private:
     void applyInputAudio(int slot);
     GstElement *audioProcessor(int slot) const;
     void applyAudioProcessing(int slot);
+    GstElement *audioBusProcessor(int bus) const;
+    void applyAudioBusChannelMatrix(int bus);
     QVariantMap masterProcessing_ = AudioProcessing::defaults();
     double audioFollowGain(int slot, bool follow, double amount) const;
     void updateLevel(GstMessage *message, const GstStructure *data);

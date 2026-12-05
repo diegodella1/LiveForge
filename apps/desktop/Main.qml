@@ -4618,7 +4618,7 @@ ApplicationWindow {
         id: busOutputPanel
         objectName: "liveforgeBusDeviceOutputs"
         title: "Audio device outputs"
-        width: 650
+        width: 800
         property var devices: []
         onOpened: devices = studio.busOutputDevices()
         panelContent: ColumnLayout {
@@ -4646,6 +4646,20 @@ ApplicationWindow {
                         Layout.preferredWidth: 120
                         text: studio.audioBusNames[outputRow.index]
                         elide: Text.ElideRight
+                    }
+                    Repeater {
+                        model: ["L→L", "R→L", "L→R", "R→R"]
+                        delegate: CheckBox {
+                            required property int index
+                            required property string modelData
+                            text: modelData
+                            spacing: 2
+                            leftPadding: 2
+                            rightPadding: 2
+                            checked: (studio.audioBusChannelMatrices[outputRow.index] & (1 << index)) !== 0
+                            Accessible.name: studio.audioBusNames[outputRow.index] + " · " + modelData
+                            onToggled: studio.setAudioBusChannelRoute(outputRow.index, index, checked)
+                        }
                     }
                     ComboBox {
                         id: selectedDevice

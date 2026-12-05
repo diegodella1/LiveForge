@@ -44,7 +44,9 @@ def verify(binary, directory):
     clip = directory / "clip.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
         "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000",
-        "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,2.60,2.84)'",
+        # The audio mode re-cues the clip on Take at 2.2 s and stops the ISO at
+        # 4.3 s. Keep the flash after the initial Preview and inside the ISO.
+        "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,1.55,1.79)'",
         "-c:v", "libx264", "-c:a", "aac", "-t", "6", str(clip))
     bank = directory / "bank.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=640x360:r=30",

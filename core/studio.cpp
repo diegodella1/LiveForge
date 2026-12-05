@@ -61,6 +61,7 @@ constexpr int auxiliaryTapProjectVersion = 11;
 constexpr int channelMatrixProjectVersion = 12;
 constexpr int auxiliaryBusesProjectVersion = 13;
 constexpr int auxiliaryRoutesProjectVersion = 14;
+constexpr int busChannelMatrixProjectVersion = 15;
 constexpr int lumaKeyMode = 3;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
@@ -436,13 +437,13 @@ bool Studio::start()
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=display_view sync=false async=false max-buffers=1 drop=true "
         "audiomixer name=audio_mix force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
         "! audioconvert ! %2,format=F32LE ! volume name=master ! lfaudioprocessor name=master_processor "
-        "! volume name=blackout_gain ! level name=master_meter interval=100000000 ! audioconvert ! audio/x-raw,format=F32LE ! tee name=program_audio "
+        "! volume name=blackout_gain ! lfaudioprocessor name=program_channel_map ! level name=master_meter interval=100000000 ! audioconvert ! audio/x-raw,format=F32LE ! tee name=program_audio "
         "program_audio. ! queue max-size-time=250000000 leaky=downstream "
         "! appsink name=program_audio_tap sync=false async=false max-buffers=25 drop=true "
         "program_audio. ! queue max-size-time=250000000 max-size-buffers=0 max-size-bytes=0 leaky=downstream "
         "! appsink name=loudness_audio_tap sync=false async=false max-buffers=25 drop=true "
         "audiomixer name=aux_mix force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
-        "! audioconvert ! %2,format=F32LE "
+        "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=aux_channel_map_1 "
         "! queue max-size-time=250000000 leaky=downstream "
         "! appsink name=aux_audio_tap sync=false async=false max-buffers=25 drop=true "
         "audiotestsrc is-live=true wave=sine volume=0.1 ! %2 ! volume name=pilot mute=true ! audio_mix. "
@@ -483,7 +484,7 @@ bool Studio::start()
     }
     for (int bus = 2; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
         graph += QStringLiteral("audiomixer name=aux_mix_%1 force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
-                                 "! audioconvert ! %2,format=F32LE ! queue max-size-time=250000000 leaky=downstream "
+                                 "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=aux_channel_map_%1 ! queue max-size-time=250000000 leaky=downstream "
                                  "! appsink name=aux_audio_tap_%1 sync=false async=false max-buffers=25 drop=true ")
                      .arg(QString::number(bus), audio);
     }
@@ -2334,12 +2335,8 @@ GstElement *Studio::monitorTap(int slot, bool afterFader) const
 {
     if (!pipeline_)
         return nullptr;
-    if (slot == auxiliaryMonitorSlot)
-        return element(pipeline_, "aux_mix");
-    if (slot < auxiliaryMonitorSlot && slot > auxiliaryMonitorSlot - LiveForgeMedia::auxiliaryBusCount) {
-        const auto mixer = QByteArray("aux_mix_") + QByteArray::number(1 + auxiliaryMonitorSlot - slot);
-        return element(pipeline_, mixer.constData());
-    }
+    if (slot <= auxiliaryMonitorSlot && slot > auxiliaryMonitorSlot - LiveForgeMedia::auxiliaryBusCount)
+        return audioBusProcessor(1 + auxiliaryMonitorSlot - slot);
     if (slot == microphoneAudioSlot && mic_ && micState_ == tr("Live"))
         return element(pipeline_, afterFader ? "mic_program" : "mic_meter");
     if (slot == clipSource && clip_)
@@ -4154,6 +4151,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         busNames.append(name);
     const bool customBusNames = std::any_of(auxiliaryBusNames_.begin(), auxiliaryBusNames_.end(),
                                             [](const auto &name) { return !name.isEmpty(); });
+    const bool customBusChannelMatrices = std::any_of(audioBusChannelMatrices_.begin(), audioBusChannelMatrices_.end(),
+        [](int matrix) { return matrix != AudioProcessing::identityMatrix; });
     for (const auto &settings : audioSettings()) {
         const auto audio = settings.toMap();
         processingUsed = processingUsed || audio.value("processing").toMap() != AudioProcessing::defaults();
@@ -4282,6 +4281,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (channelMatrixUsed) projectVersion = channelMatrixProjectVersion;
     if (extraSendsUsed || customBusNames) projectVersion = auxiliaryBusesProjectVersion;
     if (independentAuxiliaryRoutes) projectVersion = auxiliaryRoutesProjectVersion;
+    if (customBusChannelMatrices) projectVersion = busChannelMatrixProjectVersion;
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
@@ -4347,6 +4347,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     }
     if (customBusNames)
         project.insert("auxiliaryBusNames", busNames);
+    if (customBusChannelMatrices)
+        project.insert("audioBusChannelMatrices", QJsonArray::fromVariantList(audioBusChannelMatrices()));
     if (const auto *excluded = mediaInput(auxiliaryExcludedSource_))
         project.insert("auxiliaryExcludedSource", excluded->id);
     else if (auxiliaryExcludedSource_ != noAuxiliaryExclusion)
@@ -4456,7 +4458,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > auxiliaryRoutesProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > busChannelMatrixProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -4675,6 +4677,24 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         }
         for (qsizetype index = 0; index < names.size(); ++index)
             restoredBusNames[size_t(index)] = names[index].toString();
+    }
+    decltype(audioBusChannelMatrices_) restoredBusChannelMatrices;
+    restoredBusChannelMatrices.fill(AudioProcessing::identityMatrix);
+    const auto busChannelMatrices = project.value("audioBusChannelMatrices");
+    if (!busChannelMatrices.isUndefined()) {
+        const auto matrices = busChannelMatrices.toArray();
+        if (projectVersion < busChannelMatrixProjectVersion || matrices.size() != qsizetype(restoredBusChannelMatrices.size())) {
+            report(tr("Invalid audio bus channel matrices."));
+            return false;
+        }
+        for (qsizetype bus = 0; bus < matrices.size(); ++bus) {
+            const int matrix = matrices[bus].toInt(-1);
+            if (matrix < 0 || matrix > AudioProcessing::matrixMask) {
+                report(tr("Invalid audio bus channel matrix."));
+                return false;
+            }
+            restoredBusChannelMatrices[bus] = matrix;
+        }
     }
     int restoredExclusion = noAuxiliaryExclusion;
     const auto excluded = project.value("auxiliaryExcludedSource");
@@ -4985,6 +5005,10 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     auxiliaryExcludedSource_ = restoredExclusion;
     auxiliaryBusNames_ = restoredBusNames;
     emit audioBusNamesChanged();
+    audioBusChannelMatrices_ = restoredBusChannelMatrices;
+    for (int bus = 0; bus < int(audioBusChannelMatrices_.size()); ++bus)
+        applyAudioBusChannelMatrix(bus);
+    emit audioBusChannelMatricesChanged();
     clipAudio_ = restoredClip;
     masterMuted_ = restoredMasterMuted;
     masterProcessing_ = restoredProcessing;

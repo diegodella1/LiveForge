@@ -410,7 +410,11 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.setAuxiliaryPreFader(second, true);
     studio.setInputChannelRoute(second, 2, true);
     studio.setInputChannelRoute(second, 3, false);
+    studio.setAudioBusChannelRoute(0, 3, false);
+    studio.setAudioBusChannelRoute(7, 0, false);
     studio.saveProject(project);
+    studio.setAudioBusChannelRoute(0, 3, true);
+    studio.setAudioBusChannelRoute(7, 0, true);
     studio.setProgramSend(second, true);
     studio.setAuxiliaryPreFader(second, false);
     studio.setInputChannelRoute(second, 2, false);
@@ -436,6 +440,10 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     studio.select(first); studio.take();
     if (!check(wait([&]{return studio.audioLevels().value(QString::number(first)).toDouble()>.2 && studio.audioLevels().value(QString::number(second)).toDouble()>.2;},6000),"both source meters")) return false;
     if (!check(studio.audioBusNames().value(7) == QStringLiteral("Production return"), "Aux 7 name restored")) return false;
+    const auto busMatrices = studio.audioBusChannelMatrices();
+    if (!check(busMatrices.value(0).toInt() == 1 && busMatrices.value(1).toInt() == AudioProcessing::identityMatrix
+               && busMatrices.value(7).toInt() == 8, "independent Program and Aux 7 channel matrices restored"))
+        return false;
     const auto recordPhase=[&](int phase, int bus = 1){
         studio.recordTo(QUrl::fromLocalFile(out.filePath(QStringLiteral("mix-%1.mkv").arg(phase))));
         studio.recordBackupBus(QUrl::fromLocalFile(out.filePath(QStringLiteral("aux-%1.mkv").arg(phase))), bus, 0);
@@ -443,6 +451,8 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
         hold(1500); studio.stopRecording(); studio.stopBackupRecording();
         return wait([&]{return studio.recordState()=="Idle" && studio.backupRecordState()=="Idle";},9000);
     };
+    if (!check(recordPhase(7, 7), "Program and Aux 7 recorded with different channel matrices")) return false;
+    studio.setAudioBusChannelRoute(0, 3, true);
     if (!check(recordPhase(0),"Program and Aux baseline")) return false;
     studio.setAuxiliaryPreFader(second, true);
     studio.configureInputAudio(second,.5,true,false);
