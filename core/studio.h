@@ -359,6 +359,7 @@ public:
     Q_INVOKABLE void setProgramSend(int slot, bool enabled);
     Q_INVOKABLE void setAuxiliarySend(int slot, bool enabled);
     Q_INVOKABLE void setAuxiliaryPreFader(int slot, bool enabled);
+    Q_INVOKABLE void setInputChannelRoute(int slot, int route, bool enabled);
     Q_INVOKABLE void setAuxiliaryExcludedSource(int slot);
     Q_INVOKABLE void listenTo(int slot, bool afterFader = false);
     Q_INVOKABLE void listenToAuxiliary();
@@ -601,6 +602,7 @@ private:
         QVariantMap processing = AudioProcessing::defaults();
         bool program = true;
         bool auxiliaryPreFader = false;
+        int channelMatrix = AudioProcessing::identityMatrix;
     };
 
     static constexpr int microphoneAudioSlot = -1;

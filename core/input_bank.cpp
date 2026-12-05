@@ -418,6 +418,7 @@ bool Studio::attachMediaInput(MediaInput &input)
     input.bin = bin;
     auto *processor = gst_bin_get_by_name(GST_BIN(bin), "input_processor");
     AudioProcessing::configure(processor, input.audio.processing);
+    AudioProcessing::setChannelMatrix(processor, input.audio.channelMatrix);
     gst_object_unref(processor);
     if (mediaInput(input.slot) == &input)
         applyInputFraming(input.slot);

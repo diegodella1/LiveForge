@@ -58,6 +58,7 @@ constexpr int productionProjectVersion = 8;
 constexpr int transitionProjectVersion = 9;
 constexpr int routingProjectVersion = 10;
 constexpr int auxiliaryTapProjectVersion = 11;
+constexpr int channelMatrixProjectVersion = 12;
 constexpr int lumaKeyMode = 3;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
@@ -1979,7 +1980,7 @@ QVariantMap Studio::audioValues(const InputAudio &settings)
 {
     return {{"gain", settings.gain}, {"muted", settings.muted}, {"follow", settings.follow},
             {"auxiliary", settings.auxiliary}, {"processing", settings.processing}, {"program", settings.program},
-            {"auxiliaryPreFader", settings.auxiliaryPreFader}};
+            {"auxiliaryPreFader", settings.auxiliaryPreFader}, {"channelMatrix", settings.channelMatrix}};
 }
 
 bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings, int projectVersion)
@@ -1999,6 +2000,11 @@ bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings, int 
     const auto preFader = data.value("auxiliaryPreFader");
     if (!preFader.isUndefined() && (!preFader.isBool() || (preFader.toBool() && projectVersion < auxiliaryTapProjectVersion)))
         return false;
+    const auto matrix = data.value("channelMatrix");
+    const int channelMatrix = matrix.isUndefined() ? AudioProcessing::identityMatrix : matrix.toInt(-1);
+    if (channelMatrix < 0 || channelMatrix > AudioProcessing::matrixMask
+        || (channelMatrix != AudioProcessing::identityMatrix && projectVersion < channelMatrixProjectVersion))
+        return false;
     auto processing = AudioProcessing::defaults();
     const auto processingField = data.value("processing");
     if (!processingField.isUndefined()) {
@@ -2006,7 +2012,7 @@ bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings, int 
         processing = processingField.toObject().toVariantMap();
         if (!AudioProcessing::validate(processing)) return false;
     }
-    settings = {gain, data.value("muted").toBool(), data.value("follow").toBool(), 0.0, auxiliary.toBool(), processing, program.toBool(true), preFader.toBool()};
+    settings = {gain, data.value("muted").toBool(), data.value("follow").toBool(), 0.0, auxiliary.toBool(), processing, program.toBool(true), preFader.toBool(), channelMatrix};
     return true;
 }
 
@@ -3817,17 +3823,20 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     bool processingUsed = masterProcessing_ != AudioProcessing::defaults();
     bool routingUsed = false;
     bool preFaderUsed = false;
+    bool channelMatrixUsed = false;
     for (const auto &settings : audioSettings()) {
         const auto audio = settings.toMap();
         processingUsed = processingUsed || audio.value("processing").toMap() != AudioProcessing::defaults();
         routingUsed = routingUsed || !audio.value("program", true).toBool();
         preFaderUsed = preFaderUsed || audio.value("auxiliaryPreFader").toBool();
+        channelMatrixUsed = channelMatrixUsed
+            || audio.value("channelMatrix", AudioProcessing::identityMatrix).toInt() != AudioProcessing::identityMatrix;
     }
     bool lutUsed = false;
     for (const auto &scene : scenes_) for (const auto &color : scene.colors) lutUsed = lutUsed || !color.lutPath.isEmpty();
     const bool extendedTransitions = !stingerPath_.isEmpty() || !overlayPreferences_.isEmpty()
         || (transitionStyle_ != "fade" && transitionStyle_ != "merge") || transitionDirection_ != "left";
-    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma || processingUsed || routingUsed || preFaderUsed || lutUsed || transitionStyle_ != "fade" || extendedTransitions;
+    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma || processingUsed || routingUsed || preFaderUsed || channelMatrixUsed || lutUsed || transitionStyle_ != "fade" || extendedTransitions;
     int projectVersion = planned ? rundownProjectVersion : legacyProjectVersion;
     if (hasLuma)
         projectVersion = lumaProjectVersion;
@@ -3938,6 +3947,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (extendedTransitions) projectVersion = transitionProjectVersion;
     if (routingUsed) projectVersion = routingProjectVersion;
     if (preFaderUsed) projectVersion = auxiliaryTapProjectVersion;
+    if (channelMatrixUsed) projectVersion = channelMatrixProjectVersion;
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
@@ -4110,7 +4120,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > auxiliaryTapProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > channelMatrixProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;

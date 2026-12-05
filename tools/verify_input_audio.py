@@ -16,9 +16,10 @@ def tone(file, color, frequency):
         "-t", "12", "-c:v", "libx264", "-c:a", "aac", str(file))
 
 
-def levels(file, second, frequencies=(600, 1000)):
+def levels(file, second, frequencies=(600, 1000), channel=None):
+    select = [] if channel is None else ["-af", f"pan=mono|c0=c{channel}"]
     pcm = run("ffmpeg", "-v", "error", "-i", str(file), "-ss", str(second), "-t", "0.2",
-              "-vn", "-ar", "48000", "-ac", "1", "-f", "s16le", "-",
+              "-vn", *select, "-ar", "48000", "-ac", "1", "-f", "s16le", "-",
               stdout=subprocess.PIPE).stdout
     return tone_levels(pcm, frequencies)
 
@@ -65,7 +66,9 @@ def verify(binary, directory):
     aux_only_first, aux_only_second = levels(directory / "aux-4-00000.mkv", 0.8)
     assert aux_only_first < first * 0.05 and aux_only_second > second * 0.85, (aux_only_first, aux_only_second)
     assert max(levels(directory / "mix-5-00000.mkv", 0.8)) < second * 0.05
-    pre_excluded, pre_tone = levels(directory / "aux-5-00000.mkv", 0.8)
+    pre_fader_recording = directory / "aux-5-00000.mkv"
+    pre_excluded, pre_tone = levels(pre_fader_recording, 0.8, channel=0)
+    assert max(levels(pre_fader_recording, 0.8, channel=1)) < first * 0.05
     assert pre_excluded < first * 0.05 and 0.85 < pre_tone / first < 1.15, (pre_excluded, pre_tone)
     print(f"PASS independent gain, mute, meters, follow, PFL/AFL, Aux 1 mix-minus and project reload; 600/1000 Hz "
           f"amplitudes: {first:.1f}/{second:.1f}, {red_only:.1f}/{muted:.1f}, "

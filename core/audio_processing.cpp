@@ -19,7 +19,10 @@ void Studio::applyAudioProcessing(int slot)
     if (!element) return;
     const auto *input = inputAudio(slot);
     if (slot == -100) AudioProcessing::configure(element, masterProcessing_);
-    else if (input) AudioProcessing::configure(element, input->processing);
+    else if (input) {
+        AudioProcessing::configure(element, input->processing);
+        AudioProcessing::setChannelMatrix(element, input->channelMatrix);
+    }
     gst_object_unref(element);
 }
 
@@ -37,6 +40,20 @@ bool Studio::configureAudioProcessing(int slot, const QVariantMap &changes)
     applyAudioProcessing(slot);
     emit audioSettingsChanged();
     return true;
+}
+
+void Studio::setInputChannelRoute(int slot, int route, bool enabled)
+{
+    auto *input = inputAudio(slot);
+    if (!input || route < 0 || route >= 4)
+        return;
+    const int bit = 1 << route;
+    const int next = enabled ? input->channelMatrix | bit : input->channelMatrix & ~bit;
+    if (next == input->channelMatrix)
+        return;
+    input->channelMatrix = next;
+    applyAudioProcessing(slot);
+    emit audioSettingsChanged();
 }
 
 QVariantMap Studio::audioProcessingReduction() const

@@ -4618,7 +4618,8 @@ ApplicationWindow {
         id: audioBusPanel
         objectName: "liveforgeAudioBusManager"
         title: "Audio buses"
-        width: 600
+        width: 810
+        minimumWidth: 700
         panelContent: ColumnLayout {
             spacing: 6
             RowLayout {
@@ -4627,6 +4628,19 @@ ApplicationWindow {
                 Label { text: "Program"; Layout.preferredWidth: 88; font.bold: true }
                 Label { text: "Aux 1"; Layout.preferredWidth: 68; font.bold: true }
                 Label { text: "Aux 1 tap"; Layout.preferredWidth: 142; font.bold: true }
+                RowLayout {
+                    spacing: 0
+                    Repeater {
+                        model: ["L → L", "R → L", "L → R", "R → R"]
+                        delegate: Label {
+                            required property string modelData
+                            Layout.preferredWidth: 52
+                            text: modelData
+                            font.bold: true
+                            horizontalAlignment: Text.AlignHCenter
+                        }
+                    }
+                }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: window.edge }
             Repeater {
@@ -4656,6 +4670,23 @@ ApplicationWindow {
                         currentIndex: sendRow.settings.auxiliaryPreFader ? 1 : 0
                         Accessible.name: "Aux 1 fader mode for " + sendRow.modelData.name
                         onActivated: studio.setAuxiliaryPreFader(sendRow.modelData.slot, currentIndex === 1)
+                    }
+                    RowLayout {
+                        spacing: 0
+                        Repeater {
+                            model: ["Left to left", "Right to left", "Left to right", "Right to right"]
+                            delegate: CheckBox {
+                                required property int index
+                                required property string modelData
+                                Layout.preferredWidth: 52
+                                leftPadding: 12
+                                checked: ((sendRow.settings.channelMatrix ?? 9) & (1 << index)) !== 0
+                                Accessible.name: sendRow.modelData.name + " · " + modelData
+                                ToolTip.visible: hovered
+                                ToolTip.text: modelData
+                                onToggled: studio.setInputChannelRoute(sendRow.modelData.slot, index, checked)
+                            }
+                        }
                     }
                 }
             }

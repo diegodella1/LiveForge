@@ -65,9 +65,30 @@ struct Processor {
         ceiling = amplitude(v["ceilingDb"].toDouble()); limitRelease = coefficient(v["limiterReleaseMs"].toDouble());
         settings = v;
     }
+    std::atomic<int> channelMatrix{AudioProcessing::identityMatrix};
+
     void process(float *data, size_t frames, bool discontinuity) {
         std::lock_guard lock(mutex);
         if (discontinuity) reset();
+        const int matrix = channelMatrix.load(std::memory_order_relaxed);
+        if (matrix != AudioProcessing::identityMatrix) {
+            const auto mix = [](int route, float left, float right) {
+                const float l = std::isfinite(left) ? left : 0.0f;
+                const float r = std::isfinite(right) ? right : 0.0f;
+                switch (route) {
+                case 1: return l;
+                case 2: return r;
+                case 3: return 0.5f * l + 0.5f * r;
+                default: return 0.0f;
+                }
+            };
+            for (size_t frame = 0; frame < frames; ++frame) {
+                const float left = data[2 * frame];
+                const float right = data[2 * frame + 1];
+                data[2 * frame] = mix(matrix & 3, left, right);
+                data[2 * frame + 1] = mix(matrix >> 2, left, right);
+            }
+        }
         if (bypass && wet == 0) { compMeter = gateMeter = limitMeter = 0; return; }
         double compPeak = 0, gatePeak = 0, limitPeak = 0;
         for (size_t frame = 0; frame < frames; ++frame) {
@@ -182,6 +203,11 @@ bool registerElement() { return gst_element_register(nullptr, "lfaudioprocessor"
 void configure(GstElement *element, const QVariantMap &v) {
     if (element && G_TYPE_CHECK_INSTANCE_TYPE(element, live_forge_audio_get_type()) && validate(v))
         reinterpret_cast<LiveForgeAudio *>(element)->processor->configure(v);
+}
+void setChannelMatrix(GstElement *element, int matrix) {
+    if (element && matrix >= 0 && matrix <= matrixMask
+        && G_TYPE_CHECK_INSTANCE_TYPE(element, live_forge_audio_get_type()))
+        reinterpret_cast<LiveForgeAudio *>(element)->processor->channelMatrix.store(matrix, std::memory_order_relaxed);
 }
 QVariantMap reduction(GstElement *element) {
     if (!element || !G_TYPE_CHECK_INSTANCE_TYPE(element, live_forge_audio_get_type())) return {};

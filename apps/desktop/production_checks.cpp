@@ -20,7 +20,8 @@ bool wait(const std::function<bool()> &ready, int ms) {
     return ready();
 }
 void hold(int ms) { wait([] { return false; }, ms); }
-std::vector<float> render(const QVariantMap &changes, double hz, double left, double right, const QString &file) {
+std::vector<float> render(const QVariantMap &changes, double hz, double left, double right, const QString &file,
+                          int matrix = AudioProcessing::identityMatrix) {
     GError *error = nullptr;
     auto *pipeline = gst_parse_launch("appsrc name=source format=time caps=\"audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved\" ! lfaudioprocessor name=processor ! appsink name=sink sync=false", &error);
     if (!pipeline || error) { if (error) g_error_free(error); if (pipeline) gst_object_unref(pipeline); return {}; }
@@ -28,6 +29,7 @@ std::vector<float> render(const QVariantMap &changes, double hz, double left, do
     auto values = AudioProcessing::defaults();
     for (auto i = changes.cbegin(); i != changes.cend(); ++i) values[i.key()] = i.value();
     AudioProcessing::configure(processor, values);
+    AudioProcessing::setChannelMatrix(processor, matrix);
     auto *source = gst_bin_get_by_name(GST_BIN(pipeline), "source");
     auto *sink = gst_bin_get_by_name(GST_BIN(pipeline), "sink");
     gst_element_set_state(pipeline, GST_STATE_PLAYING);
@@ -75,6 +77,13 @@ bool verifyProductionAudio(Studio &studio, const QString &directory, const QStri
     auto gate = render({{"bypass", false}, {"gateEnabled", true}, {"gateThresholdDb", -20.0}}, 1000, .01, .0025, out.filePath("gate.f32"));
     auto bypass = render({{"bypass", true}, {"eqEnabled", true}, {"eq2Db", -12.0}, {"compressorEnabled", true}, {"limiterEnabled", true}}, 1000, .8, .2, out.filePath("bypass-all.f32"));
     if (!check(dry.size() == 192000 && peak(dry,0) > .79 && dry == bypass, "bit-exact initial bypass")) return false;
+    const auto leftOnly = render({}, 1000, .8, .2, out.filePath("left-to-both.f32"), 5);
+    const auto swap = render({}, 1000, .8, .2, out.filePath("swap.f32"), 6);
+    const auto sum = render({}, 1000, .8, .2, out.filePath("sum-to-left.f32"), 3);
+    if (!check(leftOnly.size() == dry.size() && swap.size() == dry.size() && sum.size() == dry.size()
+        && std::abs(peak(leftOnly, 0) - .8) < .001 && std::abs(peak(leftOnly, 1) - .8) < .001
+        && std::abs(peak(swap, 0) - .2) < .001 && std::abs(peak(swap, 1) - .8) < .001
+        && std::abs(peak(sum, 0) - .5) < .001 && peak(sum, 1) == 0.0, "stereo channel matrix")) return false;
     if (!check(std::abs(20*std::log10(peak(eq,0)/peak(dry,0)) + 12) < .15, "parametric EQ center response")) return false;
     const double expected = -24 + (20*std::log10(.8) + 24) / 4;
     if (!check(std::abs(20*std::log10(peak(comp,0)) - expected) < 1.1 && std::abs(peak(comp,0)/peak(comp,1)-4) < .001, "compressor transfer and linked stereo")) return false;
@@ -325,15 +334,22 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     const auto project=QUrl::fromLocalFile(out.filePath("mix.liveforge"));
     studio.setProgramSend(second, false);
     studio.setAuxiliaryPreFader(second, true);
+    studio.setInputChannelRoute(second, 2, true);
+    studio.setInputChannelRoute(second, 3, false);
     studio.saveProject(project);
     studio.setProgramSend(second, true);
     studio.setAuxiliaryPreFader(second, false);
+    studio.setInputChannelRoute(second, 2, false);
+    studio.setInputChannelRoute(second, 3, true);
     studio.openProject(project);
     const auto restored = studio.audioSettings().value(QString::number(second)).toMap();
     if (!check(restored.value("auxiliary").toBool() && !restored.value("program", true).toBool()
-               && restored.value("auxiliaryPreFader").toBool(), "pre-fader Aux-only send survives project restore")) return false;
+               && restored.value("auxiliaryPreFader").toBool() && restored.value("channelMatrix").toInt() == 5,
+               "pre-fader Aux-only send and channel matrix survive project restore")) return false;
     studio.setProgramSend(second, true);
     studio.setAuxiliaryPreFader(second, false);
+    studio.setInputChannelRoute(second, 2, false);
+    studio.setInputChannelRoute(second, 3, true);
     if (!check(studio.auxiliaryExcludedSource()==first && studio.audioSettings().value(QString::number(second)).toMap().value("gain").toDouble()==.5,"audio routing project restore")) return false;
     studio.select(first); studio.take();
     if (!check(wait([&]{return studio.audioLevels().value(QString::number(first)).toDouble()>.2 && studio.audioLevels().value(QString::number(second)).toDouble()>.2;},6000),"both source meters")) return false;
@@ -362,5 +378,6 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     if (!check(recordPhase(4), "Aux-only input while Program records")) return false;
     studio.setAuxiliaryPreFader(second, true);
     studio.configureInputAudio(second, 0.0, false, false);
-    return check(recordPhase(5), "pre-fader Aux 1 stays audible at zero source fader");
+    studio.setInputChannelRoute(second, 3, false);
+    return check(recordPhase(5), "pre-fader Aux 1 sends only left audio at zero source fader");
 }
