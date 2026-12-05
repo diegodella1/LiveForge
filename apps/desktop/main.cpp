@@ -289,6 +289,17 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
     if (!waitFor([&] { return !studio.overlayChannels()[2].toMap().value("live").toBool(); }, 1000)
         || studio.inputOverlayChannels().value(suffix).toInt() != 2)
         return fail("focused input overlay number key");
+    auto *overlayTake = find(QStringLiteral("liveforgeOverlayTake2"));
+    if (!overlayTake || !QMetaObject::invokeMethod(overlay, "cueRequested")
+        || !studio.overlayChannels()[2].toMap().value("previewing").toBool()
+        || studio.overlayChannels()[2].toMap().value("live").toBool()
+        || !QMetaObject::invokeMethod(overlayTake, "clicked")
+        || !waitFor([&] { return studio.overlayChannels()[2].toMap().value("liveSource").toInt() == slot; }, 4000)
+        || studio.overlayChannels()[2].toMap().value("previewing").toBool()
+        || studio.program() != program || studio.preview() != previousPreview
+        || !QMetaObject::invokeMethod(overlayTake, "clicked")
+        || studio.overlayChannels()[2].toMap().value("live").toBool())
+        return fail("overlay cue and central take");
     qInfo("Input desk: checking rename and persistence");
     if (!tile || !settings || !QMetaObject::invokeMethod(tile, "clicked") || studio.preview() != slot
         || !QMetaObject::invokeMethod(settings, "clicked")

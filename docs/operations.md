@@ -138,7 +138,9 @@ The scene inspector locks when its scene contributes to Program. Prepare scene c
 
 Every visual input card has **O** and **1–8** buttons. Press a number to take that input on the channel; press the same number again to remove it or cancel its pending take. Taking a different source on an occupied channel prepares its picture before replacing the current overlay. The input's full composition is used, including its layers; scene, image, browser, video, camera and test sources are supported when available. Audio-only sources use the mixer instead.
 
-The last numbered take becomes the input's preferred channel, saved by persistent input/scene identity. **O** toggles that preferred channel. Active/pending buttons are highlighted; the card's **OVL** tally lists live channels. With the card focused, keys **1–8** perform the same action; they are not global shortcuts and typing elsewhere does not invoke them. Input transport remains under its Play/Pause/Stop/Loop controls.
+Right-click an input's number to cue that source on the channel and see it in Preview. Right-click again to clear the preview while retaining the cue. Use the numbered **Overlays** controls between Preview and Program to take the cue, remove the live overlay, or cancel a pending take. If another source is live, taking the new cue replaces it when its picture is ready. A main Cut/Fade leaves overlay cues independent.
+
+The last numbered cue or take becomes the input's preferred channel, saved by persistent input/scene identity. **O** toggles that preferred channel. Active/pending buttons are highlighted; the card's **OVL** tally lists live channels. With the card focused, keys **1–8** perform the same action; they are not global shortcuts and typing elsewhere does not invoke them. Input transport remains under its Play/Pause/Stop/Loop controls.
 
 Overlay takes do not change Preview or the underlying Program selection. On-air scene overlays protect their scenes and nested sources from editing. Clear prepared references in the Overlay desk before deleting a referenced input. Project restore recalls assignments with every overlay off air.
 

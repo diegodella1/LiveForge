@@ -1014,6 +1014,7 @@ ApplicationWindow {
     component InputButton: ToolButton {
         opacity: enabled ? 1 : 0.35
         property bool active: false
+        property bool cued: false
         property string hint: ""
         implicitWidth: 26; implicitHeight: 25; padding: 1
         font.family: "Segoe UI Symbol"; font.pixelSize: 13
@@ -1022,8 +1023,8 @@ ApplicationWindow {
         ToolTip.text: hint
         background: Rectangle {
             radius: 3
-            color: parent.active ? "#315743" : parent.hovered ? "#35413c" : "#252d29"
-            border.color: parent.active ? window.green : "#414a46"
+            color: parent.active ? "#315743" : parent.cued ? "#263b55" : parent.hovered ? "#35413c" : "#252d29"
+            border.color: parent.active ? window.green : parent.cued ? "#91b8ec" : "#414a46"
         }
     }
 
@@ -1245,15 +1246,25 @@ ApplicationWindow {
                 Repeater {
                     model: 8
                     delegate: InputButton {
+                        id: inputOverlayButton
                         required property int index
+                        signal cueRequested()
                         readonly property var channel: studio.overlayChannels[index] || ({})
+                        cued: channel.previewing && channel.source === tile.input.slot
                         objectName: "liveforgeInputOverlay" + tile.input.slot + "_" + index
                         Layout.fillWidth: true; Layout.preferredWidth: 20; Layout.minimumWidth: 18
                         text: String(index + 1)
-                        font.bold: index === tile.preferredOverlay
+                        font.bold: cued || index === tile.preferredOverlay
                         active: channel.liveSource === tile.input.slot || channel.pendingSource === tile.input.slot
-                        hint: "Overlay " + (index + 1) + " — " + tile.input.name + (active ? " · Remove / cancel" : " · Take and remember channel")
+                        hint: "Overlay " + (index + 1) + " — " + tile.input.name
+                            + (active ? " · Click to remove / cancel" : " · Click to take")
+                            + (cued ? " · Right-click to clear Preview" : " · Right-click to cue in Preview")
                         onClicked: { studio.toggleInputOverlay(tile.input.slot, index); tile.forceActiveFocus() }
+                        onCueRequested: { studio.cueInputOverlay(tile.input.slot, index); tile.forceActiveFocus() }
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: inputOverlayButton.cueRequested()
+                        }
                     }
                 }
             }
@@ -1639,6 +1650,58 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
+                    Label {
+                        Layout.fillWidth: true
+                        text: "Overlays"
+                        horizontalAlignment: Text.AlignHCenter
+                        color: window.dim
+                        font.pixelSize: 11
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 4
+                        columnSpacing: 2
+                        rowSpacing: 2
+                        Repeater {
+                            model: studio.overlayChannels.length
+                            delegate: ActionButton {
+                                required property int index
+                                readonly property var channel: studio.overlayChannels[index]
+                                readonly property string stateLabel: channel.pending ? "Taking"
+                                    : channel.live ? (channel.edited ? "On air · Replacement ready" : "On air")
+                                    : channel.previewing ? "In Preview" : channel.ready ? "Ready" : "Empty"
+                                objectName: "liveforgeOverlayTake" + index
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredHeight: 24
+                                compact: true
+                                leftPadding: 0
+                                rightPadding: 0
+                                text: String(index + 1)
+                                live: !!channel.live
+                                accent: !!channel.previewing
+                                enabled: !!(channel.ready || channel.pending || channel.live)
+                                Accessible.name: "Overlay " + text
+                                Accessible.description: ToolTip.text
+                                ToolTip.visible: hovered
+                                ToolTip.text: stateLabel
+                                    + (channel.liveName ? " · Live: " + channel.liveName : "")
+                                    + (channel.name && (!channel.live || channel.edited) ? " · Cue: " + channel.name : "")
+                                onClicked: studio.toggleOverlayChannel(index)
+                                Rectangle {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.bottom: parent.bottom
+                                    anchors.bottomMargin: 3
+                                    width: 10
+                                    height: 2
+                                    radius: 1
+                                    visible: channel.pending || channel.ready || channel.live
+                                    color: channel.pending ? "#e5b45f" : channel.live ? window.red
+                                        : channel.previewing ? "#315743" : window.dim
+                                }
+                            }
+                        }
+                    }
                     ActionButton {
                         objectName: "liveforgeTransitionBlackout"
                         Layout.fillWidth: true

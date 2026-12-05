@@ -197,6 +197,8 @@ public:
     QVariantList overlayChannels() const;
     QVariantMap inputOverlayChannels() const;
     Q_INVOKABLE bool assignInputOverlay(int source, int channel);
+    Q_INVOKABLE void cueInputOverlay(int source, int slot);
+    Q_INVOKABLE void toggleOverlayChannel(int slot);
     Q_INVOKABLE bool toggleInputOverlay(int source, int channel = -1);
     bool auxiliaryClip() const { return clipAudio_.auxiliary; }
     bool auxiliaryMic() const { return microphoneAudio_.auxiliary; }
@@ -543,6 +545,7 @@ private:
         QString headline;
         QString detail;
         bool empty() const { return source < 0 && headline.isEmpty(); }
+        bool operator==(const OverlayCue &) const = default;
     };
 
     struct OverlayFeed {

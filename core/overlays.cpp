@@ -199,18 +199,16 @@ bool Studio::overlayReferences(int source) const
 QVariantList Studio::overlayChannels() const
 {
     QVariantList list;
-    for (const auto &channel : overlays_) {
+    for (int slot = 0; slot < int(overlays_.size()); ++slot) {
+        const auto &channel = overlays_[slot];
         const auto &cue = channel.cue;
-        const auto same = [&cue](const OverlayCue &current) {
-            return cue.source == current.source && cue.layout == current.layout
-                && cue.headline == current.headline && cue.detail == current.detail;
-        };
         list.append(QVariantMap{
             {"source", cue.source}, {"layout", cue.layout}, {"headline", cue.headline}, {"detail", cue.detail},
             {"ready", !cue.empty()}, {"live", bool(channel.live)}, {"pending", bool(channel.pending)},
             {"liveSource", channel.live ? channel.live->cue.source : -1},
             {"pendingSource", channel.pending ? channel.pending->cue.source : -1},
-            {"edited", channel.live && !same(channel.live->cue)},
+            {"edited", channel.live && cue != channel.live->cue},
+            {"previewing", overlayPreviewSlot_ == slot},
             {"name", cue.source >= 0 ? inputName(cue.source) : cue.headline},
             {"dataFile", channel.data.path}, {"dataStatus", channel.data.status}, {"followData", channel.data.followOnAir},
             {"liveName", !channel.live ? QString{} : channel.live->cue.source >= 0
@@ -248,6 +246,37 @@ bool Studio::assignInputOverlay(int source, int channel)
     overlayPreferences_[key] = channel;
     emit overlayChannelsChanged();
     return true;
+}
+
+void Studio::cueInputOverlay(int source, int slot)
+{
+    if (!overlaySlot(slot))
+        return;
+    const auto &cue = overlays_[slot].cue;
+    if (cue.source == source && overlayPreviewSlot_ == slot) {
+        clearOverlayPreview();
+        return;
+    }
+    if (cue.source != source && !prepareOverlayInput(slot, source, 0))
+        return;
+    assignInputOverlay(source, slot);
+    previewOverlay(slot);
+}
+
+void Studio::toggleOverlayChannel(int slot)
+{
+    if (!overlaySlot(slot))
+        return;
+    auto &channel = overlays_[slot];
+    if (channel.pending) {
+        closeOverlayFeed(channel.pending);
+        updateSceneActivity();
+        emit overlayChannelsChanged();
+    } else if (channel.live && channel.cue == channel.live->cue) {
+        hideOverlayChannel(slot);
+    } else {
+        takeOverlayChannel(slot);
+    }
 }
 
 bool Studio::toggleInputOverlay(int source, int slot)
@@ -521,9 +550,12 @@ void Studio::clearOverlayChannel(int slot)
 
 void Studio::clearOverlayPreview()
 {
+    const bool wasPreviewing = overlayPreviewSlot_ >= 0;
     closeOverlayFeed(overlayPreview_);
     overlayPreviewSlot_ = -1;
     emit channelOverlayPreview({});
+    if (wasPreviewing)
+        emit overlayChannelsChanged();
 }
 
 void Studio::previewOverlay(int slot)
@@ -545,6 +577,7 @@ void Studio::previewOverlay(int slot)
         }
     }
     overlayPreviewSlot_ = slot;
+    emit overlayChannelsChanged();
 }
 
 void Studio::pollOverlayChannels()
