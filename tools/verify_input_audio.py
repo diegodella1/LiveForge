@@ -11,10 +11,10 @@ import subprocess
 from verify_av import run
 
 
-def tone(file, color, frequency):
+def tone(file, color, frequency, seconds=12):
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=640x360:r=30",
         "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000",
-        "-t", "12", "-c:v", "libx264", "-c:a", "aac", str(file))
+        "-t", str(seconds), "-c:v", "libx264", "-c:a", "aac", str(file))
 
 
 def levels(file, second, frequencies=(600, 1000), channel=None, *, align_to_recording=False):
@@ -45,14 +45,17 @@ def tone_levels(pcm, frequencies):
 def verify(binary, directory):
     directory.mkdir(parents=True, exist_ok=False)
     red, blue = directory / "red.mp4", directory / "blue.mp4"
-    tone(red, "red", 600)
-    tone(blue, "blue", 1000)
+    routing_timeout = 100
+    # Keep both sources playing for the entire routing probe. Loop recovery has its own fixture.
+    tone(red, "red", 600, seconds=routing_timeout + 5)
+    tone(blue, "blue", 1000, seconds=routing_timeout + 5)
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     result = subprocess.run([str(binary.resolve()), "--audio-routing-test", str(directory),
-                             "--bank-file", str(red), "--bank-file", str(blue)], env=env, timeout=100, capture_output=True)
+                             "--bank-file", str(red), "--bank-file", str(blue)],
+                            env=env, timeout=routing_timeout, capture_output=True)
     (directory / "routing.log").write_bytes(result.stdout + result.stderr)
     if result.returncode:
         raise RuntimeError(result.stderr.decode(errors="replace"))

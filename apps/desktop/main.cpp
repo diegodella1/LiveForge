@@ -810,6 +810,18 @@ static bool probeNestedScenes(Studio &studio, const QString &clip, const QString
                    << nestedColor << directColor << studio.sourceState() << studio.notice();
         return false;
     }
+    QElapsedTimer takeTime;
+    takeTime.start();
+    const auto logAudio = [&] {
+        const auto clipPeak = studio.audioLevels().value(QStringLiteral("2")).toDouble();
+        std::fprintf(stderr, "Nested audio at %lld ms: clip %.3f, Program %.3f, recorder %s\n",
+                     static_cast<long long>(takeTime.elapsed()), clipPeak, studio.peak(),
+                     qPrintable(studio.recordState()));
+    };
+    logAudio();
+    QTimer audioTrace;
+    QObject::connect(&audioTrace, &QTimer::timeout, &audioTrace, logAudio);
+    audioTrace.start(200);
     studio.take();
     studio.editScene(0);
     studio.configureScene(0, -1, 40, 0, 0, 100);
@@ -826,6 +838,7 @@ static bool probeNestedScenes(Studio &studio, const QString &clip, const QString
     // Take restarts a newly introduced clip. Keep recording through the restart
     // so the verifier can check both the picture near the cut and settled audio.
     waitFor([] { return false; }, 4200);
+    audioTrace.stop();
     studio.stopRecording();
     return waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
 }

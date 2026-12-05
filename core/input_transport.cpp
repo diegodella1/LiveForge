@@ -336,10 +336,7 @@ void Studio::restartInput(int slot)
         if (!clip_ || playlistRunning_)
             return;
         clipStopped_ = false;
-        // Route the rewind through the playback sink, as for a trimmed clip.
-        // The demuxer starts both tracks from that seek, including the mirrored branches.
-        if (!seekClip(clip_, ClipRange{}, playlistSeekSequence_))
-            gst_element_seek_simple(clip_, GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), 0);
+        gst_element_seek_simple(clip_, GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), 0);
         gst_element_set_state(clip_, GST_STATE_PLAYING);
         sourceState_ = tr("Clip playing");
         emit statusChanged();
