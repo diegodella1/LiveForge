@@ -14,6 +14,14 @@ $installer = Get-ChildItem 'dist/*-setup.exe' | Select-Object -First 1
 if (!$installer) {
     throw 'Windows setup executable is missing.'
 }
+$sbom = Get-Content 'dist/windows-x64.spdx.json' -Raw | ConvertFrom-Json
+$installerEntry = $sbom.packages | Where-Object { $_.SPDXID -eq 'SPDXRef-Installer' }
+$installerHash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash
+$sbomHash = ($installerEntry.checksums | Where-Object { $_.algorithm -eq 'SHA256' }).checksumValue
+if ($installerEntry.packageFileName -ne $installer.Name -or $sbomHash -ne $installerHash) {
+    throw 'The SPDX inventory does not describe this setup executable.'
+}
+
 Write-Host 'Installing LiveForge'
 $install = Start-Process $installer.FullName -ArgumentList '/S' -PassThru
 Wait-ForProcess $install 'Windows setup' 120
@@ -23,6 +31,13 @@ $binary = Join-Path $installRoot 'app/liveforge.exe'
 $controls = Join-Path $installRoot 'app/qml/QtQuick/Controls/qtquickcontrols2plugin.dll'
 if (!(Test-Path $controls)) {
     throw 'The Qt Quick Controls plugin is missing from the installed application.'
+}
+$installedPackages = @(Get-Content (Join-Path $installRoot 'app/third-party/MSYS2-packages.txt'))
+$inventoryPackages = @($sbom.packages | Where-Object { $_.SPDXID -like 'SPDXRef-Component-*' } |
+    ForEach-Object { "$($_.name) $($_.versionInfo)" })
+if (!$installedPackages.Count -or !$inventoryPackages.Count -or
+        (Compare-Object $installedPackages $inventoryPackages -CaseSensitive)) {
+    throw 'The installed runtime package list differs from the SPDX inventory.'
 }
 $menu = [Environment]::GetFolderPath('Programs')
 if (!(Test-Path (Join-Path $menu 'LiveForge.lnk'))) {
