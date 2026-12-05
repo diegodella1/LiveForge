@@ -10,6 +10,7 @@ import subprocess
 import time
 
 from verify_av import run
+from verify_input_audio import levels
 
 
 def production_sources(directory, seconds):
@@ -58,9 +59,13 @@ def verify_srt_listener(binary, directory, env):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
+    tone = directory / "srt-auxiliary.wav"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=1250:sample_rate=48000",
+        "-t", "35", str(tone))
     status = directory / "srt-listener.out"
     with status.open("w") as stdout, (directory / "srt-listener.log").open("w") as stderr, subprocess.Popen(
-        [str(binary.resolve()), "--srt-listener-test", str(port), "--record", str(directory / "listener-program.mkv")],
+        [str(binary.resolve()), "--srt-listener-test", str(port), "--record", str(directory / "listener-program.mkv"),
+         "--bank-file", str(tone)],
         env=env, stdout=stdout, stderr=stderr,
     ) as sender:
         try:
@@ -75,18 +80,22 @@ def verify_srt_listener(binary, directory, env):
                 capture = directory / f"srt-listener-{receiver}.ts"
                 run("ffmpeg", "-v", "error", "-nostdin", "-f", "mpegts",
                     "-i", f"srt://127.0.0.1:{port}?mode=caller", "-map", "0", "-c", "copy",
-                    "-t", "2", str(capture), timeout=13)
+                    "-t", "4", str(capture), timeout=15)
                 codecs = json.loads(run("ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "json",
                                         str(capture), stdout=subprocess.PIPE).stdout)["streams"]
                 assert {stream["codec_name"] for stream in codecs} == {"h264", "aac"}, codecs
                 run("ffmpeg", "-v", "error", "-xerror", "-i", str(capture), "-f", "null", "-")
+                program, auxiliary = levels(capture, 0.15, (440, 1250))
+                assert auxiliary > 500 and program < auxiliary * 0.05, (program, auxiliary)
             assert sender.wait(timeout=18) == 0
         finally:
             if sender.poll() is None:
                 sender.kill()
     metadata = json.loads((directory / "listener-program.timeline.json").read_text())
     assert metadata["state"] == "closed" and metadata["video"]["encoded_frames"] > 250, metadata
-    print("PASS SRT waits for callers, serves two consecutive receivers and continues Program recording")
+    program, auxiliary = levels(directory / "listener-program-00000.mkv", 1.0, (440, 1250))
+    assert program > 500 and auxiliary < program * 0.05, (program, auxiliary)
+    print("PASS SRT Aux 7 is isolated from Program across two successive callers")
 
 
 def verify(binary, directory, with_srt=False, production=False, secondary_hd=False, overlap_seconds=5):

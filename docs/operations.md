@@ -184,6 +184,8 @@ The manifest identifies source, audio bus, closed segments, video profile, encod
 
 ## Streaming
 
+In the RTMP/RTMPS panel or SRT dialog, choose **Audio bus** before starting the output. Both outputs carry Program video and can use different audio mixes. Program audio remains the default. RTMP reconnects reuse the selected bus.
+
 Open **Stream → Streaming settings and status…**. Enter **Server URL** and **Stream key** separately, or enter a complete publish URL with an empty key field. The key remains in session memory and is not stored in the project. The reveal control lets the operator inspect it deliberately.
 
 The panel remains available during streaming and shows Connecting, Sending, Reconnecting or Error, plus kb/s, MB sent, retry count and the engine's error with the key hidden. **Reconnect automatically** makes up to five attempts with increasing waits and jitter. **Stop streaming / Cancel RTMP retry** cancels pending attempts.

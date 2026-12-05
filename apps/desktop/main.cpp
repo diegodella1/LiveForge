@@ -399,15 +399,28 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
     return studio.program() == program;
 }
 
-static bool probeSrtListener(Studio &studio, int port, const QString &recording)
+static bool probeSrtListener(Studio &studio, int port, const QString &recording, const QString &auxiliaryTone)
 {
     if (port < 1 || port > 65535 || recording.isEmpty() || !studio.srtAvailable())
         return false;
     studio.select(0);
     studio.take();
     studio.setTone(true);
+    int audioBus = 0;
+    if (!auxiliaryTone.isEmpty()) {
+        const int slot = studio.addAudioInput(QUrl::fromLocalFile(auxiliaryTone));
+        if (slot < 0)
+            return false;
+        audioBus = 7;
+        studio.setInputLoop(slot, true);
+        studio.setProgramSend(slot, false);
+        studio.setBusSend(slot, audioBus, true);
+        studio.playInput(slot, true);
+        if (!waitFor([&] { return studio.audioLevels().value(QString::number(slot)).toDouble() > .1; }, 6000))
+            return false;
+    }
     studio.recordTo(QUrl::fromLocalFile(recording));
-    studio.sendSrt(QStringLiteral("srt://127.0.0.1:%1").arg(port), true);
+    studio.sendSrtMode(QStringLiteral("srt://127.0.0.1:%1").arg(port), QStringLiteral("listener"), audioBus);
     const auto waiting = [&] { return studio.srtState() == "Waiting" && studio.recordState() == "Recording"; };
     if (!waitFor(waiting, 8000))
         return false;
@@ -1236,7 +1249,7 @@ int main(int argc, char **argv)
         studio.setProgramAudioDelay(milliseconds);
     }
     if (parser.isSet(srtListenerTest))
-        return probeSrtListener(studio, parser.value(srtListenerTest).toInt(), parser.value(recording)) ? 0 : 11;
+        return probeSrtListener(studio, parser.value(srtListenerTest).toInt(), parser.value(recording), parser.value(bankFile)) ? 0 : 11;
     if (parser.isSet(sceneColorTest))
         return probeLayerColor(studio, parser.value(clip), parser.value(libraryImage),
                                parser.value(sceneColorTest), parser.value(recording)) ? 0 : 11;

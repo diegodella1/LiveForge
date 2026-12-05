@@ -2229,6 +2229,15 @@ double Studio::auxiliarySendGain(int slot, const InputAudio &settings, int bus) 
     return route.level * (route.preFader ? 1.0 : settings.gain);
 }
 
+bool Studio::auxiliaryOnAir(int slot, const InputAudio &settings) const
+{
+    for (const auto *output : {&backupRecord_, &stream_, &srt_}) {
+        if (output->pipeline && output->audioBus > 0 && auxiliarySendGain(slot, settings, output->audioBus) > 0.0)
+            return true;
+    }
+    return false;
+}
+
 void Studio::applyAuxiliarySend(GstElement *send, int slot, const InputAudio &settings, int bus) const
 {
     const double gain = auxiliarySendGain(slot, settings, bus);
@@ -3021,8 +3030,7 @@ void Studio::loadClip(const QUrl &url)
         return;
     }
     const bool programAudio = clipAudio_.program && !clipAudio_.follow && clipAudio_.gain > 0.0;
-    const bool auxiliaryAudio = backupRecord_.pipeline && backupRecord_.audioBus > 0
-        && auxiliarySendGain(clipSource, clipAudio_, backupRecord_.audioBus) > 0.0;
+    const bool auxiliaryAudio = auxiliaryOnAir(clipSource, clipAudio_);
     if (sourceOnAir(clipSource) || (clip_ && !clipAudio_.muted && (programAudio || auxiliaryAudio))) {
         report(tr("Remove the clip from Program and recording audio before replacing it."));
         return;
@@ -3796,8 +3804,7 @@ bool Studio::checkCameraEdit(int slot)
         return false;
     }
     if (sourceOnAir(firstCamera + slot)
-        || (backupRecord_.pipeline && backupRecord_.audioBus > 0 && camera_[slot].sound
-            && auxiliarySendGain(firstCamera + slot, camera_[slot].audio, backupRecord_.audioBus) > 0.0)) {
+        || (camera_[slot].sound && auxiliaryOnAir(firstCamera + slot, camera_[slot].audio))) {
         report(tr("Remove the camera from Program and recording audio before changing the assignment."));
         return false;
     }
@@ -5447,10 +5454,10 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.timelineStop = GST_CLOCK_TIME_NONE;
     output.timelineSegments = {};
     output.timelineWarning = false;
-    startOutput(output, true, location, isoChannel, audioBus, isoAudioChannel);
+    startOutput(output, true, location, isoChannel, isoAudioChannel);
 }
 
-void Studio::startStream(const QString &server, const QString &key, bool reconnect)
+void Studio::startStream(const QString &server, const QString &key, bool reconnect, int audioBus)
 {
     if (streaming()) return;
     QString destination = server.trimmed();
@@ -5459,10 +5466,10 @@ void Studio::startStream(const QString &server, const QString &key, bool reconne
         while (destination.endsWith('/')) destination.chop(1);
         destination += '/' + streamKey_;
     }
-    streamTo(destination, reconnect);
+    streamTo(destination, reconnect, audioBus);
 }
 
-void Studio::streamTo(const QString &url, bool reconnect)
+void Studio::streamTo(const QString &url, bool reconnect, int audioBus)
 {
     if (!pipeline_ || streaming())
         return;
@@ -5474,6 +5481,11 @@ void Studio::streamTo(const QString &url, bool reconnect)
         report(streamError_);
         return;
     }
+    if (audioBus < 0 || audioBus > LiveForgeMedia::auxiliaryBusCount) {
+        report(tr("Choose an available audio bus."));
+        return;
+    }
+    stream_.audioBus = audioBus;
     streamUrl_ = url;
     streamReconnect_ = reconnect;
     streamRetryCount_ = 0;
@@ -5498,7 +5510,7 @@ void Studio::sendSrt(const QString &url, bool listen)
     sendSrtMode(url, listen ? QStringLiteral("listener") : QString{});
 }
 
-void Studio::sendSrtMode(const QString &url, const QString &requestedMode)
+void Studio::sendSrtMode(const QString &url, const QString &requestedMode, int audioBus)
 {
     if (!pipeline_ || srt_.pipeline)
         return;
@@ -5525,6 +5537,11 @@ void Studio::sendSrtMode(const QString &url, const QString &requestedMode)
             return;
         }
     }
+    if (audioBus < 0 || audioBus > LiveForgeMedia::auxiliaryBusCount) {
+        report(tr("Choose an available audio bus."));
+        return;
+    }
+    srt_.audioBus = audioBus;
     srtListener_ = mode == "listener";
     options.removeAllQueryItems(QStringLiteral("mode"));
     options.addQueryItem(QStringLiteral("mode"), mode);
@@ -5533,7 +5550,7 @@ void Studio::sendSrtMode(const QString &url, const QString &requestedMode)
 }
 
 void Studio::startOutput(Output &output, bool recording, const QString &destination,
-                         const QString &isoChannel, int audioBus, const QString &isoAudioChannel)
+                         const QString &isoChannel, const QString &isoAudioChannel)
 {
     const bool srt = &output == &srt_;
     const int route = programRoute(output);
@@ -5704,7 +5721,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             output.timelineOrigin = now;
         const auto audioDelay = GstClockTime(programAudioDelayMs_) * GST_MSECOND;
         if (!relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
-                          audioBus, output.recordingProfile, !srt || !srtListener_, audioDelay)) {
+                          output.audioBus, output.recordingProfile, !srt || !srtListener_, audioDelay)) {
             releaseOutput(output);
             if (&output == &stream_)
                 streamUrl_.clear();

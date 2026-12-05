@@ -1,5 +1,9 @@
 # Development validation
 
+## Streaming audio selection
+
+The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. Recorder A continued recording Program with the 440 Hz pilot and without Aux 7. The test checks the decoded audio from both callers and the finalized Program timeline. RTMP and SRT share the selected-bus relay; RTMP alternate-bus reception and reconnect still require a separate run.
+
 ## Scene compositor timing investigation
 
 A follow-up Merge check animated scene duplicates with matching source/effect layouts on the Program compositor while Preview kept the target active. The isolated composition probe passed and the encoded Program recording showed the red layer at the left, center, and right in order. The production-wide run was interrupted after its audio checks, so it did not provide a complete composition result. The previously observed nested-scene recording defect remains open.

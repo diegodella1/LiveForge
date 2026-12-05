@@ -400,10 +400,10 @@ public:
     Q_INVOKABLE void recordBackupTo(const QUrl &url, bool auxiliary = false, int profile = 0);
     Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false, int profile = 0);
     Q_INVOKABLE void stopIso(int source = -1);
-    Q_INVOKABLE void streamTo(const QString &url, bool reconnect = true);
-    Q_INVOKABLE void startStream(const QString &server, const QString &key, bool reconnect = true);
+    Q_INVOKABLE void streamTo(const QString &url, bool reconnect = true, int audioBus = 0);
+    Q_INVOKABLE void startStream(const QString &server, const QString &key, bool reconnect = true, int audioBus = 0);
     Q_INVOKABLE void sendSrt(const QString &url, bool listen = false);
-    Q_INVOKABLE void sendSrtMode(const QString &url, const QString &mode);
+    Q_INVOKABLE void sendSrtMode(const QString &url, const QString &mode, int audioBus = 0);
     Q_INVOKABLE void stopSrt();
     Q_INVOKABLE void stopRecording();
     Q_INVOKABLE void stopBackupRecording();
@@ -648,6 +648,7 @@ private:
     InputAudio *inputAudio(int slot);
     bool sendsAuxiliary(int slot, const InputAudio &settings, int bus = 1) const;
     double auxiliarySendGain(int slot, const InputAudio &settings, int bus) const;
+    bool auxiliaryOnAir(int slot, const InputAudio &settings) const;
     void applyAuxiliarySend(GstElement *send, int slot, const InputAudio &settings, int bus = 1) const;
     void applyExtraAuxiliarySends(GstElement *bin, const QByteArray &prefix, int slot, const InputAudio &settings) const;
     static QString extraAuxiliaryBranches(const QString &tap, const QString &prefix, bool inMediaBin = false);
@@ -816,7 +817,7 @@ private:
     void recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel = {},
                        int audioBus = 0, const QString &isoAudioChannel = {}, int source = -1, int profile = 0);
     void startOutput(Output &output, bool recording, const QString &destination,
-                     const QString &isoChannel = {}, int audioBus = 0, const QString &isoAudioChannel = {});
+                     const QString &isoChannel = {}, const QString &isoAudioChannel = {});
     void pollRecording(Output &output);
     void updateRecordingSegment(Output &output, const GstStructure *message, bool opened);
     void writeRecordingTimeline(Output &output, const QString &state);

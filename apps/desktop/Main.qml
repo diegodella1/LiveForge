@@ -5497,9 +5497,19 @@ ApplicationWindow {
                 CheckBox { id: showStreamKey; text: "Show" }
             }
             Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "You can also paste a complete publish URL above and leave the key empty. The key is kept only for this session." }
+            RowLayout {
+                Label { text: "Audio bus" }
+                ComboBox {
+                    id: rtmpAudioBus
+                    Layout.fillWidth: true
+                    enabled: !studio.streaming
+                    model: studio.audioBusNames
+                    Accessible.name: "RTMP audio bus"
+                }
+            }
             CheckBox { id: autoReconnect; text: "Reconnect automatically"; checked: true; enabled: !studio.streaming }
             RowLayout {
-                ActionButton { text: studio.streaming ? "Stop streaming" : "Start streaming"; accent: studio.streamState === "Sending"; enabled: studio.streaming || destination.text.trim().length > 0; onClicked: studio.streaming ? studio.stopStreaming() : studio.startStream(destination.text, streamKey.text, autoReconnect.checked) }
+                ActionButton { text: studio.streaming ? "Stop streaming" : "Start streaming"; accent: studio.streamState === "Sending"; enabled: studio.streaming || destination.text.trim().length > 0; onClicked: studio.streaming ? studio.stopStreaming() : studio.startStream(destination.text, streamKey.text, autoReconnect.checked, rtmpAudioBus.currentIndex) }
                 BusyIndicator { running: studio.streamState === "Starting" || studio.streamState === "Reconnecting"; visible: running; Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
                 Label { text: studio.streamState === "Sending" ? "Connected · Sending" : studio.streamState === "Starting" ? "Connecting…" : studio.streamState; color: studio.streamState === "Sending" ? window.green : studio.streamState === "Error" ? window.red : window.ink; font.bold: true }
             }
@@ -5516,7 +5526,7 @@ ApplicationWindow {
         title: "SRT output"
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAccepted: {
-            studio.sendSrtMode(srtDestination.text, srtMode.currentValue)
+            studio.sendSrtMode(srtDestination.text, srtMode.currentValue, srtAudioBus.currentIndex)
             srtDestination.clear()
         }
         onRejected: srtDestination.clear()
@@ -5540,6 +5550,15 @@ ApplicationWindow {
                     {label: "Listener", mode: "listener"},
                     {label: "Rendezvous", mode: "rendezvous"}
                 ]
+            }
+            RowLayout {
+                Label { text: "Audio bus" }
+                ComboBox {
+                    id: srtAudioBus
+                    Layout.fillWidth: true
+                    model: studio.audioBusNames
+                    Accessible.name: "SRT audio bus"
+                }
             }
         }
     }
