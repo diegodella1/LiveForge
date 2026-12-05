@@ -1,6 +1,7 @@
 #pragma once
 
 #include "media_caps.h"
+#include "loudness_meter.h"
 
 #include <array>
 #include <deque>
@@ -18,6 +19,8 @@ public:
     void setReceiverReady(int slot, bool ready);
     void stop(int slot, bool drain);
     void poll();
+    QVariantMap loudness() const { return loudness_.values(); }
+    void resetLoudness() { loudness_.reset(); }
 
 private:
     struct Route {
@@ -49,6 +52,7 @@ private:
     void forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts);
     void forwardAudio(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts);
 
+    LoudnessMeter loudness_;
     std::mutex mutex_;
     std::array<Route, 4> routes_{};
     std::array<Encoder, LiveForgeMedia::recordingProfiles.size()> encoders_{};

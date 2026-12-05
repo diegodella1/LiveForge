@@ -68,7 +68,7 @@ Use the **1–8** buttons on a visual input to toggle that overlay channel witho
 - Windows browser sources use installed Edge or Chrome and the packaged Python runtime. Isolated browser audio requires Windows process-loopback support. Linux browser sources use Chromium and Python and currently have no browser-audio channel.
 - Browser rendering uses a 960×540 viewport at up to eight updates per second. Public web inputs accept HTTPS on the standard port; local HTML is restricted to resources in its own directory. Authenticated sites, DRM and arbitrary local-network pages are not established capabilities of this build.
 - The input/layer limits are functional limits, not a performance guarantee for sixteen HD/4K sources with ten active layers each.
-- LUTs use CPU-based trilinear interpolation on SDR BGRA frames; 2–65 point 3D `.cube` tables are supported, without 1D shapers or HDR color management. The audio limiter controls sample peaks, not true peaks. Stingers are predecoded asynchronously, limited to 1080p, ten seconds and a 512 MiB video cache. Loudness/true-peak meters, complete bus routing and sustained M2 qualification remain open.
+- LUTs use CPU-based trilinear interpolation on SDR BGRA frames; 2–65 point 3D `.cube` tables are supported, without 1D shapers or HDR color management. The audio limiter controls sample peaks, not true peaks. Stingers are predecoded asynchronously, limited to 1080p, ten seconds and a 512 MiB video cache. Program loudness and true-peak meters are available. Complete multichannel routing and sustained M2 qualification remain open.
 - GPU rendering, broader routing/bus controls, NDI, meeting integrations, specialized hardware and sustained production qualification remain on the roadmap. See the [requirement matrix](docs/requirements.csv) and [execution plan](EXECUTION_PLAN.md).
 
 ## Download and install
@@ -82,7 +82,7 @@ Windows bundles Qt, GStreamer plugins and Python. Edge or Chrome is required for
 
 ## Build from source
 
-Install a C++20 toolchain, CMake 3.22+, Ninja, Qt 6.4+ with Core/Concurrent/Gui/Network/Quick/QuickControls2, and GStreamer development packages for core, app, audio, video and pbutils. Recording and streaming require plugins from the Base, Good, Bad, Ugly and libav sets.
+Install a C++20 toolchain, CMake 3.22+, Ninja, Qt 6.4+ with Core/Concurrent/Gui/Network/Quick/QuickControls2, GStreamer development packages for core, app, audio, video and pbutils, and libebur128 1.2.6 or later. Recording and streaming require plugins from the Base, Good, Bad, Ugly and libav sets.
 
 ```sh
 cmake --preset release

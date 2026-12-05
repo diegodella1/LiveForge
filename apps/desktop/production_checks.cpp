@@ -71,6 +71,31 @@ double peak(const std::vector<float> &v, int channel) {
 bool verifyProductionAudio(Studio &studio, const QString &directory, const QString &media) {
     QDir().mkpath(directory); QDir out(directory);
     const auto check = [](bool ok, const char *name) { qInfo("%s %s", ok ? "PASS" : "FAIL", name); return ok; };
+    LoudnessMeter meter;
+    std::vector<float> stereo(48000 * 2);
+    const auto tone = [&](double frequency, double phase, double amplitude) {
+        for (size_t frame = 0; frame < stereo.size() / 2; ++frame) {
+            const float sample = float(amplitude * std::sin(2.0 * std::acos(-1.0) * frequency * frame / 48000 + phase));
+            stereo[2 * frame] = stereo[2 * frame + 1] = sample;
+        }
+    };
+    tone(997, 0, 0.1);
+    for (int second = 0; second < 4; ++second) meter.add(stereo.data(), stereo.size() / 2);
+    const auto steady = meter.values();
+    std::fill(stereo.begin(), stereo.end(), 0.0f);
+    for (int second = 0; second < 8; ++second) meter.add(stereo.data(), stereo.size() / 2);
+    const auto gated = meter.values();
+    if (!check(std::abs(steady.value("integrated").toDouble() + 20.0) < 0.2
+        && std::abs(steady.value("shortTerm").toDouble() + 20.0) < 0.2
+        && std::abs(gated.value("integrated").toDouble() + 20.0) < 0.4
+        && !gated.contains("shortTerm"), "Program loudness windows and silence gate")) return false;
+    meter.reset();
+    if (!check(meter.values().isEmpty(), "loudness reset")) return false;
+    tone(12000, std::acos(-1.0) / 4, 0.8);
+    meter.add(stereo.data(), stereo.size() / 2);
+    if (!check(meter.values().value("truePeak", -100.0).toDouble() > -3.0
+        && meter.values().value("truePeak", 100.0).toDouble() < -1.0, "inter-sample true peak")) return false;
+
     auto dry = render({}, 1000, .8, .2, out.filePath("bypass.f32"));
     auto eq = render({{"bypass", false}, {"eqEnabled", true}, {"eq2Db", -12.0}}, 1000, .8, .2, out.filePath("eq.f32"));
     auto comp = render({{"bypass", false}, {"compressorEnabled", true}, {"thresholdDb", -24.0}, {"ratio", 4.0}}, 1000, .8, .2, out.filePath("compressor.f32"));
@@ -119,6 +144,10 @@ bool verifyProductionAudio(Studio &studio, const QString &directory, const QStri
     studio.configureAudioProcessing(-100, {{"bypass", true}}); hold(2000);
     studio.stopRecording();
     if (!wait([&] { return studio.recordState() == "Idle"; }, 8000)) return false;
+    const auto liveMeter = studio.programLoudness();
+    if (!check(liveMeter.contains("shortTerm") && liveMeter.contains("integrated")
+               && liveMeter.value("truePeak", -100.0).toDouble() > -12.0, "meter receives the live Program mix"))
+        return false;
     qInfo("PASS production audio graph and persistence; analyze processed-program-00000.mkv");
     return true;
 }
@@ -170,7 +199,13 @@ bool verifyProductionComposition(Studio &studio, const QString &directory) {
     if (!check(!studio.layerColors()[0].toMap().value("lutBypass").toBool(),"LUT undo")) return false;
     const auto project=local(out.filePath("lut.lfproject")); studio.saveProject(project);
     studio.configureLayerLut(0,{},false); studio.openProject(project);
-    if (!check(wait([&]{return blue(preview);},6000) && !studio.layerColors()[0].toMap().value("lutPath").toString().isEmpty(),"relative LUT path and project restore")) return false;
+    if (!check(wait([&] { return blue(preview) && !studio.layerColors()[0].toMap().value("lutPath").toString().isEmpty(); }, 6000),
+               "relative LUT path and project restore")) {
+        qWarning() << "Restored scene LUT" << studio.notice() << studio.preview() << studio.sceneEditorSlot()
+                   << studio.layerColors().value(0).toMap().value("lutPath")
+                   << (preview.isNull() ? QColor{} : preview.pixelColor(preview.width() / 2, preview.height() / 2));
+        return false;
+    }
     studio.recordTo(local(out.filePath("graded-program.mkv")));
     if (!wait([&]{return studio.recordState()=="Recording";},5000)) return false;
     studio.take();
@@ -187,9 +222,16 @@ bool verifyProductionComposition(Studio &studio, const QString &directory) {
     studio.select(target);
     studio.recordTo(local(out.filePath("merge-program.mkv")));
     if (!wait([&]{return studio.recordState()=="Recording";},5000)) return false;
-    hold(600); studio.take(2000); hold(1000);
-    const auto center=program.isNull()?QColor{}:program.pixelColor(program.width()/2,program.height()/2);
-    if (!check(studio.transitioning() && center.red()>200 && center.blue()<30,"merge moves corresponding layer through center")) return false;
+    const auto redAt = [&](double x) {
+        if (program.isNull()) return false;
+        const auto pixel = program.pixelColor(int(x * program.width()), program.height() / 2);
+        return pixel.red() > 200 && pixel.blue() < 30;
+    };
+    if (!check(wait([&] { return studio.program() == original && redAt(.15) && !redAt(.5); }, 5000),
+               "merge begins with the layer at the left")) return false;
+    studio.take(2000);
+    if (!check(wait([&] { return studio.transitioning() && redAt(.5); }, 2000),
+               "merge moves corresponding layer through center")) return false;
     studio.take(); // Repeated TAKE must not disturb the transition.
     if (!check(studio.transitioning(),"repeated TAKE ignored during merge")) return false;
     if (!check(wait([&]{return !studio.transitioning();},3000) && studio.program()==target && studio.preview()==original,"merge completion swaps Preview and Program")) return false;

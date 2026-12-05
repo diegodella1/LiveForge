@@ -7,15 +7,17 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Core Concurrent Gui Network Quick Quick
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-pbutils-1.0 gstreamer-audio-1.0)
 
+pkg_check_modules(EBUR128 REQUIRED IMPORTED_TARGET libebur128>=1.2.6)
+
 qt_add_executable(liveforge apps/desktop/main.cpp core/studio.cpp core/studio.h core/input_bank.cpp core/input_transport.cpp core/input_canvas.cpp core/browser_renderer.cpp core/browser_renderer.h core/program_relay.cpp core/program_relay.h)
 target_sources(liveforge PRIVATE apps/desktop/keyboard_bindings.cpp apps/desktop/keyboard_bindings.h
-    apps/desktop/production_checks.cpp core/stinger.cpp core/stinger_control.cpp core/cube_lut.cpp core/scene_lut.cpp core/audio_processor.cpp core/audio_processing.cpp core/overlays.cpp core/guest_return.cpp core/rundown.cpp core/rundown_control.cpp
+    apps/desktop/production_checks.cpp core/loudness_meter.cpp core/stinger.cpp core/stinger_control.cpp core/cube_lut.cpp core/scene_lut.cpp core/audio_processor.cpp core/audio_processing.cpp core/overlays.cpp core/guest_return.cpp core/rundown.cpp core/rundown_control.cpp
     apps/desktop/remote_control.cpp apps/desktop/remote_control.h)
 qt_add_resources(liveforge interface PREFIX "/" FILES apps/desktop/Main.qml workers/browser/render.py
     apps/desktop/remote/index.html apps/desktop/remote/panel.js apps/desktop/remote/panel.css)
 target_compile_definitions(liveforge PRIVATE LIVEFORGE_VERSION="${PROJECT_VERSION}")
 target_include_directories(liveforge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(liveforge PRIVATE Qt6::Concurrent Qt6::Network Qt6::Quick Qt6::QuickControls2 PkgConfig::GST)
+target_link_libraries(liveforge PRIVATE Qt6::Concurrent Qt6::Network Qt6::Quick Qt6::QuickControls2 PkgConfig::GST PkgConfig::EBUR128)
 if(WIN32)
     set_target_properties(liveforge PROPERTIES WIN32_EXECUTABLE TRUE)
     target_link_libraries(liveforge PRIVATE dwmapi user32)
@@ -35,6 +37,6 @@ if(UNIX AND NOT APPLE)
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gstreamer1.0-pipewire, xdg-desktop-portal")
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-layouts, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-dialogs, qml6-module-qtqml, qml6-module-qtqml-models, qml6-module-qtqml-workerscript, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav")
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "libebur128-1, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-layouts, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-dialogs, qml6-module-qtqml, qml6-module-qtqml-models, qml6-module-qtqml-workerscript, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav")
     include(CPack)
 endif()

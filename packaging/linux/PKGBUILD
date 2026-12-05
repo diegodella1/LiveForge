@@ -5,7 +5,7 @@ pkgdesc='LiveForge live production development preview'
 arch=('x86_64')
 license=('custom')
 depends=('qt6-base' 'qt6-declarative' 'gstreamer' 'gst-plugins-base' 'gst-plugins-good'
-         'gst-plugins-bad' 'gst-plugins-ugly' 'gst-libav')
+         'gst-plugins-bad' 'gst-plugins-ugly' 'gst-libav' 'libebur128')
 optdepends=('chromium: local HTML graphics' 'python: isolated HTML renderer'
             'qt6-imageformats: WebP images in the media library'
             'gst-plugin-pipewire: screen and window capture via the desktop portal')

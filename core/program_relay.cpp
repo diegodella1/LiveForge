@@ -35,6 +35,20 @@ void ProgramRelay::attach(GstElement *program)
     attachTap("program_audio_tap", +[](GstAppSink *sink, gpointer data) {
         return static_cast<ProgramRelay *>(data)->forward(sink, Track::Audio, 0);
     });
+    attachTap("loudness_audio_tap", +[](GstAppSink *sink, gpointer data) {
+        auto *sample = gst_app_sink_pull_sample(sink);
+        if (!sample)
+            return GST_FLOW_EOS;
+        auto *buffer = gst_sample_get_buffer(sample);
+        GstMapInfo audio{};
+        if (buffer && gst_buffer_map(buffer, &audio, GST_MAP_READ)) {
+            auto &meter = static_cast<ProgramRelay *>(data)->loudness_;
+            meter.add(reinterpret_cast<const float *>(audio.data), audio.size / (2 * sizeof(float)));
+            gst_buffer_unmap(buffer, &audio);
+        }
+        gst_sample_unref(sample);
+        return GST_FLOW_OK;
+    });
     attachTap("aux_audio_tap", +[](GstAppSink *sink, gpointer data) {
         return static_cast<ProgramRelay *>(data)->forward(sink, Track::Audio, 1);
     });

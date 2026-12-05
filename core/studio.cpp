@@ -296,6 +296,8 @@ Studio::Studio(QObject *parent) : QObject(parent)
         probeNextInputDuration();
     });
     QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("LiveForge"), QStringLiteral("LiveForge"));
+    loudnessTarget_ = std::clamp(settings.value("audio/loudnessTarget", -23).toInt(), -36, -8);
+    truePeakTarget_ = std::clamp(settings.value("audio/truePeakTarget", -1).toInt(), -12, 0);
     savedSceneLayouts_ = settings.value(QStringLiteral("scenes/layouts")).toList();
     scenes_[0] = defaultScene(0);
     scenes_[1] = defaultScene(1);
@@ -431,9 +433,11 @@ bool Studio::start()
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=display_view sync=false async=false max-buffers=1 drop=true "
         "audiomixer name=audio_mix force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
         "! audioconvert ! %2,format=F32LE ! volume name=master ! lfaudioprocessor name=master_processor "
-        "! volume name=blackout_gain ! level name=master_meter interval=100000000 ! audioconvert ! audio/x-raw,format=F32LE "
-        "! queue max-size-time=250000000 leaky=downstream "
+        "! volume name=blackout_gain ! level name=master_meter interval=100000000 ! audioconvert ! audio/x-raw,format=F32LE ! tee name=program_audio "
+        "program_audio. ! queue max-size-time=250000000 leaky=downstream "
         "! appsink name=program_audio_tap sync=false async=false max-buffers=25 drop=true "
+        "program_audio. ! queue max-size-time=250000000 max-size-buffers=0 max-size-bytes=0 leaky=downstream "
+        "! appsink name=loudness_audio_tap sync=false async=false max-buffers=25 drop=true "
         "audiomixer name=aux_mix force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
         "! audioconvert ! %2,format=F32LE "
         "! queue max-size-time=250000000 leaky=downstream "
@@ -5080,6 +5084,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         }))
         report(tr("Project opened with missing media."));
     emit statusChanged();
+    resetProgramLoudness();
     return true;
 }
 
@@ -6088,6 +6093,32 @@ void Studio::pollCamera(int slot)
         report(camera.issue);
         emit cameraInputsChanged();
     }
+}
+
+void Studio::setLoudnessTarget(int value)
+{
+    if (value < -36 || value > -8 || value == loudnessTarget_)
+        return;
+    loudnessTarget_ = value;
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("LiveForge"), QStringLiteral("LiveForge"));
+    settings.setValue("audio/loudnessTarget", value);
+    emit loudnessTargetsChanged();
+}
+
+void Studio::setTruePeakTarget(int value)
+{
+    if (value < -12 || value > 0 || value == truePeakTarget_)
+        return;
+    truePeakTarget_ = value;
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("LiveForge"), QStringLiteral("LiveForge"));
+    settings.setValue("audio/truePeakTarget", value);
+    emit loudnessTargetsChanged();
+}
+
+void Studio::resetProgramLoudness()
+{
+    relay_.resetLoudness();
+    emit meterChanged();
 }
 
 void Studio::updateLevel(GstMessage *message, const GstStructure *data)

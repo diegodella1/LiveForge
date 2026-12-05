@@ -117,6 +117,9 @@ class Studio final : public QObject {
     Q_PROPERTY(bool auxiliaryMic READ auxiliaryMic WRITE setAuxiliaryMic NOTIFY statusChanged)
     Q_PROPERTY(int auxiliaryExcludedSource READ auxiliaryExcludedSource NOTIFY auxiliaryExcludedSourceChanged)
     Q_PROPERTY(qreal peak READ peak NOTIFY meterChanged)
+    Q_PROPERTY(QVariantMap programLoudness READ programLoudness NOTIFY meterChanged)
+    Q_PROPERTY(int loudnessTarget READ loudnessTarget WRITE setLoudnessTarget NOTIFY loudnessTargetsChanged)
+    Q_PROPERTY(int truePeakTarget READ truePeakTarget WRITE setTruePeakTarget NOTIFY loudnessTargetsChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY playlistChanged)
     Q_PROPERTY(QVariantList playlistDurations READ playlistDurations NOTIFY playlistDurationsChanged)
     Q_PROPERTY(int playlistIndex READ playlistIndex NOTIFY playlistChanged)
@@ -360,6 +363,12 @@ public:
     Q_INVOKABLE void setMicrophone(bool enabled);
     Q_INVOKABLE void setMicrophoneGain(double gain);
     Q_INVOKABLE void configureInputAudio(int slot, double gain, bool muted, bool follow);
+    QVariantMap programLoudness() const { return relay_.loudness(); }
+    int loudnessTarget() const { return loudnessTarget_; }
+    int truePeakTarget() const { return truePeakTarget_; }
+    void setLoudnessTarget(int value);
+    void setTruePeakTarget(int value);
+    Q_INVOKABLE void resetProgramLoudness();
     Q_INVOKABLE void setProgramSend(int slot, bool enabled);
     Q_INVOKABLE void setAuxiliarySend(int slot, bool enabled);
     Q_INVOKABLE void setBusSend(int slot, int bus, bool enabled);
@@ -431,6 +440,7 @@ signals:
     void cameraInputsChanged();
     void audioChannelsChanged();
     void audioBusNamesChanged();
+    void loudnessTargetsChanged();
     void busDeviceRoutesChanged();
     void statusChanged();
     void meterChanged();
@@ -902,6 +912,8 @@ private:
 
     QTimer timer_;
     ProgramRelay relay_;
+    int loudnessTarget_ = -23;
+    int truePeakTarget_ = -1;
     SceneEntries scenes_{};
     QHash<QString, std::shared_ptr<const ColorLut::Cube>> lutCache_;
     bool prepareLut(const QString &path);

@@ -4892,6 +4892,45 @@ ApplicationWindow {
                 }
             }
             RowLayout {
+                Layout.fillWidth: true
+                Repeater {
+                    model: [
+                        { key: "integrated", name: "Integrated", unit: "LUFS", target: studio.loudnessTarget },
+                        { key: "shortTerm", name: "Short-term", unit: "LUFS", target: studio.loudnessTarget },
+                        { key: "truePeak", name: "True peak", unit: "dBTP", target: studio.truePeakTarget }
+                    ]
+                    delegate: ColumnLayout {
+                        required property var modelData
+                        readonly property var reading: studio.programLoudness[modelData.key]
+                        Layout.preferredWidth: 113
+                        spacing: 2
+                        Label { text: modelData.name; color: window.dim }
+                        Label {
+                            text: (reading === undefined ? "—" : Number(reading).toFixed(1)) + " " + modelData.unit
+                            color: reading !== undefined && reading > modelData.target ? window.red : window.ink
+                        }
+                    }
+                }
+                Label { text: "Target LUFS"; color: window.dim }
+                SpinBox {
+                    from: -36; to: -8
+                    value: studio.loudnessTarget
+                    editable: true
+                    Accessible.name: "Program loudness target in LUFS"
+                    onValueModified: studio.loudnessTarget = value
+                }
+                Label { text: "Peak dBTP"; color: window.dim }
+                SpinBox {
+                    from: -12; to: 0
+                    value: studio.truePeakTarget
+                    editable: true
+                    Accessible.name: "Program true peak target in dBTP"
+                    onValueModified: studio.truePeakTarget = value
+                }
+                ActionButton { compact: true; text: "Reset meters"; onClicked: studio.resetProgramLoudness() }
+                Item { Layout.fillWidth: true }
+            }
+            RowLayout {
                 Label {
                     text: "Program audio delay"
                     Accessible.description: "Audio compensation for recording and streaming"

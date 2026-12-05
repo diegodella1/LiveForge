@@ -260,7 +260,7 @@ Open **Audio…**, then **FX** beside a source or **Processing…** beside Maste
 
 The chain is three parametric bell EQ bands → stereo-linked gate → stereo-linked peak compressor with makeup gain → sample-peak limiter. The engine processes stereo float PCM at 48 kHz. EQ bands offer 20 Hz–20 kHz, ±18 dB and Q 0.1–10. The gate has a fixed 2 ms attack and 50 ms hold, adjustable threshold/release. The compressor exposes threshold, ratio, attack, release and makeup. The limiter exposes ceiling (−24 to 0 dBFS) and release.
 
-Source processing precedes the fader, routing and PFL/AFL taps, and therefore feeds Program, Aux 1 and guest returns. Source ISO taps retain original media audio. Master processing follows the master fader and feeds Program recording/streaming; Aux 1 and guest returns do not pass through the master processor. Audio mute, Follow video and mix-minus exclusions retain their existing behavior. The limiter bounds sample peaks; it is not an oversampled true-peak limiter, and codecs can introduce output overshoot. Loudness/true-peak meters remain pending.
+Source processing precedes the fader, routing and PFL/AFL taps, and therefore feeds Program, Aux 1 and guest returns. Source ISO taps retain original media audio. Master processing follows the master fader and feeds Program recording/streaming; Aux 1 and guest returns do not pass through the master processor. Audio mute, Follow video and mix-minus exclusions retain their existing behavior. The limiter bounds sample peaks, and codecs can introduce output overshoot. The Program meter shows integrated and three-second short-term loudness in LUFS and the maximum true peak in dBTP since reset. It measures the Program mix before encoding. The editable targets are operator settings and highlight readings above target. They do not change output gain. Reset meters starts a fresh measurement and opening a project clears the history. [ITU-R BS.1770-5](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-5-202311-I!!PDF-E.pdf)
 
 ## 3D LUTs and Merge transitions
 
@@ -276,7 +276,7 @@ Projects using processing, LUTs or Merge save as schema 8 and require 0.35.0 or 
 
 **Tools → System check…** lists required/optional components for media, recording, network, browser and capture. `liveforge --system-check` emits JSON; exit code 31 means a required component is missing. Check event devices/destinations in Preview and with a real test recording.
 
-Install CMake, Ninja, a C++20 compiler, Qt 6 Core/Concurrent/Gui/Network/Quick/QuickControls2, GStreamer development headers and required plugins, then:
+Install CMake, Ninja, a C++20 compiler, Qt 6 Core/Concurrent/Gui/Network/Quick/QuickControls2, GStreamer development headers and required plugins, and libebur128 development headers, then:
 
 ```sh
 cmake --preset release
