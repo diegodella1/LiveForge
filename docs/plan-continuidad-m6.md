@@ -30,6 +30,8 @@ Entre los segundos 120 y 240 del banco en curso, se contaron 2481 paquetes de vi
 
 Windows pasó las guías de escena, buses y PCM, transiciones e ISO en `fd276cf`. La grabación de escenas anidadas mostró los dos recuadros a tiempo y un intervalo de silencio que terminó cerca del segundo 1,15. El tono de 750 Hz recuperó su nivel antes del segundo 2. Comparar el audio antes y después del seek de Take para ubicar la interrupción. [Grabaciones y logs de Windows](https://github.com/diegodella1/LiveForge/actions/runs/47579553677/artifacts/15958360707)
 
+La corrida instrumentada de 30 minutos en Ubuntu usa `f016e0a` y genera un informe con el desfase A/V, el intervalo máximo entre paquetes y los contadores de Program e ISO. El banco local de dos horas continúa en paralelo con `9f408b0`. [Banco instrumentado](https://github.com/diegodella1/LiveForge/actions/runs/47580698958) [CI del visor](https://github.com/diegodella1/LiveForge/actions/runs/47580620633)
+
 ## Secuencia de trabajo
 
 | Hito | Trabajo sin equipos | Aceptación pendiente de acceso |
