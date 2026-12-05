@@ -39,3 +39,5 @@ jobs:
             build/sustained-sync.log
             build/sustained-sync/sync-report.json
             build/sustained-sync/*.timeline.json
+            build/sustained-sync/sync-*.mkv
+            build/sustained-sync/clip-iso-*.mkv

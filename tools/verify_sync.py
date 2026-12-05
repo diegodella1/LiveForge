@@ -97,15 +97,23 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
     manifest = directory / "sync.timeline.json"
     metadata = None
     marker_gaps_ms = []
+    invalid_markers = []
+    out_of_order_markers = []
     if manifest.exists():
         metadata = json.loads(manifest.read_text())
         assert metadata["state"] == "closed", metadata
         markers = metadata["segments"]
         assert [segment["file"] for segment in markers] == [path.name for path in segments], markers
-        assert all(0 <= segment["start_ns"] < segment["end_ns"] for segment in markers), markers
+        for segment in markers:
+            start, end = segment.get("start_ns"), segment.get("end_ns")
+            if not isinstance(start, int) or not isinstance(end, int) or not 0 <= start < end:
+                invalid_markers.append(segment)
         for before, after in zip(markers, markers[1:]):
-            assert before["start_ns"] < after["start_ns"], markers
-            marker_gaps_ms.append((after["start_ns"] - before["end_ns"]) / 1_000_000)
+            before_start, after_start = before.get("start_ns"), after.get("start_ns")
+            if isinstance(before_start, int) and isinstance(after_start, int) and before_start >= after_start:
+                out_of_order_markers.append([before["file"], after["file"]])
+            if isinstance(before.get("end_ns"), int) and isinstance(after_start, int):
+                marker_gaps_ms.append((after_start - before["end_ns"]) / 1_000_000)
     listing = directory / "segments.ffconcat"
     listing.write_text("ffconcat version 1.0\n" + "".join(f"file {path.name}\n" for path in segments))
     source = ["-f", "concat", "-i", str(listing)]
@@ -126,7 +134,9 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
               "audio_minus_video_ms": offsets,
               "absolute_av_offset_p95_ms": absolute_offsets[p95_index] if offsets else None,
               "absolute_av_offset_max_ms": absolute_offsets[-1] if offsets else None,
-              "program_segment_marker_gaps_ms": marker_gaps_ms}
+              "program_segment_marker_gaps_ms": marker_gaps_ms,
+              "program_invalid_segment_markers": invalid_markers,
+              "program_out_of_order_segment_markers": out_of_order_markers}
     if metadata:
         result["program_video"] = metadata.get("video", {})
         result["program_video_tail_gap_ns"] = metadata.get("video_tail_gap_ns")
@@ -150,11 +160,14 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
         result["audio_pulses_visible_only_in_iso_seconds"] = [
             beep for beep in unmatched_beeps if any(abs(flash - beep) <= 0.5 for flash in iso_flashes)
         ]
-    (directory / "sync-report.json").write_text(json.dumps(result, indent=2) + "\n")
+    report = directory / "sync-report.json"
+    report.write_text(json.dumps(result, indent=2) + "\n")
+    if invalid_markers or out_of_order_markers:
+        raise RuntimeError(f"Program segment markers are invalid or out of order in {report}")
     if any(abs(gap) >= 100 for gap in marker_gaps_ms):
-        raise RuntimeError(f"Program segment marker gap or overlap reached 100 ms in {directory / 'sync-report.json'}")
+        raise RuntimeError(f"Program segment marker gap or overlap reached 100 ms in {report}")
     if len(offsets) < expected or unmatched_flashes or unmatched_beeps or iso_missing:
-        raise RuntimeError(f"Unpaired or missing events in {directory / 'sync-report.json'}")
+        raise RuntimeError(f"Unpaired or missing events in {report}")
     print(f"A/V across {len(offsets)} events: {min(offsets):+.1f} to {max(offsets):+.1f} ms")
     return offsets
 
