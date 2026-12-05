@@ -6465,6 +6465,7 @@ void Studio::tick()
                 gst_message_unref(item);
                 continue;
             }
+            GST_DEBUG_BIN_TO_DOT_FILE_WITH_TS(GST_BIN(pipeline_), GST_DEBUG_GRAPH_SHOW_ALL, "studio-error");
             report(diagnostic(item));
             gst_message_unref(item);
             setMicrophone(false);

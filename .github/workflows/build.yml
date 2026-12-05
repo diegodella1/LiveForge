@@ -36,7 +36,7 @@ jobs:
       - name: Verify the Ubuntu production workflows
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
-          mkdir -p build/check-logs
+          mkdir -p build/check-logs build/gst-diagnostics
           failed=0
           check() {
             local name="$1"
@@ -50,7 +50,8 @@ jobs:
             cat "build/check-logs/$name.log"
           }
           ffmpeg -v error -f lavfi -i smptebars=size=640x360 -frames:v 1 -threads 1 build/tile-fixture.png
-          check input-tiles env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 build/liveforge --input-tiles-test build/tile-fixture.png
+          check input-tiles env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 \
+            GST_DEBUG_DUMP_DOT_DIR="$PWD/build/gst-diagnostics" build/liveforge --input-tiles-test build/tile-fixture.png
           check scene-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --show-layers --ui-snapshot build/scene-guides.png
           check input-viewer-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-viewer-guides-test
           check av python3 tools/verify_av.py build/liveforge
@@ -77,6 +78,7 @@ jobs:
           name: ubuntu-check-logs
           path: |
             build/check-logs/*.log
+            build/gst-diagnostics/*.dot
             build/failed-*.png
             build/scene-guides.png
             build/iso-check/*.timeline.json
