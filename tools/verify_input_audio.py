@@ -44,23 +44,23 @@ def verify(binary, directory):
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-    run(str(binary.resolve()), "--smoke", "9", "--record", str(directory / "mix.mkv"),
-        "--record-backup", str(directory / "aux.mkv"), "--backup-aux",
-        "--audio-mix-test", str(directory / "mix.liveforge"), "--monitor-probe",
-        "--bank-file", str(red), "--bank-file", str(blue), env=env, timeout=25)
-    mix = directory / "mix-00000.mkv"
-    first, second = levels(mix, 1.35)
-    red_only, muted = levels(mix, 3)
-    reduced, restored = levels(mix, 5)
-    faded, still_on = levels(mix, 7.3)
+    result = subprocess.run([str(binary.resolve()), "--audio-routing-test", str(directory),
+                             "--bank-file", str(red), "--bank-file", str(blue)], env=env, timeout=100, capture_output=True)
+    (directory / "routing.log").write_bytes(result.stdout + result.stderr)
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode(errors="replace"))
+    first, second = levels(directory / "mix-0-00000.mkv", 0.8)
+    red_only, muted = levels(directory / "mix-1-00000.mkv", 0.8)
+    reduced, restored = levels(directory / "mix-2-00000.mkv", 0.8)
+    faded, still_on = levels(directory / "mix-3-00000.mkv", 0.8)
     assert first > 500 and 0.36 < second / first < 0.65, (first, second)
     assert red_only > first * 0.85 and muted < second * 0.05, (red_only, muted)
     assert 0.18 < reduced / first < 0.32 and restored > second * 0.85, (reduced, restored)
     assert faded < first * 0.05 and still_on > second * 0.85, (faded, still_on)
-    isolated_first, isolated_second = levels(directory / "aux-00000.mkv", 1)
+    isolated_first, isolated_second = levels(directory / "aux-0-00000.mkv", 0.8)
     assert isolated_first < first * 0.05 and isolated_second > second * 0.85, (
         "Aux 1 did not exclude its assigned source while retaining the other source", isolated_first, isolated_second)
-    assert max(levels(directory / "aux-00000.mkv", 2.9)) < second * 0.05
+    assert max(levels(directory / "aux-1-00000.mkv", 0.8)) < second * 0.05
     print(f"PASS independent gain, mute, meters, follow, PFL/AFL, Aux 1 mix-minus and project reload; 600/1000 Hz "
           f"amplitudes: {first:.1f}/{second:.1f}, {red_only:.1f}/{muted:.1f}, "
           f"{reduced:.1f}/{restored:.1f}, {faded:.1f}/{still_on:.1f}")

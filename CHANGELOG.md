@@ -2,6 +2,15 @@
 
 These entries describe source revisions. Check [Releases](https://github.com/diegodella1/LiveForge/releases) for published binaries and [validation](docs/validation.md) for test scope.
 
+## 0.35.0
+
+- Source and master production audio: three-band parametric EQ, gate, stereo-linked compressor and sample-peak limiter. Independent bypass controls, persistent parameters and gain-reduction meters in a separate processing window.
+- Per-scene-layer 3D `.cube` LUTs with trilinear interpolation, alpha preservation, bypass, undo, relative project paths and on-air editing protection.
+- Merge transitions interpolate position, size and opacity for matching layer UUIDs in duplicated scenes. Unmatched/different-crop layers fade; a second Take is ignored while the transition completes, then Preview and Program swap.
+- Schema 8 protects projects using the new processing/LUT/Merge settings from being opened by older builds that would ignore them. Older projects remain readable.
+- Windows metadata discovery follows the software-decoder playback policy; playlist duration and seek checks passed under the composition workload.
+- New real-buffer and recorded-output checks cover audio transfer functions, limiting, bypass, LUT pixels/alpha, project restore and Merge behavior. These are development checks; the full M2 milestone remains open.
+
 ## 0.34.4
 
 - Startup loading screen with initialization stages.

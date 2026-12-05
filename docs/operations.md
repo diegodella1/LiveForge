@@ -1,6 +1,6 @@
 # Operating LiveForge
 
-This guide describes the 0.34.4 development source. See [validation](validation.md) for tested platforms and [Releases](https://github.com/diegodella1/LiveForge/releases) for published installers. The UI and repository are maintained in English.
+This guide describes the 0.35.0 development source. See [validation](validation.md) for tested platforms and [Releases](https://github.com/diegodella1/LiveForge/releases) for published installers. The UI and repository are maintained in English.
 
 ## First cut
 
@@ -214,19 +214,37 @@ On Ubuntu 24.04:
 
 ```sh
 cpack --config build/CPackConfig.cmake -B dist
-sudo apt install ./dist/liveforge_0.34.4_amd64.deb
+sudo apt install ./dist/liveforge_0.35.0_amd64.deb
 ```
 
-These commands build/install your local source version; they do not assert that a public 0.34.4 DEB exists. APT resolves Qt/GStreamer dependencies. Install Chromium and Python for browser inputs.
+These commands build/install your local source version; they do not assert that a public 0.35.0 DEB exists. APT resolves Qt/GStreamer dependencies. Install Chromium and Python for browser inputs.
 
 On Arch/Omarchy, build the native package locally:
 
 ```sh
 (cd packaging/linux && makepkg)
-sudo pacman -U ./packaging/linux/liveforge-0.34.4-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packaging/linux/liveforge-0.35.0-1-x86_64.pkg.tar.zst
 ```
 
 Use the application menu or `liveforge` to launch. Optional runtime/hardware dependencies must be installed and verified on the target machine.
+
+## Production audio processing
+
+Open **Audio…**, then **FX** beside a source or **Processing…** beside Master. This opens an independent window. Enable the desired processors, clear **Bypass all processing**, adjust parameters and click **Apply processing**. Changes apply live; **Reload saved controls** discards unapplied edits and reads the current channel settings. Each processor has its own enable/bypass switch, and the gate/compressor/limiter show gain reduction in dB.
+
+The chain is three parametric bell EQ bands → stereo-linked gate → stereo-linked peak compressor with makeup gain → sample-peak limiter. The engine processes stereo float PCM at 48 kHz. EQ bands offer 20 Hz–20 kHz, ±18 dB and Q 0.1–10. The gate has a fixed 2 ms attack and 50 ms hold, adjustable threshold/release. The compressor exposes threshold, ratio, attack, release and makeup. The limiter exposes ceiling (−24 to 0 dBFS) and release.
+
+Source processing precedes the fader, routing and PFL/AFL taps, and therefore feeds Program, Aux 1 and guest returns. Source ISO taps retain original media audio. Master processing follows the master fader and feeds Program recording/streaming; Aux 1 and guest returns do not pass through the master processor. Audio mute, Follow video and mix-minus exclusions retain their existing behavior. The limiter bounds sample peaks; it is not an oversampled true-peak limiter, and codecs can introduce output overshoot. Loudness/true-peak meters remain pending.
+
+## 3D LUTs and Merge transitions
+
+For a LUT, select an off-air scene in Preview, open its inspector, choose a layer and switch to **Color**. **Load LUT…** accepts a local 3D `.cube` file. **Bypass LUT** temporarily removes its effect; **Clear** removes the assignment. Color bypass also bypasses the LUT. These edits participate in scene undo/redo and remain locked while the scene is on air.
+
+The loader accepts a single 2–65 point `LUT_3D_SIZE` table, optional `TITLE`, comments and `DOMAIN_MIN`/`DOMAIN_MAX`, up to 24 MiB. Interpolation is trilinear with red as the fastest table axis. Alpha is preserved. Tables run on SDR BGRA pixels after the existing color adjustment; HDR management and 1D shapers are not supported. Malformed imports retain the previous grade. Project paths are relative; keep the `.cube` beside your project/media when moving a show. A project with an unavailable LUT is refused rather than silently broadcasting an ungraded scene. Imported tables are cached for the session.
+
+For **Merge**, duplicate a scene and change the duplicated layers’ positions, sizes or opacity. Open **Transition settings…**, select **Merge matching scene layers** and set a duration. Put the original on Program, select the copy in Preview and press **Merge**. Duplicated layers preserve UUID correspondence; shared sources with matching crops/rotation animate with smooth easing. Unmatched layers, changed sources/crops and non-scene takes use a fade. Nested parent/child takes also fade. Cut and manual T-bar retain their existing behavior. A repeated Take during an active transition is ignored, and completion returns the old Program to Preview. Scene layouts remain unchanged by animation.
+
+Projects using processing, LUTs or Merge save as schema 8 and require 0.35.0 or later. Older projects still open. Stinger video/audio transitions remain pending.
 
 ## Build and verification
 
@@ -237,6 +255,7 @@ Install CMake, Ninja, a C++20 compiler, Qt 6 Core/Concurrent/Gui/Network/Quick/Q
 ```sh
 cmake --preset release
 cmake --build --preset release
+python3 tools/verify_production_processing.py build/liveforge build/production-processing-check
 python3 tools/verify_av.py build/liveforge
 python3 tools/verify_clip.py build/liveforge build/test-clip
 python3 tools/verify_sync.py build/liveforge build/test-sync

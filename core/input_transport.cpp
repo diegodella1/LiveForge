@@ -46,6 +46,8 @@ void Studio::probeNextInputDuration()
                 const auto duration = gst_discoverer_info_get_duration(info);
                 if (gst_discoverer_info_get_result(info) == GST_DISCOVERER_OK && GST_CLOCK_TIME_IS_VALID(duration) && duration > 0)
                     result = qint64(duration / GST_MSECOND);
+                else
+                    qWarning() << "Input duration discovery failed" << QFileInfo(path).fileName() << int(gst_discoverer_info_get_result(info));
                 gst_discoverer_info_unref(info);
             }
             g_object_unref(discoverer);

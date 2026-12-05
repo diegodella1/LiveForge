@@ -348,7 +348,7 @@ bool Studio::attachMediaInput(MediaInput &input)
         "image. ! queue name=main_out max-size-buffers=3 leaky=downstream "
         "image. ! queue name=preview_out max-size-buffers=2 leaky=downstream "
         "interaudiosrc channel=%3 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
-        "! %4 ! level name=input_meter interval=100000000 ! volume name=input_trim ! tee name=audio_routes "
+        "! audioconvert ! %4,format=F32LE ! lfaudioprocessor name=input_processor ! level name=input_meter interval=100000000 ! volume name=input_trim ! tee name=audio_routes "
         "audio_routes. ! volume name=input_gain mute=true ! queue name=audio_out max-size-time=200000000 leaky=downstream "
         "audio_routes. ! volume name=auxiliary_gain mute=true ! queue name=aux_out max-size-time=200000000 leaky=downstream "
     ).arg(videoChannel, QString::fromLatin1(input.hasAlpha() ? imageVideo : LiveForgeMedia::video),
@@ -367,7 +367,7 @@ bool Studio::attachMediaInput(MediaInput &input)
                 const auto gate = outlet + "_gate";
                 graph += QStringLiteral(
                     "image. ! valve name=%1 drop=true drop-mode=transform-to-gap "
-                    "! videocrop name=%2_crop ! videoflip name=%2_rotate ! videobalance name=%2_color "
+                    "! videocrop name=%2_crop ! videoflip name=%2_rotate ! videobalance name=%2_color ! videoconvert ! lfcubelut name=%2_lut ! videoconvert "
                     "! videoscale ! video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1 "
                     "! queue name=%2 max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
                 ).arg(gate, outlet);
@@ -415,6 +415,9 @@ bool Studio::attachMediaInput(MediaInput &input)
         return false;
     }
     input.bin = bin;
+    auto *processor = gst_bin_get_by_name(GST_BIN(bin), "input_processor");
+    AudioProcessing::configure(processor, input.audio.processing);
+    gst_object_unref(processor);
     if (mediaInput(input.slot) == &input)
         applyInputFraming(input.slot);
     for (size_t i = 0; i < input.links.size(); ++i) {
@@ -1397,7 +1400,7 @@ void Studio::pollMediaInputs()
             rejection = tr("The replacement source did not return a picture.");
         } else {
             const auto &audio = entry->audio;
-            next.audio = {audio.gain, audio.muted, next.audioOnly ? false : audio.follow, 0.0, audio.auxiliary};
+            next.audio = {audio.gain, audio.muted, next.audioOnly ? false : audio.follow, 0.0, audio.auxiliary, audio.processing};
             if (!attachMediaInput(next))
                 rejection = tr("Could not attach the replacement source.");
         }

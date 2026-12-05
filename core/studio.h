@@ -22,6 +22,8 @@
 #include <QVariantList>
 #include <gst/gst.h>
 #include "browser_renderer.h"
+#include "audio_processor.h"
+#include "cube_lut.h"
 #include "guest_return.h"
 #include "program_relay.h"
 #include "rundown.h"
@@ -45,6 +47,7 @@ class Studio final : public QObject {
     Q_PROPERTY(bool htmlAvailable READ htmlAvailable CONSTANT)
     Q_PROPERTY(bool screenCaptureAvailable READ screenCaptureAvailable CONSTANT)
     Q_PROPERTY(int fadeMilliseconds READ fadeMilliseconds NOTIFY statusChanged)
+    Q_PROPERTY(QString transitionStyle READ transitionStyle WRITE setTransitionStyle NOTIFY statusChanged)
     Q_PROPERTY(int programAudioDelay READ programAudioDelay WRITE setProgramAudioDelay NOTIFY statusChanged)
     Q_PROPERTY(bool blackoutAudio READ blackoutAudio NOTIFY statusChanged)
     Q_PROPERTY(bool blackedOut READ blackedOut NOTIFY statusChanged)
@@ -52,6 +55,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList cameraInputs READ cameraInputs NOTIFY cameraInputsChanged)
     Q_PROPERTY(QVariantList audioChannels READ audioChannels NOTIFY audioChannelsChanged)
     Q_PROPERTY(QVariantMap audioSettings READ audioSettings NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QVariantMap audioProcessingReduction READ audioProcessingReduction NOTIFY meterChanged)
     Q_PROPERTY(double masterGain READ masterGain WRITE setGain NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool masterMuted READ masterMuted WRITE setMasterMuted NOTIFY audioSettingsChanged)
     Q_PROPERTY(QVariantMap inputFraming READ inputFraming NOTIFY inputFramingChanged)
@@ -137,12 +141,16 @@ public:
     QVariantList cameraInputs() const;
     QVariantList audioChannels() const;
     QVariantMap audioSettings() const;
+    QVariantMap audioProcessingReduction() const;
+    Q_INVOKABLE bool configureAudioProcessing(int slot, const QVariantMap &changes);
     QVariantMap audioLevels() const;
     Q_INVOKABLE QString inputName(int slot) const;
     QVariantMap scene() const;
     QVariantList extraLayers() const;
     QVariantList layerTransforms() const;
     QVariantList layerColors() const;
+    Q_INVOKABLE bool configureLayerLut(int layer, const QUrl &file, bool bypass = false);
+    Q_INVOKABLE bool bypassLayerLut(int layer, bool bypass);
     QVariantList layerChroma() const;
     bool chromaAvailable() const { return chromaAvailable_; }
     bool sceneEditable() const;
@@ -242,6 +250,8 @@ public:
     Q_INVOKABLE bool applySavedSceneLayout(int slot, int index, const QVariantList &sources);
     Q_INVOKABLE void toggleBlackout();
     Q_INVOKABLE void configureTransitions(int milliseconds, bool fadeProgramAudio);
+    QString transitionStyle() const { return transitionStyle_; }
+    void setTransitionStyle(const QString &style);
     int programAudioDelay() const { return programAudioDelayMs_; }
     void setProgramAudioDelay(int milliseconds);
     Q_INVOKABLE int addMediaInput(const QUrl &url, bool load = true);
@@ -448,6 +458,8 @@ private:
         int saturation = 100;
         int hue = 0;
         bool bypass = false;
+        QString lutPath;
+        bool lutBypass = false;
         bool valid() const;
         QVariantMap values() const;
         bool operator==(const LayerColor &) const = default;
@@ -471,6 +483,7 @@ private:
     };
 
     struct SceneLayout {
+        std::array<QString, sceneBranchCount> layerIds{QUuid::createUuid().toString(QUuid::WithoutBraces), QUuid::createUuid().toString(QUuid::WithoutBraces), QUuid::createUuid().toString(QUuid::WithoutBraces), QUuid::createUuid().toString(QUuid::WithoutBraces)};
         Scene composition;
         std::array<Layer, 2> layers{};
         std::array<LayerTransform, sceneBranchCount> transforms{};
@@ -563,6 +576,7 @@ private:
         bool follow = true;
         double peak = 0.0;
         bool auxiliary = false;
+        QVariantMap processing = AudioProcessing::defaults();
     };
 
     static constexpr int microphoneAudioSlot = -1;
@@ -574,6 +588,9 @@ private:
     InputAudio *inputAudio(int slot);
     bool sendsAuxiliary(int slot, const InputAudio &settings) const;
     void applyInputAudio(int slot);
+    GstElement *audioProcessor(int slot) const;
+    void applyAudioProcessing(int slot);
+    QVariantMap masterProcessing_ = AudioProcessing::defaults();
     double audioFollowGain(int slot, bool follow, double amount) const;
     void updateLevel(GstMessage *message, const GstStructure *data);
     bool startGuestReturn(int route, int exclude, GstDevice *device, const QString &probePath);
@@ -822,6 +839,8 @@ private:
     QTimer timer_;
     ProgramRelay relay_;
     SceneEntries scenes_{};
+    QHash<QString, std::shared_ptr<const ColorLut::Cube>> lutCache_;
+    bool prepareLut(const QString &path);
     struct NestedSceneLink {
         GstPad *output = nullptr;
         int source = -1;
@@ -843,6 +862,8 @@ private:
     bool blackedOut_ = false;
     bool blackoutAudio_ = true;
     int configuredFadeMilliseconds_ = 350;
+    QString transitionStyle_ = QStringLiteral("fade");
+    bool mergeActive_ = false;
     int programAudioDelayMs_ = 0;
     bool manualFade_ = false;
     int fadeDuration_ = 0;

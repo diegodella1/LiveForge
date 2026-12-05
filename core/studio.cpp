@@ -54,6 +54,7 @@ constexpr int fallbackProjectVersion = 4;
 constexpr int colorProjectVersion = 5;
 constexpr int chromaProjectVersion = 6;
 constexpr int lumaProjectVersion = 7;
+constexpr int productionProjectVersion = 8;
 constexpr int lumaKeyMode = 3;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
@@ -418,7 +419,7 @@ bool Studio::start()
         "program. ! queue max-size-buffers=2 leaky=downstream ! valve name=display_gate drop=true "
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=display_view sync=false async=false max-buffers=1 drop=true "
         "audiomixer name=audio_mix force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
-        "! audioconvert ! %2 ! volume name=master "
+        "! audioconvert ! %2,format=F32LE ! volume name=master ! lfaudioprocessor name=master_processor "
         "! volume name=blackout_gain ! level name=master_meter interval=100000000 ! audioconvert ! audio/x-raw,format=F32LE "
         "! queue max-size-time=250000000 leaky=downstream "
         "! appsink name=program_audio_tap sync=false async=false max-buffers=25 drop=true "
@@ -432,11 +433,11 @@ bool Studio::start()
         "interaudiosrc channel=lf-clip-1-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
         "! clip_audio_lanes.sink_1 "
         "input-selector name=clip_audio_lanes sync-streams=false "
-        "! %2 ! level name=clip_meter interval=100000000 ! volume name=clip_trim ! tee name=clip_audio "
+        "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=clip_processor ! level name=clip_meter interval=100000000 ! volume name=clip_trim ! tee name=clip_audio "
         "clip_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=clip_volume mute=true ! audio_mix. "
         "clip_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_clip mute=true ! aux_mix. "
         "interaudiosrc channel=lf-microphone latency-time=20000000 buffer-time=60000000 period-time=10000000 "
-        "! %2 ! level name=mic_meter interval=100000000 ! volume name=mic_volume mute=true ! tee name=mic_audio "
+        "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=mic_processor ! level name=mic_meter interval=100000000 ! volume name=mic_volume mute=true ! tee name=mic_audio "
         "mic_audio. ! queue max-size-time=200000000 leaky=downstream ! audio_mix. "
         "mic_audio. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_mic mute=true ! aux_mix. "
         "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! clip_video_lanes.sink_0 "
@@ -452,7 +453,7 @@ bool Studio::start()
     for (int slot = 0; slot < int(camera_.size()); ++slot) {
         graph += QStringLiteral(
             "interaudiosrc channel=lf-camera-audio-%1 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
-            "! %2 ! level name=camera_audio_meter_%1 interval=100000000 "
+            "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=camera_processor_%1 ! level name=camera_audio_meter_%1 interval=100000000 "
             "! volume name=camera_audio_trim_%1 ! tee name=camera_audio_mix_%1 "
             "camera_audio_mix_%1. ! queue max-size-time=200000000 leaky=downstream "
             "! volume name=camera_audio_gate_%1 mute=true ! audio_mix. "
@@ -490,7 +491,7 @@ bool Studio::start()
             graph += QStringLiteral(
                 "input-selector name=%1 sync-streams=false "
                 "! valve name=%1_gate drop=true drop-mode=forward-sticky-events "
-                "! videocrop name=%1_crop ! videoflip name=%1_rotate %5! videobalance name=%1_color "
+                "! videocrop name=%1_crop ! videoflip name=%1_rotate %5! videobalance name=%1_color ! videoconvert ! lfcubelut name=%1_lut ! videoconvert "
                 "! videoscale ! video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1 "
                 "! queue max-size-buffers=3 leaky=downstream ! %2.sink_%3 "
                 "queue name=%1_nested max-size-buffers=3 max-size-bytes=0 max-size-time=0 leaky=downstream "
@@ -652,6 +653,8 @@ void Studio::take(int milliseconds)
         finishTake();
         return;
     }
+    mergeActive_ = transitionStyle_ == "merge" && sceneIndex(program_) >= 0 && sceneIndex(fadeTarget_) >= 0
+        && !usesSource(program_, fadeTarget_) && !usesSource(fadeTarget_, program_);
     fadeDuration_ = std::clamp(milliseconds, 100, 3000);
     fade_.start();
     updateMix(0);
@@ -688,6 +691,13 @@ void Studio::moveTBar(double position)
         finishTake();
     else
         updateMix(position);
+}
+
+void Studio::setTransitionStyle(const QString &style)
+{
+    if (transitioning() || (style != "fade" && style != "merge")) return;
+    transitionStyle_ = style;
+    emit statusChanged();
 }
 
 void Studio::configureTransitions(int milliseconds, bool fadeProgramAudio)
@@ -729,6 +739,11 @@ void Studio::finishTake()
     program_ = fadeTarget_;
     fade_.invalidate();
     manualFade_ = false;
+    if (mergeActive_) {
+        mergeActive_ = false;
+        if (sceneIndex(previousProgram) >= 0) applyScene(sceneIndex(previousProgram));
+        if (sceneIndex(program_) >= 0) applyScene(sceneIndex(program_));
+    }
     updateMix(1);
     select(previousProgram);
 }
@@ -736,6 +751,10 @@ void Studio::finishTake()
 void Studio::updateMix(double amount)
 {
     mixAmount_ = amount;
+    if (mergeActive_ && transitioning()) {
+        applyScene(sceneIndex(program_));
+        applyScene(sceneIndex(fadeTarget_));
+    }
     updateSceneActivity();
     auto *compositor = element(pipeline_, "mix");
     const auto updatePad = [&](int index, int pad) {
@@ -1181,7 +1200,8 @@ bool Studio::applySavedSceneLayout(int slot, int index, const QVariantList &sour
                                      transform.value("rotation").toInt()};
         layout.colors[branch] = {color.value("brightness").toInt(), color.value("contrast", 100).toInt(),
                                  color.value("saturation", 100).toInt(), color.value("hue").toInt(),
-                                 color.value("bypass").toBool()};
+                                 color.value("bypass").toBool(), color.value("lutPath").toString(), color.value("lutBypass").toBool()};
+        if (!prepareLut(layout.colors[branch].lutPath)) return false;
         layout.chroma[branch] = {chroma.value("mode").toInt(), chroma.value("angle", 20).toInt(),
                                  chroma.value("noiseRadius", 2).toInt(), chroma.value("darkSensitivity", 100).toInt(),
                                  chroma.value("lightSensitivity", 100).toInt()};
@@ -1237,7 +1257,7 @@ bool Studio::LayerColor::valid() const
 QVariantMap Studio::LayerColor::values() const
 {
     return {{"brightness", brightness}, {"contrast", contrast}, {"saturation", saturation},
-            {"hue", hue}, {"bypass", bypass}};
+            {"hue", hue}, {"bypass", bypass}, {"lutPath", lutPath}, {"lutBypass", lutBypass}};
 }
 
 QVariantList Studio::layerColors() const
@@ -1252,7 +1272,8 @@ void Studio::adjustLayerColor(int layer, int brightness, int contrast, int satur
 {
     if (!sceneEditable() || layer < 0 || layer >= sceneBranchCount)
         return;
-    const LayerColor color{brightness, contrast, saturation, hue, bypass};
+    const auto &previous = scenes_[sceneEditorIndex_].colors[layer];
+    const LayerColor color{brightness, contrast, saturation, hue, bypass, previous.lutPath, previous.lutBypass};
     if (!color.valid())
         return;
     SceneLayout layout = scenes_[sceneEditorIndex_];
@@ -1335,6 +1356,7 @@ void Studio::swapLayers()
     std::swap(layout.layers[0], layout.layers[1]);
     std::swap(layout.transforms[2], layout.transforms[3]);
     std::swap(layout.colors[2], layout.colors[3]);
+    std::swap(layout.layerIds[2], layout.layerIds[3]);
     std::swap(layout.chroma[2], layout.chroma[3]);
     applySceneEdit(layout);
 }
@@ -1598,8 +1620,30 @@ bool Studio::applyScene(int index)
         gst_element_set_locked_state(compositor, false);
         gst_element_sync_state_with_parent(compositor);
     }
-    const auto place = [](GstPad *pad, const Layer &layer, int branch, bool visible,
+    const auto place = [this, index](GstPad *pad, const Layer &originalLayer, int branch, bool visible,
                           const LayerTransform &transform) {
+        auto layer = originalLayer;
+        if (mergeActive_ && transitioning()) {
+            const int from = sceneIndex(program_), to = sceneIndex(fadeTarget_);
+            const int other = index == from ? to : index == to ? from : -1;
+            if (other >= 0) {
+                const auto &ids = scenes_[other].layerIds;
+                const auto found = std::find(ids.begin(), ids.end(), scenes_[index].layerIds[branch]);
+                if (found != ids.end()) {
+                    const int partner = int(found - ids.begin());
+                    const auto match = scenes_[other].layerAt(partner);
+                    if (match.source == layer.source && match.visible && layer.visible
+                        && scenes_[other].transforms[partner] == transform) {
+                        const double eased = mixAmount_ * mixAmount_ * (3 - 2 * mixAmount_);
+                        const double t = index == from ? eased : 1 - eased;
+                        const auto interpolate = [t](int a, int b) { return int(std::lround(a + (b-a)*t)); };
+                        layer.size = interpolate(layer.size, match.size);
+                        layer.x = interpolate(layer.x, match.x); layer.y = interpolate(layer.y, match.y);
+                        layer.opacity = interpolate(layer.opacity, match.opacity);
+                    }
+                }
+            }
+        }
         const int width = (frameWidth * layer.size / 100) & ~1;
         const int height = (frameHeight * layer.size / 100) & ~1;
         QSize visibleImage(width, height);
@@ -1636,7 +1680,10 @@ bool Studio::applyScene(int index)
             g_object_set(rotate, "video-direction", transform.rotation, nullptr);
         gst_object_unref(rotate);
     };
-    const auto configureColor = [](GstElement *container, const QByteArray &name, const LayerColor &settings) {
+    const auto configureColor = [this](GstElement *container, const QByteArray &name, const LayerColor &settings) {
+        auto *lut = element(container, (name + "_lut").constData());
+        ColorLut::configure(lut, settings.bypass || settings.lutBypass ? nullptr : lutCache_.value(settings.lutPath));
+        if (lut) gst_object_unref(lut);
         const auto color = settings.bypass ? LayerColor{} : settings;
         auto *filter = element(container, (name + "_color").constData());
         for (const auto &[property, value] : {std::pair{"brightness", color.brightness}, {"contrast", color.contrast},
@@ -1812,7 +1859,7 @@ QVariantList Studio::audioChannels() const
 QVariantMap Studio::audioValues(const InputAudio &settings)
 {
     return {{"gain", settings.gain}, {"muted", settings.muted}, {"follow", settings.follow},
-            {"auxiliary", settings.auxiliary}};
+            {"auxiliary", settings.auxiliary}, {"processing", settings.processing}};
 }
 
 bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings)
@@ -1826,13 +1873,21 @@ bool Studio::readAudioValues(const QJsonValue &value, InputAudio &settings)
         return false;
     if (!auxiliary.isUndefined() && !auxiliary.isBool())
         return false;
-    settings = {gain, data.value("muted").toBool(), data.value("follow").toBool(), 0.0, auxiliary.toBool()};
+    auto processing = AudioProcessing::defaults();
+    const auto processingField = data.value("processing");
+    if (!processingField.isUndefined()) {
+        if (!processingField.isObject()) return false;
+        processing = processingField.toObject().toVariantMap();
+        if (!AudioProcessing::validate(processing)) return false;
+    }
+    settings = {gain, data.value("muted").toBool(), data.value("follow").toBool(), 0.0, auxiliary.toBool(), processing};
     return true;
 }
 
 QVariantMap Studio::audioSettings() const
 {
-    QVariantMap result{{QString::number(microphoneAudioSlot), audioValues(microphoneAudio_)},
+    QVariantMap result{{"-100", QVariantMap{{"processing", masterProcessing_}}},
+                       {QString::number(microphoneAudioSlot), audioValues(microphoneAudio_)},
                        {QString::number(clipSource), audioValues(clipAudio_)}};
     for (int slot = 0; slot < int(camera_.size()); ++slot)
         result.insert(QString::number(firstCamera + slot), audioValues(camera_[slot].audio));
@@ -1873,6 +1928,7 @@ bool Studio::sendsAuxiliary(int slot, const InputAudio &settings) const
 
 void Studio::applyInputAudio(int slot)
 {
+    applyAudioProcessing(slot);
     if (!pipeline_)
         return;
     if (slot == microphoneAudioSlot || slot == clipSource) {
@@ -3617,7 +3673,12 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
             return key.mode == lumaKeyMode;
         });
     });
-    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma;
+    bool processingUsed = masterProcessing_ != AudioProcessing::defaults();
+    for (const auto &settings : audioSettings())
+        processingUsed = processingUsed || settings.toMap().value("processing").toMap() != AudioProcessing::defaults();
+    bool lutUsed = false;
+    for (const auto &scene : scenes_) for (const auto &color : scene.colors) lutUsed = lutUsed || !color.lutPath.isEmpty();
+    const bool planned = rundownArmed_ || !rundownStarts_.isEmpty() || rundownTracking_ || hasFallback || hasColor || hasChroma || processingUsed || lutUsed || transitionStyle_ != "fade";
     int projectVersion = planned ? rundownProjectVersion : legacyProjectVersion;
     if (hasLuma)
         projectVersion = lumaProjectVersion;
@@ -3662,7 +3723,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         }
         inputs.append(entry);
     }
-    const auto serializeScene = [this](const SceneEntry &entry) {
+    const auto serializeScene = [this, &relative](const SceneEntry &entry) {
         const auto &composition = entry.composition;
         auto settings = QJsonObject::fromVariantMap(sceneValues(composition));
         const auto storeSource = [this](QJsonObject &item, int slot, const QString &field, int fallback,
@@ -3687,11 +3748,16 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         QJsonArray transforms;
         for (const auto &transform : entry.transforms)
             transforms.append(QJsonObject::fromVariantMap(transform.values()));
-        QJsonObject serialized{{"scene", settings}, {"extraLayers", layers}, {"transforms", transforms}};
+        QJsonArray layerIds;
+        for (const auto &id : entry.layerIds) layerIds.append(id);
+        QJsonObject serialized{{"layerIds", layerIds}, {"scene", settings}, {"extraLayers", layers}, {"transforms", transforms}};
         if (std::any_of(entry.colors.cbegin(), entry.colors.cend(), [](const auto &color) { return color != LayerColor{}; })) {
             QJsonArray colors;
-            for (const auto &color : entry.colors)
-                colors.append(QJsonObject::fromVariantMap(color.values()));
+            for (const auto &color : entry.colors) {
+                auto fields = QJsonObject::fromVariantMap(color.values());
+                fields["lutPath"] = relative(color.lutPath);
+                colors.append(fields);
+            }
             serialized.insert("colors", colors);
         }
         if (std::any_of(entry.chroma.cbegin(), entry.chroma.cend(), [](const auto &key) { return key != LayerChroma{}; })) {
@@ -3719,9 +3785,11 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         else
             cameraAssignments.append(QJsonObject{{"id", camera.key}, {"name", camera.name}});
     }
+    if (processingUsed || lutUsed || transitionStyle_ != "fade") projectVersion = productionProjectVersion;
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
+                            {"processing", QJsonObject::fromVariantMap(masterProcessing_)},
                             {"clip", QJsonObject::fromVariantMap(audioValues(clipAudio_))},
                             {"microphone", QJsonObject::fromVariantMap(audioValues(microphoneAudio_))},
                             {"cameraA", QJsonObject::fromVariantMap(audioValues(camera_[0].audio))},
@@ -3739,6 +3807,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
                         {"auxiliaryClip", auxiliaryClip()},
                         {"auxiliaryMic", auxiliaryMic()},
                         {"fadeMilliseconds", configuredFadeMilliseconds_},
+                        {"transitionStyle", transitionStyle_},
                         {"blackoutAudio", blackoutAudio_},
                         {"playlist", playlist},
                         {"playlistRepeat", playlistRepeat_},
@@ -3886,7 +3955,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > lumaProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > productionProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -3921,10 +3990,19 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         }
     }
     const auto projectFolder = QFileInfo(file).dir();
+    const auto restoredStyle = project.value("transitionStyle").toString("fade");
+    if (restoredStyle != "fade" && restoredStyle != "merge") { report(tr("Invalid transition style.")); return false; }
     const auto mixerField = project.value("audioMixer");
     const auto mixerSettings = mixerField.toObject();
     const double restoredMaster = mixerSettings.value("masterGain").toDouble(1.0);
     const bool restoredMasterMuted = mixerSettings.value("masterMuted").toBool(false);
+    auto restoredProcessing = AudioProcessing::defaults();
+    if (mixerSettings.contains("processing")) {
+        restoredProcessing = mixerSettings.value("processing").toObject().toVariantMap();
+        if (!mixerSettings.value("processing").isObject() || !AudioProcessing::validate(restoredProcessing)) {
+            report(tr("Invalid master processing settings.")); return false;
+        }
+    }
     if (!std::isfinite(restoredMaster) || restoredMaster < 0 || restoredMaster > 1) {
         report(tr("Invalid master volume."));
         return false;
@@ -4155,6 +4233,15 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         return source >= 0 && (source < sceneSource || sceneIndex(source) >= 0 || restoredSource(source));
     };
     const auto parseScene = [&](const QJsonObject &record, SceneEntry &entry) {
+        if (record.contains("layerIds")) {
+            const auto ids = record.value("layerIds").toArray(); QSet<QString> unique;
+            if (ids.size() != sceneBranchCount) return false;
+            for (int branch = 0; branch < sceneBranchCount; ++branch) {
+                const auto id = ids[branch].toString();
+                if (QUuid(id).isNull() || unique.contains(id)) return false;
+                unique.insert(id); entry.layerIds[branch] = id;
+            }
+        }
         const auto sceneValue = record.value("scene");
         const auto savedScene = sceneValue.toObject();
         auto &restoredScene = entry.composition;
@@ -4217,7 +4304,9 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
                 const auto fields = colors[index].toObject();
                 const auto bypass = fields.value("bypass");
                 const LayerColor color{fields.value("brightness").toInt(-101), fields.value("contrast").toInt(-1),
-                                       fields.value("saturation").toInt(-1), fields.value("hue").toInt(-101), bypass.toBool()};
+                                       fields.value("saturation").toInt(-1), fields.value("hue").toInt(-101), bypass.toBool(),
+                    fields.value("lutPath").toString().isEmpty() ? QString{} : projectFolder.absoluteFilePath(fields.value("lutPath").toString()), fields.value("lutBypass").toBool()};
+                if (!prepareLut(color.lutPath)) return false;
                 if (!color.valid() || !bypass.isBool())
                     return false;
                 entry.colors[index] = color;
@@ -4352,6 +4441,8 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     auxiliaryExcludedSource_ = restoredExclusion;
     clipAudio_ = restoredClip;
     masterMuted_ = restoredMasterMuted;
+    masterProcessing_ = restoredProcessing;
+    applyAudioProcessing(-100);
     setGain(restoredMaster);
     microphoneAudio_ = restoredMicrophone;
     applyInputAudio(clipSource);
@@ -4372,6 +4463,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     gst_object_unref(gain);
     configureTransitions(project.value("fadeMilliseconds").toInt(350),
                          project.value("blackoutAudio").toBool(true));
+    setTransitionStyle(restoredStyle);
     setProgramAudioDelay(project.value("programAudioDelayMs").toInt());
     setAuxiliaryClip(project.value("auxiliaryClip").toBool(auxiliaryClip()));
     setAuxiliaryMic(project.value("auxiliaryMic").toBool(auxiliaryMic()));

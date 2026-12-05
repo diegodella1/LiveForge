@@ -47,6 +47,7 @@ jobs:
           python3 tools/verify_playlist.py build/liveforge build/playlist-check
           python3 tools/verify_rundown.py build/liveforge build/rundown-check
           python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
+          python3 tools/verify_production_processing.py build/liveforge build/production-processing-check
           python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
           python3 tools/verify_overlays.py build/liveforge build/overlay-check
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
@@ -87,12 +88,14 @@ jobs:
             mingw-w64-ucrt-x86_64-gst-plugins-good
             mingw-w64-ucrt-x86_64-gst-plugins-bad
             mingw-w64-ucrt-x86_64-gst-plugins-ugly
-            mingw-w64-ucrt-x86_64-gst-libav
+            mingw-w64-ucrt-x86_64-gst-libav mingw-w64-ucrt-x86_64-ffmpeg
             mingw-w64-ucrt-x86_64-glib-networking
             mingw-w64-ucrt-x86_64-ca-certificates
             mingw-w64-ucrt-x86_64-nsis
             mingw-w64-ucrt-x86_64-python
       - run: cmake --preset release && cmake --build --preset release
+      - name: Verify production audio, LUTs and Merge
+        run: python tools/verify_production_processing.py build/liveforge.exe build/production-processing-check
       - name: Assemble the Windows setup executable
         timeout-minutes: 8
         run: bash packaging/windows/build-installer.sh

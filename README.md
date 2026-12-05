@@ -14,22 +14,22 @@
   <a href="docs/validation.md">Test results</a>
 </p>
 
-![LiveForge 0.34.4 with Preview, Program and per-input controls.](docs/images/studio-0.34.4.png)
+![LiveForge 0.35.0 with Preview, Program and per-input controls.](docs/images/studio-0.35.0.png)
 
 Prepare a source in **Preview**, take it to **Program**, mix its audio, and record or stream the result. LiveForge runs locally and is built with C++20, Qt Quick and GStreamer. Its source library, mixer, playlists and graphics tools open in independent windows that can stay visible on another monitor.
 
-**Current source version: 0.34.4 — development preview.** The Windows build has passed the local checks listed below. The product targets Windows 11 and Ubuntu 24.04 x86-64; full production acceptance and hardware qualification remain in progress. Published installers and checksums are listed in [GitHub Releases](https://github.com/diegodella1/LiveForge/releases). A locally tested source revision does not imply that installers for both platforms have already been published.
+**Current source version: 0.35.0 — development preview.** The Windows build has passed the local checks listed below. The product targets Windows 11 and Ubuntu 24.04 x86-64; full production acceptance and hardware qualification remain in progress. Published installers and checksums are listed in [GitHub Releases](https://github.com/diegodella1/LiveForge/releases). A locally tested source revision does not imply that installers for both platforms have already been published.
 
 ## What is available
 
 | Workflow | Current behavior |
 | --- | --- |
 | **Inputs** | Cameras, video/audio files, images, image lists, audio/video playlists, public HTTPS pages, local HTML, screen capture, audio devices and RTSP/SRT sources. Store up to 64 library entries and keep up to 16 media inputs loaded. |
-| **Switching** | Preview/Program, Cut, timed Fade, manual T-bar and Fade to black. After a completed take, the previous Program source becomes Preview. |
+| **Switching** | Preview/Program, Cut, timed Fade, Merge between matching scene layers, manual T-bar and Fade to black. After a completed take, the previous Program source becomes Preview. |
 | **Playback** | Per-input Play, Pause, Stop, Loop, previous/next, elapsed time, duration and a seek bar. Files restart when taken to Program; audio-only takes preserve the live picture. |
 | **Playlists** | Independent image, audio and video lists with add/reorder/remove controls. Images have individual intervals from 1 to 3,600 seconds. Playlist timelines show item durations and the current position. |
-| **Composition** | A full-resolution input viewer and up to ten overlay layers per visual input, with position, scale, edge cropping, visibility and opacity. Six scene slots provide scene editing, nesting, saved layouts, color and key controls. Circular references are rejected. |
-| **Audio** | Source faders, mute and meters; master volume/mute; audio-follow-video; independent audio-only sources; Aux 1, PFL/AFL monitoring, Program audio delay and up to four mix-minus returns. |
+| **Composition** | A full-resolution input viewer and up to ten overlay layers per visual input, with position, scale, edge cropping, visibility and opacity. Six scene slots provide scene editing, nesting, saved layouts, color/key controls and per-layer 3D `.cube` LUTs. Circular references are rejected. |
+| **Audio** | Source faders, mute and meters; master volume/mute; audio-follow-video; independent audio-only sources; Aux 1, PFL/AFL monitoring, Program audio delay and up to four mix-minus returns. Source/master processing includes three-band parametric EQ, gate, stereo-linked compressor, sample-peak limiter, bypass and gain-reduction meters. |
 | **Browser inputs** | Click, drag, text entry, scrolling and page zoom. Windows browser audio has its own channel. Visual-source zoom/framing also applies to files, images and other visual inputs. |
 | **Graphics** | Eight independent overlay channels, editable titles, source overlays and local JSON/CSV title data. |
 | **Recording** | Independent Program and backup recordings, up to four source ISOs, 1080p30/720p30 recorder profiles, segmented MKV files and timeline manifests. Matching Program output profiles share video encoding. |
@@ -43,7 +43,7 @@ Prepare a source in **Preview**, take it to **Program**, mix its audio, and reco
 2. Choose **Color bars** in Preview, then press **Cut** to take it to Program.
 3. Use **Add input…** to add a source. Select its card to cue it; use its playback and audio buttons as needed.
 4. Click **⛶** on a visual input to open its larger viewer. Enable **Edit layers**, choose a source and click **Add layer**. Drag the outline to move the selected layer, drag its corner to scale, or enter crop/position values. These input-level edits apply live, including when the source is on Program.
-5. Open **Audio…** to balance channels and master level. Use **Record → Record Program…** for a local test recording.
+5. Open **Audio…** to balance channels and master level. Use a channel’s **FX** button or the master **Processing…** button for EQ and dynamics. Use **Record → Record Program…** for a local test recording.
 6. Open **Stream → Streaming settings and status…**, enter the server URL and stream key, and start streaming. Watch the connection state and errors, then confirm the public broadcast on the receiving platform.
 7. Save your show from **Project**. Opening a project starts Program on black and leaves recording/streaming outputs stopped. Scheduled playback can resume only for an explicitly armed saved schedule.
 
@@ -52,7 +52,9 @@ See the [operator guide](docs/operations.md) for detailed workflows.
 ## Platform support and current limits
 
 <details>
-<summary>Input layers and streaming controls</summary>
+<summary>Audio processing, input layers and streaming controls</summary>
+
+![The production audio window with EQ and dynamics controls.](docs/images/audio-processing.png)
 
 ![The enlarged input viewer with position, scale, opacity and cropping controls.](docs/images/input-layers.png)
 
@@ -65,6 +67,7 @@ See the [operator guide](docs/operations.md) for detailed workflows.
 - Windows browser sources use installed Edge or Chrome and the packaged Python runtime. Isolated browser audio requires Windows process-loopback support. Linux browser sources use Chromium and Python and currently have no browser-audio channel.
 - Browser rendering uses a 960×540 viewport at up to eight updates per second. Public web inputs accept HTTPS on the standard port; local HTML is restricted to resources in its own directory. Authenticated sites, DRM and arbitrary local-network pages are not established capabilities of this build.
 - The input/layer limits are functional limits, not a performance guarantee for sixteen HD/4K sources with ten active layers each.
+- LUTs use CPU-based trilinear interpolation on SDR BGRA frames; 2–65 point 3D `.cube` tables are supported, without 1D shapers or HDR color management. The audio limiter controls sample peaks, not true peaks. Stingers, loudness/true-peak meters and sustained M2 qualification remain open.
 - GPU rendering, broader routing/bus controls, NDI, meeting integrations, specialized hardware and sustained production qualification remain on the roadmap. See the [requirement matrix](docs/requirements.csv) and [execution plan](EXECUTION_PLAN.md).
 
 ## Download and install
@@ -78,7 +81,7 @@ Windows bundles Qt, GStreamer plugins and Python. Edge or Chrome is required for
 
 ## Build from source
 
-Install a C++20 toolchain, CMake 3.22+, Ninja, Qt 6.4+ with Core/Concurrent/Gui/Network/Quick/QuickControls2, and GStreamer development packages for core, app, video and pbutils. Recording and streaming require plugins from the Base, Good, Bad, Ugly and libav sets.
+Install a C++20 toolchain, CMake 3.22+, Ninja, Qt 6.4+ with Core/Concurrent/Gui/Network/Quick/QuickControls2, and GStreamer development packages for core, app, audio, video and pbutils. Recording and streaming require plugins from the Base, Good, Bad, Ugly and libav sets.
 
 ```sh
 cmake --preset release
@@ -106,6 +109,7 @@ For a source build:
 
 ```sh
 ./build/liveforge --system-check
+python3 tools/verify_production_processing.py build/liveforge build/check-production-processing
 python3 tools/verify_av.py build/liveforge
 python3 tools/verify_input_bank.py build/liveforge build/test-input-bank --layers --dual-scene
 ```
@@ -113,9 +117,9 @@ python3 tools/verify_input_bank.py build/liveforge build/test-input-bank --layer
 For a Windows portable package, using PowerShell:
 
 ```powershell
-python tools/verify_windows_inputs.py dist/LiveForge-0.34.4-windows-x64/liveforge.exe build/check-inputs --ffmpeg-dir C:/ffmpeg/bin --transport --extended
-python tools/verify_windows_inputs.py dist/LiveForge-0.34.4-windows-x64/liveforge.exe build/check-canvas --ffmpeg-dir C:/ffmpeg/bin --canvas-only
-python tools/verify_windows_inputs.py dist/LiveForge-0.34.4-windows-x64/liveforge.exe build/check-stream --ffmpeg-dir C:/ffmpeg/bin --stream-only
+python tools/verify_windows_inputs.py dist/LiveForge-0.35.0-windows-x64/liveforge.exe build/check-inputs --ffmpeg-dir C:/ffmpeg/bin --transport --extended
+python tools/verify_windows_inputs.py dist/LiveForge-0.35.0-windows-x64/liveforge.exe build/check-canvas --ffmpeg-dir C:/ffmpeg/bin --canvas-only
+python tools/verify_windows_inputs.py dist/LiveForge-0.35.0-windows-x64/liveforge.exe build/check-stream --ffmpeg-dir C:/ffmpeg/bin --stream-only
 ```
 
 Each check needs a fresh output directory. Streaming tests require FFmpeg with native RTMP listener support; `--receiver-ffmpeg` can select a separate receiver binary. Package checks remove development DLL directories from `PATH`; add `--development` only for an unbundled build. The [operator guide](docs/operations.md#build-and-verification) lists the broader suite.

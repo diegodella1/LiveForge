@@ -1502,7 +1502,7 @@ ApplicationWindow {
                         objectName: "liveforgeTransitionFade"
                         Layout.fillWidth: true
                         compact: true
-                        text: "Fade"
+                        text: studio.transitionStyle === "merge" ? "Merge" : "Fade"
                         Accessible.description: studio.fadeMilliseconds + " milliseconds"
                         enabled: window.canTake
                         onClicked: studio.take(studio.fadeMilliseconds)
@@ -2185,10 +2185,14 @@ ApplicationWindow {
         onOpened: {
             fadeTime.value = studio.fadeMilliseconds
             fadeAudio.checked = studio.blackoutAudio
+            transitionStyleChoice.currentIndex = studio.transitionStyle === "merge" ? 1 : 0
         }
-        onAccepted: studio.configureTransitions(fadeTime.value, fadeAudio.checked)
+        onAccepted: { studio.configureTransitions(fadeTime.value, fadeAudio.checked); studio.transitionStyle = transitionStyleChoice.currentIndex === 1 ? "merge" : "fade" }
         contentItem: ColumnLayout {
-            Label { text: "Auto fade duration in milliseconds" }
+            Label { text: "Automatic transition" }
+            ComboBox { id: transitionStyleChoice; Layout.fillWidth: true; model: ["Fade", "Merge matching scene layers"]; Accessible.name: "Automatic transition style" }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "Merge: duplicate a scene, reposition its layers, then take between the two scenes. Shared layer identities animate position, size and opacity. Unmatched layers and different crops fade." }
+            Label { text: "Duration in milliseconds" }
             SpinBox {
                 id: fadeTime
                 from: 100
@@ -2858,6 +2862,17 @@ ApplicationWindow {
         }
     }
 
+    FileDialog {
+        id: lutFileDialog
+        title: "Load a 3D LUT"
+        nameFilters: ["3D LUT (*.cube)"]
+        property int targetScene: -1
+        property int targetLayer: 0
+        onAccepted: {
+            if (studio.sceneEditorSlot === targetScene)
+                studio.configureLayerLut(targetLayer, selectedFile, false)
+        }
+    }
     SceneInspector {
         id: sceneInspector
         objectName: "liveforgeSceneInspector"
@@ -3114,6 +3129,17 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: sceneInspector.colorMode && sceneInspector.settings.source >= 0
+                enabled: studio.sceneEditable
+                Label { Layout.fillWidth: true; elide: Text.ElideMiddle; text: sceneInspector.colorSettings.lutPath || "No 3D LUT"; color: window.dim }
+                RowLayout {
+                    ActionButton { compact: true; text: "Load LUT…"; onClicked: { lutFileDialog.targetScene = studio.sceneEditorSlot; lutFileDialog.targetLayer = sceneInspector.selectedLayer; lutFileDialog.open() } }
+                    CheckBox { text: "Bypass LUT"; enabled: !!sceneInspector.colorSettings.lutPath; checked: sceneInspector.colorSettings.lutBypass === true; onToggled: studio.bypassLayerLut(sceneInspector.selectedLayer, checked) }
+                    ActionButton { compact: true; text: "Clear"; onClicked: studio.configureLayerLut(sceneInspector.selectedLayer, "", false) }
                 }
             }
             ColumnLayout {
@@ -4303,6 +4329,102 @@ ApplicationWindow {
     }
 
     ToolPanel {
+        id: processingPanel
+        objectName: "liveforgeAudioProcessing"
+        width: 720
+        minimumWidth: 640
+        title: "Audio processing — " + channelName
+        property int slot: -100
+        property string channelName: "Master"
+        property var draft: ({})
+        readonly property var reduction: studio.audioProcessingReduction[String(slot)] || ({})
+        function editChannel(source, name) {
+            slot = source
+            channelName = name
+            reload()
+            open()
+        }
+        function reload() {
+            draft = Object.assign({}, (studio.audioSettings[String(slot)] || {}).processing || {})
+        }
+        function change(key, value) {
+            const next = Object.assign({}, draft)
+            next[key] = value
+            draft = next
+        }
+        component Parameter: RowLayout {
+            id: parameter
+            property string field
+            property string caption
+            property real low: 0
+            property real high: 100
+            property real factor: 1
+            Layout.fillWidth: true
+            Label { text: parameter.caption; Layout.fillWidth: true }
+            SpinBox {
+                Layout.preferredWidth: 150
+                from: Math.round(parameter.low * parameter.factor)
+                to: Math.round(parameter.high * parameter.factor)
+                value: Math.round((processingPanel.draft[parameter.field] || 0) * parameter.factor)
+                editable: true
+                textFromValue: function(value, locale) { return Number(value / parameter.factor).toLocaleString(locale, 'f', parameter.factor > 1 ? 1 : 0) }
+                valueFromText: function(text, locale) { return Math.round(Number.fromLocaleString(locale, text) * parameter.factor) }
+                Accessible.name: parameter.caption
+                onValueModified: processingPanel.change(parameter.field, value / parameter.factor)
+            }
+        }
+        panelContent: ColumnLayout {
+            spacing: 8
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: processingPanel.slot === -100 ? "Master processing follows the master fader and feeds Program recording and streaming." : "Source processing precedes the fader and feeds Program, Aux 1 and guest returns. Source ISO recordings remain unprocessed."; color: window.dim }
+            CheckBox { text: "Bypass all processing"; checked: processingPanel.draft.bypass === true; onToggled: processingPanel.change("bypass", checked) }
+            CheckBox { text: "Three-band parametric EQ"; checked: processingPanel.draft.eqEnabled === true; onToggled: processingPanel.change("eqEnabled", checked) }
+            Repeater {
+                model: 3
+                delegate: ColumnLayout {
+                    required property int index
+                    readonly property string prefix: "eq" + (index + 1)
+                    Layout.fillWidth: true
+                    enabled: processingPanel.draft.eqEnabled === true
+                    Parameter { field: parent.prefix + "Hz"; caption: "Band " + (parent.index + 1) + " frequency (Hz)"; low: 20; high: 20000 }
+                    RowLayout {
+                        Parameter { field: parent.parent.prefix + "Db"; caption: "Gain (dB)"; low: -18; high: 18; factor: 10 }
+                        Parameter { field: parent.parent.prefix + "Q"; caption: "Q"; low: 0.1; high: 10; factor: 10 }
+                    }
+                }
+            }
+            CheckBox { text: "Gate"; checked: processingPanel.draft.gateEnabled === true; onToggled: processingPanel.change("gateEnabled", checked) }
+            RowLayout {
+                enabled: processingPanel.draft.gateEnabled === true
+                Parameter { field: "gateThresholdDb"; caption: "Threshold (dBFS)"; low: -90; high: -6 }
+                Parameter { field: "gateReleaseMs"; caption: "Release (ms)"; low: 10; high: 2000 }
+            }
+            CheckBox { text: "Stereo-linked compressor"; checked: processingPanel.draft.compressorEnabled === true; onToggled: processingPanel.change("compressorEnabled", checked) }
+            GridLayout {
+                columns: 2
+                enabled: processingPanel.draft.compressorEnabled === true
+                Parameter { field: "thresholdDb"; caption: "Threshold (dBFS)"; low: -60; high: 0 }
+                Parameter { field: "ratio"; caption: "Ratio (:1)"; low: 1; high: 20; factor: 10 }
+                Parameter { field: "attackMs"; caption: "Attack (ms)"; low: 0.1; high: 200; factor: 10 }
+                Parameter { field: "releaseMs"; caption: "Release (ms)"; low: 10; high: 2000 }
+                Parameter { field: "makeupDb"; caption: "Makeup (dB)"; low: 0; high: 24; factor: 10 }
+            }
+            CheckBox { text: "Sample-peak limiter"; checked: processingPanel.draft.limiterEnabled === true; onToggled: processingPanel.change("limiterEnabled", checked) }
+            RowLayout {
+                enabled: processingPanel.draft.limiterEnabled === true
+                Parameter { field: "ceilingDb"; caption: "Ceiling (dBFS)"; low: -24; high: 0; factor: 10 }
+                Parameter { field: "limiterReleaseMs"; caption: "Release (ms)"; low: 10; high: 2000 }
+            }
+            Label { text: "Gain reduction · Gate " + Number(processingPanel.reduction.gate || 0).toFixed(1) + " dB · Compressor " + Number(processingPanel.reduction.compressor || 0).toFixed(1) + " dB · Limiter " + Number(processingPanel.reduction.limiter || 0).toFixed(1) + " dB" }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "Apply changes to hear them live. Gate: 2 ms attack / 50 ms hold. The limiter controls sample peaks; encoded and inter-sample peaks still require headroom." }
+            RowLayout {
+                ActionButton { text: "Reload saved controls"; onClicked: processingPanel.reload() }
+                Item { Layout.fillWidth: true }
+                ActionButton { objectName: "liveforgeApplyProcessing"; text: "Apply processing"; accent: true; onClicked: { if (studio.configureAudioProcessing(processingPanel.slot, processingPanel.draft)) processingPanel.reload() } }
+            }
+        }
+    }
+
+    ToolPanel {
         id: micDialog
         objectName: "liveforgeAudioMixer"
         width: 1080
@@ -4336,6 +4458,7 @@ ApplicationWindow {
                     onMoved: studio.setGain(value)
                 }
                 Label { text: Math.round(studio.masterGain * 100) + "%"; Layout.preferredWidth: 42 }
+                ActionButton { text: "Processing..."; onClicked: processingPanel.editChannel(-100, "Master") }
                 ActionButton {
                     text: studio.masterMuted ? "Master muted" : "Mute master"
                     live: studio.masterMuted
@@ -4368,6 +4491,7 @@ ApplicationWindow {
                     required property var modelData
                     Layout.fillWidth: true
                     enabled: modelData.hasAudio !== false
+                    ActionButton { compact: true; text: "FX"; Accessible.name: "Audio processing for " + channel.modelData.name; onClicked: processingPanel.editChannel(channel.modelData.slot, channel.modelData.name) }
                     readonly property string slotKey: String(modelData.slot)
                     readonly property var settings: studio.audioSettings[slotKey] || { gain: 1, muted: false, follow: true }
                     Label {

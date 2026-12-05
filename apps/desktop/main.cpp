@@ -1,3 +1,4 @@
+#include "production_checks.h"
 #include "core/studio.h"
 #include "keyboard_bindings.h"
 #include "remote_control.h"
@@ -518,6 +519,7 @@ static bool probeGuestReturns(Studio &studio, const QStringList &files, const QD
         if (slot < 0)
             return false;
         studio.configureInputAudio(slot, 1.0, false, false);
+        studio.setInputLoop(slot, true);
         inputs.append(slot);
     }
     if (!waitFor([&] {
@@ -538,13 +540,16 @@ static bool probeGuestReturns(Studio &studio, const QStringList &files, const QD
         studio.setAuxiliarySend(slot, true);
 
     const auto output = [&directory](int i) { return directory.filePath(QStringLiteral("guest-%1.pcm").arg(i)); };
+    // Initialize the encoder before the PCM fixtures start their sample clocks.
+    // Cold Windows encoder startup can otherwise consume the first routing phase.
+    studio.recordTo(QUrl::fromLocalFile(directory.filePath(QStringLiteral("program.mkv"))));
+    if (!waitFor([&] { return studio.recordState() == "Recording"; }, 7000)) return false;
     if (!studio.probeGuestReturn(0, inputs[0], output(0)) || studio.probeGuestReturn(1, inputs[1], output(0)))
         return false;
     for (int i = 1; i < inputs.size(); ++i) {
         if (!studio.probeGuestReturn(i, inputs[i], output(i)))
             return false;
     }
-    studio.recordTo(QUrl::fromLocalFile(directory.filePath(QStringLiteral("program.mkv"))));
     const auto sending = [&studio](int i) {
         return studio.guestReturns().at(i).toMap().value("state").toString() == "Sending";
     };
@@ -1004,6 +1009,20 @@ int main(int argc, char **argv)
 #endif
     // The app owns its command line. Do not forward destination URLs to GStreamer.
     gst_init(nullptr, nullptr);
+#if defined(Q_OS_WIN)
+    // Keep automatic metadata discovery on the same software path as playback.
+    // Discoverer creates its own decodebin and cannot inherit uridecodebin's
+    // force-sw-decoders setting; D3D decoders can stall its worker on CPU caps.
+    auto *videoDecoders = gst_element_factory_list_get_elements(GST_ELEMENT_FACTORY_TYPE_DECODER | GST_ELEMENT_FACTORY_TYPE_MEDIA_VIDEO, GST_RANK_NONE);
+    for (auto *item = videoDecoders; item; item = item->next) {
+        auto *factory = GST_ELEMENT_FACTORY(item->data);
+        if (gst_element_factory_list_is_type(factory, GST_ELEMENT_FACTORY_TYPE_HARDWARE))
+            gst_plugin_feature_set_rank(GST_PLUGIN_FEATURE(factory), GST_RANK_NONE);
+    }
+    gst_plugin_feature_list_free(videoDecoders);
+#endif
+    AudioProcessing::registerElement();
+    ColorLut::registerElement();
     app.setApplicationName(QStringLiteral("LiveForge"));
     app.setApplicationVersion(QStringLiteral(LIVEFORGE_VERSION));
     app.setDesktopFileName(QStringLiteral("liveforge"));
@@ -1113,6 +1132,12 @@ int main(int argc, char **argv)
                        playlistReturn, rundownTest, startupProject,
                        showGuestReturns, guestReturnsTest, inputTilesTest, showSceneLayouts, showLumaScope, multiviewSnapshot});
     parser.addOption(srtListenerTest);
+    const QCommandLineOption productionAudioTest("production-audio-test", "Measure production audio DSP and record a processing sequence.", "directory");
+    parser.addOption(productionAudioTest);
+    const QCommandLineOption audioRoutesTest("audio-routing-test", "Verify audio routes and monitoring after each output is ready.", "directory");
+    parser.addOption(audioRoutesTest);
+    const QCommandLineOption productionCompositionTest("production-composition-test", "Verify 3D LUT pixels, alpha, persistence and Program.", "directory");
+    parser.addOption(productionCompositionTest);
     parser.process(app);
 
     std::optional<QTemporaryDir> fixtureSettings;
@@ -1401,6 +1426,12 @@ int main(int argc, char **argv)
 #undef TRANSPORT_CHECK
         return 0;
     }
+    if (parser.isSet(audioRoutesTest))
+        return verifyAudioRoutes(studio, parser.value(audioRoutesTest), parser.values(bankFile)) ? 0 : 45;
+    if (parser.isSet(productionCompositionTest))
+        return verifyProductionComposition(studio, parser.value(productionCompositionTest)) ? 0 : 44;
+    if (parser.isSet(productionAudioTest))
+        return verifyProductionAudio(studio, parser.value(productionAudioTest), parser.values(bankFile).value(0)) ? 0 : 43;
     if (parser.isSet(mixerControlsTest)) {
         const auto files = parser.values(bankFile);
         const QDir directory(parser.value(mixerControlsTest));
@@ -1878,16 +1909,21 @@ int main(int argc, char **argv)
             studio.openProject(project);
             const auto settings = studio.audioSettings().value(QString::number(second)).toMap();
             if (settings.value("gain").toDouble() != 0.5 || settings.value("follow").toBool()
-                || settings.value("auxiliary").toBool() != parser.isSet(backupAux))
+                || settings.value("auxiliary").toBool() != parser.isSet(backupAux)) {
+                qWarning() << "Audio settings did not restore" << studio.notice() << settings;
                 return 24;
+            }
             if (parser.isSet(backupAux) && (studio.auxiliaryExcludedSource() != first
-                || !studio.audioSettings().value(QString::number(first)).toMap().value("auxiliary").toBool()))
+                || !studio.audioSettings().value(QString::number(first)).toMap().value("auxiliary").toBool())) {
+                qWarning() << "Aux exclusion did not restore" << studio.notice() << studio.auxiliaryExcludedSource() << first;
                 return 24;
+            }
             studio.select(first);
             QTimer::singleShot(1900, &app, [&, first, second] {
                 const auto levels = studio.audioLevels();
                 if (levels.value(QString::number(first)).toDouble() < 0.2
                     || levels.value(QString::number(second)).toDouble() < 0.2) {
+                    qWarning() << "Audio meters did not receive inputs" << studio.notice() << levels;
                     app.exit(24);
                 }
             });
@@ -1901,7 +1937,7 @@ int main(int argc, char **argv)
                     if (studio.monitorState() != "Listening" || studio.monitorSource() != second
                         || studio.monitorAfterFader() || studio.monitorPeak() < 0.3
                         || !studio.probeMonitor(second, true)) {
-                        qWarning("PFL did not receive the muted source");
+                        qWarning() << "PFL did not receive the muted source" << studio.monitorState() << studio.monitorSource() << studio.monitorPeak() << studio.notice() << studio.inputTransports().value(QString::number(second));
                         app.exit(24);
                     }
                 });
@@ -2625,10 +2661,20 @@ int main(int argc, char **argv)
                 panel->setProperty("slot", listSlot);
         }
         for (const auto &name : {"liveforgeMediaLibrary", "liveforgeAudioMixer", "liveforgePlaylist", "liveforgeOverlayDesk",
-                                 "liveforgeInputFraming", "liveforgeBrowserInteraction", "liveforgeInputList", "liveforgeInputCanvas", "liveforgeStreamSettings"}) {
+                                 "liveforgeInputFraming", "liveforgeBrowserInteraction", "liveforgeInputList", "liveforgeInputCanvas", "liveforgeStreamSettings", "liveforgeAudioProcessing"}) {
             auto *panel = root->findChild<QQuickWindow *>(QString::fromLatin1(name));
             if (!panel || panel->modality() != Qt::NonModal || !QMetaObject::invokeMethod(panel, "open"))
                 return 28;
+            if (panel->objectName() == "liveforgeAudioProcessing") {
+                QMetaObject::invokeMethod(panel, "reload");
+                QMetaObject::invokeMethod(panel, "change", Q_ARG(QVariant, QVariant("bypass")), Q_ARG(QVariant, QVariant(false)));
+                QMetaObject::invokeMethod(panel, "change", Q_ARG(QVariant, QVariant("limiterEnabled")), Q_ARG(QVariant, QVariant(true)));
+                auto *content = panel->property("panelContent").value<QObject *>();
+                auto *apply = content ? content->findChild<QObject *>(QStringLiteral("liveforgeApplyProcessing")) : nullptr;
+                if (!apply || !QMetaObject::invokeMethod(apply, "clicked")
+                    || !studio.audioSettings().value("-100").toMap().value("processing").toMap().value("limiterEnabled").toBool()) return 28;
+                panel->setHeight(1000);
+            }
             panels.append(panel);
         }
         const QDir output(parser.value(panelsTest));

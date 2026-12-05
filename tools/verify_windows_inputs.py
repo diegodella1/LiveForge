@@ -29,7 +29,12 @@ def verify(args):
         env.pop(key, None)
 
     def app(name, *arguments):
-        result = subprocess.run([str(binary), *map(str, arguments)], env=env, capture_output=True, timeout=50)
+        try:
+            result = subprocess.run([str(binary), *map(str, arguments)], env=env, capture_output=True, timeout=50)
+        except subprocess.TimeoutExpired as error:
+            (output / f'{name}.stdout.log').write_bytes(error.stdout or b'')
+            (output / f'{name}.stderr.log').write_bytes(error.stderr or b'')
+            raise
         (output / f'{name}.stdout.log').write_bytes(result.stdout)
         (output / f'{name}.stderr.log').write_bytes(result.stderr)
         if result.returncode:

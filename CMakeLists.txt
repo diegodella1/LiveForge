@@ -1,15 +1,15 @@
 cmake_minimum_required(VERSION 3.22)
-project(LiveForge VERSION 0.34.4 LANGUAGES CXX)
+project(LiveForge VERSION 0.35.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Concurrent Gui Network Quick QuickControls2)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-pbutils-1.0)
+pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-pbutils-1.0 gstreamer-audio-1.0)
 
 qt_add_executable(liveforge apps/desktop/main.cpp core/studio.cpp core/studio.h core/input_bank.cpp core/input_transport.cpp core/input_canvas.cpp core/browser_renderer.cpp core/browser_renderer.h core/program_relay.cpp core/program_relay.h)
 target_sources(liveforge PRIVATE apps/desktop/keyboard_bindings.cpp apps/desktop/keyboard_bindings.h
-    core/overlays.cpp core/guest_return.cpp core/rundown.cpp core/rundown_control.cpp
+    apps/desktop/production_checks.cpp core/cube_lut.cpp core/scene_lut.cpp core/audio_processor.cpp core/audio_processing.cpp core/overlays.cpp core/guest_return.cpp core/rundown.cpp core/rundown_control.cpp
     apps/desktop/remote_control.cpp apps/desktop/remote_control.h)
 qt_add_resources(liveforge interface PREFIX "/" FILES apps/desktop/Main.qml workers/browser/render.py
     apps/desktop/remote/index.html apps/desktop/remote/panel.js apps/desktop/remote/panel.css)

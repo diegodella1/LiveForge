@@ -1,6 +1,13 @@
 # Development checkpoint
 
-## Current source: 0.34.4
+## Current source: 0.35.0
+
+Added source/master three-band parametric EQ, gate, stereo-linked compressor, sample-peak limiter, independent bypass and gain-reduction meters; per-scene-layer 3D LUTs; and UUID-based Merge transitions between duplicated scenes. A separate processing window keeps controls available beside the mixer. Schema 8 persists the new settings while preserving loading of older projects.
+
+The M2 milestone remains open. Stingers with audio, remaining motion transitions, full bus/channel routing, loudness/true-peak metering, advanced key/color/scopes, hardware qualification and the two-hour Base profile are still required. See [processing verification](validation.md#0350-production-processing-and-merge) for evidence and [operations](operations.md#production-audio-processing) for controls.
+
+### 0.34.4 baseline
+
 
 The current Windows development build includes input/runtime fixes, independent operator windows, Preview/Program swapping, source/master audio controls, audio-only inputs, interactive browser sources with isolated Windows audio, per-input transport, image/audio/video lists, duration/seek controls, a loading screen, enlarged viewers, ten overlay layers per visual input and RTMP connection/error diagnostics.
 
