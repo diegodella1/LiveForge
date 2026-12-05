@@ -45,7 +45,7 @@ def verify(args):
     peaks = {}
     stinger_amplitude = 0.0
     for name, second in [('before', .15), ('stinger', 1.2), ('after', 3.25)]:
-        pcm = media('-ss', second, '-i', recording, '-t', '0.15', '-vn', '-ar', 48000, '-ac', 2, '-f', 'f32le', '-')
+        pcm = media('-i', recording, '-ss', second, '-t', '0.15', '-vn', '-ar', 48000, '-ac', 2, '-f', 'f32le', '-')
         samples = array.array('f', pcm)
         assert len(samples) == 48000 * 2 * 15 // 100, (name, len(samples))
         peaks[name] = max(map(abs, samples))

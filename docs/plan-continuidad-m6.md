@@ -10,7 +10,9 @@ GitHub Actions compiló `f74b71b` en Ubuntu y Windows. Ubuntu falló al mostrar 
 
 Los chequeos de instalación ahora usan la versión publicada `v0.34.0` como origen de la actualización. En Omarchy se abrió un proyecto generado por el binario extraído de su `.deb` en la compilación actual y se verificó su SHA-256. El flujo con un proyecto inexistente devolvió un error. La apertura verifica aceptación del archivo y render del escritorio. [Versión de referencia](https://github.com/diegodella1/LiveForge/releases/tag/v0.34.0)
 
-Antes de cerrar el bloque, repetir la prueba con audio y video alineados, completar las pruebas de paquetes en las plataformas correspondientes y actualizar `docs/validation.md` con los artefactos. El rundown corto pasó agenda, fallback y reinicio sin duplicar tomas. Todavía se requiere el perfil Canal de 72 horas.
+El `.deb` generado con `624d544` pasó instalación, arranque, grabación y desinstalación en un contenedor Ubuntu 24.04. También pasó la actualización real desde 0.34.0 con apertura y conservación del proyecto. Ese entorno pasó escritorio, Multiview y controles del switcher. La escena anidada siguió fallando en Preview y la prueba de stinger agotó su tiempo durante la salida del proceso. Los logs y el inventario SPDX están en `build/ubuntu-24.04/`. [CI de la rama de validación](https://github.com/diegodella1/LiveForge/actions/runs/47575245351)
+
+El siguiente paso es repetir escenas con audio y video alineados y diagnosticar la demora del clip al hacer Take. Completar las pruebas de paquetes en las plataformas correspondientes y actualizar `docs/validation.md` con los artefactos. El rundown corto pasó agenda, fallback y reinicio sin duplicar tomas. Todavía se requiere el perfil Canal de 72 horas.
 
 ## Secuencia de trabajo
 

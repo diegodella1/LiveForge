@@ -358,7 +358,6 @@ Studio::Studio(QObject *parent) : QObject(parent)
 Studio::~Studio()
 {
     if (stingerCancel_) stingerCancel_->store(true);
-    closeStinger();
     watchInput(-1);
     closeGuestReturns();
     closeBusDeviceRoutes();
@@ -377,6 +376,10 @@ Studio::~Studio()
     releaseOutput(backupRecord_);
     for (auto &output : isolated_)
         releaseOutput(output);
+    // Stop the shared consumers before tearing down their dynamic source pads.
+    if (pipeline_)
+        gst_element_set_state(pipeline_, GST_STATE_NULL);
+    closeStinger();
     resetOverlayChannels({});
     release(preload_.pipeline);
     release(clip_);
