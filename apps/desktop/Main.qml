@@ -379,6 +379,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         placeholderText: "Find a video, image or page"
                         Accessible.name: "Search media library"
+                        onTextChanged: mediaList.refresh()
                     }
                     ListView {
                         id: mediaList
@@ -387,10 +388,13 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         Layout.minimumHeight: 220
                         clip: true
-                        model: {
-                            const query = mediaSearch.text.trim().toLowerCase()
-                            const inputs = studio.mediaInputs
-                            return query ? inputs.filter(input => input.name.toLowerCase().includes(query)) : inputs
+                        function refresh() {
+                            model = studio.mediaInputsMatching(mediaSearch.text)
+                        }
+                        Component.onCompleted: refresh()
+                        Connections {
+                            target: studio
+                            function onMediaInputsChanged() { mediaList.refresh() }
                         }
                         ScrollBar.vertical: ScrollBar {}
                         delegate: ItemDelegate {

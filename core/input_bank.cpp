@@ -347,8 +347,16 @@ QString Studio::inputName(int slot) const
 
 QVariantList Studio::mediaInputs() const
 {
+    return mediaInputsMatching({});
+}
+
+QVariantList Studio::mediaInputsMatching(const QString &query) const
+{
+    const auto name = query.trimmed();
     QVariantList result;
     for (const auto &input : mediaInputs_) {
+        if (!name.isEmpty() && !input->name.contains(name, Qt::CaseInsensitive))
+            continue;
         result.append(QVariantMap{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
                                   {"state", input->state}, {"error", input->loadError},
                                   {"replacing", bool(input->replacement)}, {"path", input->path},

@@ -156,6 +156,7 @@ public:
     void enableProjectRecovery();
     void autosaveProject();
     QVariantList mediaInputs() const;
+    Q_INVOKABLE QVariantList mediaInputsMatching(const QString &query) const;
     QVariantList cameraInputs() const;
     QVariantList audioChannels() const;
     QStringList audioBusNames() const;
