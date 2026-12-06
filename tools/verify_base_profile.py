@@ -68,11 +68,22 @@ def browser_motion(path):
                            if any(min(sample(picture, x, y)) > 210 for y in range(99, 113))), None)
             if marker is not None:
                 positions[page].append(marker)
-    return {
+    markers = {
         page: {"samples_with_marker": len(samples),
                "horizontal_span_pixels": max(samples) - min(samples) if samples else None}
         for page, samples in positions.items()
     }
+    return {"sampled_frames": len(pictures) // frame_size, "markers": markers}
+
+
+def check_browser_motion(timing):
+    # Very short final segments still undergo the picture check. They cannot
+    # show enough of the animation cycle to measure its motion.
+    samples = [result for result in timing["browser_motion"].values() if result["sampled_frames"] >= 8]
+    assert samples, "No browser motion sample covered at least four seconds"
+    for result in samples:
+        for page, marker in result["markers"].items():
+            assert (marker["samples_with_marker"] >= 3 and marker["horizontal_span_pixels"] >= 8), (page, result)
 
 
 def summarize(segments, seconds):
@@ -142,6 +153,8 @@ def verify(binary, directory, seconds):
     }
     (directory / "base-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2), flush=True)
+    for name in ("program", "rtmp"):
+        check_browser_motion(report[name])
     print(f"PASS four-source recording and RTMP availability for {seconds} seconds")
     for name in ("program", "rtmp"):
         timing = report[name]
