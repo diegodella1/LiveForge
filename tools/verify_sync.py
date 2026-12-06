@@ -2,7 +2,9 @@
 """Measure flash/beep alignment through the real Program recorder."""
 
 import argparse
+from collections import Counter
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -61,14 +63,28 @@ def inspect_video_packets(segments, fps):
                           if "pts_time" in packet)
     timestamps.sort()
     # Segment timestamps stay on the recorder clock. Sorting also accounts for encoded frame reordering.
-    intervals = [round((after - before) * 1000, 3) for before, after in zip(timestamps, timestamps[1:])]
+    intervals = Counter(round((after - before) * 1000, 3)
+                        for before, after in zip(timestamps, timestamps[1:]))
+    gap_percentiles = {}
+    gap_count = sum(intervals.values())
+    cumulative_count = 0
+    percentile_ranks = [(p, math.ceil(gap_count * p / 100)) for p in (50, 95, 99)]
+    for interval, count in sorted(intervals.items()):
+        cumulative_count += count
+        for percentile, rank in percentile_ranks:
+            if cumulative_count >= rank:
+                gap_percentiles.setdefault(f"p{percentile}", interval)
     metrics = {
         "packets_with_pts": len(timestamps),
         "nominal_fps": fps,
         "first_pts_seconds": timestamps[0] if timestamps else None,
         "last_pts_seconds": timestamps[-1] if timestamps else None,
         "largest_interval_ms": max(intervals) if intervals else None,
-        "intervals_over_1_5_frames": sum(interval > 1500 / fps for interval in intervals),
+        "interval_percentiles_ms": gap_percentiles,
+        "intervals_over_1_5_frames": sum(count for interval, count in intervals.items() if interval > 1500 / fps),
+        "estimated_missing_frames": sum(count * (math.floor(interval * fps / 1000 + 0.5) - 1)
+                                        for interval, count in intervals.items() if interval >= 1500 / fps),
+        "duplicate_pts_packets": intervals[0],
     }
     return metrics, starts
 

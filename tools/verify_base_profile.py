@@ -118,7 +118,12 @@ def verify(binary, directory, seconds):
     }
     (directory / "base-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2), flush=True)
-    print(f"PASS four-source recording and RTMP continuity for {seconds} seconds at nominal 1080p30")
+    print(f"PASS four-source recording and RTMP availability for {seconds} seconds")
+    for name in ("program", "rtmp"):
+        timing = report[name]
+        print(f"{name}: {timing['observed_fps']:.2f} fps, "
+              f"{timing['estimated_missing_frames']} estimated missing frames, "
+              f"{timing['largest_interval_ms']:.1f} ms maximum frame interval")
 
 
 if __name__ == "__main__":
