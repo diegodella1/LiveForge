@@ -3923,6 +3923,7 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {
+                    objectName: "liveforgeScheduleDryRun"
                     text: "Dry run…"
                     enabled: rundownList.count > 0
                     onClicked: rehearsalDialog.openSchedule(rundownDialog.selected?.id ?? "")
@@ -4094,6 +4095,7 @@ ApplicationWindow {
     }
     ToolPanel {
         id: rehearsalDialog
+        objectName: "liveforgeRundownRehearsal"
         transientParent: scheduled ? rundownDialog : playlistDialog
         width: Math.min(scheduled ? 660 : 560, window.width - 48)
         title: scheduled ? "Schedule dry run" : "Playlist dry run"
@@ -4121,6 +4123,7 @@ ApplicationWindow {
         panelContent: ColumnLayout {
             ListView {
                 id: rehearsalStarts
+                objectName: "liveforgeRehearsalStarts"
                 visible: rehearsalDialog.scheduled
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(144, rehearsalDialog.starts.length * 44)
@@ -4164,6 +4167,7 @@ ApplicationWindow {
                 color: window.dim
             }
             ListView {
+                objectName: "liveforgeRehearsalActions"
                 visible: rehearsalDialog.actions.length > 0
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(280, rehearsalDialog.actions.length * 46)

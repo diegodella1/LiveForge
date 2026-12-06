@@ -65,6 +65,21 @@ def verify(binary, directory):
 
     run(*command, "confirm", env=media_environment(), timeout=10)
     assert json.loads(journal.read_text(encoding="utf-8")) == after
+
+    rehearsal = directory / "rehearsal.lfproject"
+    preview = json.loads(project.read_text(encoding="utf-8"))
+    preview["rundown"]["armed"] = False
+    starts_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    for rule in preview["rundown"]["starts"]:
+        rule["local"] = starts_at.strftime("%Y-%m-%d %H:%M:%S")
+        rule["utc"] = starts_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    rehearsal.write_text(json.dumps(preview), encoding="utf-8")
+    original_rehearsal = rehearsal.read_bytes()
+    run(str(binary.resolve()), "--rundown-test", "rehearsal-ui", "--playlist-project", str(rehearsal),
+        "--ui-snapshot", str(directory / "rehearsal.png"), env=media_environment(), timeout=15)
+    assert rehearsal.read_bytes() == original_rehearsal
+    assert not rehearsal.with_suffix(".lfproject.rundown").exists()
+
     run(str(binary.resolve()), "--rundown-test", "interrupt", "--playlist-project", str(directory / "interrupt.lfproject"),
         "--playlist-clip", str(first), "--playlist-clip", str(second), env=media_environment(), timeout=18)
     run(str(binary.resolve()), "--rundown-test", "warm", "--playlist-project", str(directory / "warm.lfproject"),

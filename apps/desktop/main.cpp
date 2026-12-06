@@ -593,6 +593,37 @@ static bool probeRundownClock()
         && Rundown::resolve("2026-11-01 01:30:00", "Invalid/Zone", 0).error == CivilError::Invalid;
 }
 
+static bool probeRundownRehearsalUi(Studio &studio, QObject &root, const QUrl &project, const QString &snapshotPath)
+{
+    studio.openProject(project);
+    const int originalProgram = studio.program();
+    auto *schedule = root.findChild<QQuickWindow *>(QStringLiteral("liveforgeRundownSchedule"));
+    auto *preview = root.findChild<QQuickWindow *>(QStringLiteral("liveforgeRundownRehearsal"));
+    if (!studio.hasProject() || studio.rundownArmed() || !schedule || !preview)
+        return false;
+    auto *action = root.findChild<QObject *>(QStringLiteral("liveforgeScheduleDryRun"));
+    auto *starts = root.findChild<QObject *>(QStringLiteral("liveforgeRehearsalStarts"));
+    auto *actions = root.findChild<QObject *>(QStringLiteral("liveforgeRehearsalActions"));
+    if (!action || !starts || !actions || !QMetaObject::invokeMethod(schedule, "open")
+        || !QMetaObject::invokeMethod(action, "clicked"))
+        return false;
+    if (!waitFor([&] {
+            return preview->isVisible() && starts->property("count").toInt() == studio.rundownStarts().size()
+                && actions->property("count").toInt() > 1;
+        }, 3000) || studio.playlistRunning() || studio.program() != originalProgram)
+        return false;
+    if (!snapshotPath.isEmpty()) {
+        QImage frame;
+        if (!waitFor([&] {
+                frame = preview->grabWindow();
+                return !frame.isNull();
+            }, 2000) || !frame.save(snapshotPath))
+            return false;
+    }
+    qInfo("PASS schedule dry run opens through the rundown panel and shows the selected clip actions");
+    return true;
+}
+
 static bool prepareRundownProbe(Studio &studio, const QUrl &project, const QStringList &files)
 {
     if (files.size() != 2 || !probeRundownClock())
@@ -1685,7 +1716,8 @@ int main(int argc, char **argv)
     if (parser.isSet(sceneChromaTest))
         return probeLayerChroma(studio, parser.value(clip), parser.value(libraryImage),
                                 parser.value(sceneChromaTest), parser.value(recording)) ? 0 : 11;
-    if (parser.isSet(rundownTest)) {
+    const bool rundownRehearsalUi = parser.value(rundownTest) == QStringLiteral("rehearsal-ui");
+    if (parser.isSet(rundownTest) && !rundownRehearsalUi) {
         const auto project = QUrl::fromLocalFile(parser.value(playlistProject));
         if (parser.value(playlistProject).isEmpty())
             return 2;
@@ -3113,6 +3145,12 @@ int main(int argc, char **argv)
     if (engine.rootObjects().isEmpty())
         return 1;
     if (splash) { splash->close(); splash.reset(); }
+    if (rundownRehearsalUi) {
+        if (parser.value(playlistProject).isEmpty())
+            return 2;
+        const auto project = QUrl::fromLocalFile(QFileInfo(parser.value(playlistProject)).absoluteFilePath());
+        return probeRundownRehearsalUi(studio, *engine.rootObjects().constFirst(), project, parser.value(snapshot)) ? 0 : 11;
+    }
     if (parser.isSet(startupProject)) {
         studio.openProject(QUrl::fromLocalFile(QFileInfo(parser.value(startupProject)).absoluteFilePath()));
         if ((parser.isSet(snapshot) || parser.isSet(multiviewSnapshot)) && !studio.hasProject()) {

@@ -101,6 +101,7 @@ jobs:
           name: ubuntu-check-logs
           path: |
             build/check-logs/*.log
+            build/rundown-check/rehearsal.png
             build/telestrator-check/native.log
             build/srt-input-check/*.log
             build/srt-input-check/*.timeline.json
@@ -338,6 +339,7 @@ jobs:
             build/rundown-check/*.log
             build/rundown-check/*.rundown
             build/rundown-check/*.timeline.json
+            build/rundown-check/rehearsal.png
             build/legacy-input/*.log
             build/dual-record/*.timeline.json
             build/input-audio-check/routing.log
