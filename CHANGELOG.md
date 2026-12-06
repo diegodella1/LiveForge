@@ -4,8 +4,15 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 
 ## Unreleased
 
+- Schedule dry runs show local and UTC start times, conflicts, clip trims and fallback actions. Schedule recovery retains confirmed decisions and resumes from the saved clip cursor.
+- Four independent RTMP/RTMPS destinations and one SRT destination can select their own audio buses. Loss and reconnection of a network source are tested while Program continues recording.
+- The **Network stream…** input accepts RTSP over TCP, SRT, RTMP/RTMPS playback, HTTP media and HLS playlists.
+- The studio can start at 1080p60 with `--video-rate 60`. Verification reports measure actual cadence and gaps under the selected workload.
+- Preview and Program expose a histogram, luma waveform and vectorscope. Video tally follows visible inputs through nested scenes and live overlays.
+- Added original local HTML templates for a lower third, ticker, clock and scoreboard.
 - Added a local Program telestrator with selectable stroke color and width, eraser, clear and an independent live tally. Hiding the layer preserves its drawing for the current project session.
 - Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
+- Windows and Ubuntu validation installers include SPDX inventories with package hashes and source revisions. See the [M6 validation plan](docs/plan-continuidad-m6.md) for the exact tested builds, open profile checks and hardware acceptance.
 
 ## 0.36.0
 
