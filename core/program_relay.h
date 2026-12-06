@@ -46,6 +46,7 @@ private:
         bool needsKeyframe = true;
         bool requestedKeyframe = false;
         std::deque<GstBuffer *> audioBeforeVideo;
+        guint64 audioQueueLimit = 0;
         std::shared_ptr<VideoCounts> videoCounts;
     };
 

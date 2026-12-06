@@ -8,7 +8,6 @@
 
 namespace {
 constexpr guint64 videoQueueLimit = 32;
-constexpr std::size_t startupAudioLimit = 32;
 
 GstBuffer *withRunningTime(GstBuffer *buffer, GstClockTime pts, GstClockTime dts, GstClockTime origin)
 {
@@ -126,6 +125,7 @@ bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin,
     {
         std::lock_guard lock(mutex_);
         routes_[slot] = {video, audio, origin, GST_CLOCK_TIME_NONE, profile, audioBus, receiverReady, audioDelay};
+        routes_[slot].audioQueueLimit = gst_app_src_get_max_buffers(audio);
         routes_[slot].videoCounts = std::move(counts);
         auto &encoder = encoders_[profile];
         if (!GST_CLOCK_TIME_IS_VALID(encoder.startPts))
@@ -276,7 +276,7 @@ void ProgramRelay::forwardAudio(Route &route, GstBuffer *buffer, GstClockTime pt
         return;
     }
     // The audio mix can reach the relay before the encoder delivers the opening keyframe.
-    if (route.audioBeforeVideo.size() >= startupAudioLimit) {
+    if (route.audioBeforeVideo.size() >= route.audioQueueLimit) {
         gst_buffer_unref(route.audioBeforeVideo.front());
         route.audioBeforeVideo.pop_front();
     }

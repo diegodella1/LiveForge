@@ -5680,10 +5680,12 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                  .arg(srt ? QStringLiteral("mux.") : QStringLiteral("mux.video"));
     if (isoChannel.isEmpty() || !isoAudioChannel.isEmpty()) {
         if (isoChannel.isEmpty()) {
+            // Recording can wait up to eight seconds for the opening video keyframe.
+            // Keep its matching 10 ms audio buffers while the encoder starts.
             graph += QStringLiteral(
                 "appsrc name=program_audio_in format=time is-live=true block=false emit-signals=false "
-                "max-bytes=0 max-buffers=32 leaky-type=downstream "
-            );
+                "max-bytes=0 max-buffers=%1 leaky-type=downstream "
+            ).arg(recording ? 800 : 32);
         } else {
             graph += QStringLiteral(
                 "interaudiosrc channel=%1 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
