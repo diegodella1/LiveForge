@@ -41,9 +41,6 @@
 #endif
 
 namespace {
-using LiveForgeMedia::video;
-constexpr auto overlayVideo = "video/x-raw,format=BGRA,width=1920,height=1080,framerate=30/1,pixel-aspect-ratio=1/1";
-constexpr auto telestratorVideo = "video/x-raw,format=BGRA,width=960,height=540,framerate=30/1,pixel-aspect-ratio=1/1";
 constexpr QSize telestratorSize(960, 540);
 constexpr int sceneSource = 5;
 constexpr int nestedScenePad = sceneSource;
@@ -76,7 +73,6 @@ constexpr int lumaKeyMode = 3;
 constexpr qint64 projectSizeLimit = 1024 * 1024;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
-constexpr int outputFramesPerSecond = 30;
 using LiveForgeMedia::recordingProfiles;
 
 GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
@@ -123,6 +119,7 @@ GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
 
 struct InterVideoTiming {
     const std::atomic_bool *enabled;
+    GstClockTime frameDuration;
     guint32 segmentSequence = GST_SEQNUM_INVALID;
     GstClockTime correctedThrough = GST_CLOCK_TIME_NONE;
 };
@@ -153,7 +150,7 @@ GstPadProbeReturn keepInterVideoTimestampsCurrent(GstPad *pad, GstPadProbeInfo *
     const auto now = source ? gst_element_get_current_running_time(source) : GST_CLOCK_TIME_NONE;
     if (source)
         gst_object_unref(source);
-    constexpr GstClockTime frameDuration = GST_SECOND / outputFramesPerSecond;
+    const auto frameDuration = timing.frameDuration;
     GstClockTime timestamp = original;
     bool corrected = false;
     if (GST_CLOCK_TIME_IS_VALID(now) && GST_CLOCK_TIME_IS_VALID(original)
@@ -256,13 +253,13 @@ void setPadAlpha(GstElement *compositor, int slot, double value)
     gst_object_unref(pad);
 }
 
-bool queueGraphic(GstElement *pipeline, const char *sourceName, const QImage &image)
+bool queueGraphic(GstElement *pipeline, const char *sourceName, const QImage &image, int fps)
 {
     auto *buffer = gst_buffer_new_allocate(nullptr, image.sizeInBytes(), nullptr);
     if (!buffer)
         return false;
     gst_buffer_fill(buffer, 0, image.constBits(), image.sizeInBytes());
-    GST_BUFFER_DURATION(buffer) = GST_SECOND / outputFramesPerSecond;
+    GST_BUFFER_DURATION(buffer) = GST_SECOND / fps;
     auto *source = element(pipeline, sourceName);
     const auto result = gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
     gst_object_unref(source);
@@ -303,7 +300,8 @@ QStringList audioDeviceLabels(const char *deviceClass, QList<GstDevice *> &devic
 }
 }
 
-Studio::Studio(QObject *parent) : QObject(parent)
+Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
+    : QObject(parent), videoRate_(int(rate)), relay_(videoRate_)
 {
     for (const auto changed : {&Studio::selectionChanged, &Studio::sceneChanged, &Studio::sceneCatalogChanged,
                                &Studio::inputCanvasesChanged, &Studio::overlayChannelsChanged, &Studio::mediaInputsChanged})
@@ -474,12 +472,15 @@ bool Studio::start()
         gst_object_unref(filter);
     }
     deinterlaceAvailable_ = missingFactories({"deinterlace"}).isEmpty();
+    const auto video = LiveForgeMedia::videoCaps(videoRate_);
+    const auto overlayVideo = LiveForgeMedia::alphaVideoCaps(videoRate_);
+    const auto telestratorVideo = LiveForgeMedia::alphaVideoCaps(videoRate_, telestratorSize.width(), telestratorSize.height());
     QString graph = QStringLiteral(
         "compositor name=mix background=black force-live=true ignore-inactive-pads=true "
         "! videoconvert ! %1 ! tee name=program "
         "program. ! queue max-size-buffers=8 max-size-bytes=0 max-size-time=0 leaky=downstream "
         // Clock feedback lets the compositor skip overdue frames. Allow two frames of lateness.
-        "! appsink name=program_video_tap sync=true async=false qos=true max-lateness=66666667 "
+        "! appsink name=program_video_tap sync=true async=false qos=true max-lateness=%6 "
         "processing-deadline=0 max-buffers=4 drop=true "
         "program. ! queue max-size-buffers=2 leaky=downstream ! valve name=display_gate drop=true "
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=display_view sync=false async=false max-buffers=1 drop=true "
@@ -518,7 +519,8 @@ bool Studio::start()
         "! %3 ! intervideosink channel=lf-graphic sync=false async=false "
         "videotestsrc is-live=true pattern=black ! %1 "
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%5 "
-    ).arg(video, audio, overlayVideo, QString::number(overlayPad), QString::number(blackoutPad));
+    ).arg(video, audio, overlayVideo, QString::number(overlayPad), QString::number(blackoutPad),
+          QString::number(gst_util_uint64_scale_round(2, GST_SECOND, videoRate_)));
     const int drawingPad = blackoutPad + int(sceneSlots.size());
     graph += QStringLiteral(
         "appsrc name=telestrator_image is-live=true format=time do-timestamp=true max-bytes=0 "
@@ -590,7 +592,7 @@ bool Studio::start()
         // A live black clock input drives each scene from the first timestamp it receives,
         // including scenes enabled after the engine has already been running.
         graph += QStringLiteral(
-            "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=16,height=16,framerate=30/1 "
+            "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=16,height=16,framerate=%7/1 "
             "! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! %1.sink_4 "
             "compositor name=%1 background=black start-time-selection=first ignore-inactive-pads=true "
             "! valve name=%3_gate drop=true drop-mode=transform-to-gap "
@@ -599,7 +601,7 @@ bool Studio::start()
             "%3. ! queue max-size-buffers=3 leaky=downstream ! videocrop name=mix_crop_%6 ! mix.sink_%4 "
             "%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%5 "
         ).arg(mixer, video, output, QString::number(sceneMixPad(scene)),
-              QString::number(sceneSource + scene), QString::number(sceneSlots[scene]));
+              QString::number(sceneSource + scene), QString::number(sceneSlots[scene]), QString::number(videoRate_));
         graph += thumbnailBranch(output, QString::number(sceneSlots[scene]));
     }
     for (const auto &branch : {QStringLiteral("program"), QStringLiteral("preview_video")}) {
@@ -633,7 +635,7 @@ bool Studio::start()
         auto *source = element(pipeline_, name);
         auto *pad = gst_element_get_static_pad(source, "src");
         gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
-                          new InterVideoTiming{&clipClockCorrection_},
+                          new InterVideoTiming{&clipClockCorrection_, GST_SECOND / videoRate_},
                           [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
         gst_object_unref(pad);
         gst_object_unref(source);
@@ -3045,7 +3047,7 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
         "clip_video_output. ! queue ! intervideosink name=clip_sink channel=lf-clip-%3-v "
         "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
         "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-%3-a async=false "
-    ).arg(video, audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder),
+    ).arg(LiveForgeMedia::videoCaps(videoRate_), audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder),
           QString::fromLatin1(mpegDeinterlacingStage(url)));
     if (lane == 0 && !standby) {
         graph += QStringLiteral(
@@ -3949,7 +3951,7 @@ bool Studio::connectCamera(GstDevice *device, int slot, const QString &key)
         "! %1 ! identity name=camera_counter signal-handoffs=true ! tee name=camera_video_output "
         "camera_video_output. ! queue ! intervideosink channel=lf-camera-%2 "
         "camera_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-camera-iso-%2 async=false"
-    ).arg(video, QString::number(slot)), device, slot);
+    ).arg(LiveForgeMedia::videoCaps(videoRate_), QString::number(slot)), device, slot);
     if (loaded || !camera.pipeline) {
         auto *name = gst_device_get_display_name(device);
         camera.name = QString::fromUtf8(name);
@@ -4060,7 +4062,7 @@ bool Studio::pushGraphic(const QImage &image)
     const int y = (canvas.height() - scaled.height()) / 2;
     for (int row = 0; row < scaled.height(); ++row)
         std::memcpy(canvas.scanLine(y + row) + x * 4, scaled.constScanLine(row), scaled.width() * 4);
-    if (!queueGraphic(pipeline_, "graphic", canvas))
+    if (!queueGraphic(pipeline_, "graphic", canvas, videoRate_))
         return false;
     emit graphicPreview(canvas.scaled(640, 360, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
     return true;
@@ -4075,7 +4077,7 @@ void Studio::setTelestratorLive(bool live)
             telestratorCanvas_ = QImage(telestratorSize, QImage::Format_ARGB32);
             telestratorCanvas_.fill(Qt::transparent);
         }
-        if (!queueGraphic(pipeline_, "telestrator_image", telestratorCanvas_)) {
+        if (!queueGraphic(pipeline_, "telestrator_image", telestratorCanvas_, videoRate_)) {
             report(tr("The telestrator layer could not be started."));
             return;
         }
@@ -5443,7 +5445,7 @@ QStringList Studio::recordingProfiles() const
     QStringList labels;
     for (const auto &profile : ::recordingProfiles) {
         labels.append(tr("%1 × %2 · %3 fps · %4 Mb/s")
-                          .arg(profile.width).arg(profile.height).arg(outputFramesPerSecond)
+                          .arg(profile.width).arg(profile.height).arg(videoRate_)
                           .arg(QLocale().toString(profile.videoKbps / 1000.0, 'f', 1)));
     }
     return labels;
@@ -5682,7 +5684,7 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.sourceAudio = !isoAudioChannel.isEmpty();
     output.audioBus = audioBus;
     output.recordingProfile = profile;
-    output.videoStats = std::make_unique<RecordingVideoStats>();
+    output.videoStats = std::make_unique<RecordingVideoStats>(videoRate_);
     output.programVideoCounts.reset();
     output.timelinePath = directory.absoluteFilePath(timelineFile);
     output.timelineSource = source >= 0 ? inputName(source) : tr("Program");
@@ -5796,13 +5798,12 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                                "max-bytes=0 ");
     } else {
         const auto &profile = ::recordingProfiles[output.recordingProfile];
-        graph = QStringLiteral("intervideosrc name=iso_video_in channel=%1 ! %2 ").arg(isoChannel, video);
+        graph = QStringLiteral("intervideosrc name=iso_video_in channel=%1 ! %2 ").arg(isoChannel, LiveForgeMedia::videoCaps(videoRate_));
         if (profile.width != frameWidth || profile.height != frameHeight) {
             graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ")
                          .arg(profile.width).arg(profile.height);
         }
-        graph += QStringLiteral("! %1%2 ")
-                     .arg(QString::fromLatin1(LiveForgeMedia::h264Encoder), QString::number(profile.videoKbps));
+        graph += QStringLiteral("! %1 ").arg(LiveForgeMedia::h264Encoder(videoRate_, profile.videoKbps));
     }
     graph += QStringLiteral("! h264parse name=output_video config-interval=-1 "
                             "! queue max-size-time=1000000000 ! %1 ")
@@ -5872,7 +5873,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                 stats.encodedFrames.fetch_add(1, std::memory_order_relaxed);
                 const auto pts = GST_BUFFER_PTS(gst_pad_probe_info_get_buffer(info));
                 if (GST_CLOCK_TIME_IS_VALID(pts) && GST_CLOCK_TIME_IS_VALID(stats.lastPts) && pts > stats.lastPts) {
-                    const auto interval = gst_util_uint64_scale_round(pts - stats.lastPts, outputFramesPerSecond, GST_SECOND);
+                    const auto interval = gst_util_uint64_scale_round(pts - stats.lastPts, stats.fps, GST_SECOND);
                     if (interval > 1)
                         stats.estimatedMissingFrames.fetch_add(interval - 1, std::memory_order_relaxed);
                 }
@@ -5889,7 +5890,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         auto *source = element(output.pipeline, "iso_video_in");
         auto *pad = gst_element_get_static_pad(source, "src");
         gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
-                          new InterVideoTiming{nullptr},
+                          new InterVideoTiming{nullptr, GST_SECOND / videoRate_},
                           [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
         gst_object_unref(pad);
         gst_object_unref(source);
@@ -6332,7 +6333,7 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
         : (output.audioBus > 0 ? QStringLiteral("aux%1").arg(output.audioBus) : QStringLiteral("program"));
     const auto &profile = ::recordingProfiles[output.recordingProfile];
     QJsonObject videoInfo{
-        {"width", profile.width}, {"height", profile.height}, {"fps", outputFramesPerSecond},
+        {"width", profile.width}, {"height", profile.height}, {"fps", videoRate_},
         {"kbps", profile.videoKbps},
         {"encoder", output.source >= 0 ? QStringLiteral("source") : QStringLiteral("shared_program")},
         {"encoded_frames", qint64(output.videoStats->encodedFrames.load(std::memory_order_relaxed))},
@@ -6616,7 +6617,7 @@ void Studio::tick()
         return;
     }
     if (std::exchange(telestratorDirty_, false)
-        && !queueGraphic(pipeline_, "telestrator_image", telestratorCanvas_)) {
+        && !queueGraphic(pipeline_, "telestrator_image", telestratorCanvas_, videoRate_)) {
         setTelestratorLive(false);
         report(tr("The telestrator layer could not be updated."));
     }

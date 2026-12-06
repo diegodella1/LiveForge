@@ -18,8 +18,6 @@
 #include <iterator>
 
 namespace {
-constexpr auto imageVideo =
-    "video/x-raw,format=BGRA,width=1920,height=1080,framerate=30/1,pixel-aspect-ratio=1/1";
 
 QString channel(const QString &token, char track)
 {
@@ -356,13 +354,13 @@ bool Studio::attachMediaInput(MediaInput &input)
         "! audioconvert ! %4,format=F32LE ! lfaudioprocessor name=input_processor ! level name=input_meter interval=100000000 ! tee name=audio_tap "
         "audio_tap. ! volume name=input_trim ! volume name=input_gain mute=true ! queue name=audio_out max-size-time=200000000 leaky=downstream "
         "audio_tap. ! volume name=auxiliary_gain mute=true ! queue name=aux_out max-size-time=200000000 leaky=downstream "
-    ).arg(videoChannel, QString::fromLatin1(input.hasAlpha() ? imageVideo : LiveForgeMedia::video),
+    ).arg(videoChannel, input.hasAlpha() ? LiveForgeMedia::alphaVideoCaps(videoRate_) : LiveForgeMedia::videoCaps(videoRate_),
           audioChannel, QString::fromLatin1(LiveForgeMedia::audio),
           input.network ? QStringLiteral("1000000000") : QStringLiteral("18446744073709551615"), QString::number(input.slot),
           input.hasAlpha() ? QStringLiteral("! queue max-size-buffers=2 leaky=downstream "
                                             "! valve name=preview_convert_gate drop=true drop-mode=forward-sticky-events "
                                             "! videoconvert ! %1 ")
-                                 .arg(QString::fromLatin1(LiveForgeMedia::video)) : QString{});
+                                 .arg(LiveForgeMedia::videoCaps(videoRate_)) : QString{});
     graph += extraAuxiliaryBranches("audio_tap", "input_send", true);
     graph += thumbnailBranch(QStringLiteral("image"), QString::number(input.slot));
 
@@ -507,7 +505,7 @@ void Studio::openMediaInput(MediaInput &input)
         "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %3 ! tee name=audio_output "
         "audio_output. ! queue ! interaudiosink channel=%4 async=false "
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
-    ).arg(QString::fromLatin1(LiveForgeMedia::video), channel(input.channelToken, 'v'),
+    ).arg(LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'),
           QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'),
           QString::fromLatin1(LiveForgeMedia::decoder), QString::fromLatin1(mpegDeinterlacingStage(url)));
 
@@ -660,7 +658,7 @@ void Studio::openImageInput(MediaInput &input)
     const auto graph = QStringLiteral(
         "appsrc name=still format=time caps=video/x-raw,format=BGRA,width=1920,height=1080,framerate=0/1,pixel-aspect-ratio=1/1 "
         "! imagefreeze is-live=true ! %1 ! intervideosink name=picture channel=%2"
-    ).arg(QString::fromLatin1(imageVideo), channel(input.channelToken, 'v'));
+    ).arg(LiveForgeMedia::alphaVideoCaps(videoRate_), channel(input.channelToken, 'v'));
     GError *error = nullptr;
     input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);
     if (error || !input.decoder) {
@@ -675,7 +673,7 @@ void Studio::openImageInput(MediaInput &input)
     }
     gst_buffer_fill(buffer, 0, canvas.constBits(), canvas.sizeInBytes());
     GST_BUFFER_PTS(buffer) = 0;
-    GST_BUFFER_DURATION(buffer) = GST_SECOND / 30;
+    GST_BUFFER_DURATION(buffer) = GST_SECOND / videoRate_;
     auto *source = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(input.decoder), "still"));
     gst_app_src_push_buffer(source, buffer);
     gst_app_src_end_of_stream(source);
@@ -700,7 +698,7 @@ void Studio::openWebInput(MediaInput &input)
     const auto graph = QStringLiteral(
         "appsrc name=web_frame format=time is-live=true do-timestamp=true max-buffers=2 leaky-type=downstream "
         "! %1 ! intervideosink name=picture channel=%2 sync=false async=false"
-    ).arg(QString::fromLatin1(imageVideo), channel(input.channelToken, 'v'));
+    ).arg(LiveForgeMedia::alphaVideoCaps(videoRate_), channel(input.channelToken, 'v'));
     GError *error = nullptr;
     input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);
     if (error || !input.decoder) {
@@ -761,7 +759,7 @@ void Studio::openWebInput(MediaInput &input)
             return;
         }
         gst_buffer_fill(buffer, 0, canvas.constBits(), canvas.sizeInBytes());
-        GST_BUFFER_DURATION(buffer) = GST_SECOND / 30;
+        GST_BUFFER_DURATION(buffer) = GST_SECOND / videoRate_;
         auto *source = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(input.decoder), "web_frame"));
         const auto status = gst_app_src_push_buffer(source, buffer);
         gst_object_unref(source);
@@ -948,10 +946,10 @@ void Studio::shareDesktopTarget(const QString &inputId, const QString &targetId)
 bool Studio::openScreenDecoder(MediaInput &input, const QString &source)
 {
     const auto graph = QStringLiteral(
-        "%1 ! video/x-raw,framerate=30/1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+        "%1 ! video/x-raw,framerate=%4/1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
         "! videoconvert ! videoscale add-borders=true ! videorate ! %2 "
         "! intervideosink name=picture channel=%3 sync=false async=false"
-    ).arg(source, QString::fromLatin1(LiveForgeMedia::video), channel(input.channelToken, 'v'));
+    ).arg(source, LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'), QString::number(videoRate_));
     input.loadError.clear();
     GError *error = nullptr;
     input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);

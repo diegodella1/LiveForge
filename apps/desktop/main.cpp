@@ -1401,7 +1401,14 @@ int main(int argc, char **argv)
     parser.addOption(productionCompositionTest);
     const QCommandLineOption recordingWriteCheck("check-recording-write", "Measure recording-folder write speed and report it as JSON.", "directory");
     parser.addOption(recordingWriteCheck);
+    const QCommandLineOption videoRate("video-rate", "Set the video engine to 30 or 60 fps at startup.", "fps", "30");
+    parser.addOption(videoRate);
     parser.process(app);
+    const auto requestedRate = parser.value(videoRate);
+    if (requestedRate != "30" && requestedRate != "60") {
+        std::fputs("--video-rate must be 30 or 60.\n", stderr);
+        return 2;
+    }
 
     std::optional<QTemporaryDir> fixtureSettings;
     if (parser.isSet(inputTilesTest)) {
@@ -1414,7 +1421,7 @@ int main(int argc, char **argv)
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, fixtureSettings->path());
     }
     if (splash) splash->stage(QStringLiteral("Preparing video and audio…"));
-    Studio studio;
+    Studio studio(nullptr, requestedRate == "60" ? LiveForgeMedia::FrameRate::Fps60 : LiveForgeMedia::FrameRate::Fps30);
     if (parser.isSet(recordingWriteCheck)) {
         const auto folder = QFileInfo(parser.value(recordingWriteCheck)).absoluteFilePath();
         studio.checkRecordingWrite(QUrl::fromLocalFile(folder));

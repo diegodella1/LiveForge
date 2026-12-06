@@ -20,6 +20,8 @@ En los primeros ocho segundos del ensayo Base local de 15 s, los dos marcadores 
 
 `e0c567a` pasó el chequeo obligatorio de movimiento durante un minuto a 30 fps en Program y RTMP, sin cuadros faltantes estimados. El runner de la corrida anterior informó cuatro CPU lógicas con AMD EPYC 7763. El equipo local informó cuatro CPU lógicas con Intel Core i7-5500U. Se lanzó Base de dos horas en CI con el chequeo de movimiento. [Informe del chequeo obligatorio](https://github.com/diegodella1/LiveForge/actions/runs/47662909554/artifacts/15992604320) [Base de dos horas con movimiento](https://github.com/diegodella1/LiveForge/actions/runs/47663209706)
 
+El modo de arranque `--video-rate 60` configura el reloj de las escenas, Program, los codificadores compartidos y la grabación ISO a 60 fps. El modo predeterminado es 30 fps. El banco sintético de CI puede seleccionar 60 fps para medir la cadencia observada, pérdidas y desfase A/V en Program e ISO. La aceptación de Production requiere además ocho entradas activas, cuatro fuentes HTML, dos grabadores y tres destinos durante ocho horas.
+
 ## Registro de validación
 
 En la base `f74b71b`, la prueba aislada de escenas anidadas dio resultados intermitentes en Omarchy. Aparecieron ambos recuadros tras reabrir el proyecto, pero algunas tomas perdieron varios segundos de video al cierre y el audio entró tarde. El chequeo ahora mide el tono en el mismo instante de la grabación que los píxeles. El comando sigue siendo `python tools/verify_scene.py <binario> <directorio-nuevo> --nested-only`.

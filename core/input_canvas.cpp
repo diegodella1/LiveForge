@@ -182,9 +182,11 @@ void Studio::applyInputCanvas(int slot) {
     if (!canvas) {
         QString graph = "queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0 ! mixer.sink_0 ";
         for (int i = 1; i < layers.size(); ++i)
-            graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! videoconvert ! video/x-raw,format=BGRA,width=1920,height=1080,framerate=30/1 ! videocrop name=crop_%2 ! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ").arg(layers[i].toMap().value("source").toInt()).arg(i);
-        graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true ! video/x-raw,format=BGRA,width=1920,height=1080,framerate=30/1,pixel-aspect-ratio=1/1 ! videoconvert ! %1 ! identity name=canvas_end")
-            .arg(QString::fromLatin1(mediaInput(slot) && mediaInput(slot)->hasAlpha() ? "video/x-raw,format=BGRA,width=1920,height=1080,framerate=30/1,pixel-aspect-ratio=1/1" : LiveForgeMedia::video));
+            graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! videoconvert ! %3 ! videocrop name=crop_%2 ! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
+                .arg(layers[i].toMap().value("source").toInt()).arg(i).arg(LiveForgeMedia::alphaVideoCaps(videoRate_));
+        const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
+        graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true ! %1 ! videoconvert ! %2 ! identity name=canvas_end")
+            .arg(alphaCaps, mediaInput(slot) && mediaInput(slot)->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
         GError *error = nullptr;
         canvas = gst_parse_bin_from_description(graph.toUtf8().constData(), TRUE, &error);
         if (error || !canvas) {
@@ -226,7 +228,8 @@ void Studio::watchInput(int slot) {
     if (inputViewer_) { gst_element_set_state(inputViewer_, GST_STATE_NULL); gst_object_unref(inputViewer_); inputViewer_ = nullptr; }
     inputViewerSlot_ = -1;
     if (slot < 0 || !ensureInputTap(slot)) { updateSceneActivity(); return; }
-    const auto graph = QStringLiteral("intervideosrc channel=lf-canvas-%1 ! videoconvert ! video/x-raw,format=BGRA,width=1920,height=1080,framerate=30/1 ! appsink name=view sync=false async=false max-buffers=1 drop=true").arg(slot);
+    const auto graph = QStringLiteral("intervideosrc channel=lf-canvas-%1 ! videoconvert ! %2 ! appsink name=view sync=false async=false max-buffers=1 drop=true")
+        .arg(slot).arg(LiveForgeMedia::alphaVideoCaps(videoRate_));
     GError *error = nullptr;
     inputViewer_ = gst_parse_launch(graph.toUtf8().constData(), &error);
     if (error) { g_error_free(error); if (inputViewer_) gst_object_unref(inputViewer_); inputViewer_ = nullptr; return; }

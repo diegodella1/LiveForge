@@ -142,7 +142,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QString rundownStatus READ rundownStatus NOTIFY rundownChanged)
     Q_PROPERTY(bool tone READ tone NOTIFY statusChanged)
 public:
-    explicit Studio(QObject *parent = nullptr);
+    explicit Studio(QObject *parent = nullptr, LiveForgeMedia::FrameRate rate = LiveForgeMedia::FrameRate::Fps30);
     ~Studio() override;
     bool start();
     int preview() const { return preview_; }
@@ -810,6 +810,8 @@ private:
     void updateMediaMix(double amount);
 
     struct RecordingVideoStats {
+        explicit RecordingVideoStats(int fps) : fps(fps) {}
+        const int fps;
         std::atomic<quint64> encodedFrames{0};
         std::atomic<quint64> estimatedMissingFrames{0};
         GstClockTime lastPts = GST_CLOCK_TIME_NONE;
@@ -943,6 +945,7 @@ private:
     QImage telestratorCanvas_;
     bool telestratorLive_ = false;
     bool telestratorDirty_ = false;
+    const int videoRate_;
     ProgramRelay relay_;
     int loudnessTarget_ = -23;
     int truePeakTarget_ = -1;

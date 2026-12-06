@@ -74,9 +74,11 @@ def inspect_video_packets(segments, fps):
         for percentile, rank in percentile_ranks:
             if cumulative_count >= rank:
                 gap_percentiles.setdefault(f"p{percentile}", interval)
+    span = timestamps[-1] - timestamps[0] if timestamps else 0
     metrics = {
         "packets_with_pts": len(timestamps),
         "nominal_fps": fps,
+        "observed_fps": round((len(timestamps) - 1) / span, 3) if span else None,
         "first_pts_seconds": timestamps[0] if timestamps else None,
         "last_pts_seconds": timestamps[-1] if timestamps else None,
         "largest_interval_ms": max(intervals) if intervals else None,
@@ -94,14 +96,14 @@ def video_packet_metrics(segments, fps):
     return metrics
 
 
-def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0, fixture=None):
+def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0, fixture=None, fps=30):
     directory.mkdir(parents=True, exist_ok=False)
     clip = fixture.resolve() if fixture else directory / "flash-beep.mp4"
     if fixture is None:
         flash = f"gte(t,{first_pulse})*lt(mod(t-{first_pulse},{period}),0.13)"
         beep = f"gte(t\\,{first_pulse})*lt(mod(t-{first_pulse}\\,{period})\\,0.13)"
         run("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-            "color=c=black:s=640x360:r=30,"
+            f"color=c=black:s=640x360:r={fps},"
             f"drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='{flash}'",
             "-f", "lavfi", "-i", f"aevalsrc=({beep})*0.65*sin(2*PI*1000*t):s=48000",
             "-t", str(seconds - 1), "-c:v", "libx264", "-c:a", "aac", str(clip))
@@ -111,8 +113,13 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     iso_options = ["--iso", str(directory / "clip-iso.mkv"), "--iso-throughout"] if compare_iso else []
     delay_options = ["--program-audio-delay", str(audio_delay_ms)] if audio_delay_ms else []
-    run(str(binary.resolve()), "--smoke", str(seconds), "--record", str(directory / "sync.mkv"),
+    rate_options = ["--video-rate", str(fps)] if fps != 30 else []
+    run(str(binary.resolve()), *rate_options, "--smoke", str(seconds), "--record", str(directory / "sync.mkv"),
         "--clip", str(clip), *iso_options, *delay_options, env=env, timeout=seconds + 25)
+    if rate_options:
+        for stem in ("sync", "clip-iso") if compare_iso else ("sync",):
+            manifest = json.loads((directory / f"{stem}.timeline.json").read_text(encoding="utf-8"))
+            assert manifest["video"]["fps"] == fps, manifest
     return analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms)
 
 
@@ -210,6 +217,7 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
         tail = result.get(f"{name}_video_tail_gap_ns")
         tail_summary = "unavailable" if tail is None else f"{tail / 1e6:.1f} ms"
         print(f"{name.upper()}: {packets['packets_with_pts']} video packets, "
+              f"observed fps {packets['observed_fps']}, "
               f"final timestamp {packets['last_pts_seconds']} s, "
               f"largest interval {packets['largest_interval_ms']} ms, stop gap {tail_summary}")
     print(f"Matched A/V events: {len(offsets)} of at least {expected}; "
@@ -230,6 +238,7 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path, nargs="?")
     parser.add_argument("directory", type=Path)
     parser.add_argument("--seconds", type=int, default=9)
+    parser.add_argument("--video-rate", type=int, choices=(30, 60), default=30, help="Set the clip and engine rate when recording.")
     parser.add_argument("--period", type=int, default=10)
     parser.add_argument("--first-pulse", type=float, default=3.0,
                         help="First flash/beep in the input, to position pulses near a segment boundary.")
@@ -255,5 +264,5 @@ if __name__ == "__main__":
         if args.binary is None:
             parser.error("a LiveForge binary is required to record a session")
         offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse,
-                         args.compare_iso, args.program_audio_delay, args.fixture)
+                         args.compare_iso, args.program_audio_delay, args.fixture, args.video_rate)
     raise SystemExit(max(map(abs, offsets)) > args.tolerance_ms)

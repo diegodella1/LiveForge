@@ -399,9 +399,9 @@ std::unique_ptr<Studio::OverlayFeed> Studio::openOverlayFeed(int slot, const Ove
         return {};
     if (!title && !ensureInputTap(cue.source)) return {};
     const auto area = overlayArea(title, cue.layout);
-    const auto caps = QStringLiteral("video/x-raw,format=BGRA,width=%1,height=%2,framerate=30/1,"
-                                    "pixel-aspect-ratio=1/1,interlace-mode=progressive")
-        .arg(preview ? area.width() / 3 : area.width()).arg(preview ? area.height() / 3 : area.height());
+    const auto caps = LiveForgeMedia::alphaVideoCaps(videoRate_, preview ? area.width() / 3 : area.width(),
+                                                    preview ? area.height() / 3 : area.height())
+        + QStringLiteral(",interlace-mode=progressive");
     const auto input = title
         ? QStringLiteral("appsrc name=title is-live=true format=time max-buffers=1 leaky-type=downstream "
                          "! imagefreeze is-live=true ")
@@ -459,7 +459,7 @@ std::unique_ptr<Studio::OverlayFeed> Studio::openOverlayFeed(int slot, const Ove
         }
         gst_buffer_fill(buffer, 0, picture.constBits(), picture.sizeInBytes());
         GST_BUFFER_PTS(buffer) = 0;
-        GST_BUFFER_DURATION(buffer) = GST_SECOND / 30;
+        GST_BUFFER_DURATION(buffer) = GST_SECOND / videoRate_;
         auto *rawCaps = gst_caps_from_string(caps.toLatin1().constData());
         gst_app_src_set_caps(source, rawCaps);
         gst_caps_unref(rawCaps);

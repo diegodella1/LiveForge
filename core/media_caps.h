@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <QString>
 
 namespace LiveForgeMedia {
 inline constexpr int auxiliaryBusCount = 7;
@@ -11,11 +12,28 @@ inline constexpr auto decoder = "uridecodebin force-sw-decoders=true";
 #else
 inline constexpr auto decoder = "uridecodebin";
 #endif
-inline constexpr auto video =
-    "video/x-raw,format=I420,width=1920,height=1080,framerate=30/1,pixel-aspect-ratio=1/1,colorimetry=bt709";
+enum class FrameRate { Fps30 = 30, Fps60 = 60 };
+
+inline QString videoCaps(int fps)
+{
+    return QStringLiteral("video/x-raw,format=I420,width=1920,height=1080,framerate=%1/1,"
+                          "pixel-aspect-ratio=1/1,colorimetry=bt709").arg(fps);
+}
+
+inline QString alphaVideoCaps(int fps, int width = 1920, int height = 1080)
+{
+    return QStringLiteral("video/x-raw,format=BGRA,width=%1,height=%2,framerate=%3/1,pixel-aspect-ratio=1/1")
+        .arg(width).arg(height).arg(fps);
+}
+
 inline constexpr auto audio = "audio/x-raw,rate=48000,channels=2,layout=interleaved";
 inline constexpr auto h264Caps = "video/x-h264,stream-format=byte-stream,alignment=au";
-inline constexpr auto h264Encoder = "x264enc name=video_encoder tune=zerolatency speed-preset=ultrafast key-int-max=60 bitrate=";
+
+inline QString h264Encoder(int fps, int videoKbps)
+{
+    return QStringLiteral("x264enc name=video_encoder tune=zerolatency speed-preset=ultrafast key-int-max=%1 bitrate=%2")
+        .arg(fps * 2).arg(videoKbps);
+}
 
 struct RecordingProfile {
     int width;

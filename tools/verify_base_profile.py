@@ -99,9 +99,9 @@ def summarize(segments, seconds):
     assert (video["width"], video["height"], video["r_frame_rate"]) == (1920, 1080, "30/1"), video
     assert video["codec_name"] == "h264" and any(track["codec_name"] == "aac" for track in tracks), tracks
     timing = video_packet_metrics(segments, 30)
+    assert timing["observed_fps"] is not None, timing
     span = timing["last_pts_seconds"] - timing["first_pts_seconds"]
     assert span >= seconds - 1, timing
-    timing["observed_fps"] = round((timing["packets_with_pts"] - 1) / span, 3)
     timing["browser_motion"] = {segment.name: browser_motion(segment) for segment in sampled_segments}
     return timing
 

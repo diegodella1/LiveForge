@@ -74,10 +74,9 @@ bool ProgramRelay::prepareEncoder(int profile)
                                    "max-bytes=0 max-buffers=8 leaky-type=downstream ");
     if (profile != 0)
         graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ").arg(format.width).arg(format.height);
-    graph += QStringLiteral("! %1%2 ! h264parse config-interval=-1 ! %3 "
+    graph += QStringLiteral("! %1 ! h264parse config-interval=-1 ! %2 "
                             "! appsink name=encoded sync=false async=false")
-                 .arg(QString::fromLatin1(LiveForgeMedia::h264Encoder), QString::number(format.videoKbps),
-                      QString::fromLatin1(LiveForgeMedia::h264Caps));
+                 .arg(LiveForgeMedia::h264Encoder(fps_, format.videoKbps), QString::fromLatin1(LiveForgeMedia::h264Caps));
     GError *error = nullptr;
     auto *pipeline = gst_parse_launch(graph.toUtf8().constData(), &error);
     if (error || !pipeline) {
@@ -88,7 +87,7 @@ bool ProgramRelay::prepareEncoder(int profile)
     }
 
     auto *input = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline), "raw"));
-    auto *caps = gst_caps_from_string(LiveForgeMedia::video);
+    auto *caps = gst_caps_from_string(LiveForgeMedia::videoCaps(fps_).toLatin1().constData());
     gst_app_src_set_caps(input, caps);
     gst_caps_unref(caps);
     auto *sink = GST_APP_SINK(gst_bin_get_by_name(GST_BIN(pipeline), "encoded"));
