@@ -8,12 +8,14 @@
 #include <utility>
 #include <vector>
 
+#include <QColor>
 #include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QHash>
 #include <QImage>
 #include <QJsonArray>
 #include <QObject>
+#include <QPointF>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -115,6 +117,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QString overlayState READ overlayState NOTIFY statusChanged)
     Q_PROPERTY(QVariantList overlayChannels READ overlayChannels NOTIFY overlayChannelsChanged)
     Q_PROPERTY(QVariantMap inputOverlayChannels READ inputOverlayChannels NOTIFY overlayChannelsChanged)
+    Q_PROPERTY(bool telestratorLive READ telestratorLive NOTIFY telestratorLiveChanged)
     Q_PROPERTY(bool auxiliaryClip READ auxiliaryClip WRITE setAuxiliaryClip NOTIFY statusChanged)
     Q_PROPERTY(bool auxiliaryMic READ auxiliaryMic WRITE setAuxiliaryMic NOTIFY statusChanged)
     Q_PROPERTY(int auxiliaryExcludedSource READ auxiliaryExcludedSource NOTIFY auxiliaryExcludedSourceChanged)
@@ -333,6 +336,10 @@ public:
     Q_INVOKABLE void clearCamera(int slot);
     Q_INVOKABLE void loadOverlay(const QUrl &url);
     Q_INVOKABLE void setOverlay(bool visible);
+    bool telestratorLive() const { return telestratorLive_; }
+    Q_INVOKABLE void setTelestratorLive(bool live);
+    Q_INVOKABLE void drawTelestratorStroke(QPointF from, QPointF to, qreal thickness, const QColor &color, bool erase);
+    Q_INVOKABLE void clearTelestrator();
     Q_INVOKABLE bool prepareTitle(int slot, int layout, const QString &headline, const QString &detail);
     Q_INVOKABLE bool linkOverlayData(int slot, int layout, const QUrl &file);
     Q_INVOKABLE void unlinkOverlayData(int slot);
@@ -466,6 +473,7 @@ signals:
     void nextPlaylistStatusChanged();
     void monitorFrame(bool program, const QImage &frame);
     void graphicPreview(const QImage &frame);
+    void telestratorLiveChanged();
     void channelOverlayPreview(const QImage &frame);
     void overlayChannelsChanged();
     void programDisplayFrame(const QImage &frame);
@@ -928,6 +936,9 @@ private:
                     GstDevice *device, int cameraSlot);
 
     QTimer timer_;
+    QImage telestratorCanvas_;
+    bool telestratorLive_ = false;
+    bool telestratorDirty_ = false;
     ProgramRelay relay_;
     int loudnessTarget_ = -23;
     int truePeakTarget_ = -1;

@@ -909,6 +909,38 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
     return waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
 }
 
+static bool probeTelestrator(Studio &studio, const QString &image, const QString &recording)
+{
+    if (image.isEmpty() || recording.isEmpty())
+        return false;
+    studio.select(1);
+    studio.take();
+    studio.loadOverlay(QUrl::fromLocalFile(image));
+    studio.setOverlay(true);
+    studio.recordTo(QUrl::fromLocalFile(recording));
+    if (!waitFor([&] { return studio.recordState() == "Recording"; }, 6000))
+        return false;
+    const auto holdPicture = [] { waitFor([] { return false; }, 1100); };
+    holdPicture();
+    studio.setTelestratorLive(true);
+    if (!studio.telestratorLive())
+        return false;
+    studio.drawTelestratorStroke({.35, .50}, {.65, .50}, 27, QColor(Qt::red), false);
+    studio.drawTelestratorStroke({.22, .66}, {.22, .66}, 25, QColor(Qt::green), false);
+    holdPicture();
+    studio.drawTelestratorStroke({.49, .50}, {.51, .50}, 65, QColor(Qt::white), true);
+    holdPicture();
+    studio.setTelestratorLive(false);
+    holdPicture();
+    studio.setTelestratorLive(true);
+    holdPicture();
+    studio.clearTelestrator();
+    holdPicture();
+    studio.setTelestratorLive(false);
+    studio.stopRecording();
+    return waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
+}
+
 static bool probeOverlays(Studio &studio, const QString &image, const QString &project,
                           const QString &recording)
 {
@@ -1219,7 +1251,11 @@ int main(int argc, char **argv)
     const QCommandLineOption layerTest("layer-test", "Exercise extra layer order during the input-bank smoke test.");
     const QCommandLineOption showLayers("show-layers", "Open the layers editor for desktop UI inspection.");
     const QCommandLineOption showOverlays("show-overlays", "Open the overlays editor for desktop UI inspection.");
+    const QCommandLineOption showTelestrator("show-telestrator", "Open the telestrator for desktop UI inspection.");
+    parser.addOption(showTelestrator);
     const QCommandLineOption overlayTest("overlay-test", "Exercise independent overlays and restore a project.", "path");
+    const QCommandLineOption telestratorTest("telestrator-test", "Exercise drawing and erasing over a Program recording.");
+    parser.addOption(telestratorTest);
     const QCommandLineOption showLibrary("show-library", "Open the media library for desktop UI inspection.");
     const QCommandLineOption showInputMenu("show-add-input", "Open Add input for desktop UI inspection.");
     const QCommandLineOption showInputActions("show-input-actions", "Open the scene settings menu for desktop UI inspection.");
@@ -1390,6 +1426,12 @@ int main(int argc, char **argv)
         const bool passed = probeOverlays(studio, parser.value(bankFile), parser.value(overlayTest),
                                           parser.value(recording));
         std::fprintf(stderr, "Independent overlays and project round trip: %s (%s)\n",
+                     passed ? "PASS" : "FAIL", qPrintable(studio.notice()));
+        return passed ? 0 : 26;
+    }
+    if (parser.isSet(telestratorTest)) {
+        const bool passed = probeTelestrator(studio, parser.value(bankFile), parser.value(recording));
+        std::fprintf(stderr, "Independent telestrator layer: %s (%s)\n",
                      passed ? "PASS" : "FAIL", qPrintable(studio.notice()));
         return passed ? 0 : 26;
     }
@@ -2705,6 +2747,13 @@ int main(int argc, char **argv)
             return 26;
         QTimer::singleShot(350, &app, [&studio] { studio.previewOverlay(0); });
     }
+    if (parser.isSet(showTelestrator)) {
+        auto *root = engine.rootObjects().constFirst();
+        auto *action = root->findChild<QObject *>(QStringLiteral("liveforgeTelestratorAction"));
+        auto *panel = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeTelestrator"));
+        if (!action || !panel || !QMetaObject::invokeMethod(action, "triggered") || !panel->isVisible())
+            return 26;
+    }
     if (parser.isSet(showAudioMixer)) {
         for (const auto &file : parser.values(bankFile)) {
             if (studio.addMediaInput(QUrl::fromLocalFile(file)) < 0)
@@ -2896,7 +2945,10 @@ int main(int argc, char **argv)
     }
     if (parser.isSet(snapshot)) {
         QTimer::singleShot(1000, &app, [&] {
-            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+            auto *root = engine.rootObjects().constFirst();
+            auto *window = parser.isSet(showTelestrator)
+                ? root->findChild<QQuickWindow *>(QStringLiteral("liveforgeTelestrator"))
+                : qobject_cast<QQuickWindow *>(root);
             app.exit(window && window->grabWindow().save(parser.value(snapshot)) ? 0 : 8);
         });
     }

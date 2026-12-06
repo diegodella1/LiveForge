@@ -10,6 +10,8 @@ The expanded test on `2323f08` also verified loopback RTMP before the volume fil
 
 ## ISO continuity, Multiview and safe areas
 
+The local telestrator check opened the panel from the Graphics menu and captured it offscreen. The Program recording showed the colored stroke with the expected width, partial erase, hide, restore and clear in order, with the existing corner graphic preserved throughout. The original independent-graphics and Program audio/video checks also passed. The new probe runs in Windows and Ubuntu CI. Local files are at `build/local/m6-telestrator-panel.png` and `build/local/m6-telestrator-final/`.
+
 On `5b87e5f`, CI passed the ISO probe on Ubuntu and Windows, including source audio and the common Program/ISO timeline after Take. Ubuntu also passed the input desktop and Multiview probe. The remaining Ubuntu source failure was a 100-second native stinger timeout. The remaining Windows failure was the Aux 7 level in the PCM device probe. The installer checks passed on both runners. [CI run and installer artifacts](https://github.com/diegodella1/LiveForge/actions/runs/47578411125)
 
 The 90% action and 80% title guides rendered inside the letterboxed Preview picture in the Omarchy scene-inspector snapshot. The headless probe checked that toggling the guide setting hid and restored both guides while Program stayed on its previous source. See `build/local/frame-guides/scene.png`.

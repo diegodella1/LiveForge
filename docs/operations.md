@@ -172,6 +172,12 @@ Overlay takes do not change Preview or the underlying Program selection. On-air 
 
 **Data…** binds local JSON with `headline`/`detail`, or CSV with those columns and one data row. Incomplete rewrites/read failures retain the last valid value. **Update title on air** enables automatic changes to an already-live title. Bindings persist in projects.
 
+### Telestrator
+
+Open **Graphics → Telestrator…** and select **Take drawing** to draw live over Program. Choose a stroke color and width, then click or drag in the picture. **Eraser** removes part of the drawing and **Clear drawing** removes all strokes. Hide the drawing or close the window to take it off air. Taking it again restores the strokes until they are cleared or a project is opened.
+
+The drawing sits above the graphics channels and below stingers and fade to black. It appears in Program recordings and streams. Preview and source ISOs keep their own picture. The drawing is temporary and project files omit its strokes and live state.
+
 ## Stingers and motion transitions
 
 Open **Tools → Transition settings…** and choose the automatic transition. **Slide**, **Wipe** and **Fly** offer four directions with smoothstep easing; **Zoom** grows from the center. Wipe reveals original pixels instead of stretching them. The duration control applies to these transitions, Fade and Merge. The manual T-bar remains a Fade. A repeated Take is ignored until the active transition finishes and Preview/Program swap.

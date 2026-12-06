@@ -71,6 +71,7 @@ jobs:
           check transition python3 tools/verify_stinger.py build/liveforge build/transition-check --trace-hang
           check guest-returns python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
           check overlay python3 tools/verify_overlays.py build/liveforge build/overlay-check
+          check telestrator python3 tools/verify_overlays.py build/liveforge build/telestrator-check --telestrator-only
           check project-history env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
           exit "$failed"
       - name: Verify recording isolation when a volume fills
@@ -86,6 +87,7 @@ jobs:
           name: ubuntu-check-logs
           path: |
             build/check-logs/*.log
+            build/telestrator-check/native.log
             build/srt-input-check/*.log
             build/srt-input-check/*.timeline.json
             build/rtsp-input-check/*.log
@@ -217,6 +219,9 @@ jobs:
       - name: Verify isolated source recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_iso.py build/liveforge.exe build/iso-check
+      - name: Verify the independent Program drawing layer
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_overlays.py build/liveforge.exe build/telestrator-check --telestrator-only
       - name: Verify scene safe areas in the desktop editor
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --show-layers --ui-snapshot build/scene-guides.png
@@ -230,6 +235,7 @@ jobs:
           path: |
             build/scene-guides.png
             build/program-av/session.timeline.json
+            build/telestrator-check/native.log
             build/dual-record/*.timeline.json
             build/input-audio-check/routing.log
             build/input-audio-check/device-*.pcm

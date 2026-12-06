@@ -12,6 +12,7 @@
 #include <QLockFile>
 #include <QLocale>
 #include <QMetaMethod>
+#include <QPainter>
 #include <QRandomGenerator>
 #include <QSaveFile>
 #include <QSettings>
@@ -42,6 +43,8 @@
 namespace {
 using LiveForgeMedia::video;
 constexpr auto overlayVideo = "video/x-raw,format=BGRA,width=1920,height=1080,framerate=30/1,pixel-aspect-ratio=1/1";
+constexpr auto telestratorVideo = "video/x-raw,format=BGRA,width=960,height=540,framerate=30/1,pixel-aspect-ratio=1/1";
+constexpr QSize telestratorSize(960, 540);
 constexpr int sceneSource = 5;
 constexpr int nestedScenePad = sceneSource;
 constexpr int sourceCount = sceneSource + 1;
@@ -251,6 +254,19 @@ void setPadAlpha(GstElement *compositor, int slot, double value)
     auto *pad = gst_element_get_static_pad(compositor, name.constData());
     g_object_set(pad, "alpha", value, nullptr);
     gst_object_unref(pad);
+}
+
+bool queueGraphic(GstElement *pipeline, const char *sourceName, const QImage &image)
+{
+    auto *buffer = gst_buffer_new_allocate(nullptr, image.sizeInBytes(), nullptr);
+    if (!buffer)
+        return false;
+    gst_buffer_fill(buffer, 0, image.constBits(), image.sizeInBytes());
+    GST_BUFFER_DURATION(buffer) = GST_SECOND / outputFramesPerSecond;
+    auto *source = element(pipeline, sourceName);
+    const auto result = gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
+    gst_object_unref(source);
+    return result == GST_FLOW_OK;
 }
 
 bool writeProjectFile(const QString &path, const QByteArray &data)
@@ -497,6 +513,14 @@ bool Studio::start()
         "videotestsrc is-live=true pattern=black ! %1 "
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%5 "
     ).arg(video, audio, overlayVideo, QString::number(overlayPad), QString::number(blackoutPad));
+    const int drawingPad = blackoutPad + int(sceneSlots.size());
+    graph += QStringLiteral(
+        "appsrc name=telestrator_image is-live=true format=time do-timestamp=true max-bytes=0 "
+        "max-buffers=1 leaky-type=downstream ! %1 ! intervideosink channel=lf-telestrator sync=false async=false "
+        "intervideosrc channel=lf-telestrator timeout=18446744073709551615 ! %1 "
+        "! valve name=telestrator_gate drop=true drop-mode=forward-sticky-events "
+        "! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mix.sink_%2 "
+    ).arg(telestratorVideo, QString::number(drawingPad));
     for (int slot = 0; slot < int(camera_.size()); ++slot) {
         graph += QStringLiteral(
             "interaudiosrc channel=lf-camera-audio-%1 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
@@ -629,7 +653,16 @@ bool Studio::start()
     gst_app_src_set_caps(GST_APP_SRC(graphic), graphicCaps);
     gst_caps_unref(graphicCaps);
     gst_object_unref(graphic);
+    auto *drawing = element(pipeline_, "telestrator_image");
+    auto *drawingCaps = gst_caps_from_string(telestratorVideo);
+    gst_app_src_set_caps(GST_APP_SRC(drawing), drawingCaps);
+    gst_caps_unref(drawingCaps);
+    gst_object_unref(drawing);
     auto *compositor = element(pipeline_, "mix");
+    const auto drawingPadName = QByteArray("sink_") + QByteArray::number(drawingPad);
+    auto *drawingSink = gst_element_get_static_pad(compositor, drawingPadName.constData());
+    g_object_set(drawingSink, "width", frameWidth, "height", frameHeight, "zorder", 140u, "alpha", 0.0, nullptr);
+    gst_object_unref(drawingSink);
     for (guint slot = 0; slot <= blackoutPad; ++slot) {
         const auto name = QByteArray("sink_") + QByteArray::number(slot);
         auto *pad = gst_element_get_static_pad(compositor, name.constData());
@@ -4001,16 +4034,71 @@ bool Studio::pushGraphic(const QImage &image)
     const int y = (canvas.height() - scaled.height()) / 2;
     for (int row = 0; row < scaled.height(); ++row)
         std::memcpy(canvas.scanLine(y + row) + x * 4, scaled.constScanLine(row), scaled.width() * 4);
-    auto *buffer = gst_buffer_new_allocate(nullptr, canvas.sizeInBytes(), nullptr);
-    gst_buffer_fill(buffer, 0, canvas.constBits(), canvas.sizeInBytes());
-    GST_BUFFER_DURATION(buffer) = GST_SECOND / 30;
-    auto *source = element(pipeline_, "graphic");
-    const auto result = gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
-    gst_object_unref(source);
-    if (result != GST_FLOW_OK)
+    if (!queueGraphic(pipeline_, "graphic", canvas))
         return false;
     emit graphicPreview(canvas.scaled(640, 360, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
     return true;
+}
+
+void Studio::setTelestratorLive(bool live)
+{
+    if (!pipeline_ || telestratorLive_ == live)
+        return;
+    if (live) {
+        if (telestratorCanvas_.isNull()) {
+            telestratorCanvas_ = QImage(telestratorSize, QImage::Format_ARGB32);
+            telestratorCanvas_.fill(Qt::transparent);
+        }
+        if (!queueGraphic(pipeline_, "telestrator_image", telestratorCanvas_)) {
+            report(tr("The telestrator layer could not be started."));
+            return;
+        }
+    }
+    auto *gate = element(pipeline_, "telestrator_gate");
+    g_object_set(gate, "drop", !live, nullptr);
+    gst_object_unref(gate);
+    auto *mix = element(pipeline_, "mix");
+    setPadAlpha(mix, blackoutPad + int(sceneSlots.size()), live ? 1.0 : 0.0);
+    gst_object_unref(mix);
+    telestratorDirty_ = false;
+    telestratorLive_ = live;
+    emit telestratorLiveChanged();
+}
+
+void Studio::drawTelestratorStroke(QPointF from, QPointF to, qreal thickness, const QColor &color, bool erase)
+{
+    if (!telestratorLive_ || !std::isfinite(thickness) || !color.isValid()
+        || !std::isfinite(from.x()) || !std::isfinite(from.y())
+        || !std::isfinite(to.x()) || !std::isfinite(to.y()))
+        return;
+    const auto pixel = [](QPointF point) {
+        return QPointF(std::clamp(point.x(), 0.0, 1.0) * (telestratorSize.width() - 1),
+                       std::clamp(point.y(), 0.0, 1.0) * (telestratorSize.height() - 1));
+    };
+    QPainter painter(&telestratorCanvas_);
+    painter.setRenderHint(QPainter::Antialiasing);
+    if (erase)
+        painter.setCompositionMode(QPainter::CompositionMode_Clear);
+    const auto width = std::clamp(thickness, 2.0, 80.0) / 2;
+    const auto start = pixel(from);
+    const auto end = pixel(to);
+    if (start == end) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawEllipse(start, width / 2, width / 2);
+    } else {
+        painter.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(start, end);
+    }
+    telestratorDirty_ = true;
+}
+
+void Studio::clearTelestrator()
+{
+    if (telestratorCanvas_.isNull())
+        return;
+    telestratorCanvas_.fill(Qt::transparent);
+    telestratorDirty_ = telestratorLive_;
 }
 
 bool Studio::htmlAvailable() const
@@ -5036,6 +5124,8 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         restoredData[slot].path = projectFolder.absoluteFilePath(path);
         restoredData[slot].followOnAir = link.value("followOnAir").toBool();
     }
+    setTelestratorLive(false);
+    clearTelestrator();
     resetOverlayChannels({});
     if (stingerPlaying_) finishTake();
     clearStinger();
@@ -6496,6 +6586,11 @@ void Studio::tick()
             timer_.stop();
         return;
     }
+    if (std::exchange(telestratorDirty_, false)
+        && !queueGraphic(pipeline_, "telestrator_image", telestratorCanvas_)) {
+        setTelestratorLive(false);
+        report(tr("The telestrator layer could not be updated."));
+    }
     if (blackoutFade_.isValid()) {
         const auto progress = std::min(1.0, blackoutFade_.elapsed() / 350.0);
         blackoutAmount_ = blackoutStart_ + ((blackedOut_ ? 1.0 : 0.0) - blackoutStart_) * progress;
@@ -6564,6 +6659,7 @@ void Studio::tick()
             stopBackupRecording();
             stopIso();
             stopBrowser();
+            setTelestratorLive(false);
             clearNextPlaylistClip();
             rundownTracking_ = false;
             rundownLock_.reset();

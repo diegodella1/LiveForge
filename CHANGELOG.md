@@ -2,6 +2,10 @@
 
 These entries describe source revisions. Check [Releases](https://github.com/diegodella1/LiveForge/releases) for published binaries and [validation](docs/validation.md) for test scope.
 
+## Unreleased
+
+- Added a local Program telestrator with selectable stroke color and width, eraser, clear and an independent live tally. Hiding the layer preserves its drawing for the current project session.
+
 ## 0.36.0
 
 - Input cards expose overlay buttons 1–8, active/pending tally and a preferred channel. `O` toggles the preferred channel; number keys act only on the focused card. Takes preserve the underlying Preview/Program selections.

@@ -1906,6 +1906,7 @@ ApplicationWindow {
                 objectName: "liveforgeGraphicsButton"
                 readonly property int liveCount: studio.overlayChannels.filter(channel => channel.live).length
                     + (studio.overlayState === "Graphic on air" ? 1 : 0)
+                    + (studio.telestratorLive ? 1 : 0)
                 text: liveCount ? "Graphics · " + liveCount + " live" : "Graphics"
                 live: liveCount > 0
                 onClicked: graphicsMenu.open()
@@ -1914,6 +1915,11 @@ ApplicationWindow {
                     objectName: "liveforgeGraphicsMenu"
                     y: -height - 6
                     InputChoice { text: "Overlay channels…"; onTriggered: overlayDesk.open() }
+                    InputChoice {
+                        objectName: "liveforgeTelestratorAction"
+                        text: "Telestrator…"
+                        onTriggered: { telestratorDesk.show(); telestratorDesk.requestActivate() }
+                    }
                     InputChoice { text: "Open graphic…"; onTriggered: pngDialog.open() }
                     InputChoice {
                         text: studio.overlayState === "Graphic on air" ? "Hide graphic" : "Take graphic"
@@ -2148,6 +2154,98 @@ ApplicationWindow {
         Shortcut {
             sequence: "Escape"
             onActivated: multiview.visibility === Window.FullScreen ? multiview.showNormal() : multiview.close()
+        }
+    }
+
+    Window {
+        id: telestratorDesk
+        objectName: "liveforgeTelestrator"
+        title: "Telestrator · Program"
+        visible: false
+        modality: Qt.NonModal
+        transientParent: window
+        width: 740
+        height: 490
+        minimumWidth: 620
+        minimumHeight: 340
+        color: window.surface
+        onVisibleChanged: if (!visible) studio.setTelestratorLive(false)
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 12
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                ActionButton {
+                    text: studio.telestratorLive ? "Hide drawing" : "Take drawing"
+                    live: studio.telestratorLive
+                    onClicked: studio.setTelestratorLive(!studio.telestratorLive)
+                }
+                ComboBox {
+                    id: telestratorColor
+                    Accessible.name: "Stroke color"
+                    textRole: "name"
+                    valueRole: "color"
+                    enabled: !telestratorEraser.checked
+                    model: [
+                        { name: "Red", color: "#ff4040" },
+                        { name: "Yellow", color: "#ffe12b" },
+                        { name: "Green", color: "#45eb72" },
+                        { name: "Blue", color: "#45a3ff" },
+                        { name: "White", color: "#ffffff" }
+                    ]
+                }
+                SpinBox {
+                    id: telestratorThickness
+                    Accessible.name: "Stroke width in Program pixels"
+                    from: 2
+                    to: 80
+                    stepSize: 2
+                    value: 18
+                    editable: true
+                }
+                ActionButton {
+                    id: telestratorEraser
+                    text: "Eraser"
+                    checkable: true
+                    accent: checked
+                }
+                ActionButton { text: "Clear drawing"; onClicked: studio.clearTelestrator() }
+                Item { Layout.fillWidth: true }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: "#101216"
+                Item {
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width, parent.height * 16 / 9)
+                    height: width * 9 / 16
+                    Loader {
+                        anchors.fill: parent
+                        active: telestratorDesk.visible
+                        sourceComponent: VideoMonitor { program: true }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: studio.telestratorLive
+                        cursorShape: Qt.CrossCursor
+                        property point lastPoint
+                        function draw(x: real, y: real, start: bool) {
+                            const point = Qt.point(x / width, y / height)
+                            studio.drawTelestratorStroke(start ? point : lastPoint, point,
+                                                        telestratorThickness.value,
+                                                        telestratorColor.currentValue, telestratorEraser.checked)
+                            lastPoint = point
+                        }
+                        onPressed: mouse => draw(mouse.x, mouse.y, true)
+                        onPositionChanged: mouse => { if (pressed) draw(mouse.x, mouse.y, false) }
+                    }
+                }
+            }
         }
     }
 

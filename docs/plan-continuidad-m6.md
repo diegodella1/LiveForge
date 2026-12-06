@@ -64,6 +64,8 @@ El ensayo local de rundown de `230e7f7` pasó la agenda, la interrupción, el fa
 
 ## Secuencia de trabajo
 
+`COMP-010` ya tiene telestrador local con color, grosor, borrador y limpieza en una capa propia de Program. En Omarchy pasó la verificación de la ventana y de los píxeles en una grabación con otro gráfico al aire. Queda pendiente la confirmación de CI en Ubuntu y Windows. [Pruebas registradas](validation.md)
+
 | Hito | Trabajo sin equipos | Aceptación pendiente de acceso |
 | --- | --- | --- |
 | M0–M1 | Compilar en CI para Windows 11 y Ubuntu 24.04. Automatizar dos horas de operación con clips, fuentes sintéticas y gráficos. Medir sincronía A/V, grabación y emisión durante pérdida simulada de fuente y red. Verificar restauración y relink de proyectos. | Cámara, captura nativa, GPU, audio físico y fallos de dispositivos en ambos sistemas. |
