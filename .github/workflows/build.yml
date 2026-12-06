@@ -226,6 +226,12 @@ jobs:
       - name: Verify HLS input and reconnection while recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_network_input.py build/liveforge.exe build/hls-input-check --hls
+      - name: Verify HTTP input and reconnection while recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_network_input.py build/liveforge.exe build/http-input-check --http
+      - name: Verify RTMP playback input and reconnection while recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_network_input.py build/liveforge.exe build/rtmp-input-check --rtmp
       - name: Verify independent Program recorders and sink failure isolation
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record
@@ -289,6 +295,10 @@ jobs:
             build/program-av-60/session.timeline.json
             build/hls-input-check/*.log
             build/hls-input-check/*.timeline.json
+            build/http-input-check/*.log
+            build/http-input-check/*.timeline.json
+            build/rtmp-input-check/*.log
+            build/rtmp-input-check/*.timeline.json
             build/telestrator-check/native.log
             build/legacy-input/*.log
             build/dual-record/*.timeline.json
