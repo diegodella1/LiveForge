@@ -2,14 +2,16 @@
 """Check isolated recordings with and without source audio."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
+import signal
 import subprocess
+import time
 
 from verify_av import pixel, run
-from verify_dual_record import check_recording_profile, peak
+from verify_dual_record import check_recording_profile, peak, recording_environment
 from verify_input_audio import levels
+from verify_sync import video_packet_metrics
 
 
 def inspect(path):
@@ -52,10 +54,7 @@ def verify(binary, directory):
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=640x360:r=30",
         "-f", "lavfi", "-i", "sine=frequency=1250:sample_rate=48000",
         "-c:v", "libx264", "-c:a", "aac", "-t", "9", str(bank))
-    env = os.environ.copy()
-    env.pop("QT_QPA_PLATFORMTHEME", None)
-    env.pop("QT_STYLE_OVERRIDE", None)
-    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    env = recording_environment()
     audio_options = ["--iso-audio", "--second-iso", str(directory / "library.mkv"),
                      "--bank-file", str(bank), "--secondary-hd"]
     for mode, options in (("video", []), ("audio", audio_options)):
@@ -109,9 +108,49 @@ def verify(binary, directory):
     print("PASS independent source ISOs, isolated audio and shared Program/ISO timeline")
 
 
+def verify_live_clock(binary, directory):
+    directory.mkdir(parents=True, exist_ok=False)
+    clip = directory / "clip.mp4"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=320x180:r=30",
+        "-t", "12", "-c:v", "libx264", str(clip))
+    isolated = directory / "iso.mkv"
+    manifest = isolated.with_suffix(".timeline.json")
+    command = [str(binary.resolve()), "--smoke", "12", "--record", str(directory / "program.mkv"),
+               "--clip", str(clip), "--iso", str(isolated), "--iso-throughout"]
+    with (directory / "recording.log").open("wb") as log, subprocess.Popen(
+        command, env=recording_environment(), stdout=log, stderr=subprocess.STDOUT,
+    ) as app:
+        try:
+            deadline = time.monotonic() + 8
+            while not manifest.exists():
+                if app.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("ISO did not start before the clock-stall probe")
+                time.sleep(0.05)
+            time.sleep(0.5)
+            app.send_signal(signal.SIGSTOP)
+            try:
+                time.sleep(0.9)
+            finally:
+                app.send_signal(signal.SIGCONT)
+            assert app.wait(timeout=24) == 0, "The outputs did not finalize after the stall"
+        finally:
+            if app.poll() is None:
+                app.kill()
+
+    data = timeline(isolated, "none")
+    packets = video_packet_metrics([directory / data["segments"][0]["file"]], 30)
+    assert packets["largest_interval_ms"] >= 650, packets
+    assert abs(data["requested_stop_ns"] / 1e9 - packets["last_pts_seconds"]) < 1, (data, packets)
+    print(f"PASS ISO preserved a {packets['largest_interval_ms']:.0f} ms gap on the recording clock")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--clock-stall-only", action="store_true", help="Check ISO timestamps across a Linux process stall")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve())
+    if args.clock_stall_only:
+        verify_live_clock(args.binary, args.directory.resolve())
+    else:
+        verify(args.binary, args.directory.resolve())

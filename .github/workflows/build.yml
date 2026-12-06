@@ -57,6 +57,7 @@ jobs:
           check av python3 tools/verify_av.py build/liveforge
           check dual-record python3 tools/verify_dual_record.py build/liveforge build/dual-record
           check iso python3 tools/verify_iso.py build/liveforge build/iso-check
+          check iso-live-clock python3 tools/verify_iso.py build/liveforge build/iso-live-clock --clock-stall-only
           check concurrent-streams python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
           check srt-input python3 tools/verify_network_input.py build/liveforge build/srt-input-check
           check rtsp-input python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
@@ -94,6 +95,8 @@ jobs:
             build/scene-guides.png
             build/iso-check/*.timeline.json
             build/iso-check/isolated-*.mkv
+            build/iso-live-clock/*.log
+            build/iso-live-clock/*.timeline.json
             build/scene-check/nested*.timeline.json
             build/scene-check/nested-*.mkv
             build/scene-check/nested.log
