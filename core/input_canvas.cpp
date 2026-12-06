@@ -29,6 +29,33 @@ void unlinkRequested(GstElement *bin, const char *padName) {
     }
     gst_object_unref(pad);
 }
+
+struct CanvasBrowserFrame {
+    GstMemory *pixels = nullptr;
+    GstClockTime sentAt = GST_CLOCK_TIME_NONE;
+    ~CanvasBrowserFrame() { if (pixels) gst_memory_unref(pixels); }
+};
+
+GstPadProbeReturn skipRepeatedCanvasBrowserFrame(GstPad *, GstPadProbeInfo *info, gpointer data)
+{
+    auto &previous = *static_cast<CanvasBrowserFrame *>(data);
+    auto *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    const auto pts = GST_BUFFER_PTS(buffer);
+    auto *pixels = gst_buffer_n_memory(buffer) == 1 ? gst_buffer_peek_memory(buffer, 0) : nullptr;
+    // Keep timing updates while avoiding redundant copies and crop/scale work
+    // when intervideosrc repeats the last browser frame.
+    if (pixels && pixels == previous.pixels && GST_BUFFER_FLAG_IS_SET(buffer, GST_BUFFER_FLAG_GAP)
+        && !GST_BUFFER_FLAG_IS_SET(buffer, GST_BUFFER_FLAG_DISCONT)
+        && GST_CLOCK_TIME_IS_VALID(pts) && GST_CLOCK_TIME_IS_VALID(previous.sentAt)
+        && pts >= previous.sentAt && pts - previous.sentAt < 125 * GST_MSECOND)
+        return GST_PAD_PROBE_DROP;
+    if (pixels != previous.pixels) {
+        if (previous.pixels) gst_memory_unref(previous.pixels);
+        previous.pixels = pixels ? gst_memory_ref(pixels) : nullptr;
+    }
+    previous.sentAt = pts;
+    return GST_PAD_PROBE_OK;
+}
 }
 
 GstElement *Studio::canvasOwner(int slot) const {
@@ -207,7 +234,9 @@ void Studio::applyInputCanvas(int slot) {
             const int source = layers[i].toMap().value("source").toInt();
             const auto *input = mediaInput(source);
             const auto inputCaps = input && input->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_);
-            graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2 ! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
+            graph += QStringLiteral("intervideosrc name=layer_capture_%2 channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2 "
+                "! videoscale add-borders=false ! capsfilter name=layer_scale_%2 caps-change-mode=delayed "
+                "! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
                 .arg(source).arg(i).arg(inputCaps, alphaCaps);
         }
         graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true ! %1 ! videoconvert ! %2 ! identity name=canvas_end")
@@ -227,10 +256,35 @@ void Studio::applyInputCanvas(int slot) {
         const int t = std::lround(v.value("top").toDouble() * 10.8), b = std::lround(v.value("bottom").toDouble() * 10.8);
         auto *crop = find(canvas, name("crop_", i));
         g_object_set(crop, "left", l, "right", r, "top", t, "bottom", b, nullptr); gst_object_unref(crop);
+        const int width = std::max(1, int(std::lround((1920 - l - r) * scale)));
+        const int height = std::max(1, int(std::lround((1080 - t - b) * scale)));
+        if (i > 0) {
+            // Scaling a small layer on its own streaming thread leaves the mixer to blend it.
+            auto *filter = find(canvas, name("layer_scale_", i));
+            auto *target = scale < 1.0 ? gst_caps_new_simple("video/x-raw", "width", G_TYPE_INT, width,
+                                                              "height", G_TYPE_INT, height,
+                                                              "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, nullptr)
+                                      : gst_caps_new_any();
+            GstCaps *current = nullptr;
+            g_object_get(filter, "caps", &current, nullptr);
+            if (!current || !gst_caps_is_equal(current, target))
+                g_object_set(filter, "caps", target, nullptr);
+            if (current) gst_caps_unref(current);
+            gst_caps_unref(target);
+            gst_object_unref(filter);
+            if (const auto *input = mediaInput(v.value("source").toInt()); newCanvas && input && input->web) {
+                auto *capture = find(canvas, name("layer_capture_", i));
+                auto *pad = gst_element_get_static_pad(capture, "src");
+                gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, skipRepeatedCanvasBrowserFrame,
+                                  new CanvasBrowserFrame, [](gpointer state) { delete static_cast<CanvasBrowserFrame *>(state); });
+                gst_object_unref(pad);
+                gst_object_unref(capture);
+            }
+        }
         auto *pad = gst_element_get_static_pad(mixer, name("sink_", i).constData());
         g_object_set(pad, "xpos", int(std::lround(v.value("x").toDouble() * 19.2 + l * scale)),
             "ypos", int(std::lround(v.value("y").toDouble() * 10.8 + t * scale)),
-            "width", std::max(1, int(std::lround((1920-l-r)*scale))), "height", std::max(1, int(std::lround((1080-t-b)*scale))),
+            "width", width, "height", height,
             "alpha", v.value("visible", true).toBool() ? v.value("opacity", 100).toDouble()/100 : 0.0, "zorder", guint(i), nullptr);
         gst_object_unref(pad);
     }
