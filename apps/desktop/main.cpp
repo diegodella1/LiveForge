@@ -1863,6 +1863,11 @@ int main(int argc, char **argv)
         frame.save(dir.filePath("base-transform.png"));
         if (!check(studio.editInputLayer(base,-1,{{"source",child},{"scale",25},{"x",60},{"y",60}}), "add overlay")) return 40;
         if (!check(waitFor([&] { return pixel(1300,800,Qt::blue) && pixel(500,300,Qt::red); },5000), "overlay pixels")) return 40;
+        if (!check(studio.editInputLayer(base, 1, {{"scale",12},{"left",25}})
+            && waitFor([&] { return pixel(1300,720,Qt::blue) && pixel(1500,720,Qt::black); }, 5000),
+            "resize and crop live overlay")) return 40;
+        if (!check(studio.editInputLayer(base, 1, {{"scale",25},{"left",0}})
+            && waitFor([&] { return pixel(1300,800,Qt::blue); }, 5000), "restore live overlay size")) return 40;
         QImage program;
         QObject::connect(&studio,&Studio::monitorFrame,&studio,[&](bool pgm,const QImage &image) { if(pgm) program=image; });
         studio.select(base); studio.take(false);

@@ -184,6 +184,8 @@ En la ejecución original que falló con `9d3d24f`, la cola del decodificador co
 
 `8a6820f` eleva la prioridad de los dos hilos que entregan audio de Clip a Program e ISO en Windows y restituye la prioridad anterior cuando salen de la cola. Windows Server 2025 pasó la escena anidada, la grabación ISO y los contadores de video en 1080p60. Quedan la repetición bajo carga y la prueba de escritorio de referencia. [Resultados de Windows](https://github.com/diegodella1/LiveForge/actions/runs/47692205286/job/146217014319)
 
+La misma revisión `8a6820f` pasó las dos suites y la aceptación de ambos instaladores 0.36.0. Los artefactos incluyen inventario SPDX con el hash del instalador y la revisión de origen. [Suite e instalación](https://github.com/diegodella1/LiveForge/actions/runs/47692205286) [Paquete Ubuntu](https://github.com/diegodella1/LiveForge/actions/runs/47692205286/artifacts/16005967167) [Paquete Windows](https://github.com/diegodella1/LiveForge/actions/runs/47692205286/artifacts/16006002885)
+
 En Ubuntu, esa revisión pasó la escena anidada, el stinger y el ISO con pausa controlada. Pasaron también la instalación, la grabación, la actualización y la desinstalación. La suite registró fallas en Multiview, en la recuperación RTSP y en la prueba posterior de chroma key. La próxima corrida con cambios de código conserva los logs de los emisores y de la aplicación durante las pruebas RTSP y SRT. [Resultados de Ubuntu](https://github.com/diegodella1/LiveForge/actions/runs/47590087158/job/145894179744)
 
 El DEB de esa corrida pasó el ensayo RTSP en un contenedor local Ubuntu 24.04. Recuperó audio y video con la grabación de Program en marcha. La falla de CI queda abierta como intermitente. Los logs locales están en `build/local/ubuntu-64-rtsp/`.
