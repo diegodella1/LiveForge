@@ -19,7 +19,7 @@ The Windows 0.34.4 package passed short local checks for media input handling, c
 | Control and automation | Authenticated panel, HTTP v1 actions, browser MIDI learning, scheduled starts/preload and persistent cursor | WebSocket events, MIDI feedback/output, global shortcuts, PTZ/tally and broader transition/graphic/audio events |
 | Distribution | Windows package and local 0.34.4 evidence; previous Linux package/CI evidence | New-revision CI/package acceptance on both OSes, hardware qualification and release approval |
 
-The source library can hold 64 entries; 16 may be loaded. Ten overlay layers per visual input do not certify sixteen simultaneous HD/4K decoders with ten layers each. Current input transforms apply live and are labeled accordingly; scene-inspector edits retain their off-air protections. The full PRD remains the target beyond these development limits.
+The source library can hold 1,000 entries with up to 16 loaded. The source count attainable with ten layers per input depends on resolution and reference hardware. Current input transforms apply live and are labeled accordingly. Scene-inspector edits retain their off-air protections.
 
 ## Milestones and completion gates
 

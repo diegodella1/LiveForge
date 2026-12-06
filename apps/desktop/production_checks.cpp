@@ -303,6 +303,31 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             qInfo().noquote() << input.value("name").toString() << input.value("state").toString()
                               << input.value("error").toString();
         }
+        const int source = graphics.front();
+        studio.watchInput(source);
+        std::array<int, 3> minimum{1000, 1000, 1000};
+        std::array<int, 3> maximum{-1, -1, -1};
+        for (int sample = 0; sample < 32; ++sample) {
+            hold(125);
+            const std::array frames{studio.browserFrame(source), studio.inputThumbnail(source), studio.inputFrame(source)};
+            for (size_t i = 0; i < frames.size(); ++i) {
+                const auto &frame = frames[i];
+                for (int x = 0; x < frame.width(); ++x) {
+                    const auto color = frame.pixel(x, frame.height() / 24);
+                    if (std::min({qRed(color), qGreen(color), qBlue(color)}) <= 210)
+                        continue;
+                    const int position = x * 1000 / frame.width();
+                    minimum[i] = std::min(minimum[i], position);
+                    maximum[i] = std::max(maximum[i], position);
+                    break;
+                }
+            }
+        }
+        studio.watchInput(-1);
+        QList<double> spans;
+        for (size_t i = 0; i < maximum.size(); ++i)
+            spans.append(maximum[i] < 0 ? -1 : (maximum[i] - minimum[i]) / 10.0);
+        qInfo() << "Blue marker spans (% of width), browser, thumbnail, canvas feed" << spans;
         QObject::disconnect(picture);
         return false;
     }

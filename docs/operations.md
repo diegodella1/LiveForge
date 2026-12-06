@@ -17,7 +17,7 @@ Library, mixer, playlists, graphics, schedule, guest returns and histogram tools
 
 ## Sources and library
 
-**Add input…** offers cameras, video/audio files, audio devices, images, public HTTPS pages, local HTML, screen capture, network streams and lists. The project library stores up to 64 entries, with up to 16 media inputs loaded. Actual capacity depends on resolution, decoding cost and hardware.
+**Add input…** offers cameras, video/audio files, audio devices, images, public HTTPS pages, local HTML, screen capture, network streams and lists. The project library stores up to 1,000 entries, with up to 16 media inputs loaded. Actual decoding capacity depends on resolution and hardware.
 
 Source cards show thumbnails, names, state and Preview/Program indicators. Video tally includes visible scene layers and nested sources. Program also includes live overlay sources and both sides of an active transition. Use **All**, **Cameras**, **Media**, **Audio**, **Scenes** and **Live sources** to filter the bank. A scene produces its thumbnail when active and retains its previous view when inactive.
 

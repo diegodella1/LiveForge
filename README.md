@@ -24,7 +24,7 @@ Prepare a source in **Preview**, take it to **Program**, mix its audio, and reco
 
 | Workflow | Current behavior |
 | --- | --- |
-| **Inputs** | Cameras, video/audio files, images, image lists, audio/video playlists, public HTTPS pages, local HTML, screen capture, audio devices and RTSP, SRT, HTTP/HLS and RTMP playback sources. RTMP playback uses an ingest service. Store up to 64 library entries and keep up to 16 media inputs loaded. |
+| **Inputs** | Cameras, video/audio files, images, image lists, audio/video playlists, public HTTPS pages, local HTML, screen capture, audio devices and RTSP, SRT, HTTP/HLS and RTMP playback sources. RTMP playback uses an ingest service. Store up to 1,000 library entries and keep up to 16 media inputs loaded. |
 | **Switching** | Preview/Program, Cut, timed Fade, prepared stingers with audio/cut point, directional Slide/Wipe/Fly, Zoom, Merge between matching scene layers, manual T-bar and Fade to black. After a completed take, the previous Program source becomes Preview. |
 | **Playback** | Per-input Play, Pause, Stop, Loop, previous/next, elapsed time, duration and a seek bar. Files restart when taken to Program; audio-only takes preserve the live picture. |
 | **Playlists** | Independent image, audio and video lists with add/reorder/remove controls. Images have individual intervals from 1 to 3,600 seconds. Playlist timelines show item durations and the current position. |
