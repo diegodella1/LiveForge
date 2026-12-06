@@ -182,9 +182,9 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx):
     outage = [i for i in black if magenta[-1] < i < cyan[0]]
     assert outage, (magenta, black, cyan)
     gap = outage[len(outage) // 2]
-    early = levels(saved, magenta[len(magenta) // 2] / 3, (tones["magenta"],))[0]
-    missing = levels(saved, gap / 3, tuple(tones.values()))
-    recovered = levels(saved, cyan[-1] / 3 - 0.6, (tones["cyan"],))[0]
+    early = levels(saved, magenta[len(magenta) // 2] / 3, (tones["magenta"],), align_to_recording=True)[0]
+    missing = levels(saved, gap / 3, tuple(tones.values()), align_to_recording=True)
+    recovered = levels(saved, cyan[-1] / 3 - 0.6, (tones["cyan"],), align_to_recording=True)[0]
     assert min(early, recovered) > 400 and max(missing) < 150, (early, missing, recovered)
     print(f"PASS {protocol.upper()} input recovered video and audio without interrupting the Program recording")
 

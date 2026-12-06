@@ -106,6 +106,7 @@ jobs:
             build/srt-input-check/*.timeline.json
             build/rtsp-input-check/*.log
             build/rtsp-input-check/*.timeline.json
+            build/rtsp-input-check/program-*.mkv
             build/http-input-check/*.log
             build/http-input-check/*.timeline.json
             build/hls-input-check/*.log
