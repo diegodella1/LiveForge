@@ -48,6 +48,8 @@ La prueba de cierre de stinger capturó el hilo principal esperando la desactiva
 
 El audio de la escena anidada se reprodujo con dos fallas. Al reiniciar el clip, el audio conservaba la referencia de reloj anterior. El búfer de arranque de la grabación descartaba audio mientras esperaba el primer cuadro del codificador. Tras corregir ambas causas, la prueba local encontró audio y video a 14 ms, frente a 1431 ms del primer paquete de audio en la captura anterior. Pasaron las pruebas locales de escena anidada y A/V de Program. [Corrida de Ubuntu y Windows](https://github.com/diegodella1/LiveForge/actions/runs/47590087158)
 
+En Windows, esa revisión grabó el primer cuadro a 23 ms y el primer paquete de audio a 27 ms. El tono se recuperó por completo cerca del segundo 1,7. Los silencios breves en el primer segundo mantuvieron el nivel del tono por debajo del umbral de aceptación. [Grabación de la escena anidada en Windows](https://github.com/diegodella1/LiveForge/actions/runs/47590087158/artifacts/15962805524)
+
 El ensayo local con `7cebfb6` mantuvo dos grabaciones de Program, dos ISO, RTMP y SRT durante un minuto simultáneo, con Program A a 1080p30 y las tres grabaciones secundarias a 720p30. Se desconectó RTMP y se cerraron las cuatro grabaciones. El informe estimó cuatro cuadros faltantes en el ISO del clip y cero en las otras grabaciones. Está en `build/local/m6-production-60s-retry/recorder-report.json`. El perfil Production de ocho horas a 1080p60 sigue pendiente.
 
 ## Secuencia de trabajo

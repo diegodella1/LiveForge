@@ -199,8 +199,17 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_stinger.py build/liveforge.exe build/transition-check
       - name: Verify nested scene recording
+        id: nested-scene
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_scene.py build/liveforge.exe build/nested-scene-check --nested-only
+      - name: Trace the clip audio bridge after a nested scene failure
+        if: ${{ !cancelled() && steps.nested-scene.outcome == 'failure' }}
+        continue-on-error: true
+        env:
+          GST_DEBUG: interaudiosrc:6,interaudiosink:6
+          GST_DEBUG_NO_COLOR: '1'
+          GST_DEBUG_FILE: build/nested-audio-gst.log
+        run: python tools/verify_scene.py build/liveforge.exe build/nested-audio-trace --nested-only
       - name: Verify isolated source recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_iso.py build/liveforge.exe build/iso-check
@@ -226,6 +235,10 @@ jobs:
             build/nested-scene-check/nested*.timeline.json
             build/nested-scene-check/nested-*.mkv
             build/nested-scene-check/nested.log
+            build/nested-audio-gst.log
+            build/nested-audio-trace/nested*.timeline.json
+            build/nested-audio-trace/nested-*.mkv
+            build/nested-audio-trace/nested.log
             build/transition-check/*.log
           if-no-files-found: ignore
       - name: Assemble the Windows setup executable
