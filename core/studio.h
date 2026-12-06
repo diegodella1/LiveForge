@@ -787,6 +787,7 @@ private:
     static bool isHtmlFile(const QString &path);
     static bool isRemotePage(const QUrl &url);
     static bool isNetworkStream(const QUrl &url);
+    const char *mpegDeinterlacingStage(const QUrl &url) const;
     bool setMediaLocation(MediaInput &input, const QUrl &url);
     static QUrl mediaUrl(const MediaInput &input);
     static bool mediaExists(const MediaInput &input);
@@ -1077,7 +1078,6 @@ private:
     bool playlistRestoreProgram_ = false;
     bool chromaAvailable_ = false;
     bool deinterlaceAvailable_ = false;
-    const char *deinterlacingStage() const { return deinterlaceAvailable_ ? "deinterlace mode=auto tff=auto ! " : ""; }
     std::array<std::array<std::atomic_uint, sceneBranchCount>, sceneSlots.size()> lumaKeys_{};
     std::atomic_bool clipClockCorrection_{true};
     QString playlistFallbackId_;

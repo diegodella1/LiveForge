@@ -497,6 +497,7 @@ void Studio::openMediaInput(MediaInput &input)
         openImageInput(input);
         return;
     }
+    const auto url = mediaUrl(input);
     auto graph = QStringLiteral(
         "%5 name=decoder caps=\"video/x-raw; audio/x-raw\" "
         "decoder. ! queue ! video/x-raw ! videoconvert ! %6videoscale add-borders=true ! videorate "
@@ -508,7 +509,7 @@ void Studio::openMediaInput(MediaInput &input)
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(QString::fromLatin1(LiveForgeMedia::video), channel(input.channelToken, 'v'),
           QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'),
-          QString::fromLatin1(LiveForgeMedia::decoder), QString::fromLatin1(input.network ? "" : deinterlacingStage()));
+          QString::fromLatin1(LiveForgeMedia::decoder), QString::fromLatin1(mpegDeinterlacingStage(url)));
 
     if (input.audioOnly) {
         graph = QStringLiteral(
@@ -566,7 +567,6 @@ void Studio::openMediaInput(MediaInput &input)
         }
     }
     auto *reader = gst_bin_get_by_name(GST_BIN(input.decoder), "decoder");
-    const auto url = mediaUrl(input);
     if (input.network && url.scheme() == "rtsp") {
         g_signal_connect(reader, "source-setup", G_CALLBACK(+[](GstElement *, GstElement *source, gpointer) {
             gst_util_set_object_arg(G_OBJECT(source), "protocols", "tcp");
