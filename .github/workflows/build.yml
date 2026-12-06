@@ -5,7 +5,7 @@ permissions:
 jobs:
   ubuntu:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     outputs:
       portable-project: ${{ steps.portable-project-artifact.outcome }}
     steps:
