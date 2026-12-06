@@ -54,6 +54,8 @@ En Ubuntu, esa revisión pasó la escena anidada, el stinger y el ISO con pausa 
 
 El DEB de esa corrida pasó el ensayo RTSP en un contenedor local Ubuntu 24.04. Recuperó audio y video con la grabación de Program en marcha. La falla de CI queda abierta como intermitente. Los logs locales están en `build/local/ubuntu-64-rtsp/`.
 
+La repetición local de chroma key cerró el proceso y confirmó en el archivo la sustitución de verde y azul. La prueba completa de grabación sigue abierta porque el video acabó en 5,681 s y la verificación de bypass requiere un cuadro a 5,7 s. El audio continuó hasta 7,76 s. Los cuatro contadores de Program quedaron en 171 cuadros, de modo que esta caída ya era visible en la salida del mezclador. El manifiesto y los logs están en `build/local/m6-chroma-engine-bus/`.
+
 El ensayo local con `7cebfb6` mantuvo dos grabaciones de Program, dos ISO, RTMP y SRT durante un minuto simultáneo, con Program A a 1080p30 y las tres grabaciones secundarias a 720p30. Se desconectó RTMP y se cerraron las cuatro grabaciones. El informe estimó cuatro cuadros faltantes en el ISO del clip y cero en las otras grabaciones. Está en `build/local/m6-production-60s-retry/recorder-report.json`. El perfil Production de ocho horas a 1080p60 sigue pendiente.
 
 ## Secuencia de trabajo
