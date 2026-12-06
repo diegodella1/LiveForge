@@ -135,7 +135,41 @@ bool verifyRemoteControls(Studio &studio)
     service.setProperty("locked", true);
     if (!request(R"({"action":"preview","id":"builtin:1"})", true, 409, "locked", true))
         return false;
-    qInfo("PASS authenticated controller requests, Preview, Cut, Fade, blackout and operator lock");
+    service.setProperty("locked", false);
+
+    const QByteArray stroke = R"({"action":"drawTelestrator","points":[[0.25,0.5],[0.75,0.5]],"thickness":24,"color":"#00ff00"})";
+    const QByteArray clear = R"({"action":"clearTelestrator"})";
+    if (!request(stroke, true, 409, "telestratorLive", false))
+        return false;
+    studio.select(1);
+    studio.take(0);
+    studio.setTelestratorLive(true);
+    QImage picture;
+    QObject::connect(&studio, &Studio::monitorFrame, &service, [&](bool program, const QImage &frame) {
+        if (program)
+            picture = frame;
+    });
+    const auto pixel = [&](double x, bool visible) {
+        if (picture.isNull())
+            return false;
+        const auto color = picture.pixelColor(int(picture.width() * x), picture.height() / 2);
+        return color.red() < 25 && color.blue() < 25 && (visible ? color.green() > 170 : color.green() < 25);
+    };
+    if (!wait([&] { return pixel(0.5, false); }, 4000) || !request(stroke, false, 401)
+        || !request(stroke, true, 200, "telestratorLive", true)
+        || !wait([&] { return pixel(0.5, true) && pixel(0.65, true); }, 4000)
+        || !request(R"({"action":"drawTelestrator","points":[[0.5,0.5],[1.1,0.5]],"thickness":60,"erase":true})", true, 409)
+        || !request(R"({"action":"drawTelestrator","points":[[0.5,0.5]],"thickness":60,"erase":true})", true, 200)
+        || !wait([&] { return pixel(0.5, false) && pixel(0.65, true); }, 4000))
+        return false;
+    service.setProperty("locked", true);
+    if (!request(clear, true, 409, "locked", true) || !pixel(0.65, true))
+        return false;
+    service.setProperty("locked", false);
+    if (!request(clear, true, 200) || !wait([&] { return pixel(0.65, false); }, 4000))
+        return false;
+    studio.setTelestratorLive(false);
+    qInfo("PASS authenticated controls and operator lock, including remote drawing, erasing and clearing in Program");
     return true;
 }
 

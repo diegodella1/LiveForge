@@ -8,6 +8,7 @@
 class QTcpServer;
 class QTcpSocket;
 class QJsonArray;
+class QJsonObject;
 class Studio;
 
 class RemoteControl final : public QObject
@@ -36,6 +37,7 @@ private:
     QJsonArray inputs() const;
     QByteArray state() const;
     bool performAction(const QByteArray &body);
+    bool drawTelestrator(const QJsonObject &command);
 
     Studio &studio_;
     std::unique_ptr<QTcpServer> server_;

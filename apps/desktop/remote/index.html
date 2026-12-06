@@ -28,6 +28,19 @@
             <h2>Inputs</h2>
             <div id="sources" class="sources"></div>
             <details>
+                <summary>Telestrator</summary>
+                <p id="drawing-status" role="status"></p>
+                <div class="actions drawing-tools">
+                    <label for="drawing-color">Color</label>
+                    <input id="drawing-color" type="color" value="#00ff00">
+                    <label for="drawing-width">Thickness</label>
+                    <input id="drawing-width" type="range" min="2" max="80" value="16">
+                    <label><input id="drawing-erase" type="checkbox"> Erase</label>
+                    <button id="drawing-clear" type="button" disabled>Clear drawing</button>
+                </div>
+                <canvas id="drawing" width="960" height="540" aria-label="Telestrator drawing surface" aria-disabled="true"></canvas>
+            </details>
+            <details>
                 <summary>MIDI control</summary>
                 <div class="midi">
                     <button id="midi-enable" type="button">Enable MIDI</button>

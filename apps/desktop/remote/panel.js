@@ -2,6 +2,9 @@
 
 const byId = id => document.getElementById(id);
 const status = byId("connection");
+const drawing = byId("drawing");
+const drawingContext = drawing.getContext("2d");
+let stroke = null;
 let token = "";
 let state = null;
 let timer = 0;
@@ -40,6 +43,7 @@ function disconnect(message) {
     state = null;
     queued = null;
     stopMidi();
+    cancelDrawing();
     byId("desk").hidden = true;
     byId("login").hidden = false;
     byId("code").value = "";
@@ -86,8 +90,11 @@ async function request(action) {
         queued = null;
         if (token && next && performance.now() - next.at < 500)
             timer = setTimeout(() => request(next.action), 0);
-        else if (token)
+        else if (token) {
+            if (next?.action.action === "drawTelestrator")
+                status.textContent = "The stroke expired before the desk was ready.";
             timer = setTimeout(() => request(), 500);
+        }
     }
 }
 
@@ -104,6 +111,16 @@ function draw() {
     byId("nextClip").disabled = state.locked || !state.playlistRunning;
     byId("scheduleHeld").disabled = state.locked || !state.scheduleArmed;
     byId("scheduleHeld").textContent = state.scheduleHeld ? "Resume schedule" : "Hold schedule";
+    const canDraw = state.telestratorLive && !state.locked;
+    drawing.setAttribute("aria-disabled", String(!canDraw));
+    byId("drawing-clear").disabled = !canDraw;
+    const drawingMessage = canDraw ? "Watch Program on your return feed. Release to send the stroke."
+        : state.locked ? "The local operator has locked remote controls." : "The operator must take the drawing live.";
+    const drawingStatus = byId("drawing-status");
+    if (drawingStatus.textContent !== drawingMessage)
+        drawingStatus.textContent = drawingMessage;
+    if (!canDraw && stroke)
+        cancelDrawing();
     byId("outputs").textContent = "Record A · " + state.record + "   RTMP · " + state.rtmp + "   SRT · " + state.srt;
     const sources = byId("sources");
     for (const input of state.inputs) {
@@ -125,6 +142,58 @@ function draw() {
     if (midiAccess)
         drawMidiActions();
 }
+
+function cancelDrawing() {
+    stroke = null;
+    drawingContext.clearRect(0, 0, drawing.width, drawing.height);
+}
+
+function addDrawingPoint(event) {
+    const rect = drawing.getBoundingClientRect();
+    const normalize = number => Math.round(Math.max(0, Math.min(1, number)) * 10000) / 10000;
+    const point = [normalize((event.clientX - rect.left) / rect.width), normalize((event.clientY - rect.top) / rect.height)];
+    const previous = stroke.points.at(-1) || point;
+    if (stroke.points.length >= 64)
+        stroke.points = stroke.points.filter((_, index) => index % 2 === 0 || index === stroke.points.length - 1);
+    stroke.points.push(point);
+    drawingContext.strokeStyle = stroke.erase ? "#bdc7be" : stroke.color;
+    drawingContext.lineWidth = stroke.thickness / 2;
+    drawingContext.lineCap = "round";
+    drawingContext.beginPath();
+    drawingContext.moveTo(previous[0] * drawing.width, previous[1] * drawing.height);
+    drawingContext.lineTo(point[0] * drawing.width + 0.01, point[1] * drawing.height);
+    drawingContext.stroke();
+}
+
+drawing.onpointerdown = event => {
+    if (event.button !== 0 || stroke || drawing.getAttribute("aria-disabled") === "true")
+        return;
+    drawing.setPointerCapture(event.pointerId);
+    stroke = { pointer: event.pointerId, points: [], thickness: Number(byId("drawing-width").value),
+        color: byId("drawing-color").value, erase: byId("drawing-erase").checked };
+    addDrawingPoint(event);
+};
+drawing.onpointermove = event => {
+    if (stroke?.pointer === event.pointerId)
+        addDrawingPoint(event);
+};
+drawing.onpointerup = event => {
+    if (stroke?.pointer !== event.pointerId)
+        return;
+    addDrawingPoint(event);
+    const { points, color, thickness, erase } = stroke;
+    cancelDrawing();
+    if (busy && queued) {
+        status.textContent = "The desk is busy. Draw the stroke again.";
+        return;
+    }
+    request({ action: "drawTelestrator", points, color, thickness, erase });
+};
+drawing.onlostpointercapture = event => {
+    if (stroke?.pointer === event.pointerId)
+        cancelDrawing();
+};
+byId("drawing-clear").onclick = () => request({ action: "clearTelestrator" });
 
 function drawMidiActions() {
     const field = byId("midi-action");

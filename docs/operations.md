@@ -297,6 +297,10 @@ Current API: `GET /v1/state` and `POST /v1/action`, with `Authorization: Bearer 
 
 `GET /v1/state` exposes video tally as `videoTally`. Match its keys against the `slot` values in `inputs`. Each active entry provides independent `program` and `preview` booleans. An absent entry has both indicators off.
 
+For remote drawing, the operator at the desk chooses **Take drawing** in the local telestrator. In the authenticated remote panel, open **Telestrator** and watch Program on your return feed. Set color and thickness, then draw within the 16:9 area. Releasing the pointer sends the stroke to Program. Use **Erase** to remove part of a drawing or **Clear drawing** to clear the layer shared by local and remote users. The desk can stop remote drawing by hiding the layer or locking remote controls.
+
+API clients can send `drawTelestrator` to `/v1/action` with `points` containing up to 64 `[x, y]` pairs normalized between 0 and 1, `thickness` between 2 and 80 and a `color` in `#RRGGBB` form. Use `erase: true` for an erasing stroke. Send `clearTelestrator` to clear the layer. Both actions use the same access code as the other controls and require `telestratorLive` in `/v1/state`.
+
 ### Stream Deck with Bitfocus Companion
 
 Run Companion on the LiveForge computer for loopback control. Start the service from **Tools → Remote control…** and copy the displayed address and access code. If Companion runs on another computer, start the LAN HTTPS service and use an address whose certificate Companion trusts.

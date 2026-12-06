@@ -2,6 +2,7 @@
 #include "core/studio.h"
 
 #include <QFile>
+#include <QColor>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -14,6 +15,7 @@
 #include <QSslSocket>
 #include <QTcpSocket>
 #include <QTimer>
+#include <cmath>
 
 namespace {
 constexpr qsizetype maxHeader = 8192;
@@ -259,6 +261,7 @@ QByteArray RemoteControl::state() const
         {"videoTally", QJsonObject::fromVariantMap(studio_.videoTally())},
         {"previewName", studio_.inputName(studio_.preview())}, {"programName", studio_.inputName(studio_.program())},
         {"transitioning", studio_.transitioning()}, {"blackedOut", studio_.blackedOut()},
+        {"telestratorLive", studio_.telestratorLive()},
         {"record", studio_.recordState()}, {"rtmp", studio_.streamState()}, {"srt", studio_.srtState()},
         {"playlistRunning", studio_.playlistRunning()}, {"scheduleArmed", studio_.rundownArmed()},
         {"scheduleHeld", studio_.rundownHeld()}, {"locked", locked_}}).toJson(QJsonDocument::Compact);
@@ -270,6 +273,8 @@ bool RemoteControl::performAction(const QByteArray &body)
         return false;
     const auto command = QJsonDocument::fromJson(body).object();
     const auto action = command.value("action").toString();
+    if (action == "drawTelestrator")
+        return drawTelestrator(command);
     if (action == "preview") {
         if (studio_.transitioning())
             return false;
@@ -297,8 +302,43 @@ bool RemoteControl::performAction(const QByteArray &body)
         studio_.nextPlaylistClip();
     } else if (action == "scheduleHeld" && studio_.rundownArmed() && command.value("enabled").isBool()) {
         studio_.setRundownHeld(command.value("enabled").toBool());
+    } else if (action == "clearTelestrator" && studio_.telestratorLive()) {
+        studio_.clearTelestrator();
     } else {
         return false;
     }
+    return true;
+}
+
+bool RemoteControl::drawTelestrator(const QJsonObject &command)
+{
+    const auto points = command.value("points").toArray();
+    const auto thickness = command.value("thickness").toDouble();
+    const auto eraseValue = command.value("erase");
+    const bool erase = eraseValue.toBool();
+    const auto colorName = command.value("color").toString();
+    const QColor color = erase ? QColor(Qt::black) : QColor(colorName);
+    if (!studio_.telestratorLive() || points.isEmpty() || points.size() > 64
+        || !std::isfinite(thickness) || thickness < 2 || thickness > 80
+        || (!eraseValue.isUndefined() && !eraseValue.isBool())
+        || (!erase && (colorName.size() != 7 || !colorName.startsWith('#') || !color.isValid())))
+        return false;
+
+    QList<QPointF> stroke;
+    stroke.reserve(points.size());
+    for (const auto &value : points) {
+        const auto pair = value.toArray();
+        if (pair.size() != 2)
+            return false;
+        const auto x = pair.at(0).toDouble(-1);
+        const auto y = pair.at(1).toDouble(-1);
+        if (!std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1)
+            return false;
+        stroke.append(QPointF(x, y));
+    }
+    if (stroke.size() == 1)
+        studio_.drawTelestratorStroke(stroke.front(), stroke.front(), thickness, color, erase);
+    for (qsizetype i = 1; i < stroke.size(); ++i)
+        studio_.drawTelestratorStroke(stroke.at(i - 1), stroke.at(i), thickness, color, erase);
     return true;
 }
