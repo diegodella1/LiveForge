@@ -1585,6 +1585,8 @@ ApplicationWindow {
                         onTriggered: remoteDialog.open()
                     }
                     InputChoice { text: "Keyboard shortcuts…"; onTriggered: keyboardDialog.open() }
+                    InputChoice { text: "Import studio profile…"; onTriggered: importStudioProfile.open() }
+                    InputChoice { text: "Export studio profile…"; onTriggered: exportStudioProfile.open() }
                     InputChoice { text: "System check…"; onTriggered: systemCheckDialog.open() }
                     InputChoice { text: "Prepare production…"; onTriggered: productionCheck.open() }
                 }
@@ -2527,6 +2529,42 @@ ApplicationWindow {
         onAccepted: {
             const folder = selectedFolder
             window.replaceProject(() => studio.openPortableProject(folder))
+        }
+    }
+    FileDialog {
+        id: importStudioProfile
+        title: "Import camera, audio monitor and shortcut settings"
+        nameFilters: ["LiveForge studio profile (*.lfprofile)"]
+        onAccepted: {
+            const result = keyboardBindings.readStudioProfile(selectedFile)
+            studioProfileResult.message = result || "Studio profile imported."
+            studioProfileResult.open()
+        }
+    }
+    FileDialog {
+        id: exportStudioProfile
+        title: "Export camera, audio monitor and shortcut settings"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["LiveForge studio profile (*.lfprofile)"]
+        defaultSuffix: "lfprofile"
+        onAccepted: {
+            const result = keyboardBindings.writeStudioProfile(selectedFile)
+            studioProfileResult.message = result || "Studio profile saved."
+            studioProfileResult.open()
+        }
+    }
+    Dialog {
+        id: studioProfileResult
+        anchors.centerIn: parent
+        width: Math.min(560, window.width - 48)
+        title: "Studio profile"
+        modal: true
+        standardButtons: Dialog.Close
+        property string message: ""
+        contentItem: Label {
+            text: studioProfileResult.message
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
         }
     }
     FolderDialog {

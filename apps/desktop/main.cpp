@@ -13,6 +13,7 @@
 #include <QBackingStore>
 #include <QScreen>
 #include <QCryptographicHash>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
@@ -329,6 +330,60 @@ static bool waitFor(const auto &condition, int timeout)
     return condition();
 }
 
+static bool probeStudioProfile(Studio &studio)
+{
+    QTemporaryDir dir;
+    if (!dir.isValid())
+        return false;
+    const auto path = dir.filePath("studio.lfprofile");
+    const auto url = QUrl::fromLocalFile(path);
+    KeyboardBindings bindings(studio);
+    if (!bindings.assign(2, Qt::Key_F9, Qt::NoModifier).isEmpty()
+        || !bindings.writeStudioProfile(url).isEmpty() || !bindings.restoreDefaults().isEmpty()
+        || !bindings.readStudioProfile(url).isEmpty())
+        return false;
+    const auto configured = bindings.actions();
+    if (configured[2].toMap().value("sequence").toString() != "F9")
+        return false;
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    auto profile = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    auto write = [&] {
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return false;
+        const auto bytes = QJsonDocument(profile).toJson();
+        const bool written = file.write(bytes) == bytes.size() && file.flush();
+        file.close();
+        return written;
+    };
+    const auto originalAssignments = studio.cameraAssignments();
+    auto cameras = profile.value("cameras").toArray();
+    auto unavailable = cameras[0].toObject();
+    unavailable.insert("videoId", "fixture:unavailable-camera");
+    unavailable.insert("videoName", "Fixture missing camera");
+    cameras[0] = unavailable;
+    profile.insert("cameras", cameras);
+    profile.insert("monitor", QJsonObject{{"id", "fixture:unavailable-monitor"}, {"name", "Fixture missing monitor"}});
+    profile.insert("shortcuts", QJsonObject{{"fade", "F10"}});
+    profile.insert("version", 999);
+    if (!write() || bindings.readStudioProfile(url).isEmpty() || bindings.actions() != configured
+        || studio.cameraAssignments() != originalAssignments)
+        return false;
+
+    profile.insert("version", 1);
+    if (!write())
+        return false;
+    const auto issue = bindings.readStudioProfile(url);
+    const auto restored = bindings.actions();
+    return issue.contains("Fixture missing camera") && issue.contains("Fixture missing monitor")
+        && studio.cameraAssignments()[0].toMap().value("videoId").toString() == "fixture:unavailable-camera"
+        && restored[1].toMap().value("sequence").toString() == "F10"
+        && restored[2].toMap().value("sequence").toString().isEmpty();
+}
+
 static bool probePortableProject(Studio &studio)
 {
     QTemporaryDir workspace;
@@ -347,12 +402,13 @@ static bool probePortableProject(Studio &studio)
     const auto originalProject = studio.projectName();
     if (studio.portableProjectAssets().size() != 2)
         return false;
+    studio.setRundownArmed(true);
     studio.exportPortableProject(local(directory.absolutePath()), {included});
     QStringList packages;
     if (!waitFor([&] {
             packages = directory.entryList({QStringLiteral("LiveForge-Project-*")}, QDir::Dirs | QDir::NoDotAndDotDot);
             return packages.size() == 1;
-        }, 5000) || studio.projectName() != originalProject
+        }, 5000) || studio.projectName() != originalProject || !studio.rundownArmed()
         || !directory.rename(packages.first(), QStringLiteral("relocated")))
         return false;
 
@@ -364,9 +420,10 @@ static bool probePortableProject(Studio &studio)
     const auto manifest = QJsonDocument::fromJson(manifestFile.readAll()).object();
     const auto projectBytes = portableProject.readAll();
     portableProject.close();
+    const auto armed = QJsonDocument::fromJson(projectBytes).object().value("rundown").toObject().value("armed");
     const auto assets = manifest.value("assets").toArray();
     if (assets.size() != 1 || manifest.value("omittedAssets").toArray().size() != 2
-        || projectBytes.contains("fixture-private") || projectBytes.contains("example.invalid"))
+        || armed != QJsonValue(false) || projectBytes.contains("fixture-private") || projectBytes.contains("example.invalid"))
         return false;
     const auto copied = assets.first().toObject();
     QFile bundledAsset(relocated.filePath(copied.value("path").toString()));
@@ -1721,7 +1778,7 @@ int main(int argc, char **argv)
     }
 
     std::optional<QTemporaryDir> fixtureSettings;
-    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest)) {
+    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || parser.isSet(projectHistory)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -2385,6 +2442,11 @@ int main(int argc, char **argv)
             return 22;
         }
         std::fprintf(stderr, "Portable project export, selection, redaction and relocation: PASS\n");
+        if (!probeStudioProfile(studio)) {
+            std::fprintf(stderr, "Studio profile round trip, migration and missing devices: FAIL\n");
+            return 22;
+        }
+        std::fprintf(stderr, "Studio profile round trip, migration and missing devices: PASS\n");
         return 0;
     }
     if (parser.isSet(missingCameraProject)) {
@@ -3217,7 +3279,7 @@ int main(int argc, char **argv)
     }
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     qmlRegisterType<VideoMonitor>("LiveForge", 1, 0, "VideoMonitor");
-    KeyboardBindings keyboard;
+    KeyboardBindings keyboard(studio);
     RemoteControl remote(studio);
     QQmlApplicationEngine engine;
 #if defined(Q_OS_WIN)

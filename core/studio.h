@@ -345,6 +345,9 @@ public:
     Q_INVOKABLE void stopPlaylist();
     Q_INVOKABLE QStringList cameras();
     Q_INVOKABLE QStringList cameraAudioDevices();
+    QVariantList cameraAssignments() const;
+    QString cameraAssignmentsIssue(const QVariantList &assignments);
+    QStringList restoreCameraAssignments(const QVariantList &assignments);
     Q_INVOKABLE bool assignCameraAudio(int slot, int device);
     unsigned cameraAudioBuffers(int slot) const { return camera_.at(slot).soundBuffers.load(std::memory_order_relaxed); }
     Q_INVOKABLE bool loadCamera(int index, int slot = 0);
@@ -417,6 +420,9 @@ public:
     Q_INVOKABLE void setMonitorVolume(double gain);
     Q_INVOKABLE QStringList monitorOutputs();
     Q_INVOKABLE void selectMonitorOutput(int index);
+    QVariantMap monitorDeviceAssignment() const;
+    QString monitorDeviceAssignmentIssue(const QVariantMap &assignment) const;
+    QString restoreMonitorDeviceAssignment(const QVariantMap &assignment);
     Q_INVOKABLE QStringList guestReturnOutputs();
     Q_INVOKABLE void startGuestReturn(int route, int exclude, int device);
     Q_INVOKABLE void stopGuestReturn(int route);

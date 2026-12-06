@@ -317,6 +317,31 @@ QString gstDeviceLabel(GstDevice *device)
     return label;
 }
 
+QString gstDeviceId(GstDevice *device)
+{
+    auto *properties = gst_device_get_properties(device);
+    if (!properties)
+        return gstDeviceLabel(device);
+    auto *description = gst_structure_to_string(properties);
+    const QString identifier = QString::fromUtf8(description);
+    g_free(description);
+    gst_structure_free(properties);
+    return identifier;
+}
+
+int listedDeviceIndex(const QList<GstDevice *> &devices, const QString &id)
+{
+    int found = -1;
+    for (int index = 0; index < devices.size(); ++index) {
+        if (gstDeviceId(devices[index]) != id)
+            continue;
+        if (found >= 0)
+            return -1;
+        found = index;
+    }
+    return found;
+}
+
 QStringList audioDeviceLabels(const char *deviceClass, QList<GstDevice *> &devices, const QString &defaultOption)
 {
     for (auto *device : devices)
@@ -2593,6 +2618,36 @@ void Studio::selectMonitorOutput(int index)
     emit monitorChanged();
 }
 
+QVariantMap Studio::monitorDeviceAssignment() const
+{
+    return {{"id", monitorOutput_ ? gstDeviceId(monitorOutput_) : QString{}}, {"name", monitorOutputName_}};
+}
+
+QString Studio::monitorDeviceAssignmentIssue(const QVariantMap &assignment) const
+{
+    if (monitor_ && assignment != monitorDeviceAssignment())
+        return tr("Stop audio monitoring before changing its output in a studio profile.");
+    return {};
+}
+
+QString Studio::restoreMonitorDeviceAssignment(const QVariantMap &assignment)
+{
+    if (monitorDeviceAssignment() == assignment)
+        return {};
+    const auto id = assignment.value("id").toString();
+    const auto name = assignment.value("name").toString();
+    if (id.isEmpty() && name.isEmpty()) {
+        selectMonitorOutput(0);
+        return {};
+    }
+    monitorOutputs();
+    const int index = id.isEmpty() ? -1 : listedDeviceIndex(monitorOutputs_, id);
+    if (index < 0)
+        return tr("Monitor output is unavailable: %1").arg(name);
+    selectMonitorOutput(index + 1);
+    return {};
+}
+
 QStringList Studio::busOutputDevices()
 {
     return audioDeviceLabels("Audio/Sink", busDevices_, {}).mid(1);
@@ -3892,17 +3947,6 @@ QString cameraKey(GstDevice *device)
     return key;
 }
 
-QString cameraAudioId(GstDevice *device, const QString &fallback)
-{
-    auto *properties = gst_device_get_properties(device);
-    if (!properties)
-        return fallback;
-    auto *description = gst_structure_to_string(properties);
-    const QString identifier = QString::fromUtf8(description);
-    g_free(description);
-    gst_structure_free(properties);
-    return identifier;
-}
 }
 
 QStringList Studio::cameras()
@@ -3940,6 +3984,70 @@ QVariantList Studio::cameraInputs() const
     return result;
 }
 
+QVariantList Studio::cameraAssignments() const
+{
+    QVariantList assignments;
+    for (const auto &camera : camera_) {
+        assignments.append(QVariantMap{{"videoId", camera.key}, {"videoName", camera.name},
+                                       {"audioId", camera.soundId}, {"audioName", camera.soundName}});
+    }
+    return assignments;
+}
+
+QString Studio::cameraAssignmentsIssue(const QVariantList &assignments)
+{
+    if (assignments.size() != qsizetype(camera_.size()))
+        return tr("The profile must include both camera slots.");
+    const auto first = assignments[0].toMap();
+    const auto second = assignments[1].toMap();
+    for (const auto &field : {QStringLiteral("videoId"), QStringLiteral("audioId")}) {
+        if (!first.value(field).toString().isEmpty() && first.value(field) == second.value(field))
+            return tr("A device is assigned to both camera slots.");
+    }
+    const auto current = cameraAssignments();
+    for (int slot = 0; slot < int(camera_.size()); ++slot) {
+        if (current[slot] != assignments[slot] && !checkCameraEdit(slot))
+            return tr("Take the affected cameras off Program and stop their ISO recordings before importing.");
+    }
+    return {};
+}
+
+QStringList Studio::restoreCameraAssignments(const QVariantList &assignments)
+{
+    const auto current = cameraAssignments();
+    for (int slot = 0; slot < int(camera_.size()); ++slot) {
+        const auto before = current[slot].toMap();
+        const auto saved = assignments[slot].toMap();
+        if (before.value("videoId") != saved.value("videoId") || before.value("videoName") != saved.value("videoName")) {
+            clearCamera(slot);
+            camera_[slot].key = saved.value("videoId").toString();
+            camera_[slot].name = saved.value("videoName").toString();
+        } else if (before.value("audioId") != saved.value("audioId")) {
+            stopCameraAudio(slot);
+        }
+    }
+    retryCameraConnections(true);
+
+    cameraAudioDevices();
+    QStringList issues;
+    for (int slot = 0; slot < int(camera_.size()); ++slot) {
+        const auto saved = assignments[slot].toMap();
+        const auto videoName = saved.value("videoName").toString();
+        if (!videoName.isEmpty() && !camera_[slot].pipeline)
+            issues.append(tr("Camera %1 is unavailable: %2").arg(slot + 1).arg(videoName));
+        const auto audioId = saved.value("audioId").toString();
+        if (audioId.isEmpty() || audioId == camera_[slot].soundId)
+            continue;
+        const int index = camera_[slot].pipeline ? listedDeviceIndex(audioDevices_, audioId) : -1;
+        if (index >= 0)
+            assignCameraAudio(slot, index + 1);
+        if (audioId != camera_[slot].soundId)
+            issues.append(tr("Camera %1 audio needs to be assigned: %2").arg(slot + 1).arg(saved.value("audioName").toString()));
+    }
+    emit cameraInputsChanged();
+    return issues;
+}
+
 bool Studio::assignCameraAudio(int slot, int device)
 {
     if (!pipeline_ || slot < 0 || slot >= int(camera_.size()) || device < 0 || device > audioDevices_.size())
@@ -3954,10 +4062,8 @@ bool Studio::assignCameraAudio(int slot, int device)
         return false;
     }
     auto *selected = audioDevices_[device - 1];
-    auto *label = gst_device_get_display_name(selected);
-    const QString name = QString::fromUtf8(label);
-    g_free(label);
-    const auto id = cameraAudioId(selected, name);
+    const auto name = gstDeviceLabel(selected);
+    const auto id = gstDeviceId(selected);
     if (camera.sound && camera.soundId == id)
         return true;
     if (camera_[1 - slot].sound && camera_[1 - slot].soundId == id) {
