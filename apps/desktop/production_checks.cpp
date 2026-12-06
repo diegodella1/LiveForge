@@ -203,11 +203,13 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     std::array<QColor, 8> lastColors;
     std::array<int, 4> markerPositions{-1, -1, -1, -1};
     bool observeProgram = false;
+    int sampledFrames = 0;
     const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &image) {
             if (program != observeProgram || image.isNull() || (sampled.isValid() && !sampled.hasExpired(125)))
                 return;
             sampled.start();
+            ++sampledFrames;
             const auto pixel = [&](int x, int y) {
                 return image.pixelColor(x * image.width() / 640, y * image.height() / 360);
             };
@@ -257,12 +259,16 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         QVariantList motionAge;
         for (const auto &timer : motion)
             motionAge.append(timer.isValid() ? timer.elapsed() : -1);
-        qInfo().noquote() << stage << "tile colors" << actual << "color age (ms)" << (visible.isValid() ? visible.elapsed() : -1)
+        qInfo().noquote() << stage << "sampled frames" << sampledFrames << "last frame age (ms)"
+            << (sampled.isValid() ? sampled.elapsed() : -1) << "tile colors" << actual
+            << "color age (ms)" << (visible.isValid() ? visible.elapsed() : -1)
+            << "browser marker positions" << markerPositions[0] << markerPositions[1]
+            << markerPositions[2] << markerPositions[3]
             << "browser motion ages (ms)" << motionAge << "recorders" << studio.recordState() << studio.backupRecordState()
             << "RTMP" << studio.streamState() << studio.rtmpDestinations().value(1).toMap().value("state").toString()
             << "SRT" << studio.srtState() << studio.notice();
     };
-    if (!wait(pictureReady, 35000)) {
+    if (!wait([&] { return visible.isValid(); }, 25000)) {
         logStatus("Production Preview picture did not start");
         for (const auto &source : studio.mediaInputs()) {
             const auto input = source.toMap();
@@ -272,7 +278,10 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         QObject::disconnect(picture);
         return false;
     }
+    logStatus("Production sources visible in Preview");
     observeProgram = true;
+    sampledFrames = 0;
+    sampled.invalidate();
     visible.invalidate();
     for (auto &timer : motion)
         timer.invalidate();
