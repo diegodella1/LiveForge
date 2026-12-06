@@ -15,21 +15,24 @@ from verify_input_audio import levels
 
 PRODUCTION_STARTUP_SECONDS = 15
 PRODUCTION_TAIL_SECONDS = 16
-SMOKE_LIMIT_SECONDS = 7200
+PRODUCTION_MAX_OVERLAP_SECONDS = 8 * 3600
 
 
-def production_sources(directory, seconds):
+def production_sources(directory, seconds, fps):
     paths = []
     for color, frequency in (("magenta", 750), ("blue", 1250)):
         path = directory / f"{color}.mp4"
-        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=640x360:r=30",
+        template = directory / f"{color}-template.mp4"
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=640x360:r={fps}",
             "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000",
-            "-t", str(seconds), "-c:v", "libx264", "-c:a", "aac", str(path))
+            "-t", "8", "-c:v", "libx264", "-c:a", "aac", str(template))
+        run("ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", str(template),
+            "-t", str(seconds), "-c", "copy", str(path))
         paths.append(path)
     return paths
 
 
-def report_recorders(directory, secondary_hd, overlap_seconds):
+def report_recorders(directory, secondary_hd, overlap_seconds, fps):
     report = {}
     clocks = set()
     for name in ("session", "backup", "clip-iso", "library-iso"):
@@ -38,6 +41,7 @@ def report_recorders(directory, secondary_hd, overlap_seconds):
         clocks.add(metadata["clock_id"])
         video_info = metadata["video"]
         assert video_info["height"] == (720 if secondary_hd and name != "session" else 1080), metadata
+        assert video_info["fps"] == fps, metadata
         recorded_frames, video_seconds = 0, 0.0
         for segment in metadata["segments"]:
             probe = json.loads(run(
@@ -52,6 +56,7 @@ def report_recorders(directory, secondary_hd, overlap_seconds):
         assert video_seconds >= overlap_seconds and 0 < recorded_frames <= video_info["encoded_frames"], (name, metadata)
         report[name] = {"height": video_info["height"], "video_seconds": round(video_seconds, 3),
                         "recorded_frames": recorded_frames, "fps": round(recorded_frames / video_seconds, 2),
+                        "nominal_fps": fps,
                         "estimated_missing_frames": video_info["estimated_missing_frames"]}
         if "video_tail_gap_ns" in metadata:
             report[name]["video_tail_gap_ms"] = round(metadata["video_tail_gap_ns"] / 1e6, 1)
@@ -60,7 +65,7 @@ def report_recorders(directory, secondary_hd, overlap_seconds):
     print(json.dumps(report, indent=2))
 
 
-def verify_srt_listener(binary, directory, env):
+def verify_srt_listener(binary, directory, env, fps):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -68,8 +73,9 @@ def verify_srt_listener(binary, directory, env):
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=1250:sample_rate=48000",
         "-t", "35", str(tone))
     status = directory / "srt-listener.out"
+    rate_options = ["--video-rate", str(fps)] if fps != 30 else []
     with status.open("w") as stdout, (directory / "srt-listener.log").open("w") as stderr, subprocess.Popen(
-        [str(binary.resolve()), "--srt-listener-test", str(port), "--record", str(directory / "listener-program.mkv"),
+        [str(binary.resolve()), *rate_options, "--srt-listener-test", str(port), "--record", str(directory / "listener-program.mkv"),
          "--bank-file", str(tone)],
         env=env, stdout=stdout, stderr=stderr,
     ) as sender:
@@ -98,16 +104,17 @@ def verify_srt_listener(binary, directory, env):
                 sender.kill()
     metadata = json.loads((directory / "listener-program.timeline.json").read_text())
     assert metadata["state"] == "closed" and metadata["video"]["encoded_frames"] > 250, metadata
+    assert metadata["video"]["fps"] == fps, metadata
     program, auxiliary = levels(directory / "listener-program-00000.mkv", 1.0, (440, 1250))
     assert program > 500 and auxiliary < program * 0.05, (program, auxiliary)
     print("PASS SRT Aux 7 is isolated from Program across two successive callers")
 
 
-def verify(binary, directory, with_srt=False, production=False, secondary_hd=False, overlap_seconds=5):
+def verify(binary, directory, with_srt=False, production=False, secondary_hd=False, overlap_seconds=5, fps=30):
     directory.mkdir(parents=True, exist_ok=False)
     if production:
         startup_seconds = PRODUCTION_STARTUP_SECONDS
-        smoke_seconds = min(overlap_seconds + startup_seconds + PRODUCTION_TAIL_SECONDS, SMOKE_LIMIT_SECONDS)
+        smoke_seconds = overlap_seconds + startup_seconds + PRODUCTION_TAIL_SECONDS
         # Leave time to close the recorders after the SRT capture finishes.
         capture_seconds = min(overlap_seconds + startup_seconds, smoke_seconds - 9)
         completion_seconds = startup_seconds + PRODUCTION_TAIL_SECONDS + 10
@@ -125,8 +132,9 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
     srt_options = []
     recorder_options = []
     additional_recorders = ("backup", "clip-iso", "library-iso") if production else ()
+    recorders = ("session", *additional_recorders) if production else ()
     if production:
-        clip, library = production_sources(directory, smoke_seconds - 2)
+        clip, library = production_sources(directory, smoke_seconds - 2, fps)
         recorder_options = [
             "--clip", str(clip), "--bank-file", str(library), "--iso-audio",
             "--record-backup", str(directory / "backup.mkv"),
@@ -160,18 +168,23 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
         ], stderr=log))
         try:
             time.sleep(0.5)
+            rate_options = ["--video-rate", str(fps)] if fps != 30 else []
             with subprocess.Popen([
-                str(binary.resolve()), "--smoke", str(smoke_seconds), "--record", str(directory / "session.mkv"),
+                str(binary.resolve()), *rate_options, "--smoke", str(smoke_seconds), "--record", str(directory / "session.mkv"),
                 "--local-rtmp", endpoint, "--expect-stream-loss", *srt_options, *recorder_options,
             ], env=env) as sender:
                 try:
                     deadline = time.monotonic() + startup_seconds
-                    def branches_active():
-                        for name in additional_recorders:
+                    def active_recordings():
+                        paths = {}
+                        for name in recorders:
                             manifest = directory / f"{name}.timeline.json"
-                            if not manifest.exists() or json.loads(manifest.read_text())["state"] != "recording":
-                                return False
-                        return True
+                            if not manifest.exists():
+                                continue
+                            state = json.loads(manifest.read_text())
+                            if state["state"] == "recording" and state["segments"]:
+                                paths[name] = directory / state["segments"][-1]["file"]
+                        return paths
 
                     def stream_active(path, minimum=20_000):
                         return path.exists() and path.stat().st_size >= minimum
@@ -180,7 +193,8 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
                         waiting_for = []
                         if not stream_active(received):
                             waiting_for.append("RTMP media")
-                        if not branches_active():
+                        recordings = active_recordings()
+                        if len(recordings) != len(recorders):
                             waiting_for.append("recorder startup")
                         if production and not stream_active(srt_capture, 188):
                             waiting_for.append("SRT media")
@@ -192,10 +206,22 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
                         time.sleep(0.1)
                     if production:
                         deadline = time.monotonic() + overlap_seconds
+                        progress = {}
                         while time.monotonic() < deadline:
-                            if (not branches_active() or srt_receiver.poll() is not None
+                            recordings = active_recordings()
+                            if (len(recordings) != len(recorders) or srt_receiver.poll() is not None
                                     or receiver.poll() is not None or sender.poll() is not None):
                                 raise RuntimeError("The production outputs did not remain active together")
+                            now = time.monotonic()
+                            for name, path in {**recordings, "RTMP": received, "SRT": srt_capture}.items():
+                                size = path.stat().st_size if path.exists() else 0
+                                previous, changed = progress.get(name, (None, now))
+                                position = (path, size)
+                                if position != previous:
+                                    changed = now
+                                elif now - changed > 10:
+                                    raise RuntimeError(f"{name} stopped writing media during the overlap")
+                                progress[name] = position, changed
                             time.sleep(0.2)
                     receiver.terminate()
                     receiver.wait(timeout=4)
@@ -220,9 +246,9 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
         assert {track["codec_name"] for track in tracks} == {"h264", "aac"}, tracks
         run("ffmpeg", "-v", "error", "-i", str(srt_capture), "-f", "null", "-")
         print("PASS concurrent SRT H.264/AAC and RTMP disconnect with local recording")
-        verify_srt_listener(binary, directory, env)
+        verify_srt_listener(binary, directory, env, fps)
     if production:
-        report_recorders(directory, secondary_hd, overlap_seconds)
+        report_recorders(directory, secondary_hd, overlap_seconds, fps)
     print(f"PASS loopback received {received.stat().st_size} bytes; recording finalized after disconnect")
 
 
@@ -236,11 +262,11 @@ if __name__ == "__main__":
     parser.add_argument("--secondary-hd", action="store_true", help="Use 720p for Recorder B and the two ISOs.")
     parser.add_argument("--overlap-seconds", type=int, default=5,
                         help="Seconds all six production outputs must run together.")
+    parser.add_argument("--video-rate", type=int, choices=(30, 60), default=30)
     args = parser.parse_args()
-    if (args.secondary_hd or args.overlap_seconds != 5) and not args.production:
-        parser.error("--secondary-hd and --overlap-seconds require --production")
-    max_overlap_seconds = SMOKE_LIMIT_SECONDS - PRODUCTION_TAIL_SECONDS
-    if not 5 <= args.overlap_seconds <= max_overlap_seconds:
-        parser.error(f"Overlap must be between 5 and {max_overlap_seconds} seconds")
+    if (args.secondary_hd or args.overlap_seconds != 5 or args.video_rate != 30) and not args.production:
+        parser.error("--secondary-hd, --overlap-seconds and a non-default video rate require --production")
+    if not 5 <= args.overlap_seconds <= PRODUCTION_MAX_OVERLAP_SECONDS:
+        parser.error(f"Overlap must be between 5 and {PRODUCTION_MAX_OVERLAP_SECONDS} seconds")
     verify(args.binary, args.directory.resolve(), args.with_srt, args.production,
-           args.secondary_hd, args.overlap_seconds)
+           args.secondary_hd, args.overlap_seconds, args.video_rate)

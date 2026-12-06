@@ -2124,7 +2124,8 @@ int main(int argc, char **argv)
         const bool overlapping = parser.isSet(overlappingOutputs);
         bool valid = false;
         const int seconds = parser.value(smoke).toInt(&valid);
-        if (!valid || seconds < 4 || (overlapping && seconds < 20) || seconds > 7200 || !parser.isSet(recording)
+        const int maxSeconds = overlapping ? 8 * 3600 + 60 : 7200;
+        if (!valid || seconds < 4 || (overlapping && seconds < 20) || seconds > maxSeconds || !parser.isSet(recording)
             || !studio.notice().isEmpty())
             return 2;
         const int stopMs = seconds * 1000;

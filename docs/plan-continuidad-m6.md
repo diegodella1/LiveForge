@@ -22,6 +22,8 @@ En los primeros ocho segundos del ensayo Base local de 15 s, los dos marcadores 
 
 El modo de arranque `--video-rate 60` configura el reloj de las escenas, Program, los codificadores compartidos y la grabación ISO a 60 fps. El modo predeterminado es 30 fps. El banco sintético de CI puede seleccionar 60 fps para medir la cadencia observada, pérdidas y desfase A/V en Program e ISO. La aceptación de Production requiere además ocho entradas activas, cuatro fuentes HTML, dos grabadores y tres destinos durante ocho horas.
 
+El ensayo de salidas existente admite hasta ocho horas de superposición. Verifica el avance de dos grabaciones de Program, dos ISO, RTMP y SRT, y desconecta RTMP antes de cerrar los archivos. Usa clips de prueba remultiplexados para preparar la entrada prolongada y registra la cadencia por grabador. El workflow puede ejecutar este ensayo con `workload=outputs` y `video_rate=60`. Sigue pendiente calificar la carga completa de Production.
+
 ## Registro de validación
 
 En la base `f74b71b`, la prueba aislada de escenas anidadas dio resultados intermitentes en Omarchy. Aparecieron ambos recuadros tras reabrir el proyecto, pero algunas tomas perdieron varios segundos de video al cierre y el audio entró tarde. El chequeo ahora mide el tono en el mismo instante de la grabación que los píxeles. El comando sigue siendo `python tools/verify_scene.py <binario> <directorio-nuevo> --nested-only`.
