@@ -1,5 +1,9 @@
 # Development validation
 
+## Recording storage and fault isolation
+
+The clean Ubuntu and Windows installers from `a1350db` ran the storage write probe and passed the cleanup check. The Ubuntu runner measured 182.42 MiB/s for the temporary 16 MiB sample. The Ubuntu package also returned an error for an absent directory in a separate container probe and left that path absent. Windows CI passed the two-recorder test, including continued 1080p video and audio on Recorder A after Recorder B could not open its destination. [Ubuntu installer log](https://github.com/diegodella1/LiveForge/actions/runs/47586107905/job/145881386790) [Windows recorder log](https://github.com/diegodella1/LiveForge/actions/runs/47586107905/job/145881386532) [Windows installer log](https://github.com/diegodella1/LiveForge/actions/runs/47586107905/job/145884669589)
+
 ## ISO continuity, Multiview and safe areas
 
 On `5b87e5f`, CI passed the ISO probe on Ubuntu and Windows, including source audio and the common Program/ISO timeline after Take. Ubuntu also passed the input desktop and Multiview probe. The remaining Ubuntu source failure was a 100-second native stinger timeout. The remaining Windows failure was the Aux 7 level in the PCM device probe. The installer checks passed on both runners. [CI run and installer artifacts](https://github.com/diegodella1/LiveForge/actions/runs/47578411125)
