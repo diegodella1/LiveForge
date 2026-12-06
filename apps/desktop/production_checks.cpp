@@ -167,6 +167,14 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             return false;
         }
     }
+    if (!wait([&] {
+        return std::all_of(graphics.cbegin(), graphics.cend(), [&](int slot) {
+            return !studio.browserFrame(slot).isNull();
+        });
+    }, 20000)) {
+        qWarning() << "Production browser sources did not deliver their first frames" << studio.mediaInputs();
+        return false;
+    }
     studio.editScene(0);
     studio.configureScene(1, -1, 50, 0, 0, 100);
     const int productionScene = studio.sceneEditorSlot();
