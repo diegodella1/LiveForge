@@ -94,7 +94,11 @@ def verify(binary, directory, seconds):
                 command += ["--bank-file", str(video)]
             for page in pages:
                 command += ["--browser-source", str(page)]
-            run(*command, env=env, timeout=seconds + 65, stdout=app_log, stderr=app_log)
+            try:
+                run(*command, env=env, timeout=seconds + 65, stdout=app_log, stderr=app_log)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                print((directory / "liveforge.log").read_text(encoding="utf-8", errors="replace"), end="", flush=True)
+                raise
             assert receiver.wait(timeout=10) == 0, "RTMP receiver did not finalize"
         finally:
             if receiver.poll() is None:

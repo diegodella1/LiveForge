@@ -7,7 +7,7 @@ on:
         description: Synthetic recording duration in minutes
         type: choice
         default: '30'
-        options: ['30', '120']
+        options: ['1', '30', '120']
       workload:
         description: Program/ISO pulse comparison or four-source Base workload
         type: choice
@@ -40,15 +40,27 @@ jobs:
       - name: Compare synthetic pulses
         if: ${{ inputs.workload != 'base' }}
         env:
-          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || '1800' }}
+          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
         run: |
           set -o pipefail
           python3 tools/verify_sync.py build/liveforge build/sustained-sync \
             --seconds "$RECORDING_SECONDS" --period 30 --compare-iso 2>&1 | tee build/sustained-sync.log
+      - name: Check Chromium startup for the Base workload
+        if: ${{ inputs.workload == 'base' }}
+        run: |
+          browser=$(command -v chromium || command -v google-chrome || command -v msedge || command -v chrome)
+          profile=$(mktemp -d)
+          trap 'rm -rf "$profile"' EXIT
+          {
+            readlink -f "$browser"
+            "$browser" --version
+            timeout 20s "$browser" --headless --disable-background-networking --no-first-run \
+              --user-data-dir="$profile" --dump-dom about:blank
+          } > build/base-browser.log 2>&1 || { cat build/base-browser.log; exit 1; }
       - name: Record and stream the Base workload
         if: ${{ inputs.workload == 'base' }}
         env:
-          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || '1800' }}
+          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
         run: |
           set -o pipefail
           lscpu > build/base-cpu.txt
@@ -60,6 +72,7 @@ jobs:
           name: base-profile-report
           path: |
             build/base-cpu.txt
+            build/base-browser.log
             build/base-profile.log
             build/base-profile/*.log
             build/base-profile/*.json

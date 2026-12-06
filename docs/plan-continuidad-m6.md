@@ -10,6 +10,8 @@ El reanálisis del banco sintético de dos horas anterior al ajuste de ISO empar
 
 `tools/verify_base_profile.py` reúne dos videos, dos fuentes HTML, una grabación de Program y un receptor RTMP. El ensayo de 15 s en Omarchy con cuatro CPU disponibles verificó las cuatro fuentes en ambos archivos y midió 16,09 fps en Program y 16,03 fps en RTMP sobre el perfil nominal 1080p30. Program estimó 217 cuadros faltantes. El informe local está en `build/local/m6-base-profile-preflight-report/base-report.json`. La corrida prolongada y la cadencia del perfil Base siguen abiertas.
 
+El primer intento de dos horas en Ubuntu CI se detuvo antes de grabar al cerrarse un navegador. La configuración de CI incorpora una prueba de arranque de Chromium con una página vacía y una corrida corta de un minuto. La corrida local de dos horas queda en cola tras el reanálisis de ISO. [Evidencia del arranque fallido](https://github.com/diegodella1/LiveForge/actions/runs/47601042223/artifacts/15966523050)
+
 ## Registro de validación
 
 En la base `f74b71b`, la prueba aislada de escenas anidadas dio resultados intermitentes en Omarchy. Aparecieron ambos recuadros tras reabrir el proyecto, pero algunas tomas perdieron varios segundos de video al cierre y el audio entró tarde. El chequeo ahora mide el tono en el mismo instante de la grabación que los píxeles. El comando sigue siendo `python tools/verify_scene.py <binario> <directorio-nuevo> --nested-only`.
