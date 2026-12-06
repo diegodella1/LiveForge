@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 
 from verify_av import run
 from verify_input_audio import levels
@@ -54,11 +55,12 @@ def stop(process):
         process.wait(timeout=5)
 
 
-def verify(binary, directory, protocol, rtmp_server_module, rtmp_service):
+def verify(binary, directory, protocol, rtmp_server_module, mediamtx):
     directory.mkdir(parents=True, exist_ok=False)
     tones = {"magenta": 750, "cyan": 1200}
     fixture = {}
-    if protocol != "rtsp":
+    standalone_rtsp = protocol == "rtsp" and not mediamtx
+    if not standalone_rtsp:
         for color, frequency in tones.items():
             fixture[color] = directory / f"{color}.ts"
             run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=640x360:rate=30",
@@ -84,16 +86,18 @@ def verify(binary, directory, protocol, rtmp_server_module, rtmp_service):
     with ExitStack() as cleanup:
         if rtmp_server_module:
             service = cleanup.enter_context(receiver(port, directory / "ingest.flv", rtmp_server_module))
-        elif rtmp_service:
+        elif mediamtx:
             config = directory / "ingest.yml"
             config.write_text(json.dumps({
-                "rtmpAddress": f"127.0.0.1:{port}", "rtsp": False, "hls": False,
-                "webrtc": False, "srt": False, "paths": {"live/source": {"source": "publisher"}},
+                "rtsp": protocol == "rtsp", "rtspAddress": f"127.0.0.1:{port}", "rtspTransports": ["tcp"],
+                "rtmp": protocol == "rtmp", "rtmpAddress": f"127.0.0.1:{port}",
+                "hls": False, "webrtc": False, "srt": False,
+                "paths": {urlsplit(address).path.lstrip("/"): {"source": "publisher"}},
             }), encoding="utf-8")
             output = cleanup.enter_context((directory / "ingest.log").open("wb"))
-            service = subprocess.Popen([str(rtmp_service.resolve()), str(config)], stdout=output, stderr=output)
+            service = subprocess.Popen([str(mediamtx.resolve()), str(config)], stdout=output, stderr=output)
             cleanup.callback(stop, service)
-        if rtmp_server_module or rtmp_service:
+        if rtmp_server_module or mediamtx:
             deadline = time.monotonic() + 5
             while True:
                 try:
@@ -101,7 +105,7 @@ def verify(binary, directory, protocol, rtmp_server_module, rtmp_service):
                         break
                 except OSError:
                     if service.poll() is not None or time.monotonic() >= deadline:
-                        raise RuntimeError(f"The RTMP service did not start. See {directory / 'ingest.log'}")
+                        raise RuntimeError(f"The {protocol.upper()} service did not start in {directory}")
                     time.sleep(0.1)
 
         def sender(color):
@@ -110,7 +114,7 @@ def verify(binary, directory, protocol, rtmp_server_module, rtmp_service):
             pattern = {"magenta": "solid-color foreground-color=0xffff00ff",
                        "cyan": "solid-color foreground-color=0xff00ffff"}
             source = ["ffmpeg", "-v", "warning", "-nostdin", "-stream_loop", "-1", "-re"]
-            if protocol == "rtsp":
+            if standalone_rtsp:
                 command = [sys.executable, "-c", RTSP_SERVER, str(port), pattern[color], str(tones[color])]
             else:
                 source += ["-i", str(fixture[color]), "-c", "copy"]
@@ -122,13 +126,15 @@ def verify(binary, directory, protocol, rtmp_server_module, rtmp_service):
                                "-hls_flags", "delete_segments+omit_endlist+temp_file", str(playlist)]
                 elif protocol in ("http", "rtmp"):
                     container = "flv" if protocol == "rtmp" else "mpegts"
-                    listen = [] if rtmp_server_module or rtmp_service else ["-listen", "1"]
+                    listen = [] if rtmp_server_module or mediamtx else ["-listen", "1"]
                     command = [*source, "-f", container, *listen, address]
+                elif protocol == "rtsp":
+                    command = [*source, "-f", "rtsp", "-rtsp_transport", "tcp", address]
                 else:
                     command = [*source, "-f", "mpegts", f"{address}?mode=listener"]
             process = subprocess.Popen(command, stdout=output, stderr=output)
             cleanup.callback(stop, process)
-            if protocol == "rtsp":
+            if standalone_rtsp:
                 wait_for_line(process, sender_log, "RTSP server ready", 4)
             if protocol == "hls":
                 deadline = time.monotonic() + 12
@@ -186,16 +192,17 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
     protocols = parser.add_mutually_exclusive_group()
-    protocols.add_argument("--rtsp", dest="protocol", action="store_const", const="rtsp", help="Use a GStreamer RTSP server.")
+    protocols.add_argument("--rtsp", dest="protocol", action="store_const", const="rtsp", help="Use RTSP over TCP.")
     protocols.add_argument("--http", dest="protocol", action="store_const", const="http", help="Use an HTTP transport stream.")
     protocols.add_argument("--hls", dest="protocol", action="store_const", const="hls", help="Use a live HLS playlist over HTTP.")
     protocols.add_argument("--rtmp", dest="protocol", action="store_const", const="rtmp", help="Use an RTMP playback listener.")
     services = parser.add_mutually_exclusive_group()
     services.add_argument("--rtmp-server-module", type=Path, help="Publish to a local nginx ingest service with this RTMP module.")
-    services.add_argument("--rtmp-service", type=Path, help="Publish to a local MediaMTX executable.")
+    services.add_argument("--mediamtx", "--rtmp-service", type=Path, help="Publish to a local MediaMTX executable.")
     parser.set_defaults(protocol="srt")
     args = parser.parse_args()
-    service = args.rtmp_server_module or args.rtmp_service
-    if service and (args.protocol != "rtmp" or not service.is_file()):
-        parser.error("The ingest service requires --rtmp and an existing module or executable")
-    verify(args.binary, args.directory.resolve(), args.protocol, args.rtmp_server_module, args.rtmp_service)
+    if args.rtmp_server_module and (args.protocol != "rtmp" or not args.rtmp_server_module.is_file()):
+        parser.error("The nginx fixture requires --rtmp and an existing module")
+    if args.mediamtx and (args.protocol not in ("rtsp", "rtmp") or not args.mediamtx.is_file()):
+        parser.error("MediaMTX requires --rtsp or --rtmp and an existing executable")
+    verify(args.binary, args.directory.resolve(), args.protocol, args.rtmp_server_module, args.mediamtx)
