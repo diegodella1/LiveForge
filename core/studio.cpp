@@ -396,10 +396,13 @@ Studio::~Studio()
     releaseOutput(backupRecord_);
     for (auto &output : isolated_)
         releaseOutput(output);
-    // Stop the shared consumers before tearing down their dynamic source pads.
-    trace("stopping the shared media pipeline");
-    if (pipeline_)
+    if (pipeline_) {
+        // Wake queued downstream queries before deactivating the dynamic video pads.
+        trace("flushing the shared media pipeline");
+        gst_element_send_event(pipeline_, gst_event_new_flush_start());
+        trace("stopping the shared media pipeline");
         gst_element_set_state(pipeline_, GST_STATE_NULL);
+    }
     closeStinger();
     resetOverlayChannels({});
     trace("releasing separate source pipelines");
