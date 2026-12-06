@@ -464,6 +464,15 @@ QString Studio::thumbnailBranch(const QString &tee, const QString &suffix)
     ).arg(tee, suffix);
 }
 
+void Studio::keepInterVideoCurrent(GstElement *source, const std::atomic_bool *enabled) const
+{
+    auto *pad = gst_element_get_static_pad(source, "src");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
+                      new InterVideoTiming{enabled, GstClockTime(GST_SECOND) / videoRate_},
+                      [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
+    gst_object_unref(pad);
+}
+
 bool Studio::start()
 {
     const auto missing = missingFactories(studioFactories);
@@ -637,11 +646,7 @@ bool Studio::start()
 
     for (const auto *name : {"clip_video_input_0", "clip_video_input_1"}) {
         auto *source = element(pipeline_, name);
-        auto *pad = gst_element_get_static_pad(source, "src");
-        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
-                          new InterVideoTiming{&clipClockCorrection_, GstClockTime(GST_SECOND) / videoRate_},
-                          [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
-        gst_object_unref(pad);
+        keepInterVideoCurrent(source, &clipClockCorrection_);
         gst_object_unref(source);
     }
     if (chromaAvailable_) {
@@ -5931,11 +5936,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     if (recording && route < 0) {
         // An ISO samples the latest picture even when the source misses a turn.
         auto *source = element(output.pipeline, "iso_video_in");
-        auto *pad = gst_element_get_static_pad(source, "src");
-        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
-                          new InterVideoTiming{nullptr, GstClockTime(GST_SECOND) / videoRate_},
-                          [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
-        gst_object_unref(pad);
+        keepInterVideoCurrent(source);
         gst_object_unref(source);
         // ISO timestamps are relative to a fixed base on the engine clock.
         if (auto *clock = gst_element_get_clock(pipeline_)) {

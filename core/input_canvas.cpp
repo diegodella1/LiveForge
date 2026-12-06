@@ -207,7 +207,7 @@ void Studio::applyInputCanvas(int slot) {
             const auto *input = mediaInput(source);
             const auto inputCaps = input && input->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_);
             // Scale and convert together in the compositor at the layer's size.
-            graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videocrop name=crop_%2 ! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
+            graph += QStringLiteral("intervideosrc name=layer_source_%2 channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videocrop name=crop_%2 ! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
                 .arg(source).arg(i).arg(inputCaps);
         }
         graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true ! %1 ! videoconvert ! %2 ! identity name=canvas_end")
@@ -217,6 +217,11 @@ void Studio::applyInputCanvas(int slot) {
         if (error || !canvas) {
             report(tr("Could not create input layers: %1").arg(error ? QString::fromUtf8(error->message) : tr("Unknown media error")));
             if (error) g_error_free(error); if (canvas) gst_object_unref(canvas); return;
+        }
+        for (int i = 1; i < layers.size(); ++i) {
+            auto *source = find(canvas, name("layer_source_", i));
+            keepInterVideoCurrent(source);
+            gst_object_unref(source);
         }
         gst_object_set_name(GST_OBJECT(canvas), name("canvas_mix_", slot).constData());
         gst_bin_add(GST_BIN(owner), canvas); gst_object_ref(canvas);
