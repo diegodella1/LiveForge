@@ -79,7 +79,8 @@ jobs:
             build/liveforge --media-catalog-test build/catalog.lfproject --library-image build/tile-fixture.png
           check playlist python3 tools/verify_playlist.py build/liveforge build/playlist-check
           check rundown python3 tools/verify_rundown.py build/liveforge build/rundown-check
-          check input-audio python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
+          check input-audio env GST_DEBUG_NO_COLOR=1 GST_DEBUG=interaudiosrc:5,interaudiosink:5 \
+            GST_DEBUG_FILE="$PWD/build/input-audio-gst.log" python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
           check production-processing python3 tools/verify_production_processing.py build/liveforge build/production-processing-check
           for scope in histogram waveform vectorscope; do
             check "scope-$scope" env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
@@ -153,6 +154,7 @@ jobs:
             build/scene-check/chroma-program*.mkv
             build/scene-check/chroma-program.timeline.json
             build/recording-segments/*.timeline.json
+            build/input-audio-gst.log
             build/input-audio-check/routing.log
             build/input-audio-check/device-*.pcm
             build/input-audio-check/mix-*.mkv
@@ -306,6 +308,10 @@ jobs:
         run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record
       - name: Verify audio routing and bus channel maps
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          GST_DEBUG: interaudiosrc:5,interaudiosink:5
+          GST_DEBUG_NO_COLOR: '1'
+          GST_DEBUG_FILE: build/input-audio-gst.log
         run: python tools/verify_input_audio.py build/liveforge.exe build/input-audio-check
       - name: Verify transitions
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -394,6 +400,7 @@ jobs:
             build/rundown-check/rehearsal.png
             build/legacy-input/*.log
             build/dual-record/*.timeline.json
+            build/input-audio-gst.log
             build/input-audio-check/routing.log
             build/input-audio-check/device-*.pcm
             build/input-audio-check/mix-*.mkv
