@@ -77,6 +77,10 @@ $legacyInput = $systemCheck.checks | Where-Object { $_.id -eq 'mpeg-program-stre
 if (!$legacyInput.available) {
     throw 'The installed MPEG Program Stream playback components are unavailable.'
 }
+$deinterlacer = $systemCheck.checks | Where-Object { $_.id -eq 'deinterlace' }
+if (!$deinterlacer.available) {
+    throw 'The installed interlaced video input component is unavailable.'
+}
 $writeCheck = New-Item -ItemType Directory -Path (Join-Path $work.FullName 'write-check')
 Invoke-LiveForge '--check-recording-write write-check'
 if (Get-ChildItem $writeCheck.FullName -Force) {

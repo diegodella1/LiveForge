@@ -473,6 +473,7 @@ bool Studio::start()
         chromaAvailable_ = true;
         gst_object_unref(filter);
     }
+    deinterlaceAvailable_ = missingFactories({"deinterlace"}).isEmpty();
     QString graph = QStringLiteral(
         "compositor name=mix background=black force-live=true ignore-inactive-pads=true "
         "! videoconvert ! %1 ! tee name=program "
@@ -3030,12 +3031,13 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
 {
     QString graph = QStringLiteral(
         "%4 name=decoder caps=\"video/x-raw; audio/x-raw\" "
-        "decoder. ! queue ! video/x-raw ! videoconvert ! videoscale add-borders=true ! videorate "
+        "decoder. ! queue ! video/x-raw ! videoconvert ! %5videoscale add-borders=true ! videorate "
         "! %1 ! tee name=clip_video_output "
         "clip_video_output. ! queue ! intervideosink name=clip_sink channel=lf-clip-%3-v "
         "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
         "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-%3-a async=false "
-    ).arg(video, audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder));
+    ).arg(video, audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder),
+          QString::fromLatin1(deinterlacingStage()));
     if (lane == 0 && !standby) {
         graph += QStringLiteral(
             "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-clip-iso-v async=false "
@@ -3934,11 +3936,11 @@ bool Studio::connectCamera(GstDevice *device, int slot, const QString &key)
 {
     auto &camera = camera_[slot];
     const bool loaded = joinSource(camera.pipeline, QStringLiteral(
-        "queue name=video_input ! decodebin ! videoconvert ! videoscale add-borders=true ! videorate "
+        "queue name=video_input ! decodebin ! videoconvert ! %3videoscale add-borders=true ! videorate "
         "! %1 ! identity name=camera_counter signal-handoffs=true ! tee name=camera_video_output "
         "camera_video_output. ! queue ! intervideosink channel=lf-camera-%2 "
         "camera_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-camera-iso-%2 async=false"
-    ).arg(video, QString::number(slot)), device, slot);
+    ).arg(video, QString::number(slot), QString::fromLatin1(deinterlacingStage())), device, slot);
     if (loaded || !camera.pipeline) {
         auto *name = gst_device_get_display_name(device);
         camera.name = QString::fromUtf8(name);
@@ -5456,6 +5458,7 @@ QVariantList Studio::runtimeChecks() const
     components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
     components("mpeg-program-stream", tr("MPEG-2 / AC-3 file input"), false,
                {"mpegpsdemux", "mpegvideoparse", "avdec_mpeg2video", "avdec_ac3"});
+    components("deinterlace", tr("Interlaced file and camera input"), false, {"deinterlace"});
     components("chroma", tr("Scene chroma key"), false, {"alpha"});
 
     const bool screen = screenCaptureAvailable();

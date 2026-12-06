@@ -1076,6 +1076,8 @@ private:
     bool playlistRepeat_ = false;
     bool playlistRestoreProgram_ = false;
     bool chromaAvailable_ = false;
+    bool deinterlaceAvailable_ = false;
+    const char *deinterlacingStage() const { return deinterlaceAvailable_ ? "deinterlace mode=auto tff=auto ! " : ""; }
     std::array<std::array<std::atomic_uint, sceneBranchCount>, sceneSlots.size()> lumaKeys_{};
     std::atomic_bool clipClockCorrection_{true};
     QString playlistFallbackId_;

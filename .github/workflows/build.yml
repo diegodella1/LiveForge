@@ -262,7 +262,7 @@ jobs:
             build/scope-*.png
             build/program-av/session.timeline.json
             build/telestrator-check/native.log
-            build/legacy-input/recording.log
+            build/legacy-input/*.log
             build/dual-record/*.timeline.json
             build/input-audio-check/routing.log
             build/input-audio-check/device-*.pcm

@@ -33,6 +33,8 @@ PNG sources preserve alpha. Supported image/video/audio formats depend on instal
 
 Local video pickers include authored MPEG Program Stream files (`.mpg`, `.mpeg`, `.vob`). **System check** reports the MPEG-2 and AC-3 playback components. The file path covers unencrypted clips with those codecs. DVD menus, chapter navigation, optical devices and other legacy codecs require separate backends and qualification.
 
+**System check → Interlaced file and camera input** shows whether the deinterlacer is available. The Clip, local file and camera paths convert video marked as interlaced to progressive before scaling. Field order follows the decoder or capture backend. [GStreamer deinterlace](https://gstreamer.freedesktop.org/documentation/deinterlace/)
+
 ## Playback and per-input controls
 
 Cards provide **Play**, **Pause**, **Stop**, **Loop**, previous/next and **≡** list editing where applicable. Audio controls include mute, volume −/+, a slider and percentage. Controls that do not apply to a source are disabled; live cameras do not have file-loop controls.

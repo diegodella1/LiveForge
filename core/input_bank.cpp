@@ -499,7 +499,7 @@ void Studio::openMediaInput(MediaInput &input)
     }
     auto graph = QStringLiteral(
         "%5 name=decoder caps=\"video/x-raw; audio/x-raw\" "
-        "decoder. ! queue ! video/x-raw ! videoconvert ! videoscale add-borders=true ! videorate "
+        "decoder. ! queue ! video/x-raw ! videoconvert ! %6videoscale add-borders=true ! videorate "
         "! %1 ! tee name=video_output "
         "video_output. ! queue ! intervideosink name=picture channel=%2 "
         "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false "
@@ -508,7 +508,7 @@ void Studio::openMediaInput(MediaInput &input)
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(QString::fromLatin1(LiveForgeMedia::video), channel(input.channelToken, 'v'),
           QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'),
-          QString::fromLatin1(LiveForgeMedia::decoder));
+          QString::fromLatin1(LiveForgeMedia::decoder), QString::fromLatin1(input.network ? "" : deinterlacingStage()));
 
     if (input.audioOnly) {
         graph = QStringLiteral(
