@@ -635,6 +635,19 @@ bool Studio::start()
     gst_object_unref(bus);
     monitorFeedsActive_ = false;
 
+    for (int slot = 0; slot < sceneSource; ++slot) {
+        // Each feed already emits fixed studio caps. Editing a downstream
+        // scene must not renegotiate the shared source across all consumers.
+        auto *tee = element(pipeline_, (QByteArray("s") + QByteArray::number(slot)).constData());
+        auto *pad = gst_element_get_static_pad(tee, "sink");
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_UPSTREAM,
+                          +[](GstPad *pad, GstPadProbeInfo *info, gpointer) {
+            return GST_EVENT_TYPE(gst_pad_probe_info_get_event(info)) == GST_EVENT_RECONFIGURE
+                && gst_pad_has_current_caps(pad) ? GST_PAD_PROBE_DROP : GST_PAD_PROBE_OK;
+        }, nullptr, nullptr);
+        gst_object_unref(pad);
+        gst_object_unref(tee);
+    }
     for (const auto *name : {"clip_video_input_0", "clip_video_input_1"}) {
         auto *source = element(pipeline_, name);
         auto *pad = gst_element_get_static_pad(source, "src");
