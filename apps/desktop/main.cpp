@@ -338,6 +338,52 @@ static QQuickItem *findVisualItem(QQuickItem *root, const QString &name)
     return nullptr;
 }
 
+static bool probeMediaCatalog(Studio &studio, const QUrl &fixture, const QUrl &project)
+{
+    constexpr int entryCount = 1000;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    int last = -1;
+    for (int i = 0; i < entryCount; ++i) {
+        last = studio.addMediaInput(fixture, false);
+        if (last < 0) {
+            qWarning() << "Catalog stopped after" << i << "entries" << studio.notice();
+            return false;
+        }
+    }
+    const auto importMs = elapsed.restart();
+    if (studio.addMediaInput(fixture, false) >= 0)
+        return false;
+    studio.renameMediaInput(last, QStringLiteral("Last catalog entry"));
+    const auto id = studio.mediaInputs().last().toMap().value("id");
+    if (!studio.setMediaInputLoaded(last, true))
+        return false;
+    studio.saveProject(project);
+    const auto bytes = QFileInfo(project.toLocalFile()).size();
+    if (bytes <= 0)
+        return false;
+    studio.removeMediaInput(last);
+    elapsed.restart();
+    studio.openProject(project);
+    const auto reopenMs = elapsed.elapsed();
+    const auto restored = studio.mediaInputs();
+    if (restored.size() != entryCount)
+        return false;
+    const auto active = std::count_if(restored.cbegin(), restored.cend(), [](const auto &entry) {
+        return entry.toMap().value("loaded").toBool();
+    });
+    const auto lastEntry = restored.last().toMap();
+    if (active != 1 || lastEntry.value("id") != id || lastEntry.value("slot").toInt() != last
+        || lastEntry.value("name").toString() != "Last catalog entry"
+        || !waitFor([&] { return !studio.inputThumbnail(last).isNull(); }, 5000)) {
+        qWarning() << "Catalog reload failed" << active << lastEntry << studio.notice();
+        return false;
+    }
+    qInfo() << "PASS media catalog" << restored.size() << "entries" << active << "loaded"
+            << "import ms" << importMs << "reopen ms" << reopenMs << "project bytes" << bytes;
+    return true;
+}
+
 static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString &imagePath)
 {
     qInfo("Input desk: opening fixture");
@@ -1510,6 +1556,8 @@ int main(int argc, char **argv)
     const QCommandLineOption scopeProgram("scope-program", "Inspect Program instead of Preview in the video scope.");
     const QCommandLineOption sourceChangeTest("source-change-test", "Verify replacement across input kinds and save the project.", "project path");
     const QCommandLineOption libraryTest("library-test", "Verify media library operations and save a project.", "project");
+    const QCommandLineOption catalogTest("media-catalog-test", "Verify 1,000 catalog entries with one loaded input.", "project");
+    parser.addOption(catalogTest);
     const QCommandLineOption libraryImage("library-image", "Local still image for library verification.", "path");
     const QCommandLineOption browserSource("browser-source", "Browser input used during a recording smoke test.", "file or HTTPS URL");
     const QCommandLineOption browserProject("browser-project", "Save and reopen the browser input project.", "path");
@@ -1587,6 +1635,13 @@ int main(int argc, char **argv)
     }
     if (!studio.start())
         qWarning().noquote() << studio.notice();
+    if (parser.isSet(catalogTest)) {
+        const auto images = parser.values(libraryImage);
+        if (images.size() != 1)
+            return 2;
+        const auto local = [](const QString &path) { return QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath()); };
+        return probeMediaCatalog(studio, local(images.first()), local(parser.value(catalogTest))) ? 0 : 55;
+    }
     if (parser.isSet(baseProfile)) {
         return verifyBaseProfile(studio, parser.values(bankFile), parser.values(browserSource), parser.value(recording),
                                  QUrl(parser.value(stream)), parser.value(baseProfile).toInt()) ? 0 : 53;

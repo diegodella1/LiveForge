@@ -70,6 +70,8 @@ jobs:
           check scene python3 tools/verify_scene.py build/liveforge build/scene-check
           check dual-scene python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
           check media-library python3 tools/verify_media_library.py build/liveforge build/media-library-check
+          check media-catalog env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            build/liveforge --media-catalog-test build/catalog.lfproject --library-image build/tile-fixture.png
           check playlist python3 tools/verify_playlist.py build/liveforge build/playlist-check
           check rundown python3 tools/verify_rundown.py build/liveforge build/rundown-check
           check input-audio python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
@@ -247,6 +249,11 @@ jobs:
       - name: Verify RTSP input and reconnection while recording
         if: ${{ !cancelled() && steps.ingest-service.outcome == 'success' }}
         run: python tools/verify_network_input.py build/liveforge.exe build/rtsp-input-check --rtsp --mediamtx build/ingest-service/mediamtx.exe
+      - name: Verify the 1,000-entry media catalog
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          ffmpeg -v error -f lavfi -i smptebars=size=640x360 -frames:v 1 -threads 1 build/catalog-fixture.png
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --media-catalog-test build/catalog.lfproject --library-image build/catalog-fixture.png
       - name: Verify independent Program recorders and sink failure isolation
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record

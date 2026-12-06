@@ -795,8 +795,11 @@ private:
     bool validInputGraph(const SceneEntries &scenes, const QVariantMap &canvases) const;
     void applyInputFraming(int slot);
     static bool isAudioFile(const QString &path);
-    static constexpr int mediaLibraryLimit = 64;
+    static constexpr int mediaLibraryLimit = 1000;
+    // Slot 5 precedes the library and the other five scene slots are reserved within it.
+    static constexpr int lastMediaSlot = firstMediaSlot + mediaLibraryLimit + int(sceneSlots.size()) - 2;
     static bool validMediaSlot(int slot);
+    int nextMediaSlot() const;
     static bool isImageFile(const QString &path);
     static bool isHtmlFile(const QString &path);
     static bool isRemotePage(const QUrl &url);

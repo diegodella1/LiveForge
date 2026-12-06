@@ -93,7 +93,21 @@ QVariantList desktopTargets()
 
 bool Studio::validMediaSlot(int slot)
 {
-    return slot >= firstMediaSlot && slot <= firstMediaSlot + mediaLibraryLimit && sceneIndex(slot) < 0;
+    return slot >= firstMediaSlot && slot <= lastMediaSlot && sceneIndex(slot) < 0;
+}
+
+int Studio::nextMediaSlot() const
+{
+    std::array<bool, lastMediaSlot + 1> used{};
+    for (int slot : sceneSlots)
+        used[slot] = true;
+    for (const auto &input : mediaInputs_)
+        used[input->slot] = true;
+    for (int slot = firstMediaSlot; slot <= lastMediaSlot; ++slot) {
+        if (!used[slot])
+            return slot;
+    }
+    return -1;
 }
 
 bool Studio::isImageFile(const QString &path)
@@ -874,13 +888,11 @@ int Studio::addScreenInput(bool cursor)
         report(tr("The screen capture backend is unavailable."));
         return -1;
     }
-    if (mediaInputs_.size() >= mediaLibraryLimit) {
+    const int slot = nextMediaSlot();
+    if (slot < 0) {
         report(tr("The project media library is full."));
         return -1;
     }
-    int slot = firstMediaSlot;
-    while (!validMediaSlot(slot) || mediaInput(slot))
-        ++slot;
     auto input = std::make_unique<MediaInput>();
     input->slot = slot;
     input->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -1050,13 +1062,11 @@ int Studio::addMediaInput(const QUrl &url, bool load, bool explicitNetwork)
 {
     if (!pipeline_)
         return -1;
-    if (mediaInputs_.size() >= mediaLibraryLimit) {
+    const int slot = nextMediaSlot();
+    if (slot < 0) {
         report(tr("The project media library is full."));
         return -1;
     }
-    int slot = firstMediaSlot;
-    while (!validMediaSlot(slot) || mediaInput(slot))
-        ++slot;
     auto input = std::make_unique<MediaInput>();
     if (!setMediaLocation(*input, url, explicitNetwork))
         return -1;

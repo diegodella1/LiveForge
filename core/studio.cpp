@@ -70,7 +70,7 @@ constexpr int auxiliaryBusesProjectVersion = 13;
 constexpr int auxiliaryRoutesProjectVersion = 14;
 constexpr int busChannelMatrixProjectVersion = 15;
 constexpr int lumaKeyMode = 3;
-constexpr qint64 projectSizeLimit = 1024 * 1024;
+constexpr qint64 projectSizeLimit = 4 * 1024 * 1024;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
 using LiveForgeMedia::recordingProfiles;
@@ -4716,7 +4716,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         const double y = values.value("y").toDouble();
         bool slotValid = false;
         const int slot = it.key().toInt(&slotValid);
-        if (!slotValid || slot < 0 || slot > firstMediaSlot + mediaLibraryLimit
+        if (!slotValid || slot < 0 || slot > lastMediaSlot
             || !std::isfinite(zoom) || zoom < 1 || zoom > 4
             || !std::isfinite(x) || std::abs(x) > 1 || !std::isfinite(y) || std::abs(y) > 1) {
             report(tr("Invalid input framing."));
@@ -4742,11 +4742,15 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         return false;
     }
     std::vector<std::unique_ptr<MediaInput>> restoredInputs;
+    restoredInputs.reserve(inputs.size());
+    QSet<int> restoredSlots;
+    QSet<QUuid> restoredIds;
     int loadedMedia = 0;
     for (const auto &entry : inputs) {
         const auto item = entry.toObject();
         const auto slot = item.value("slot").toInt(-1);
         const auto id = item.value("id").toString();
+        const QUuid uuid(id);
         const auto path = item.value("path").toString();
         const auto name = item.value("name").toString().trimmed();
         const auto loaded = item.value("loaded");
@@ -4754,7 +4758,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         const bool screen = kind.toString() == "screen";
         const bool network = kind.toString() == "network";
         const bool capture = kind.toString() == "audio-capture";
-        if (!validMediaSlot(slot) || QUuid(id).isNull()
+        if (!validMediaSlot(slot) || uuid.isNull()
             || (screen ? !path.isEmpty() : path.isEmpty()) || name.isEmpty() || name.size() > 80
             || (!loaded.isUndefined() && !loaded.isBool())
             || (!kind.isUndefined() && !screen && !network && kind.toString() != "video"
@@ -4762,12 +4766,12 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
             || (capture && (QUrl(path).scheme() != "audio-capture" || QUrl(path).path().isEmpty()))
             || (kind.toString() == "web" && !isRemotePage(QUrl(path)) && !isHtmlFile(path))
             || (network && !isNetworkStream(QUrl(path)))
-            || std::any_of(restoredInputs.begin(), restoredInputs.end(), [&](const auto &input) {
-                return input->slot == slot || QUuid(input->id) == QUuid(id);
-            })) {
+            || restoredSlots.contains(slot) || restoredIds.contains(uuid)) {
             report(tr("Invalid input bank entry."));
             return false;
         }
+        restoredSlots.insert(slot);
+        restoredIds.insert(uuid);
         auto input = std::make_unique<MediaInput>();
         input->slot = slot;
         input->id = id;
@@ -5267,9 +5271,10 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     inputFraming_ = restoredFraming;
     overlayPreferences_ = restoredOverlayPreferences;
     emit overlayChannelsChanged();
-    for (int slot = 0; slot < firstMediaSlot + mediaLibraryLimit; ++slot)
-        if (!mediaInput(slot))
-            applyInputFraming(slot);
+    for (int slot = 0; slot < sceneSource; ++slot)
+        applyInputFraming(slot);
+    for (int slot : sceneSlots)
+        applyInputFraming(slot);
     emit inputFramingChanged();
     for (auto &input : mediaInputs_) {
         if (!input->loaded) {
