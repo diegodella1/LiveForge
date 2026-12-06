@@ -543,6 +543,12 @@ static bool probeMediaCatalog(Studio &studio, const QUrl &fixture, const QUrl &p
         qWarning() << "Catalog reload failed" << active << lastEntry << studio.notice();
         return false;
     }
+    if (!studio.thumbnailRunning(last) || !waitFor([&] { return !studio.thumbnailRunning(last); }, 3500)
+        || !waitFor([&] { return !studio.inputThumbnail(last).isNull() && studio.thumbnailRunning(last); }, 1000)) {
+        qWarning() << "Catalog thumbnail did not suspend and resume on demand";
+        return false;
+    }
+    qInfo() << "PASS catalog thumbnail suspends and resumes on demand";
     qInfo() << "PASS media catalog" << restored.size() << "entries" << active << "loaded"
             << "import ms" << importMs << "reopen ms" << reopenMs << "project bytes" << bytes;
     return true;

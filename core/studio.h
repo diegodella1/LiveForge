@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <QColor>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QHash>
@@ -468,6 +469,7 @@ public:
     void setMultiviewSources(const QStringList &sources);
     QVariantList savedSceneLayouts() const { return savedSceneLayouts_; }
     QImage inputThumbnail(int slot);
+    bool thumbnailRunning(int slot) const;
 
 signals:
     void selectionChanged();
@@ -889,6 +891,8 @@ private:
     };
 
     void tick();
+    void closeIdleThumbnails();
+    GstElement *thumbnailGate(int slot) const;
     QByteArray serializeProject(const QDir *projectFolder = nullptr, bool disarmRundown = false,
                                 const std::function<QString(const QString &)> &mapAsset = {}) const;
     bool readProject(const QUrl &url, bool recover, bool allowRundown = true, const QByteArray *verified = nullptr);
@@ -1056,6 +1060,7 @@ private:
     bool displayActive_ = false;
     bool previewDisplayActive_ = false;
     bool monitorFeedsActive_ = false;
+    QHash<int, QDeadlineTimer> thumbnailRequests_;
     std::atomic<quint64> mixedProgramFrames_{0};
     qreal peak_ = 0;
     QString notice_;

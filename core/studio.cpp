@@ -7020,6 +7020,25 @@ static QImage readVideoFrame(GstSample *sample)
     return picture;
 }
 
+GstElement *Studio::thumbnailGate(int slot) const
+{
+    const auto *input = mediaInput(slot);
+    auto *bin = input ? input->bin : pipeline_;
+    const auto name = QByteArray("thumbnail_gate_") + QByteArray::number(slot);
+    return bin ? element(bin, name.constData()) : nullptr;
+}
+
+bool Studio::thumbnailRunning(int slot) const
+{
+    auto *gate = thumbnailGate(slot);
+    if (!gate)
+        return false;
+    gboolean closed = TRUE;
+    g_object_get(gate, "drop", &closed, nullptr);
+    gst_object_unref(gate);
+    return !closed;
+}
+
 QImage Studio::inputThumbnail(int slot)
 {
     if (!pipeline_ || slot < 0)
@@ -7032,15 +7051,32 @@ QImage Studio::inputThumbnail(int slot)
     auto *sink = element(bin, ("thumbnail_" + suffix).constData());
     if (!sink)
         return {};
-    auto *gate = element(bin, ("thumbnail_gate_" + suffix).constData());
-    gboolean closed = FALSE;
-    g_object_get(gate, "drop", &closed, nullptr);
-    if (closed)
-        g_object_set(gate, "drop", FALSE, nullptr);
-    gst_object_unref(gate);
+    if (auto *gate = thumbnailGate(slot)) {
+        gboolean closed = FALSE;
+        g_object_get(gate, "drop", &closed, nullptr);
+        if (closed)
+            g_object_set(gate, "drop", FALSE, nullptr);
+        gst_object_unref(gate);
+        thumbnailRequests_.insert(slot, QDeadlineTimer(1500));
+    }
     auto picture = readVideoFrame(gst_base_sink_get_last_sample(GST_BASE_SINK(sink)));
     gst_object_unref(sink);
     return picture;
+}
+
+void Studio::closeIdleThumbnails()
+{
+    for (auto request = thumbnailRequests_.begin(); request != thumbnailRequests_.end();) {
+        if (!request.value().hasExpired()) {
+            ++request;
+            continue;
+        }
+        if (auto *gate = thumbnailGate(request.key())) {
+            g_object_set(gate, "drop", TRUE, nullptr);
+            gst_object_unref(gate);
+        }
+        request = thumbnailRequests_.erase(request);
+    }
 }
 
 void Studio::pullFrame(const char *name, bool program, bool fullResolution)
@@ -7068,6 +7104,7 @@ void Studio::tick()
             timer_.stop();
         return;
     }
+    closeIdleThumbnails();
     if (std::exchange(telestratorDirty_, false)
         && !queueGraphic(pipeline_, "telestrator_image", telestratorCanvas_, videoRate_)) {
         setTelestratorLive(false);
