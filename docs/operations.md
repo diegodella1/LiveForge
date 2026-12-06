@@ -77,7 +77,7 @@ Input-level changes apply live to Preview, Program and outputs using that input.
 
 - **Audio files…** accepts supported WAV, MP3, FLAC, M4A, AAC, Ogg/Opus and other media formats.
 - **Audio device…** selects a microphone or interface. On Windows, **Capture system audio instead** captures the computer's combined output.
-- **Network stream… → Receive audio only** receives the audio from supported RTSP/SRT sources without changing Program's picture.
+- **Network stream… → Receive audio only** receives audio from supported network sources while Program keeps its current picture.
 - **Connect microphone** enables the default microphone; camera settings can associate an audio device with a camera.
 - **PFL** monitors before fader/mute; **AFL** monitors the result of fader, mute and Program-follow rules. **Output…** selects the monitoring device. **Monitor** affects listening volume only. Press the active monitor button again to stop listening.
 
@@ -130,7 +130,7 @@ The renderer uses a 960×540 viewport at up to eight updates per second. Site lo
 - Linux uses the desktop portal/PipeWire where available.
 - Windows uses DXGI for displays. Individual-window choices appear only with the required WGC runtime backend. The currently tested MSYS2 package provides full-screen capture.
 
-**Network stream…** supports RTSP over TCP and SRT. Wait for **Receiving**, check Preview/audio and then take it. Source loss produces black and **Reconnecting** while the receiver retries. SRT modes are expressed in the URL, for example `srt://host:7001?mode=rendezvous&localport=7002`. Input endpoints must satisfy the address/credential restrictions accepted by the application.
+**Network stream…** accepts RTSP over TCP, SRT and HTTP(S) media, including HLS playlists. Enter the playlist URL for an HLS source. Use the browser-source dialog for HTTPS pages you want to render. Wait for **Receiving**, check Preview and the audio meter, then take the input. Source loss produces black and **Reconnecting** while the receiver retries. SRT modes are expressed in the URL as in `srt://host:7001?mode=rendezvous&localport=7002`. The project keeps the media URL.
 
 ## Scenes, Multiview and graphics
 
@@ -341,7 +341,7 @@ python3 tools/verify_guest_returns.py build/liveforge build/test-guest-returns
 python3 tools/verify_overlays.py build/liveforge build/test-overlays
 ```
 
-These checks require FFmpeg and fresh output directories. Network tests use local sockets. RTSP fixtures also require Python GI and the GStreamer RTSP server bindings; pass `--rtsp` to the network-input checker.
+These checks require FFmpeg and fresh output directories. Network tests use local sockets. Pass `--http` to exercise an HTTP transport stream or `--hls` for a live playlist over HTTP. RTSP fixtures use `--rtsp` and require Python GI and the GStreamer RTSP server bindings.
 
 For sustained sync, use `--seconds 1800 --period 30`; `--first-pulse` places pulses near segment boundaries and `--compare-iso` adds a source reference. Inspect offsets/unmatched events in `sync-report.json`.
 

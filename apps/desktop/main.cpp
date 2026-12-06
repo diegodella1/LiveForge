@@ -1055,6 +1055,22 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
 {
     if (!studio.acceptsNetworkAddress(address) || address.host() != "127.0.0.1" || recording.isEmpty())
         return false;
+    if (address.scheme() == "http") {
+        const QUrl https("https://example.invalid/live.m3u8");
+        const int web = studio.addMediaInput(https, false);
+        const int network = studio.addNetworkInput(https, false);
+        const int copy = studio.duplicateMediaInput(network);
+        const auto inputs = studio.mediaInputs();
+        if (web < 0 || network < 0 || copy < 0 || inputs.size() != 3 || !inputs[0].toMap().value("web").toBool()
+            || !inputs[1].toMap().value("network").toBool() || !inputs[2].toMap().value("network").toBool()
+            || studio.acceptsNetworkAddress(QUrl("https://user:password@example.invalid/live.m3u8"))) {
+            qWarning("HTTPS browser and network input types did not stay distinct");
+            return false;
+        }
+        studio.removeMediaInput(copy);
+        studio.removeMediaInput(network);
+        studio.removeMediaInput(web);
+    }
     const auto project = QUrl::fromLocalFile(recording + ".liveforge");
     const int slot = studio.addNetworkInput(address, false);
     if (slot < 0)
