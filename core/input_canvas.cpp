@@ -209,7 +209,8 @@ void Studio::applyInputCanvas(int slot) {
             graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2 ! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
                 .arg(source).arg(i).arg(inputCaps, alphaCaps);
         }
-        graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true ! %1 ! videoconvert ! %2 ! identity name=canvas_end")
+        // A canvas created during a show starts on the first input timestamp.
+        graph += QStringLiteral("compositor name=mixer background=transparent force-live=true start-time-selection=first ignore-inactive-pads=true ! %1 ! videoconvert ! %2 ! identity name=canvas_end")
             .arg(alphaCaps, mediaInput(slot) && mediaInput(slot)->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
         GError *error = nullptr;
         canvas = gst_parse_bin_from_description(graph.toUtf8().constData(), TRUE, &error);
