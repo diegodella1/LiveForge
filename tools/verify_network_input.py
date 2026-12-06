@@ -77,6 +77,8 @@ def verify(binary, directory, protocol):
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    if protocol == "rtmp":
+        env.setdefault("GST_DEBUG", "2")
     with ExitStack() as cleanup:
         def sender(color):
             sender_log = directory / f"{color}.log"
