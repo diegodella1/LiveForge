@@ -683,8 +683,11 @@ static bool prepareChannelProfile(Studio &studio, const QUrl &project, const QSt
     if (!studio.addRundownStart(0, now.addSecs(-20).toString(date), "UTC", 0, false, 0).isEmpty()
         || !studio.addRundownStart(0, now.addSecs(3).toString(date), "UTC", 0, true, 10).isEmpty())
         return false;
+    studio.setRundownHeld(true);
     studio.setRundownArmed(true);
     studio.saveProject(project);
+    waitFor([&] { return QDateTime::currentDateTimeUtc() >= now.addSecs(4); }, 5000);
+    studio.setRundownHeld(false);
     return studio.rundownSaved() && waitFor([&] {
         return studio.playlistRunning() && studio.playlistIndex() == 0 && studio.program() == 2;
     }, 12000);
@@ -708,7 +711,9 @@ static bool runChannelProfile(Studio &studio, const QUrl &project, const QString
         return false;
     }
     QElapsedTimer latestFrame;
-    bool resumed = false, cyan = false, yellow = false, fallback = false, replayed = false;
+    const auto names = studio.playlistNames();
+    QSet<int> aired;
+    bool fallback = false, replayed = false;
     const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &frame) {
             if (!program || frame.isNull())
@@ -718,9 +723,12 @@ static bool runChannelProfile(Studio &studio, const QUrl &project, const QString
                 latestFrame.start();
             const auto color = frame.pixelColor(frame.width() / 2, frame.height() / 2);
             const bool red = color.red() > 160, green = color.green() > 160, blue = color.blue() > 160;
-            resumed |= blue && !red && !green;
-            cyan |= blue && green && !red;
-            yellow |= red && green && !blue;
+            const int index = studio.playlistIndex();
+            const auto name = names.value(index);
+            if ((name == "blue.mp4" && blue && !red && !green)
+                || (name == "cyan.mp4" && blue && green && !red)
+                || (name == "yellow.mp4" && red && green && !blue))
+                aired.insert(index);
             fallback |= green && !red && !blue;
             replayed |= red && !green && !blue;
         });
@@ -751,11 +759,14 @@ static bool runChannelProfile(Studio &studio, const QUrl &project, const QString
     watchdog.start(250);
     session.exec();
     QObject::disconnect(picture);
-    const bool passed = elapsed.hasExpired(seconds * 1000) && resumed && cyan && yellow && fallback && !replayed
+    const auto expected = std::count_if(names.cbegin(), names.cend(), [](const auto &name) {
+        return name == "blue.mp4" || name == "cyan.mp4" || name == "yellow.mp4";
+    });
+    const bool passed = elapsed.hasExpired(seconds * 1000) && expected >= 3 && aired.size() == expected && fallback && !replayed
         && reconnects > 0 && latestFrame.isValid() && !latestFrame.hasExpired(5000)
         && studio.recordState() == "Recording" && studio.streamState() == "Sending";
-    qInfo() << "Channel elapsed ms" << elapsed.elapsed() << "resume, cyan, yellow, fallback, replay"
-            << resumed << cyan << yellow << fallback << replayed << "reconnects" << reconnects
+    qInfo() << "Channel elapsed ms" << elapsed.elapsed() << "cues aired" << aired.size() << "of" << expected
+            << "fallback" << fallback << "replayed" << replayed << "reconnects" << reconnects
             << studio.recordState() << studio.streamState() << studio.notice();
     studio.stopStreaming();
     studio.stopRecording();
