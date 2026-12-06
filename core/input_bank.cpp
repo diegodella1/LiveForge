@@ -202,8 +202,14 @@ void Studio::applyInputFraming(int slot)
     const int height = int(1080 / zoom) & ~1;
     const int left = int((1920 - width) * (values.value("x", 0.0).toDouble() + 1) / 2) & ~1;
     const int top = int((1080 - height) * (values.value("y", 0.0).toDouble() + 1) / 2) & ~1;
-    g_object_set(crop, "left", left, "right", 1920 - width - left,
-                 "top", top, "bottom", 1080 - height - top, nullptr);
+    // Setting even an unchanged videocrop property renegotiates the branch.
+    for (const auto &[property, pixels] : {std::pair{"left", left}, {"right", 1920 - width - left},
+                                          {"top", top}, {"bottom", 1080 - height - top}}) {
+        int current = 0;
+        g_object_get(crop, property, &current, nullptr);
+        if (current != pixels)
+            g_object_set(crop, property, pixels, nullptr);
+    }
     gst_object_unref(crop);
 }
 
