@@ -1086,7 +1086,7 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
     const auto sourcePeak = [&] { return studio.audioLevels().value(QString::number(slot)).toDouble(); };
     const auto audioPresent = [&] { return sourcePeak() > 0.02; };
     if (!waitFor(receiving, 16000)) {
-        qWarning().noquote() << "Network source did not start:" << entry().value("state").toString();
+        qWarning().noquote() << "Network source did not start:" << entry().value("state").toString() << studio.notice();
         return false;
     }
     if (!waitFor(audioPresent, 4000)) {

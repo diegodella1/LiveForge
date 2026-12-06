@@ -9,10 +9,10 @@ on:
         default: '30'
         options: ['1', '30', '120']
       workload:
-        description: Program/ISO pulses, Base, Production, Channel, or simultaneous output exercise
+        description: Program/ISO pulses, Base, Production, Channel, simultaneous outputs, or network inputs
         type: choice
         default: sync
-        options: [sync, base, outputs, production, channel]
+        options: [sync, base, outputs, production, channel, network]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -137,6 +137,23 @@ jobs:
             build/channel-profile/**/*.log
             build/channel-profile/*.json
             build/channel-profile/*.rundown
+      - name: Verify HTTP, HLS and RTMP reception through sender restart
+        if: ${{ inputs.workload == 'network' }}
+        run: |
+          failed=0
+          for protocol in http hls rtmp; do
+            if ! python3 tools/verify_network_input.py build/liveforge "build/$protocol-input-check" "--$protocol"; then
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'network' }}
+        with:
+          name: network-input-report
+          path: |
+            build/*-input-check/*.log
+            build/*-input-check/*.timeline.json
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.workload == 'outputs' }}
         with:

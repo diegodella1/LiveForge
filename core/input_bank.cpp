@@ -504,6 +504,10 @@ void Studio::openMediaInput(MediaInput &input)
         return;
     }
     const auto url = mediaUrl(input);
+    const bool rtmp = input.network && (url.scheme() == "rtmp" || url.scheme() == "rtmps");
+    // An RTMP playback endpoint is already a live stream. The URI decoder's
+    // automatic network buffering can wait indefinitely on a low-bitrate feed.
+    const auto decoder = QString::fromLatin1(rtmp ? LiveForgeMedia::rtmpDecoder : LiveForgeMedia::decoder);
     auto graph = QStringLiteral(
         "%5 name=decoder caps=\"video/x-raw; audio/x-raw\" "
         "decoder. ! queue ! video/x-raw ! videoconvert ! %6videoscale add-borders=true ! videorate "
@@ -515,13 +519,13 @@ void Studio::openMediaInput(MediaInput &input)
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'),
           QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'),
-          QString::fromLatin1(LiveForgeMedia::decoder), QString::fromLatin1(mpegDeinterlacingStage(url)));
+          decoder, QString::fromLatin1(mpegDeinterlacingStage(url)));
 
     if (input.audioOnly) {
         graph = QStringLiteral(
             "%1 ! audioconvert name=audio_convert ! audioresample ! %2 "
             "! interaudiosink name=picture channel=%3 async=false")
-            .arg(input.audioDevice.isEmpty() ? QStringLiteral("%1 name=decoder caps=audio/x-raw decoder. ! queue").arg(QString::fromLatin1(LiveForgeMedia::decoder))
+            .arg(input.audioDevice.isEmpty() ? QStringLiteral("%1 name=decoder caps=audio/x-raw decoder. ! queue").arg(decoder)
                                              : QStringLiteral("identity name=capture_in"),
                  QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'));
     }
@@ -580,10 +584,15 @@ void Studio::openMediaInput(MediaInput &input)
         }), nullptr);
     }
     const auto uri = url.toEncoded();
-    if (reader) {
+    if (rtmp) {
+        auto *source = gst_bin_get_by_name(GST_BIN(input.decoder), "rtmp_input");
+        g_object_set(source, "location", uri.constData(), nullptr);
+        gst_object_unref(source);
+    } else if (reader) {
         g_object_set(reader, "uri", uri.constData(), nullptr);
-        gst_object_unref(reader);
     }
+    if (reader)
+        gst_object_unref(reader);
     auto *picture = gst_bin_get_by_name(GST_BIN(input.decoder), "picture");
     auto *pad = gst_element_get_static_pad(picture, "sink");
     gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,

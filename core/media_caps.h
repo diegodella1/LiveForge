@@ -10,8 +10,10 @@ inline constexpr int rtmpDestinationCount = 4;
 // The compositor consumes CPU frames; hardware decoders can expose D3D memory
 // before downstream negotiation, leaving the CPU-only decode branches unlinked.
 inline constexpr auto decoder = "uridecodebin force-sw-decoders=true";
+inline constexpr auto rtmpDecoder = "rtmp2src name=rtmp_input ! decodebin force-sw-decoders=true";
 #else
 inline constexpr auto decoder = "uridecodebin";
+inline constexpr auto rtmpDecoder = "rtmp2src name=rtmp_input ! decodebin";
 #endif
 enum class FrameRate { Fps30 = 30, Fps60 = 60 };
 
