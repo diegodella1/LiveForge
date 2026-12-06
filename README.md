@@ -33,7 +33,7 @@ Prepare a source in **Preview**, take it to **Program**, mix its audio, and reco
 | **Browser inputs** | Click, drag, text entry, scrolling and page zoom. Windows browser audio has its own channel. Visual-source zoom/framing also applies to files, images and other visual inputs. |
 | **Graphics** | Eight independent overlay channels with direct 1–8 input buttons, preferred channels, tally and Follow audio; editable titles, scene/source overlays and local JSON/CSV title data. |
 | **Recording** | Independent Program and backup recordings, up to four source ISOs, 1080p30/720p30 recorder profiles, segmented MKV files and timeline manifests. Matching Program output profiles share video encoding. |
-| **Streaming** | RTMP/RTMPS server and stream key fields, connection state, throughput, bytes sent, redacted errors and bounded automatic reconnect. A separate SRT output supports caller, listener and rendezvous modes. |
+| **Streaming** | Four RTMP/RTMPS destinations with independent audio buses, status, throughput, queued video counts, redacted errors and bounded automatic reconnect. A separate SRT output supports caller, listener and rendezvous modes. |
 | **Show control** | A global video playlist with trim/preload, scheduled starts, timezone handling, fallback stills and a persistent execution cursor; local shortcuts and authenticated remote control. |
 | **Fullscreen outputs** | Two independent windows, each assigned Program or Preview at full resolution on a selected display. |
 | **Projects** | Persistent source identities, media references, scenes, input layers, playlists and mixer settings. In-place save, a previous revision, autosave recovery and folder relinking. |
