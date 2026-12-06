@@ -122,8 +122,11 @@ def verify_scene_effects(binary, directory, env):
     background = directory / "yellow.png"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=yellow:s=640x360", "-frames:v", "1", str(background))
     chroma_project = directory / "chroma.lfproject"
-    run(str(binary.resolve()), "--scene-chroma-test", str(chroma_project), "--clip", str(plate),
-        "--library-image", str(background), "--record", str(directory / "chroma-program.mkv"), env=env, timeout=28)
+    chroma_log = directory / "chroma.log"
+    with chroma_log.open("wb") as output:
+        run(str(binary.resolve()), "--scene-chroma-test", str(chroma_project), "--clip", str(plate),
+            "--library-image", str(background), "--record", str(directory / "chroma-program.mkv"),
+            env={**env, "QT_FORCE_STDERR_LOGGING": "1"}, timeout=28, stdout=output, stderr=subprocess.STDOUT)
     recording = directory / "chroma-program-00000.mkv"
     green_key = frame(recording, 1.4)
     yellow = sample(green_key, 60, 80)

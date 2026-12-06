@@ -114,6 +114,12 @@ jobs:
             build/scene-check/nested*.timeline.json
             build/scene-check/nested-*.mkv
             build/scene-check/nested.log
+            build/scene-check/chroma.log
+            build/scene-check/chroma-program*.mkv
+            build/scene-check/chroma-program.timeline.json
+            build/input-audio-check/routing.log
+            build/input-audio-check/mix-[01]-*.mkv
+            build/input-audio-check/mix-[01].timeline.json
             build/transition-check/*.log
           if-no-files-found: ignore
       - id: deb
