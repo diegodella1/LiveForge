@@ -175,16 +175,20 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         qWarning() << "Production browser sources did not deliver their first frames" << studio.mediaInputs();
         return false;
     }
-    studio.editScene(0);
-    studio.configureScene(1, -1, 50, 0, 0, 100);
-    const int productionScene = studio.sceneEditorSlot();
+    constexpr int productionCanvas = 0;
+    studio.select(productionCanvas);
+    studio.take();
+    if (!studio.editInputLayer(productionCanvas, 0, {{"opacity", 0.0}})) {
+        qWarning() << "Production could not prepare the input canvas" << studio.notice();
+        return false;
+    }
     const std::array tileSources{clips[0], clips[1], graphics[0], graphics[1],
                                  clips[2], clips[3], graphics[2], graphics[3]};
     for (size_t i = 0; i < tileSources.size(); ++i) {
         const double quadrant = i >= 4 ? 50.0 : 0.0;
         const double x = quadrant + (i % 2 == 1 ? 27.5 : 0.0);
         const double y = quadrant + (i % 4 >= 2 ? 27.5 : 0.0);
-        if (!studio.editInputLayer(productionScene, -1,
+        if (!studio.editInputLayer(productionCanvas, -1,
                 {{"source", tileSources[i]}, {"scale", 22.5}, {"x", x}, {"y", y}})) {
             qWarning() << "Production could not assemble the eight-source canvas" << studio.notice();
             return false;
@@ -202,11 +206,10 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     std::array<QElapsedTimer, 4> motion;
     std::array<QColor, 8> lastColors;
     std::array<int, 4> markerPositions{-1, -1, -1, -1};
-    bool observeProgram = false;
     int sampledFrames = 0;
     const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &image) {
-            if (program != observeProgram || image.isNull() || (sampled.isValid() && !sampled.hasExpired(125)))
+            if (!program || image.isNull() || (sampled.isValid() && !sampled.hasExpired(125)))
                 return;
             sampled.start();
             ++sampledFrames;
@@ -268,8 +271,8 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             << "RTMP" << studio.streamState() << studio.rtmpDestinations().value(1).toMap().value("state").toString()
             << "SRT" << studio.srtState() << studio.notice();
     };
-    if (!wait([&] { return visible.isValid(); }, 25000)) {
-        logStatus("Production Preview picture did not start");
+    if (!wait([&] { return studio.program() == productionCanvas && pictureReady(); }, 35000)) {
+        logStatus("Production Program picture did not start");
         for (const auto &source : studio.mediaInputs()) {
             const auto input = source.toMap();
             qInfo().noquote() << input.value("name").toString() << input.value("state").toString()
@@ -278,21 +281,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         QObject::disconnect(picture);
         return false;
     }
-    logStatus("Production sources visible in Preview");
-    observeProgram = true;
-    sampledFrames = 0;
-    sampled.invalidate();
-    visible.invalidate();
-    for (auto &timer : motion)
-        timer.invalidate();
-    markerPositions.fill(-1);
-    studio.take();
-    if (!wait([&] { return studio.program() == productionScene && pictureReady(); }, 15000)) {
-        logStatus("Production Program picture did not start");
-        QObject::disconnect(picture);
-        return false;
-    }
-
+    logStatus("Production sources visible and animated in Program");
     studio.recordTo(local(recording));
     studio.recordBackupTo(local(backup));
     studio.startRtmpDestination(0, primaryRtmp.toString(), {}, false);
