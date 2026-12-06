@@ -3050,7 +3050,7 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
         "decoder. ! queue ! video/x-raw ! videoconvert ! %5videoscale add-borders=true ! videorate "
         "! %1 ! tee name=clip_video_output "
         "clip_video_output. ! queue ! intervideosink name=clip_sink channel=lf-clip-%3-v "
-        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
+        "decoder. ! queue name=clip_audio_decoded ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
         "clip_audio_output. ! queue ! interaudiosink name=clip_audio_program channel=lf-clip-%3-a async=false "
     ).arg(LiveForgeMedia::videoCaps(videoRate_), audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder),
           QString::fromLatin1(mpegDeinterlacingStage(url)));
@@ -3075,7 +3075,7 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
             const char *branch;
             GstClockTime lastArrival = GST_CLOCK_TIME_NONE;
         };
-        for (const auto *branch : {"clip_audio_output", "clip_audio_program", "clip_audio_iso"}) {
+        for (const auto *branch : {"clip_audio_decoded", "clip_audio_output", "clip_audio_program", "clip_audio_iso"}) {
             auto *audioElement = element(candidate, branch);
             if (!audioElement)
                 continue;
