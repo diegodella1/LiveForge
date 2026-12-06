@@ -61,14 +61,16 @@ jobs:
             --seconds "$RECORDING_SECONDS" --period 30 --video-rate "$VIDEO_RATE" --compare-iso 2>&1 | tee build/sustained-sync.log
       - name: Measure a configured 120 ms Program audio delay
         if: ${{ inputs.workload == 'audio-delay' }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate || '30' }}
         run: |
           set -o pipefail
           failed=0
           python3 tools/verify_sync.py build/liveforge build/audio-delay/baseline \
-            --seconds 22 --period 7 --first-pulse 4 2>&1 | tee build/audio-delay-baseline.log || failed=1
+            --seconds 22 --period 7 --first-pulse 4 --video-rate "$VIDEO_RATE" 2>&1 | tee build/audio-delay-baseline.log || failed=1
           python3 tools/verify_sync.py build/liveforge build/audio-delay/delayed \
             --seconds 22 --period 7 --first-pulse 4 --fixture build/audio-delay/baseline/flash-beep.mp4 \
-            --program-audio-delay 120 2>&1 | tee build/audio-delay-delayed.log || failed=1
+            --program-audio-delay 120 --video-rate "$VIDEO_RATE" 2>&1 | tee build/audio-delay-delayed.log || failed=1
           exit "$failed"
       - name: Select the sandboxed browser for HTML workloads
         if: ${{ inputs.workload == 'base' || inputs.workload == 'production' }}

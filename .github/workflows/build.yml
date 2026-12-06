@@ -256,6 +256,16 @@ jobs:
       - name: Verify recording segment time and size limits
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_av.py build/liveforge.exe --directory build/recording-segments --segments
+      - name: Measure the configured Program audio delay
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          failed=0
+          python tools/verify_sync.py build/liveforge.exe build/audio-delay/baseline \
+            --seconds 22 --period 7 --first-pulse 4 || failed=1
+          python tools/verify_sync.py build/liveforge.exe build/audio-delay/delayed \
+            --seconds 22 --period 7 --first-pulse 4 --fixture build/audio-delay/baseline/flash-beep.mp4 \
+            --program-audio-delay 120 || failed=1
+          exit "$failed"
       - name: Verify 1080p60 Program recording and video counters
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_av.py build/liveforge.exe --directory build/program-av-60 --video-rate 60
@@ -366,6 +376,8 @@ jobs:
             build/program-av/session.timeline.json
             build/program-av-60/session.timeline.json
             build/recording-segments/*.timeline.json
+            build/audio-delay/*/sync-report.json
+            build/audio-delay/*/*.timeline.json
             build/hls-input-check/*.log
             build/hls-input-check/*.timeline.json
             build/http-input-check/*.log

@@ -18,15 +18,16 @@ def log(source, *arguments):
                "-f", "null", "-", stderr=subprocess.PIPE, text=True).stderr
 
 
-def match_events(flashes, beeps, window):
+def match_events(flashes, beeps, window, expected_delay=0.0):
     offsets, unmatched_flashes, unmatched_beeps = [], [], []
     video, audio = iter(flashes), iter(beeps)
     flash, beep = next(video, None), next(audio, None)
     while flash is not None and beep is not None:
-        if abs(beep - flash) <= window:
+        error = beep - flash - expected_delay
+        if abs(error) <= window:
             offsets.append(round(1000 * (beep - flash), 2))
             flash, beep = next(video, None), next(audio, None)
-        elif flash < beep:
+        elif error > 0:
             unmatched_flashes.append(flash)
             flash = next(video, None)
         else:
@@ -173,7 +174,8 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
     # silencedetect also closes its final silent interval at EOF.
     beeps = [event_origin + float(value) for (event, value), (next_event, _) in zip(audio_events, audio_events[1:])
              if event == "end" and next_event == "start"]
-    offsets, unmatched_flashes, unmatched_beeps = match_events(flashes, beeps, min(period / 2, 0.5))
+    expected_delay = audio_delay_ms / 1000
+    offsets, unmatched_flashes, unmatched_beeps = match_events(flashes, beeps, min(period / 2, 0.5), expected_delay)
     expected = 1 + int((seconds - first_pulse - 3) // period)
     absolute_offsets = sorted(map(abs, offsets))
     p95_index = (95 * len(absolute_offsets) + 99) // 100 - 1
@@ -206,12 +208,12 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
         iso_frames = sorted(delay + frame for segment in iso_segments for frame in
                             white_frames(["-copyts", "-i", str(segment)]))
         iso_flashes = flash_times(iso_frames)
-        iso_offsets, _, iso_missing = match_events(iso_flashes, beeps, 0.5)
+        iso_offsets, _, iso_missing = match_events(iso_flashes, beeps, 0.5, expected_delay)
         result["iso_flashes_on_program_clock_seconds"] = iso_flashes
         result["program_audio_minus_iso_video_ms"] = iso_offsets
         result["audio_pulses_missing_from_iso_seconds"] = iso_missing
         result["audio_pulses_visible_only_in_iso_seconds"] = [
-            beep for beep in unmatched_beeps if any(abs(flash - beep) <= 0.5 for flash in iso_flashes)
+            beep for beep in unmatched_beeps if any(abs(beep - flash - expected_delay) <= 0.5 for flash in iso_flashes)
         ]
     report = directory / "sync-report.json"
     report.write_text(json.dumps(result, indent=2) + "\n")

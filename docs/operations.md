@@ -237,6 +237,14 @@ Sending indicates media is being sent to the server. Confirm the public broadcas
 
 **Start SRT…** runs a separate H.264/AAC MPEG-TS output. Use Caller to connect to a receiver listening at `srt://host:port`, Listener to accept a receiver, or Rendezvous with the required `localport` URL parameter. **Waiting** means the listener is waiting for a receiver, including after disconnection. RTMP, SRT and recording can be controlled independently.
 
+For LAN monitoring, select **Listener** and enter `srt://<studio-ip>:7001`, using the studio machine's LAN address. Match the audio bus to the monitoring feed. From the receiving computer, open `srt://<studio-ip>:7001?mode=caller` in an SRT-capable player. To check the endpoint with FFmpeg, capture five seconds and inspect the resulting file.
+
+```sh
+ffmpeg -f mpegts -i 'srt://<studio-ip>:7001?mode=caller' -t 5 -map 0 -c copy monitor.ts
+```
+
+The loopback acceptance test used FFmpeg and decoded H.264 and AAC from two successive connections. End-to-end latency on a separate LAN receiver remains to be measured.
+
 ## Global playlist and scheduling
 
 The global **Tools → Playlist…** differs from independent input playlists: **Play on Program** controls Program. Rehearse/select the first clip, reorder future clips and use **Next clip** to advance. Unreadable entries are skipped. **Stop to black** explicitly stops playback on black.
