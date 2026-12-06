@@ -48,6 +48,8 @@ Con el lienzo directo, el motor sostuvo las dos grabaciones y tres emisiones dur
 
 El cambio de formato del lienzo en `31c160f` produjo un error interno de video durante el arranque de Production. `dad0881` lo revierte y conserva el escalado HTML fuera del hilo de interfaz. [Falla de negociación](https://github.com/diegodella1/LiveForge/actions/runs/47670607898) [Repetición con el escalado HTML](https://github.com/diegodella1/LiveForge/actions/runs/47671021607)
 
+En `dad0881`, el banco recibió 152 cuadros negros de Program, con los cuatro clips en Playing y las cuatro páginas en Ready. `e5272c6` conecta el lienzo completo en una sola actualización para evitar desmontar y volver a conectar el grafo cada vez que se agrega una capa. [Informe del arranque](https://github.com/diegodella1/LiveForge/actions/runs/47671021607/artifacts/15997140923)
+
 En la última falla RTSP analizada, Program siguió grabando y mostró el cuadro cian del emisor de reemplazo. Los medidores de la fuente y Program quedaron en cero. La siguiente suite añade una comprobación de audio decodificado en la entrada del puente al mezclador tras la reconexión. [Logs de la falla RTSP](https://github.com/diegodella1/LiveForge/actions/runs/47666589963/artifacts/15994898711) [Suite con la medición](https://github.com/diegodella1/LiveForge/actions/runs/47668576092)
 
 La suite de `8538a66` pasó la recuperación RTSP en Ubuntu con imagen y audio durante la grabación, y ambas plataformas pasaron la aceptación de instaladores. El diagnóstico sigue disponible para una repetición de la falla anterior. [Suite e instaladores](https://github.com/diegodella1/LiveForge/actions/runs/47668576092) [Registro RTSP](https://github.com/diegodella1/LiveForge/actions/runs/47668576092/artifacts/15996056957)
