@@ -587,6 +587,16 @@ bool Studio::start()
         report(tr("Media engine unavailable. %1").arg(error));
         return false;
     }
+    auto *bus = gst_element_get_bus(pipeline_);
+    // The studio polls this bus for latency changes, errors and meter readings.
+    // A project reload can post thousands of child state changes before that poll.
+    gst_bus_set_sync_handler(bus, +[](GstBus *, GstMessage *message, gpointer) {
+        if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_STATE_CHANGED)
+            return GST_BUS_PASS;
+        gst_message_unref(message);
+        return GST_BUS_DROP;
+    }, nullptr, nullptr);
+    gst_object_unref(bus);
     monitorFeedsActive_ = false;
 
     for (const auto *name : {"clip_video_input_0", "clip_video_input_1"}) {
