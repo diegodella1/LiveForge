@@ -49,16 +49,20 @@ def flash_times(frames):
 
 def video_packet_metrics(segments, fps):
     timestamps = []
+    starts = []
     for segment in segments:
         output = run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
-                     "-show_entries", "packet=pts_time", "-of", "json", str(segment),
+                     "-show_entries", "packet=pts_time:format=start_time", "-of", "json", str(segment),
                      stdout=subprocess.PIPE).stdout
-        timestamps.extend(float(packet["pts_time"]) for packet in json.loads(output).get("packets", [])
+        probe = json.loads(output)
+        start = probe.get("format", {}).get("start_time")
+        starts.append(float(start) if start not in (None, "N/A") else None)
+        timestamps.extend(float(packet["pts_time"]) for packet in probe.get("packets", [])
                           if "pts_time" in packet)
     timestamps.sort()
     # Segment timestamps stay on the recorder clock. Sorting also accounts for encoded frame reordering.
     intervals = [round((after - before) * 1000, 3) for before, after in zip(timestamps, timestamps[1:])]
-    return {
+    metrics = {
         "packets_with_pts": len(timestamps),
         "nominal_fps": fps,
         "first_pts_seconds": timestamps[0] if timestamps else None,
@@ -66,6 +70,7 @@ def video_packet_metrics(segments, fps):
         "largest_interval_ms": max(intervals) if intervals else None,
         "intervals_over_1_5_frames": sum(interval > 1500 / fps for interval in intervals),
     }
+    return metrics, starts
 
 
 def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0, fixture=None):
@@ -114,14 +119,26 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
                 out_of_order_markers.append([before["file"], after["file"]])
             if isinstance(before.get("end_ns"), int) and isinstance(after_start, int):
                 marker_gaps_ms.append((after_start - before["end_ns"]) / 1_000_000)
+    program_video = metadata.get("video", {}) if metadata else {}
+    program_packets, starts = video_packet_metrics(segments, program_video.get("fps", 30))
+    shared_timestamps = all(start is not None for start in starts) and all(
+        before < after for before, after in zip(starts, starts[1:])
+    )
+    event_origin = starts[0] if shared_timestamps else 0.0
     listing = directory / "segments.ffconcat"
-    listing.write_text("ffconcat version 1.0\n" + "".join(f"file {path.name}\n" for path in segments))
+    with listing.open("w") as concat:
+        concat.write("ffconcat version 1.0\n")
+        for index, path in enumerate(segments):
+            concat.write(f"file {path.name}\n")
+            if shared_timestamps and index + 1 < len(starts):
+                # Use the recording clock interval; container duration includes audio padding.
+                concat.write(f"duration {starts[index + 1] - starts[index]:.6f}\n")
     source = ["-f", "concat", "-i", str(listing)]
-    flashes = flash_times(white_frames(source))
+    flashes = [event_origin + flash for flash in flash_times(white_frames(source))]
     audio = log(source, "-vn", "-af", "silencedetect=n=-25dB:d=0.3")
     audio_events = re.findall(r"silence_(start|end): ([\d.]+)", audio)
     # silencedetect also closes its final silent interval at EOF.
-    beeps = [float(value) for (event, value), (next_event, _) in zip(audio_events, audio_events[1:])
+    beeps = [event_origin + float(value) for (event, value), (next_event, _) in zip(audio_events, audio_events[1:])
              if event == "end" and next_event == "start"]
     offsets, unmatched_flashes, unmatched_beeps = match_events(flashes, beeps, min(period / 2, 0.5))
     expected = 1 + int((seconds - first_pulse - 3) // period)
@@ -136,11 +153,12 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
               "absolute_av_offset_max_ms": absolute_offsets[-1] if offsets else None,
               "program_segment_marker_gaps_ms": marker_gaps_ms,
               "program_invalid_segment_markers": invalid_markers,
-              "program_out_of_order_segment_markers": out_of_order_markers}
+              "program_out_of_order_segment_markers": out_of_order_markers,
+              "program_events_use_recorded_timestamps": shared_timestamps}
     if metadata:
-        result["program_video"] = metadata.get("video", {})
+        result["program_video"] = program_video
         result["program_video_tail_gap_ns"] = metadata.get("video_tail_gap_ns")
-    result["program_video_packets"] = video_packet_metrics(segments, result.get("program_video", {}).get("fps", 30))
+    result["program_video_packets"] = program_packets
     iso_missing = []
     if compare_iso:
         iso = json.loads((directory / "clip-iso.timeline.json").read_text())
@@ -150,12 +168,13 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
         result["iso_video_tail_gap_ns"] = iso.get("video_tail_gap_ns")
         delay = (iso["offset_ns"] - metadata["offset_ns"]) / 1e9
         iso_segments = [directory / marker["file"] for marker in iso["segments"]]
-        result["iso_video_packets"] = video_packet_metrics(iso_segments, result["iso_video"].get("fps", 30))
+        result["iso_video_packets"], _ = video_packet_metrics(iso_segments, result["iso_video"].get("fps", 30))
         iso_frames = sorted(delay + frame for segment in iso_segments for frame in
                             white_frames(["-copyts", "-i", str(segment)]))
         iso_flashes = flash_times(iso_frames)
-        _, _, iso_missing = match_events(iso_flashes, beeps, 0.5)
+        iso_offsets, _, iso_missing = match_events(iso_flashes, beeps, 0.5)
         result["iso_flashes_on_program_clock_seconds"] = iso_flashes
+        result["program_audio_minus_iso_video_ms"] = iso_offsets
         result["audio_pulses_missing_from_iso_seconds"] = iso_missing
         result["audio_pulses_visible_only_in_iso_seconds"] = [
             beep for beep in unmatched_beeps if any(abs(flash - beep) <= 0.5 for flash in iso_flashes)
