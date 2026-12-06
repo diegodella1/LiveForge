@@ -1988,6 +1988,7 @@ ApplicationWindow {
                         text: "Isolated recordings…"
                         onTriggered: isoSourceDialog.open()
                     }
+                    InputChoice { text: "Segment limits…"; onTriggered: recordingSegmentDialog.open() }
                     InputChoice { text: "Check storage…"; onTriggered: recordingStorageDialog.open() }
                 }
             }
@@ -4352,6 +4353,54 @@ ApplicationWindow {
             id: programRecordProfile
             model: studio.recordingProfiles
             Accessible.name: "Recorder A video profile"
+        }
+    }
+    Dialog {
+        id: recordingSegmentDialog
+        anchors.centerIn: parent
+        width: Math.min(420, window.width - 40)
+        title: "Recording segment limits"
+        modal: true
+        footer: DialogButtonBox {
+            ActionButton {
+                text: "Cancel"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            ActionButton {
+                text: "Apply to new recordings"
+                enabled: segmentTime.value > 0 || segmentSize.value > 0
+                accent: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+        onOpened: {
+            const limits = studio.recordingSegmentLimits()
+            segmentTime.value = limits.seconds
+            segmentSize.value = limits.mebibytes
+        }
+        onAccepted: studio.configureRecordingSegments(segmentTime.value, segmentSize.value)
+        contentItem: GridLayout {
+            columns: 2
+            Label { text: "Duration (seconds)" }
+            SpinBox {
+                id: segmentTime
+                to: 2147483647
+                editable: true
+                Accessible.name: "Segment duration in seconds"
+            }
+            Label { text: "Size (MiB)" }
+            SpinBox {
+                id: segmentSize
+                to: 2147483647
+                editable: true
+                Accessible.name: "Segment size in mebibytes"
+            }
+            Label {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                text: "Enter 0 to turn off a limit. Segments split on video keyframes."
+                wrapMode: Text.WordWrap
+            }
         }
     }
     Dialog {

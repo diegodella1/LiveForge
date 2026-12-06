@@ -61,6 +61,7 @@ jobs:
             timeout --kill-after=5s 75s build/liveforge --input-canvas-test build/input-canvas
           check video-tally env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --video-tally-test
           check av python3 tools/verify_av.py build/liveforge
+          check recording-segments python3 tools/verify_av.py build/liveforge --directory build/recording-segments --segments
           check dual-record python3 tools/verify_dual_record.py build/liveforge build/dual-record
           check iso python3 tools/verify_iso.py build/liveforge build/iso-check
           check iso-live-clock python3 tools/verify_iso.py build/liveforge build/iso-live-clock --clock-stall-only
@@ -151,6 +152,7 @@ jobs:
             build/scene-check/chroma.backtrace.log
             build/scene-check/chroma-program*.mkv
             build/scene-check/chroma-program.timeline.json
+            build/recording-segments/*.timeline.json
             build/input-audio-check/routing.log
             build/input-audio-check/mix-[01]-*.mkv
             build/input-audio-check/mix-[01].timeline.json
@@ -249,6 +251,9 @@ jobs:
       - name: Verify Program recording and video counters
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_av.py build/liveforge.exe --directory build/program-av
+      - name: Verify recording segment time and size limits
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_av.py build/liveforge.exe --directory build/recording-segments --segments
       - name: Verify 1080p60 Program recording and video counters
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_av.py build/liveforge.exe --directory build/program-av-60 --video-rate 60
@@ -358,6 +363,7 @@ jobs:
             build/portability-diagnostics/*.dot
             build/program-av/session.timeline.json
             build/program-av-60/session.timeline.json
+            build/recording-segments/*.timeline.json
             build/hls-input-check/*.log
             build/hls-input-check/*.timeline.json
             build/http-input-check/*.log

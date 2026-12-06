@@ -209,6 +209,8 @@ Stinger paths are relative to the project where possible. Loading a project prep
 
 **Record Program…** and **Record backup…** write separate segmented MKV recordings. Use distinct base filenames. Start/stop each independently. Recorder B can use Aux 1; channel fader/mute affect both mixes, while Program master/follow/blackout policies affect Program.
 
+Under **Record → Segment limits…**, set a duration in seconds, a size in MiB, or both for new recordings in the current session. The default is 60 seconds. The recorder splits at keyframe boundaries, so the final duration or size can exceed the selected limit. The command-line equivalents are `--segment-seconds` and `--segment-mib`.
+
 **Isolated recordings…** supports up to four sources at once. Choose a supported source, filename and whether to include its direct audio. Stopping one ISO leaves other ISOs and Program recording active.
 
 Choose 1080p or 720p per recorder. LiveForge starts at 30 fps by default. Launch with `liveforge --video-rate 60` (or `LiveForge.exe --video-rate 60` on Windows) to run the session at 60 fps. The setting is selected at launch for the entire session. Matching Program profiles share video encoding, and ISOs encode their own sources. **Check storage…** estimates available time for the selected profile and recorder count. Calculate mixed profiles separately. **Tools → Prepare production…** combines missing-media checks, runtime availability and storage estimates.
@@ -219,7 +221,7 @@ Select **Measure write speed** in either storage panel to compare the destinatio
 
 Each recorder writes `name.timeline.json` beside its MKVs. Compare recordings sharing `clock_id`. A frame's engine-clock position is `offset_ns` plus its original MKV timestamp. If an editor rebases each segment to zero, place its start at `offset_ns + start_ns`. Values are nanoseconds.
 
-The manifest identifies source, audio bus, closed segments, video profile, encoded frames and estimated missing frames. `requested_stop_ns` records the stop request in the file's local timeline; `video_tail_gap_ns` measures the finalized video's tail-to-request gap. These manifests support alignment and diagnostics; consult measured A/V limits before treating a profile as certified.
+The manifest identifies source, audio bus, video profile, encoded frames and estimated missing frames. It records the configured segment limits and each segment's filename, start time in UTC, local UTC offset in seconds, and finalized size. `requested_stop_ns` records the stop request in the file's local timeline. `video_tail_gap_ns` measures the finalized video's tail-to-request gap. Consult the measured A/V limits before treating a profile as certified.
 
 Program recordings also count raw video at the Program tap, pushes accepted by the shared encoder input, encoded video at the relay tap, and pushes accepted by the recording input. Compare those counts with `encoded_frames` in the finalized manifest. A queue can accept a push and later discard a buffer under load. Startup, keyframe recovery and frames still in flight at stop can also produce differences.
 

@@ -5857,6 +5857,22 @@ void Studio::recordTo(const QUrl &url, int profile)
     recordVideoTo(record_, url, {}, false, {}, -1, profile);
 }
 
+QVariantMap Studio::recordingSegmentLimits() const
+{
+    return {{"seconds", segmentSeconds_}, {"mebibytes", segmentMebibytes_}};
+}
+
+bool Studio::configureRecordingSegments(int seconds, int mebibytes)
+{
+    if (seconds < 0 || mebibytes < 0 || (seconds == 0 && mebibytes == 0)) {
+        report(tr("Set a time or size limit for recording segments."));
+        return false;
+    }
+    segmentSeconds_ = seconds;
+    segmentMebibytes_ = mebibytes;
+    return true;
+}
+
 QVariantMap Studio::recordingStorage(const QUrl &folder, int recordings, int profile) const
 {
     const QFileInfo directory(folder.toLocalFile());
@@ -6060,6 +6076,8 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.timelineOrigin = GST_CLOCK_TIME_NONE;
     output.timelineStop = GST_CLOCK_TIME_NONE;
     output.timelineSegments = {};
+    output.segmentTime = quint64(segmentSeconds_) * GST_SECOND;
+    output.segmentBytes = quint64(segmentMebibytes_) * 1024 * 1024;
     output.timelineWarning = false;
     startOutput(output, true, location, isoChannel, isoAudioChannel);
 }
@@ -6234,7 +6252,8 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     }
     if (recording) {
         graph += QStringLiteral("splitmuxsink name=mux muxer-factory=matroskamux "
-                                "async-finalize=true max-size-time=60000000000");
+                                "async-finalize=true max-size-time=%1 max-size-bytes=%2")
+            .arg(output.segmentTime).arg(output.segmentBytes);
     } else if (srt) {
         graph += QStringLiteral("mpegtsmux name=mux alignment=7 "
                                 "! srtsink name=destination sync=false async=false");
@@ -6733,13 +6752,22 @@ void Studio::updateRecordingSegment(Output &output, const GstStructure *message,
     if (!location || !gst_structure_get_uint64(message, "running-time", &runningTime)
         || !GST_CLOCK_TIME_IS_VALID(runningTime))
         return;
-    const auto filename = QFileInfo(QString::fromUtf8(location)).fileName();
+    const QFileInfo file(QString::fromUtf8(location));
+    const auto filename = file.fileName();
     auto &segments = output.timelineSegments;
     qsizetype index = 0;
     while (index < segments.size() && segments.at(index).toObject().value("file").toString() != filename)
         ++index;
     auto segment = index < segments.size() ? segments.at(index).toObject() : QJsonObject{{"file", filename}};
     segment.insert(opened ? "start_ns" : "end_ns", qint64(runningTime));
+    if (opened && GST_CLOCK_TIME_IS_VALID(output.timelineOrigin)) {
+        const auto epoch = QDateTime::fromString(recordingClockUtc_, Qt::ISODateWithMs);
+        const auto start = epoch.addMSecs(qint64(output.timelineOrigin / GST_MSECOND + runningTime / GST_MSECOND));
+        segment.insert("start_utc", start.toString(Qt::ISODateWithMs));
+        segment.insert("utc_offset_seconds", start.toLocalTime().offsetFromUtc());
+    } else if (!opened && file.isFile()) {
+        segment.insert("bytes", file.size());
+    }
     if (index == segments.size())
         segments.append(segment);
     else
@@ -6768,10 +6796,11 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
         videoInfo.insert("program_encoded_at_tap", qint64(counts->encodedAtTap.load(std::memory_order_relaxed)));
         videoInfo.insert("program_output_input_accepted", qint64(counts->acceptedByOutputInput.load(std::memory_order_relaxed)));
     }
+    const QJsonObject limits{{"time_ns", qint64(output.segmentTime)}, {"bytes", qint64(output.segmentBytes)}};
     QJsonObject metadata{{"version", 1}, {"clock_id", recordingClockId_},
                          {"clock_utc", recordingClockUtc_}, {"offset_ns", qint64(output.timelineOrigin)},
                          {"source", output.timelineSource}, {"source_slot", output.source}, {"audio", audioRoute},
-                         {"state", state}, {"video", videoInfo}, {"segments", output.timelineSegments}};
+                         {"state", state}, {"video", videoInfo}, {"segment_limits", limits}, {"segments", output.timelineSegments}};
     const auto lastSegment = output.timelineSegments.last().toObject();
     if (GST_CLOCK_TIME_IS_VALID(output.timelineStop)) {
         metadata.insert("requested_stop_ns", qint64(output.timelineStop));

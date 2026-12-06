@@ -432,6 +432,8 @@ public:
     Q_INVOKABLE void recordTo(const QUrl &url, int profile = 0);
     Q_INVOKABLE void recordBackupTo(const QUrl &url, bool auxiliary = false, int profile = 0);
     Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false, int profile = 0);
+    Q_INVOKABLE QVariantMap recordingSegmentLimits() const;
+    Q_INVOKABLE bool configureRecordingSegments(int seconds, int mebibytes);
     Q_INVOKABLE void stopIso(int source = -1);
     Q_INVOKABLE void streamTo(const QString &url, bool reconnect = true, int audioBus = 0);
     Q_INVOKABLE void startStream(const QString &server, const QString &key, bool reconnect = true, int audioBus = 0);
@@ -866,6 +868,8 @@ private:
         GstClockTime timelineOrigin = GST_CLOCK_TIME_NONE;
         GstClockTime timelineStop = GST_CLOCK_TIME_NONE;
         QJsonArray timelineSegments;
+        quint64 segmentTime = 0;
+        quint64 segmentBytes = 0;
         bool timelineWarning = false;
     };
 
@@ -1178,6 +1182,8 @@ private:
     std::array<Output, 4> isolated_{};
     QString recordingClockId_;
     QString recordingClockUtc_;
+    int segmentSeconds_ = 60;
+    int segmentMebibytes_ = 0;
     std::array<RtmpDestination, LiveForgeMedia::rtmpDestinationCount> streams_;
     Output srt_;
     struct SrtTransition {

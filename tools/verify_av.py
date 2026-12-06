@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the 1080p Program graph offscreen and inspect its recording."""
 import argparse
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -32,12 +33,17 @@ def pixel(file, second):
     ).stdout
 
 
-def verify(binary, directory, seconds, fps=30):
-    directory.mkdir(parents=True, exist_ok=True)
+def offscreen_environment():
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    return env
+
+
+def verify(binary, directory, seconds, fps=30):
+    directory.mkdir(parents=True, exist_ok=True)
+    env = offscreen_environment()
     rate_options = ["--video-rate", str(fps)] if fps != 30 else []
     run(str(binary), *rate_options, "--smoke", str(seconds), "--record", str(directory / "session.mkv"),
         env=env, timeout=seconds + 20)
@@ -79,15 +85,47 @@ def verify(binary, directory, seconds, fps=30):
     print(f"Program video counters: {counts}")
 
 
+def verify_segments(binary, directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    env = offscreen_environment()
+    clip = directory / 'motion.mp4'
+    run('ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-t', '12', str(clip))
+    for name, seconds, limit_seconds, limit_mib in (('time', 7, 2, 0), ('size', 10, 0, 1)):
+        run(str(binary), '--smoke', str(seconds), '--clip', str(clip), '--record', str(directory / f'{name}.mkv'),
+            '--segment-seconds', str(limit_seconds), '--segment-mib', str(limit_mib), env=env, timeout=seconds + 20)
+        manifest = json.loads((directory / f'{name}.timeline.json').read_text(encoding='utf-8'))
+        assert manifest['state'] == 'closed' and len(manifest['segments']) > 1, manifest
+        assert manifest['segment_limits'] == {'time_ns': limit_seconds * 10**9, 'bytes': limit_mib * 1024**2}, manifest
+        epoch = datetime.fromisoformat(manifest['clock_utc'])
+        for segment in manifest['segments']:
+            file = directory / segment['file']
+            assert segment['bytes'] == file.stat().st_size > 0, segment
+            assert segment['end_ns'] > segment['start_ns'], segment
+            started = datetime.fromisoformat(segment['start_utc'])
+            position = (manifest['offset_ns'] + segment['start_ns']) / 1000
+            assert abs(started - (epoch + timedelta(microseconds=position))) < timedelta(milliseconds=2), segment
+            assert segment['utc_offset_seconds'] == started.astimezone().utcoffset().total_seconds(), segment
+        for left, right in zip(manifest['segments'], manifest['segments'][1:]):
+            assert abs(right['start_ns'] - left['end_ns']) <= 67_000_000, (left, right)
+        print(f"PASS {name}-limited rollover, continuity, UTC and file sizes across {len(manifest['segments'])} segments")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--seconds", type=int, default=6)
     parser.add_argument("--video-rate", type=int, choices=(30, 60), default=30)
+    parser.add_argument("--segments", action="store_true", help="Verify time- and size-limited recording segments.")
     args = parser.parse_args()
+    def verify_output(directory):
+        if args.segments:
+            verify_segments(args.binary.resolve(), directory)
+        else:
+            verify(args.binary.resolve(), directory, args.seconds, args.video_rate)
     if args.directory:
-        verify(args.binary.resolve(), args.directory.resolve(), args.seconds, args.video_rate)
+        verify_output(args.directory.resolve())
     else:
         with tempfile.TemporaryDirectory(prefix="liveforge-av-") as temporary:
-            verify(args.binary.resolve(), Path(temporary), args.seconds, args.video_rate)
+            verify_output(Path(temporary))

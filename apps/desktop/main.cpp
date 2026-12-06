@@ -1671,6 +1671,9 @@ int main(int argc, char **argv)
     const QCommandLineOption productionProfile("production-profile", "Record and stream four videos and four HTML sources at 1080p60.", "seconds");
     parser.addOption(productionProfile);
     const QCommandLineOption recording("record", "Recording base path for the development smoke test.", "path");
+    const QCommandLineOption segmentSeconds("segment-seconds", "Recording segment duration limit (0 disables it).", "seconds", "60");
+    const QCommandLineOption segmentMebibytes("segment-mib", "Recording segment size limit (0 disables it).", "MiB", "0");
+    parser.addOptions({segmentSeconds, segmentMebibytes});
     const QCommandLineOption audioDelay("program-audio-delay", "Apply a Program audio delay to a development test.", "ms");
     const QCommandLineOption programHd("program-hd", "Use the 720p profile for Recorder A in the smoke test.");
     const QCommandLineOption secondaryHd("secondary-hd", "Use the 720p profile for Recorder B and ISO in the smoke test.");
@@ -1823,6 +1826,16 @@ int main(int argc, char **argv)
     }
     if (splash) splash->stage(QStringLiteral("Preparing video and audio…"));
     Studio studio(nullptr, requestedRate == "60" ? LiveForgeMedia::FrameRate::Fps60 : LiveForgeMedia::FrameRate::Fps30);
+    if (parser.isSet(segmentSeconds) || parser.isSet(segmentMebibytes)) {
+        bool durationValid = false;
+        bool sizeValid = false;
+        const int duration = parser.value(segmentSeconds).toInt(&durationValid);
+        const int size = parser.value(segmentMebibytes).toInt(&sizeValid);
+        if (!durationValid || !sizeValid || !studio.configureRecordingSegments(duration, size)) {
+            qCritical() << "Specify nonnegative segment limits with at least one positive value.";
+            return 2;
+        }
+    }
     if (parser.isSet(recordingWriteCheck)) {
         const auto folder = QFileInfo(parser.value(recordingWriteCheck)).absoluteFilePath();
         studio.checkRecordingWrite(QUrl::fromLocalFile(folder));
