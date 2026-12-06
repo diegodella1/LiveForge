@@ -1284,6 +1284,8 @@ int main(int argc, char **argv)
     const QCommandLineOption secondaryHd("secondary-hd", "Use the 720p profile for Recorder B and ISO in the smoke test.");
     const QCommandLineOption overlappingOutputs("overlapping-outputs", "Keep the production probe outputs running together.");
     const QCommandLineOption stream("local-rtmp", "Optional loopback RTMP receiver for the smoke test.", "url");
+    const QCommandLineOption extraRtmp("extra-local-rtmp", "Additional loopback RTMP receivers for the smoke test.", "url");
+    parser.addOption(extraRtmp);
     const QCommandLineOption rtmpAuxTone("rtmp-aux-tone", "Use this test file on Aux 7 for loopback RTMP.", "path");
     const QCommandLineOption srt("local-srt", "Optional loopback SRT receiver for the smoke test.", "url");
     const QCommandLineOption srtListenerTest("srt-listener-test", "Verify loopback listeners while Program records.", "port");
@@ -1564,6 +1566,15 @@ int main(int argc, char **argv)
         if (!waitFor([&] { return studio.streamState() == "Reconnecting"; }, 12000) || studio.streamError().isEmpty()) return 41;
         studio.stopStreaming();
         if (studio.streaming() || studio.streamState() != "Idle" || studio.streamKbps() != 0) return 41;
+        const int extraIndex = studio.rtmpDestinationLimit() - 1;
+        studio.startRtmpDestination(extraIndex, "rtmp://127.0.0.1:1/live", "PRIVATE-EXTRA-KEY", true, 7);
+        const auto extraState = [&] { return studio.rtmpDestinations().at(extraIndex).toMap(); };
+        if (!waitFor([&] { return extraState().value("state").toString() == "Reconnecting"; }, 12000)
+            || studio.streaming() || studio.activeRtmpDestinations() != 1 || studio.streamState() != "Idle"
+            || QJsonDocument::fromVariant(extraState()).toJson().contains("PRIVATE-EXTRA-KEY")) return 41;
+        studio.stopRtmpDestination(extraIndex);
+        if (studio.activeRtmpDestinations() != 0 || extraState().value("state").toString() != "Idle"
+            || extraState().value("retryCount").toInt() != 0) return 41;
         std::fputs("Stream validation, errors, key redaction and retry cancellation: PASS\n", stderr);
         return 0;
     }
@@ -2133,6 +2144,27 @@ int main(int argc, char **argv)
         if (parser.isSet(stream) && (receiver.scheme() != "rtmp"
             || (receiver.host() != "127.0.0.1" && receiver.host() != "::1")))
             return 2;
+        const auto extraReceivers = parser.values(extraRtmp);
+        if (!extraReceivers.isEmpty()) {
+            if (!parser.isSet(stream) || extraReceivers.size() >= studio.rtmpDestinationLimit())
+                return 2;
+            QList<QUrl> targets{receiver};
+            for (const auto &address : extraReceivers) {
+                const QUrl target(address, QUrl::StrictMode);
+                if (!target.isValid() || target.scheme() != "rtmp" || target.path().isEmpty() || !target.userInfo().isEmpty()
+                    || (target.host() != "127.0.0.1" && target.host() != "::1") || targets.contains(target))
+                    return 2;
+                targets.append(target);
+            }
+        }
+        const auto extraRtmpSending = [&] {
+            if (extraReceivers.isEmpty())
+                return true;
+            const auto routes = studio.rtmpDestinations();
+            return std::all_of(routes.cbegin() + 1, routes.cbegin() + 1 + extraReceivers.size(), [](const auto &route) {
+                return route.toMap().value("state").toString() == "Sending";
+            });
+        };
         const auto srtReceiver = QUrl(parser.value(srt));
         if (parser.isSet(srt) && (srtReceiver.scheme() != "srt"
             || (srtReceiver.host() != "127.0.0.1" && srtReceiver.host() != "::1") || seconds < 8))
@@ -2168,7 +2200,7 @@ int main(int argc, char **argv)
                 return;
             }
             if (expectStreamLoss && streamSent && studio.streamState() == "Error"
-                && studio.recordState() == "Recording") {
+                && studio.recordState() == "Recording" && extraRtmpSending()) {
                 streamLost = true;
                 return;
             }
@@ -2193,6 +2225,7 @@ int main(int argc, char **argv)
             srtSent = srtSent || studio.srtState() == "Sending";
             if (finalizing && studio.recordState() == "Idle" && (!keepIso || studio.isoState() == "Idle"))
                 app.exit((parser.isSet(stream) && !streamSent) || (expectStreamLoss && !streamLost)
+                    || !extraRtmpSending()
                     || (parser.isSet(srt) && !srtSent)
                     || (expectStreamRecovery && !streamRecovered)
                     || (expectRetryCancellation && (!streamRetryCancelled || studio.streaming()))
@@ -2518,6 +2551,8 @@ int main(int argc, char **argv)
             studio.recordTo(QUrl::fromLocalFile(parser.value(recording)), primaryProfile);
             if (parser.isSet(stream))
                 studio.streamTo(parser.value(stream), !expectStreamLoss, rtmpAudioBus);
+            for (int i = 0; i < extraReceivers.size(); ++i)
+                studio.startRtmpDestination(i + 1, extraReceivers[i], {}, false);
             if (parser.isSet(srt))
                 studio.sendSrt(parser.value(srt));
         });

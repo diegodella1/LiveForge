@@ -237,16 +237,24 @@ ApplicationWindow {
     readonly property bool isoRecording: studio.isolatedRecordings.length > 0
     readonly property bool srtOutputActive: studio.srtState === "Starting" || studio.srtState === "Sending"
                                             || studio.srtState === "Waiting"
-    readonly property var outputStates: [
-        { name: "REC A", state: studio.recordState },
-        { name: "REC B", state: studio.backupRecordState },
-        { name: "ISO", state: studio.isoState },
-        { name: "RTMP", state: studio.streamState },
-        { name: "SRT", state: studio.srtState }
-    ]
+    readonly property int activeStreams: studio.activeRtmpDestinations + (srtOutputActive ? 1 : 0)
+    readonly property var outputStates: {
+        const states = [
+            { name: "REC A", state: studio.recordState },
+            { name: "REC B", state: studio.backupRecordState },
+            { name: "ISO", state: studio.isoState },
+            { name: "RTMP 1", state: studio.streamState },
+            { name: "SRT", state: studio.srtState }
+        ]
+        studio.rtmpDestinations.forEach((route, index) => {
+            if (index > 0 && (route.active || route.state === "Error"))
+                states.push({ name: "RTMP " + (index + 1), state: route.state })
+        })
+        return states
+    }
 
     onClosing: function(close) {
-        if (!closing && (programRecording || backupRecording || isoRecording || studio.streaming || srtOutputActive)) {
+        if (!closing && (programRecording || backupRecording || isoRecording || activeStreams > 0)) {
             close.accepted = false
             exitDialog.open()
         } else {
@@ -1966,8 +1974,8 @@ ApplicationWindow {
             }
             ActionButton {
                 compact: true
-                text: window.srtOutputActive && studio.streaming ? "Stream · 2" : "Stream…"
-                live: studio.streaming || window.srtOutputActive
+                text: window.activeStreams > 1 ? "Stream · " + window.activeStreams : "Stream…"
+                live: window.activeStreams > 0
                 onClicked: streamMenu.open()
                 DeskMenu {
                     id: streamMenu
@@ -1975,7 +1983,7 @@ ApplicationWindow {
                     InputChoice { text: "Streaming settings and status…"; onTriggered: streamDialog.open() }
                     InputChoice {
                         text: !studio.streaming ? "Start RTMP…" : studio.streamRetryCount > 0
-                              && studio.streamState !== "Sending" ? "Cancel RTMP retry" : "Stop RTMP"
+                              && studio.streamState !== "Sending" ? "Cancel RTMP 1 retry" : "Stop RTMP 1"
                         onTriggered: studio.streaming ? studio.stopStreaming() : streamDialog.open()
                     }
                     InputChoice {
@@ -5101,7 +5109,7 @@ ApplicationWindow {
                     value: studio.programAudioDelay
                     editable: true
                     enabled: !window.programRecording && !window.backupRecording
-                             && !studio.streaming && !window.srtOutputActive
+                             && window.activeStreams === 0
                     Accessible.name: "Program audio delay in milliseconds"
                     onValueModified: studio.programAudioDelay = value
                 }
@@ -5662,14 +5670,41 @@ ApplicationWindow {
     ToolPanel {
         id: streamDialog
         objectName: "liveforgeStreamSettings"
-        width: 580; height: 550
+        width: 580; height: 595
         title: "Streaming · RTMP / RTMPS"
+        property int destinationIndex: 0
+        property var drafts: []
+        readonly property var route: studio.rtmpDestinations[destinationIndex]
+
+        function selectDestination(index) {
+            drafts[destinationIndex] = {
+                server: destination.text, key: streamKey.text,
+                bus: rtmpAudioBus.currentIndex, reconnect: autoReconnect.checked
+            }
+            const draft = drafts[index] || { server: "", key: "", bus: 0, reconnect: true }
+            showStreamKey.checked = false
+            destinationIndex = index
+            destination.text = draft.server
+            streamKey.text = draft.key
+            rtmpAudioBus.currentIndex = draft.bus
+            autoReconnect.checked = draft.reconnect
+        }
+
         panelContent: ColumnLayout {
             spacing: 12
+            RowLayout {
+                Label { text: "Destination"; font.bold: true }
+                ComboBox {
+                    Layout.fillWidth: true
+                    model: Array.from({length: studio.rtmpDestinationLimit}, (_, index) => "RTMP " + (index + 1))
+                    Accessible.name: "RTMP destination"
+                    onActivated: index => streamDialog.selectDestination(index)
+                }
+            }
             Label { text: "Server URL"; font.bold: true }
             TextField {
                 id: destination; Layout.fillWidth: true
-                enabled: !studio.streaming
+                enabled: !streamDialog.route.active
                 placeholderText: "rtmps://server.example/live"
                 Accessible.name: "Streaming server URL"
                 selectByMouse: true
@@ -5677,7 +5712,7 @@ ApplicationWindow {
             Label { text: "Stream key"; font.bold: true }
             RowLayout {
                 TextField {
-                    id: streamKey; Layout.fillWidth: true; enabled: !studio.streaming
+                    id: streamKey; Layout.fillWidth: true; enabled: !streamDialog.route.active
                     placeholderText: "Paste the key from your streaming service"
                     echoMode: showStreamKey.checked ? TextInput.Normal : TextInput.Password
                     Accessible.name: "Stream key"; selectByMouse: true
@@ -5690,20 +5725,31 @@ ApplicationWindow {
                 ComboBox {
                     id: rtmpAudioBus
                     Layout.fillWidth: true
-                    enabled: !studio.streaming
+                    enabled: !streamDialog.route.active
                     model: studio.audioBusNames
                     Accessible.name: "RTMP audio bus"
                 }
             }
-            CheckBox { id: autoReconnect; text: "Reconnect automatically"; checked: true; enabled: !studio.streaming }
+            CheckBox { id: autoReconnect; text: "Reconnect automatically"; checked: true; enabled: !streamDialog.route.active }
             RowLayout {
-                ActionButton { text: studio.streaming ? "Stop streaming" : "Start streaming"; accent: studio.streamState === "Sending"; enabled: studio.streaming || destination.text.trim().length > 0; onClicked: studio.streaming ? studio.stopStreaming() : studio.startStream(destination.text, streamKey.text, autoReconnect.checked, rtmpAudioBus.currentIndex) }
-                BusyIndicator { running: studio.streamState === "Starting" || studio.streamState === "Reconnecting"; visible: running; Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
-                Label { text: studio.streamState === "Sending" ? "Connected · Sending" : studio.streamState === "Starting" ? "Connecting…" : studio.streamState; color: studio.streamState === "Sending" ? window.green : studio.streamState === "Error" ? window.red : window.ink; font.bold: true }
+                ActionButton {
+                    text: streamDialog.route.active ? "Stop streaming" : "Start streaming"
+                    accent: streamDialog.route.state === "Sending"
+                    enabled: streamDialog.route.active || destination.text.trim().length > 0
+                    onClicked: {
+                        if (streamDialog.route.active)
+                            studio.stopRtmpDestination(streamDialog.destinationIndex)
+                        else
+                            studio.startRtmpDestination(streamDialog.destinationIndex, destination.text, streamKey.text,
+                                                        autoReconnect.checked, rtmpAudioBus.currentIndex)
+                    }
+                }
+                BusyIndicator { running: streamDialog.route.state === "Starting" || streamDialog.route.state === "Reconnecting"; visible: running; Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
+                Label { text: streamDialog.route.state === "Sending" ? "Connected · Sending" : streamDialog.route.state === "Starting" ? "Connecting…" : streamDialog.route.state; color: streamDialog.route.state === "Sending" ? window.green : streamDialog.route.state === "Error" ? window.red : window.ink; font.bold: true }
             }
-            Label { text: Math.round(studio.streamKbps) + " kb/s · " + (studio.streamBytes / 1048576).toFixed(1) + " MB sent"; color: window.dim }
-            Label { visible: studio.streamRetryCount > 0; text: "Reconnect attempt " + studio.streamRetryCount; color: window.dim }
-            Label { Layout.fillWidth: true; visible: !!studio.streamError; text: studio.streamError; textFormat: Text.PlainText; wrapMode: Text.Wrap; color: window.red }
+            Label { text: Math.round(streamDialog.route.kbps) + " kb/s · " + (streamDialog.route.bytes / 1048576).toFixed(1) + " MB sent · " + streamDialog.route.queuedVideoFrames + " video frames queued"; color: window.dim }
+            Label { visible: streamDialog.route.retryCount > 0; text: "Reconnect attempt " + streamDialog.route.retryCount; color: window.dim }
+            Label { Layout.fillWidth: true; visible: !!streamDialog.route.error; text: streamDialog.route.error; textFormat: Text.PlainText; wrapMode: Text.Wrap; color: window.red }
             Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "Connected means data is being sent to the server. Check the preview on your streaming service to confirm the public broadcast." }
         }
     }
@@ -6082,7 +6128,8 @@ ApplicationWindow {
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAccepted: {
             window.closing = true
-            studio.stopStreaming()
+            for (let index = 0; index < studio.rtmpDestinationLimit; ++index)
+                studio.stopRtmpDestination(index)
             studio.stopSrt()
             studio.stopRecording()
             studio.stopBackupRecording()

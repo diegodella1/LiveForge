@@ -212,11 +212,11 @@ Program recordings also count raw video at the Program tap, pushes accepted by t
 
 ## Streaming
 
-In the RTMP/RTMPS panel or SRT dialog, choose **Audio bus** before starting the output. Both outputs carry Program video and can use different audio mixes. Program audio remains the default. RTMP reconnects reuse the selected bus.
+LiveForge supports four RTMP/RTMPS destinations and one SRT output. Every destination carries Program video. Choose **Audio bus** for each destination before starting it. Program audio is the default. RTMP reconnects reuse the bus selected for that destination.
 
-Open **Stream → Streaming settings and status…**. Enter **Server URL** and **Stream key** separately, or enter a complete publish URL with an empty key field. The key remains in session memory and is not stored in the project. The reveal control lets the operator inspect it deliberately.
+Open **Stream → Streaming settings and status…** and choose **Destination**. Enter **Server URL** and **Stream key** separately, or enter a complete publish URL with an empty key field. Each draft stays in session memory. The reveal control lets the operator inspect the selected key.
 
-The panel remains available during streaming and shows Connecting, Sending, Reconnecting or Error, plus kb/s, MB sent, retry count and the engine's error with the key hidden. **Reconnect automatically** makes up to five attempts with increasing waits and jitter. **Stop streaming / Cancel RTMP retry** cancels pending attempts.
+Select a destination to see its connection state, bitrate, sent bytes, queued video frames, retry count and redacted errors. **Reconnect automatically** makes up to five attempts with increasing waits and jitter. **Stop streaming** stops the selected destination and cancels its pending attempts.
 
 Sending indicates media is being sent to the server. Confirm the public broadcast on the receiving platform. Invalid addresses, rejected credentials and unreachable receivers must be diagnosed from the returned error; receiving media locally does not validate a real service account.
 

@@ -26,6 +26,8 @@ En Ubuntu CI, `b481708` pasó el ensayo sintético de un minuto a 1080p60. Progr
 
 El ensayo de salidas admite hasta ocho horas de superposición. Verifica el avance de dos grabaciones de Program, dos ISO, RTMP y SRT, y desconecta RTMP antes de cerrar los archivos. `11b8480` pasó un minuto simultáneo en Ubuntu CI. Los grabadores de Program promediaron 59,97 y 59,99 fps, con cuatro y tres cuadros faltantes estimados. Ambos ISO promediaron 60,01 fps, sin pérdidas estimadas. También pasó la reconexión SRT con aislamiento de Aux 7. CI está probando 30 minutos con la misma carga. Sigue pendiente calificar la carga completa de Production. [Informe de salidas simultáneas](https://github.com/diegodella1/LiveForge/actions/runs/47665239249/artifacts/15994173938) [Ensayo de 30 minutos](https://github.com/diegodella1/LiveForge/actions/runs/47665703092)
 
+El panel de streaming permite operar cuatro destinos RTMP o RTMPS y una salida SRT. Cada RTMP tiene estado, bus de audio, métricas y reintentos independientes. El ensayo de salidas puede abrir dos o cuatro receptores RTMP de loopback, conservar SRT y las grabaciones, y medir si los receptores restantes siguen recibiendo video después de desconectar el primero.
+
 ## Registro de validación
 
 En la base `f74b71b`, la prueba aislada de escenas anidadas dio resultados intermitentes en Omarchy. Aparecieron ambos recuadros tras reabrir el proyecto, pero algunas tomas perdieron varios segundos de video al cierre y el audio entró tarde. El chequeo ahora mide el tono en el mismo instante de la grabación que los píxeles. El comando sigue siendo `python tools/verify_scene.py <binario> <directorio-nuevo> --nested-only`.

@@ -114,6 +114,9 @@ class Studio final : public QObject {
     Q_PROPERTY(bool srtAvailable READ srtAvailable CONSTANT)
     Q_PROPERTY(bool streaming READ streaming NOTIFY statusChanged)
     Q_PROPERTY(int streamRetryCount READ streamRetryCount NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList rtmpDestinations READ rtmpDestinations NOTIFY statusChanged)
+    Q_PROPERTY(int activeRtmpDestinations READ activeRtmpDestinations NOTIFY statusChanged)
+    Q_PROPERTY(int rtmpDestinationLimit READ rtmpDestinationLimit CONSTANT)
     Q_PROPERTY(QString sourceState READ sourceState NOTIFY statusChanged)
     Q_PROPERTY(QString overlayState READ overlayState NOTIFY statusChanged)
     Q_PROPERTY(QVariantList overlayChannels READ overlayChannels NOTIFY overlayChannelsChanged)
@@ -198,14 +201,17 @@ public:
     QVariantList isolatedRecordings() const;
     int recorderLimit() const { return int(isolated_.size()) + 2; }
     QStringList recordingProfiles() const;
-    QString streamState() const { return stream_.state; }
-    QString streamError() const { return streamError_; }
-    double streamKbps() const { return streamKbps_; }
-    qint64 streamBytes() const { return qint64(streamBytes_); }
+    QString streamState() const { return streams_.front().output.state; }
+    QString streamError() const { return streams_.front().error; }
+    double streamKbps() const { return streams_.front().kbps; }
+    qint64 streamBytes() const { return qint64(streams_.front().bytes); }
     QString srtState() const { return srt_.state; }
     bool srtAvailable() const;
-    bool streaming() const { return !streamUrl_.isEmpty(); }
-    int streamRetryCount() const { return streamRetryCount_; }
+    bool streaming() const { return !streams_.front().url.isEmpty(); }
+    int streamRetryCount() const { return streams_.front().retryCount; }
+    QVariantList rtmpDestinations() const;
+    int activeRtmpDestinations() const;
+    int rtmpDestinationLimit() const { return LiveForgeMedia::rtmpDestinationCount; }
     QString sourceState() const { return sourceState_; }
     QString overlayState() const { return overlayState_; }
     QVariantList overlayChannels() const;
@@ -415,6 +421,9 @@ public:
     Q_INVOKABLE void stopIso(int source = -1);
     Q_INVOKABLE void streamTo(const QString &url, bool reconnect = true, int audioBus = 0);
     Q_INVOKABLE void startStream(const QString &server, const QString &key, bool reconnect = true, int audioBus = 0);
+    Q_INVOKABLE void startRtmpDestination(int index, const QString &server, const QString &key,
+                                         bool reconnect = true, int audioBus = 0);
+    Q_INVOKABLE void stopRtmpDestination(int index);
     Q_INVOKABLE void sendSrt(const QString &url, bool listen = false);
     Q_INVOKABLE void sendSrtMode(const QString &url, const QString &mode, int audioBus = 0);
     Q_INVOKABLE void stopSrt();
@@ -837,6 +846,21 @@ private:
         bool timelineWarning = false;
     };
 
+    struct RtmpDestination {
+        Output output;
+        QString url;
+        QString error;
+        QString key;
+        double kbps = 0;
+        bool reconnect = true;
+        int retryCount = 0;
+        QTimer retry;
+        QElapsedTimer progress;
+        QElapsedTimer statsCheck;
+        QElapsedTimer stable;
+        quint64 bytes = 0;
+    };
+
     void tick();
     QByteArray serializeProject(const QDir *projectFolder = nullptr, bool disarmRundown = false) const;
     bool readProject(const QUrl &url, bool recover, bool allowRundown = true);
@@ -854,10 +878,10 @@ private:
     void pollIsolatedRecordings();
     bool isoActive(int source = -1) const;
     bool isRecordingPathInUse(const QString &location) const;
-    void pollStream();
+    void pollStream(RtmpDestination &stream);
     void pollSrt();
     void srtFailed();
-    void streamFailed();
+    void streamFailed(RtmpDestination &stream);
     void pollClip();
     void pollCamera(int slot);
     void pollCameraAudio(int slot);
@@ -938,6 +962,7 @@ private:
     void stopOutput(Output &output);
     void releaseOutput(Output &output);
     int programRoute(const Output &output) const;
+    int rtmpIndex(const Output &output) const;
     bool joinSource(GstElement *&source, const QString &description,
                     GstDevice *device, int cameraSlot);
 
@@ -1123,7 +1148,7 @@ private:
     std::array<Output, 4> isolated_{};
     QString recordingClockId_;
     QString recordingClockUtc_;
-    Output stream_;
+    std::array<RtmpDestination, LiveForgeMedia::rtmpDestinationCount> streams_;
     Output srt_;
     struct SrtTransition {
         std::mutex mutex;
@@ -1137,17 +1162,6 @@ private:
     QElapsedTimer srtStatsCheck_;
     quint64 srtBytes_ = 0;
     bool srtListener_ = false;
-    QString streamUrl_;
-    QString streamError_;
-    QString streamKey_;
-    double streamKbps_ = 0;
-    bool streamReconnect_ = true;
-    int streamRetryCount_ = 0;
-    QTimer streamRetry_;
-    QElapsedTimer streamProgress_;
-    QElapsedTimer streamStatsCheck_;
-    QElapsedTimer streamStable_;
-    quint64 streamBytes_ = 0;
     QList<GstDevice *> devices_;
     QList<GstDevice *> audioDevices_;
 };

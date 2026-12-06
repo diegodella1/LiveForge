@@ -362,11 +362,13 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
     connect(this, &Studio::audioSettingsChanged, this, &Studio::refreshGuestReturns);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::overlayChannelsChanged);
     connect(this, &Studio::cameraInputsChanged, this, &Studio::overlayChannelsChanged);
-    streamRetry_.setSingleShot(true);
-    connect(&streamRetry_, &QTimer::timeout, this, [this] {
-        if (pipeline_ && streaming() && !stream_.pipeline)
-            startOutput(stream_, false, streamUrl_);
-    });
+    for (auto &stream : streams_) {
+        stream.retry.setSingleShot(true);
+        connect(&stream.retry, &QTimer::timeout, this, [this, destination = &stream] {
+            if (pipeline_ && !destination->url.isEmpty() && !destination->output.pipeline)
+                startOutput(destination->output, false, destination->url);
+        });
+    }
     connect(&browser_, &BrowserRenderer::failed, this, &Studio::browserFailed);
     connect(&recordingWriteProbe_, &QFutureWatcher<QVariantMap>::finished, this, [this] {
         const auto folder = recordingWriteCheck_.value("folder");
@@ -401,13 +403,15 @@ Studio::~Studio()
     closeMonitor(QStringLiteral("Idle"));
     timer_.stop();
     rundownTimer_.stop();
-    streamRetry_.stop();
     browser_.stop(true);
     for (const auto &input : mediaInputs_) {
         if (input->browser)
             input->browser->stop(true);
     }
-    releaseOutput(stream_);
+    for (auto &stream : streams_) {
+        stream.retry.stop();
+        releaseOutput(stream.output);
+    }
     releaseOutput(srt_);
     releaseOutput(record_);
     releaseOutput(backupRecord_);
@@ -874,7 +878,8 @@ void Studio::configureTransitions(int milliseconds, bool fadeProgramAudio)
 
 void Studio::setProgramAudioDelay(int milliseconds)
 {
-    if (record_.pipeline || backupRecord_.pipeline || stream_.pipeline || srt_.pipeline)
+    if (record_.pipeline || backupRecord_.pipeline || srt_.pipeline
+        || std::any_of(streams_.cbegin(), streams_.cend(), [](const auto &stream) { return stream.output.pipeline; }))
         return;
     const int delay = std::clamp(milliseconds, 0, 500);
     if (programAudioDelayMs_ == delay)
@@ -2334,11 +2339,11 @@ double Studio::auxiliarySendGain(int slot, const InputAudio &settings, int bus) 
 
 bool Studio::auxiliaryOnAir(int slot, const InputAudio &settings) const
 {
-    for (const auto *output : {&backupRecord_, &stream_, &srt_}) {
-        if (output->pipeline && output->audioBus > 0 && auxiliarySendGain(slot, settings, output->audioBus) > 0.0)
-            return true;
-    }
-    return false;
+    const auto usesInput = [&](const Output &output) {
+        return output.pipeline && output.audioBus > 0 && auxiliarySendGain(slot, settings, output.audioBus) > 0.0;
+    };
+    return usesInput(backupRecord_) || usesInput(srt_)
+        || std::any_of(streams_.cbegin(), streams_.cend(), [&](const auto &stream) { return usesInput(stream.output); });
 }
 
 void Studio::applyAuxiliarySend(GstElement *send, int slot, const InputAudio &settings, int bus) const
@@ -4611,7 +4616,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
 {
     if (!pipeline_ || !url.isLocalFile())
         return false;
-    if (record_.pipeline || backupRecord_.pipeline || isoActive() || streaming() || srt_.pipeline || transitioning()) {
+    if (record_.pipeline || backupRecord_.pipeline || isoActive() || activeRtmpDestinations() || srt_.pipeline || transitioning()) {
         report(tr("Stop active outputs and transitions before opening a project."));
         return false;
     }
@@ -5697,39 +5702,71 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
 
 void Studio::startStream(const QString &server, const QString &key, bool reconnect, int audioBus)
 {
-    if (streaming()) return;
-    QString destination = server.trimmed();
-    streamKey_ = key.trimmed();
-    if (!streamKey_.isEmpty()) {
-        while (destination.endsWith('/')) destination.chop(1);
-        destination += '/' + streamKey_;
-    }
-    streamTo(destination, reconnect, audioBus);
+    startRtmpDestination(0, server, key, reconnect, audioBus);
 }
 
 void Studio::streamTo(const QString &url, bool reconnect, int audioBus)
 {
-    if (!pipeline_ || streaming())
+    startRtmpDestination(0, url, {}, reconnect, audioBus);
+}
+
+QVariantList Studio::rtmpDestinations() const
+{
+    QVariantList result;
+    for (const auto &stream : streams_) {
+        const auto &counts = stream.output.programVideoCounts;
+        const auto frames = counts ? counts->acceptedByOutputInput.load(std::memory_order_relaxed) : 0;
+        result.append(QVariantMap{{"state", stream.output.state}, {"active", !stream.url.isEmpty()},
+                                  {"error", stream.error}, {"kbps", stream.kbps},
+                                  {"bytes", qint64(stream.bytes)}, {"queuedVideoFrames", qint64(frames)},
+                                  {"retryCount", stream.retryCount}});
+    }
+    return result;
+}
+
+int Studio::activeRtmpDestinations() const
+{
+    return int(std::count_if(streams_.cbegin(), streams_.cend(), [](const auto &stream) {
+        return !stream.url.isEmpty();
+    }));
+}
+
+void Studio::startRtmpDestination(int index, const QString &server, const QString &key, bool reconnect, int audioBus)
+{
+    if (!pipeline_ || index < 0 || index >= int(streams_.size()))
         return;
+    auto &stream = streams_[index];
+    if (!stream.url.isEmpty())
+        return;
+    QString url = server.trimmed();
+    const auto trimmedKey = key.trimmed();
+    if (!trimmedKey.isEmpty()) {
+        while (url.endsWith('/'))
+            url.chop(1);
+        url += '/' + trimmedKey;
+    }
     const QUrl target(url);
     if (!target.isValid() || (target.scheme() != "rtmp" && target.scheme() != "rtmps")
         || target.host().isEmpty() || target.path().isEmpty()) {
-        streamError_ = tr("Enter a valid RTMP or RTMPS server URL, including the application path (for example /live).\nAdd the stream key in its separate field, or use the complete publish URL.");
-        stream_.state = tr("Error");
-        report(streamError_);
+        stream.error = tr("Enter a valid RTMP or RTMPS server URL, including the application path (for example /live).\nAdd the stream key in its separate field, or use the complete publish URL.");
+        stream.output.state = tr("Error");
+        report(stream.error);
         return;
     }
     if (audioBus < 0 || audioBus > LiveForgeMedia::auxiliaryBusCount) {
         report(tr("Choose an available audio bus."));
         return;
     }
-    stream_.audioBus = audioBus;
-    streamUrl_ = url;
-    streamReconnect_ = reconnect;
-    streamRetryCount_ = 0;
-    streamError_.clear();
-    streamKbps_ = 0;
-    startOutput(stream_, false, streamUrl_);
+    stream.output.audioBus = audioBus;
+    stream.url = url;
+    stream.key = trimmedKey;
+    stream.reconnect = reconnect;
+    stream.retryCount = 0;
+    stream.error.clear();
+    stream.kbps = 0;
+    stream.bytes = 0;
+    stream.output.programVideoCounts.reset();
+    startOutput(stream.output, false, stream.url);
 }
 
 bool Studio::srtAvailable() const
@@ -5791,6 +5828,8 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                          const QString &isoChannel, const QString &isoAudioChannel)
 {
     const bool srt = &output == &srt_;
+    const int streamIndex = rtmpIndex(output);
+    auto *stream = streamIndex >= 0 ? &streams_[streamIndex] : nullptr;
     const int route = programRoute(output);
     QString graph;
     if (route >= 0) {
@@ -5843,9 +5882,10 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     QString error;
     output.pipeline = parse(graph, error);
     if (!output.pipeline) {
-        if (&output == &stream_) {
-            streamUrl_.clear();
-            streamError_ = tr("Output unavailable. %1").arg(error);
+        if (stream) {
+            stream->url.clear();
+            stream->key.clear();
+            stream->error = tr("Output unavailable. %1").arg(error);
         }
         output.state = tr("Error");
         report(tr("Output unavailable. %1").arg(error));
@@ -5950,8 +5990,8 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             }
         }, new SrtTransitionRef(srtTransition_), +[](gpointer data) { delete static_cast<SrtTransitionRef *>(data); });
     } else if (gst_element_set_state(output.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
-        if (!recording) {
-            streamFailed();
+        if (stream) {
+            streamFailed(*stream);
             return;
         }
         release(output.pipeline);
@@ -5964,30 +6004,33 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         output.opening.start();
     if (route >= 0) {
         const auto now = gst_element_get_current_running_time(pipeline_);
-        if (recording) {
+        if (recording)
             output.timelineOrigin = now;
+        if (recording || stream)
             output.programVideoCounts = std::make_shared<ProgramRelay::VideoCounts>();
-        }
         const auto audioDelay = GstClockTime(programAudioDelayMs_) * GST_MSECOND;
         if (!relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
                           output.audioBus, output.recordingProfile, !srt || !srtListener_, audioDelay,
                           output.programVideoCounts)) {
             releaseOutput(output);
-            if (&output == &stream_)
-                streamUrl_.clear();
+            if (stream) {
+                stream->url.clear();
+                stream->key.clear();
+                stream->error = tr("The Program video encoder could not start.");
+            }
             output.state = tr("Error");
             report(tr("The Program video encoder could not start."));
             emit outputError();
             return;
         }
     }
-    if (&output == &stream_) {
-        streamProgress_.start();
-        streamStatsCheck_.invalidate();
-        streamStable_.invalidate();
-        streamBytes_ = 0;
+    if (stream) {
+        stream->progress.start();
+        stream->statsCheck.invalidate();
+        stream->stable.invalidate();
+        stream->bytes = 0;
     }
-    if (&output != &stream_ || streamRetryCount_ == 0)
+    if (!stream || stream->retryCount == 0)
         report({});
     else
         emit statusChanged();
@@ -5999,11 +6042,18 @@ int Studio::programRoute(const Output &output) const
         return 0;
     if (&output == &backupRecord_)
         return 1;
-    if (&output == &stream_)
-        return 2;
     if (&output == &srt_)
-        return 3;
-    return -1;
+        return 2;
+    const int streamIndex = rtmpIndex(output);
+    return streamIndex >= 0 ? 3 + streamIndex : -1;
+}
+
+int Studio::rtmpIndex(const Output &output) const
+{
+    const auto stream = std::find_if(streams_.cbegin(), streams_.cend(), [&](const auto &candidate) {
+        return &candidate.output == &output;
+    });
+    return stream == streams_.cend() ? -1 : int(stream - streams_.cbegin());
 }
 
 void Studio::releaseOutput(Output &output)
@@ -6022,7 +6072,7 @@ void Studio::releaseOutput(Output &output)
         }, new SrtTransitionRef(std::exchange(srtTransition_, {})),
            +[](gpointer data) { delete static_cast<SrtTransitionRef *>(data); });
         gst_object_unref(pipeline);
-    } else if (&output == &stream_) {
+    } else if (rtmpIndex(output) >= 0) {
         if (auto *pipeline = std::exchange(output.pipeline, nullptr)) {
             // Socket shutdown can wait for the network timeout. Keep it off the control thread.
             gst_element_call_async(pipeline, +[](GstElement *element, gpointer) {
@@ -6078,15 +6128,23 @@ void Studio::stopIso(int source)
 
 void Studio::stopStreaming()
 {
-    if (!streaming() && !stream_.pipeline)
+    stopRtmpDestination(0);
+}
+
+void Studio::stopRtmpDestination(int index)
+{
+    if (index < 0 || index >= int(streams_.size()))
         return;
-    streamUrl_.clear();
-    streamRetry_.stop();
-    streamRetryCount_ = 0;
-    releaseOutput(stream_);
-    streamKbps_ = 0;
-    streamKey_.clear();
-    stream_.state = tr("Idle");
+    auto &stream = streams_[index];
+    if (stream.url.isEmpty() && !stream.output.pipeline)
+        return;
+    stream.url.clear();
+    stream.retry.stop();
+    stream.retryCount = 0;
+    releaseOutput(stream.output);
+    stream.kbps = 0;
+    stream.key.clear();
+    stream.output.state = tr("Idle");
     emit statusChanged();
 }
 
@@ -6158,55 +6216,56 @@ void Studio::pollSrt()
     }
 }
 
-void Studio::streamFailed()
+void Studio::streamFailed(RtmpDestination &stream)
 {
-    releaseOutput(stream_);
-    streamKbps_ = 0;
-    if (streamError_.isEmpty())
-        streamError_ = tr("The server connection could not start. Check the server address, stream key and internet connection.");
-    if (streamReconnect_ && streaming() && streamRetryCount_ < maxStreamRetries) {
-        const int delay = 1000 << streamRetryCount_;
-        ++streamRetryCount_;
-        stream_.state = tr("Reconnecting");
-        streamRetry_.start(delay + QRandomGenerator::global()->bounded(delay / 5));
+    releaseOutput(stream.output);
+    stream.kbps = 0;
+    if (stream.error.isEmpty())
+        stream.error = tr("The server connection could not start. Check the server address, stream key and internet connection.");
+    if (stream.reconnect && !stream.url.isEmpty() && stream.retryCount < maxStreamRetries) {
+        const int delay = 1000 << stream.retryCount;
+        ++stream.retryCount;
+        stream.output.state = tr("Reconnecting");
+        stream.retry.start(delay + QRandomGenerator::global()->bounded(delay / 5));
         emit statusChanged();
         return;
     }
-    streamUrl_.clear();
-    stream_.state = tr("Error");
-    report(streamError_);
+    stream.url.clear();
+    stream.key.clear();
+    stream.output.state = tr("Error");
+    report(stream.error);
     emit outputError();
 }
 
-void Studio::pollStream()
+void Studio::pollStream(RtmpDestination &stream)
 {
-    if (!stream_.pipeline)
+    if (!stream.output.pipeline)
         return;
-    while (auto *item = message(stream_.pipeline)) {
+    while (auto *item = message(stream.output.pipeline)) {
         const auto type = GST_MESSAGE_TYPE(item);
         if (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS) {
             QString reason = type == GST_MESSAGE_ERROR ? diagnostic(item) : tr("The server closed the connection.");
             // Never expose a publish key in a notice, UI diagnostic or copied error.
-            reason.replace(streamUrl_, QStringLiteral("[destination]"));
-            const QUrl target(streamUrl_);
-            for (const auto &secret : {streamKey_, target.path(), target.fileName(), target.query(), target.password()}) {
+            reason.replace(stream.url, QStringLiteral("[destination]"));
+            const QUrl target(stream.url);
+            for (const auto &secret : {stream.key, target.path(), target.fileName(), target.query(), target.password()}) {
                 if (!secret.isEmpty()) {
                     reason.replace(secret, QStringLiteral("[hidden]"));
                     reason.replace(QString::fromLatin1(QUrl::toPercentEncoding(secret)), QStringLiteral("[hidden]"));
                 }
             }
-            streamError_ = reason;
+            stream.error = reason;
             gst_message_unref(item);
-            streamFailed();
+            streamFailed(stream);
             return;
         }
         gst_message_unref(item);
     }
-    if (streamStatsCheck_.isValid() && !streamStatsCheck_.hasExpired(250))
+    if (stream.statsCheck.isValid() && !stream.statsCheck.hasExpired(250))
         return;
-    const auto elapsed = streamStatsCheck_.isValid() ? streamStatsCheck_.elapsed() : 250;
-    streamStatsCheck_.start();
-    auto *destination = element(stream_.pipeline, "destination");
+    const auto elapsed = stream.statsCheck.isValid() ? stream.statsCheck.elapsed() : 250;
+    stream.statsCheck.start();
+    auto *destination = element(stream.output.pipeline, "destination");
     GstStructure *stats = nullptr;
     guint64 bytes = 0;
     g_object_get(destination, "stats", &stats, nullptr);
@@ -6220,23 +6279,23 @@ void Studio::pollStream()
         gst_structure_free(sinkStats);
     }
     gst_object_unref(destination);
-    if (bytes > streamBytes_) {
-        streamKbps_ = double(bytes - streamBytes_) * 8.0 / std::max<qint64>(1, elapsed);
-        streamBytes_ = bytes;
-        streamProgress_.start();
-        if (stream_.state == tr("Starting") && rendered > 0) {
-            stream_.state = tr("Sending");
-            streamStable_.start();
-            streamError_.clear();
+    if (bytes > stream.bytes) {
+        stream.kbps = double(bytes - stream.bytes) * 8.0 / std::max<qint64>(1, elapsed);
+        stream.bytes = bytes;
+        stream.progress.start();
+        if (stream.output.state == tr("Starting") && rendered > 0) {
+            stream.output.state = tr("Sending");
+            stream.stable.start();
+            stream.error.clear();
         }
         emit statusChanged();
-    } else if (streamProgress_.hasExpired(8000)) {
-        streamError_ = tr("No data was sent for 8 seconds. The server may be unreachable or may have rejected the stream key. Check the receiver and network.");
-        streamFailed();
+    } else if (stream.progress.hasExpired(8000)) {
+        stream.error = tr("No data was sent for 8 seconds. The server may be unreachable or may have rejected the stream key. Check the receiver and network.");
+        streamFailed(stream);
         return;
     }
-    if (streamRetryCount_ > 0 && streamStable_.isValid() && streamStable_.hasExpired(15000)) {
-        streamRetryCount_ = 0;
+    if (stream.retryCount > 0 && stream.stable.isValid() && stream.stable.hasExpired(15000)) {
+        stream.retryCount = 0;
         emit statusChanged();
     }
 }
@@ -6658,7 +6717,8 @@ void Studio::tick()
     pollRecording(record_);
     pollRecording(backupRecord_);
     pollIsolatedRecordings();
-    pollStream();
+    for (auto &stream : streams_)
+        pollStream(stream);
     pollSrt();
     pollMonitor();
     pollGuestReturns();
@@ -6680,7 +6740,8 @@ void Studio::tick()
             setMicrophone(false);
             for (int slot = 0; slot < int(camera_.size()); ++slot)
                 stopCameraAudio(slot);
-            stopStreaming();
+            for (int index = 0; index < int(streams_.size()); ++index)
+                stopRtmpDestination(index);
             stopSrt();
             stopListening();
             closeGuestReturns();

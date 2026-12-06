@@ -17,7 +17,7 @@ class ProgramRelay {
 public:
     explicit ProgramRelay(int fps) : fps_(fps) {}
 
-    // Counts are scoped to one recording route and its Program clock origin.
+    // Counts are scoped to one output route and its Program clock origin.
     // A successful appsrc push does not guarantee that a leaky queue will retain the buffer.
     struct VideoCounts {
         std::atomic<quint64> rawAtTap{0};
@@ -70,6 +70,6 @@ private:
     const int fps_;
     LoudnessMeter loudness_;
     std::mutex mutex_;
-    std::array<Route, 4> routes_{};
+    std::array<Route, 3 + LiveForgeMedia::rtmpDestinationCount> routes_{};
     std::array<Encoder, LiveForgeMedia::recordingProfiles.size()> encoders_{};
 };

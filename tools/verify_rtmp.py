@@ -11,6 +11,7 @@ import time
 
 from verify_av import run
 from verify_input_audio import levels
+from verify_sync import video_packet_metrics
 
 
 PRODUCTION_STARTUP_SECONDS = 15
@@ -110,7 +111,7 @@ def verify_srt_listener(binary, directory, env, fps):
     print("PASS SRT Aux 7 is isolated from Program across two successive callers")
 
 
-def verify(binary, directory, with_srt=False, production=False, secondary_hd=False, overlap_seconds=5, fps=30):
+def verify(binary, directory, with_srt=False, production=False, secondary_hd=False, overlap_seconds=5, fps=30, extra_rtmp=0):
     directory.mkdir(parents=True, exist_ok=False)
     if production:
         startup_seconds = PRODUCTION_STARTUP_SECONDS
@@ -120,15 +121,21 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
         completion_seconds = startup_seconds + PRODUCTION_TAIL_SECONDS + 10
     else:
         startup_seconds, smoke_seconds, capture_seconds, completion_seconds = 8, 12, 2.8, 22
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    endpoint = f"rtmp://127.0.0.1:{port}/live/verify"
-    received = directory / "receiver.flv"
+    with ExitStack() as sockets:
+        endpoints = []
+        for index in range(1 + extra_rtmp):
+            probe = sockets.enter_context(socket.socket())
+            probe.bind(("127.0.0.1", 0))
+            endpoints.append(f"rtmp://127.0.0.1:{probe.getsockname()[1]}/live/verify-{index + 1}")
+    captures = [directory / "receiver.flv", *(directory / f"receiver-{i + 2}.flv" for i in range(extra_rtmp))]
+    received, *extra_captures = captures
+    rtmp_options = ["--local-rtmp", endpoints[0]]
+    for endpoint in endpoints[1:]:
+        rtmp_options += ["--extra-local-rtmp", endpoint]
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
-    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QT_FORCE_STDERR_LOGGING="1")
     srt_options = []
     recorder_options = []
     additional_recorders = ("backup", "clip-iso", "library-iso") if production else ()
@@ -160,18 +167,23 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
             ], stderr=srt_log))
             cleanup.callback(srt_receiver.kill)
             srt_options = ["--local-srt", srt_address]
-        log = cleanup.enter_context((directory / "receiver.log").open("wb"))
         probe_options = ["-analyzeduration", "500000", "-probesize", "32768"] if production else []
-        receiver = cleanup.enter_context(subprocess.Popen([
-            "ffmpeg", "-hide_banner", "-nostdin", "-listen", "1", *probe_options, "-i", endpoint,
-            "-c", "copy", "-flush_packets", "1", str(received),
-        ], stderr=log))
+        receivers = []
+        for endpoint, capture in zip(endpoints, captures):
+            log = cleanup.enter_context(capture.with_suffix(".log").open("wb"))
+            receiver = cleanup.enter_context(subprocess.Popen([
+                "ffmpeg", "-hide_banner", "-nostdin", "-listen", "1", *probe_options, "-i", endpoint,
+                "-c", "copy", "-flush_packets", "1", str(capture),
+            ], stderr=log))
+            cleanup.callback(receiver.kill)
+            receivers.append(receiver)
+        receiver, *extra_receivers = receivers
         try:
             time.sleep(0.5)
             rate_options = ["--video-rate", str(fps)] if fps != 30 else []
             with subprocess.Popen([
                 str(binary.resolve()), *rate_options, "--smoke", str(smoke_seconds), "--record", str(directory / "session.mkv"),
-                "--local-rtmp", endpoint, "--expect-stream-loss", *srt_options, *recorder_options,
+                *rtmp_options, "--expect-stream-loss", *srt_options, *recorder_options,
             ], env=env) as sender:
                 try:
                     deadline = time.monotonic() + startup_seconds
@@ -191,7 +203,7 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
 
                     while True:
                         waiting_for = []
-                        if not stream_active(received):
+                        if not all(stream_active(capture) for capture in captures):
                             waiting_for.append("RTMP media")
                         recordings = active_recordings()
                         if len(recordings) != len(recorders):
@@ -200,9 +212,9 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
                             waiting_for.append("SRT media")
                         if not waiting_for:
                             break
-                        if time.monotonic() > deadline or sender.poll() is not None or receiver.poll() is not None:
+                        if time.monotonic() > deadline or sender.poll() is not None or any(r.poll() is not None for r in receivers):
                             raise RuntimeError(f"Loopback startup incomplete ({', '.join(waiting_for)}). "
-                                               f"Sender exit {sender.poll()}, RTMP receiver exit {receiver.poll()}.")
+                                               f"Sender exit {sender.poll()}, RTMP receiver exits {[r.poll() for r in receivers]}.")
                         time.sleep(0.1)
                     if production:
                         deadline = time.monotonic() + overlap_seconds
@@ -210,10 +222,11 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
                         while time.monotonic() < deadline:
                             recordings = active_recordings()
                             if (len(recordings) != len(recorders) or srt_receiver.poll() is not None
-                                    or receiver.poll() is not None or sender.poll() is not None):
+                                    or any(r.poll() is not None for r in receivers) or sender.poll() is not None):
                                 raise RuntimeError("The production outputs did not remain active together")
                             now = time.monotonic()
-                            for name, path in {**recordings, "RTMP": received, "SRT": srt_capture}.items():
+                            outputs = {**recordings, **{path.name: path for path in captures}, "SRT": srt_capture}
+                            for name, path in outputs.items():
                                 size = path.stat().st_size if path.exists() else 0
                                 previous, changed = progress.get(name, (None, now))
                                 position = (path, size)
@@ -223,10 +236,18 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
                                     raise RuntimeError(f"{name} stopped writing media during the overlap")
                                 progress[name] = position, changed
                             time.sleep(0.2)
+                    sizes_at_disconnect = [path.stat().st_size for path in extra_captures]
                     receiver.terminate()
                     receiver.wait(timeout=4)
+                    deadline = time.monotonic() + 12
+                    while any(path.stat().st_size - size < 5000 for path, size in zip(extra_captures, sizes_at_disconnect)):
+                        if time.monotonic() > deadline or any(r.poll() is not None for r in extra_receivers):
+                            raise RuntimeError("An additional RTMP destination stopped receiving after the first disconnected")
+                        time.sleep(0.2)
                     if sender.wait(timeout=completion_seconds) != 0:
                         raise RuntimeError("Sender did not record through the stream failure")
+                    if any(r.wait(timeout=5) != 0 for r in extra_receivers):
+                        raise RuntimeError("An additional RTMP receiver did not close successfully")
                 finally:
                     if sender.poll() is None:
                         sender.kill()
@@ -238,7 +259,7 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
     program_segments = sorted(directory.glob("session-*.mkv"))
     if not program_segments:
         raise RuntimeError("No Program recording finalized after the RTMP receiver disconnected")
-    for media in [received, *program_segments]:
+    for media in [*captures, *program_segments]:
         run("ffmpeg", "-v", "error", "-i", str(media), "-f", "null", "-")
     if with_srt or production:
         tracks = json.loads(run("ffprobe", "-v", "error", "-show_entries", "stream=codec_name",
@@ -249,6 +270,14 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
         verify_srt_listener(binary, directory, env, fps)
     if production:
         report_recorders(directory, secondary_hd, overlap_seconds, fps)
+        streams = {f"rtmp-{index + 1}": video_packet_metrics([path], fps)
+                   for index, path in enumerate(captures)}
+        streams["srt"] = video_packet_metrics([srt_capture], fps)
+        (directory / "stream-report.json").write_text(json.dumps(streams, indent=2) + "\n", encoding="utf-8")
+        for name, timing in streams.items():
+            if timing["observed_fps"] is None or timing["last_pts_seconds"] - timing["first_pts_seconds"] < overlap_seconds - 1:
+                raise RuntimeError(f"{name} did not record enough video for the {overlap_seconds}-second overlap: {timing}")
+        print(json.dumps(streams, indent=2))
     print(f"PASS loopback received {received.stat().st_size} bytes; recording finalized after disconnect")
 
 
@@ -261,12 +290,13 @@ if __name__ == "__main__":
                         help="Also record two Program sessions and two source ISOs, and report frame counts.")
     parser.add_argument("--secondary-hd", action="store_true", help="Use 720p for Recorder B and the two ISOs.")
     parser.add_argument("--overlap-seconds", type=int, default=5,
-                        help="Seconds all six production outputs must run together.")
+                        help="Seconds all selected outputs must run together.")
     parser.add_argument("--video-rate", type=int, choices=(30, 60), default=30)
+    parser.add_argument("--extra-rtmp", type=int, choices=range(4), default=0)
     args = parser.parse_args()
-    if (args.secondary_hd or args.overlap_seconds != 5 or args.video_rate != 30) and not args.production:
-        parser.error("--secondary-hd, --overlap-seconds and a non-default video rate require --production")
+    if (args.secondary_hd or args.overlap_seconds != 5 or args.video_rate != 30 or args.extra_rtmp) and not args.production:
+        parser.error("--secondary-hd, --overlap-seconds, --extra-rtmp and a non-default video rate require --production")
     if not 5 <= args.overlap_seconds <= PRODUCTION_MAX_OVERLAP_SECONDS:
         parser.error(f"Overlap must be between 5 and {PRODUCTION_MAX_OVERLAP_SECONDS} seconds")
     verify(args.binary, args.directory.resolve(), args.with_srt, args.production,
-           args.secondary_hd, args.overlap_seconds, args.video_rate)
+           args.secondary_hd, args.overlap_seconds, args.video_rate, args.extra_rtmp)
