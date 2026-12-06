@@ -635,7 +635,7 @@ bool Studio::start()
         auto *source = element(pipeline_, name);
         auto *pad = gst_element_get_static_pad(source, "src");
         gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
-                          new InterVideoTiming{&clipClockCorrection_, GST_SECOND / videoRate_},
+                          new InterVideoTiming{&clipClockCorrection_, GstClockTime(GST_SECOND) / videoRate_},
                           [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
         gst_object_unref(pad);
         gst_object_unref(source);
@@ -657,12 +657,12 @@ bool Studio::start()
     selectClipLane(0);
     relay_.attach(pipeline_);
     auto *graphic = element(pipeline_, "graphic");
-    auto *graphicCaps = gst_caps_from_string(overlayVideo);
+    auto *graphicCaps = gst_caps_from_string(overlayVideo.toLatin1().constData());
     gst_app_src_set_caps(GST_APP_SRC(graphic), graphicCaps);
     gst_caps_unref(graphicCaps);
     gst_object_unref(graphic);
     auto *drawing = element(pipeline_, "telestrator_image");
-    auto *drawingCaps = gst_caps_from_string(telestratorVideo);
+    auto *drawingCaps = gst_caps_from_string(telestratorVideo.toLatin1().constData());
     gst_app_src_set_caps(GST_APP_SRC(drawing), drawingCaps);
     gst_caps_unref(drawingCaps);
     gst_object_unref(drawing);
@@ -5890,7 +5890,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         auto *source = element(output.pipeline, "iso_video_in");
         auto *pad = gst_element_get_static_pad(source, "src");
         gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
-                          new InterVideoTiming{nullptr, GST_SECOND / videoRate_},
+                          new InterVideoTiming{nullptr, GstClockTime(GST_SECOND) / videoRate_},
                           [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
         gst_object_unref(pad);
         gst_object_unref(source);
