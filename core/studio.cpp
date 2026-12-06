@@ -305,6 +305,9 @@ QStringList audioDeviceLabels(const char *deviceClass, QList<GstDevice *> &devic
 
 Studio::Studio(QObject *parent) : QObject(parent)
 {
+    for (const auto changed : {&Studio::selectionChanged, &Studio::sceneChanged, &Studio::sceneCatalogChanged,
+                               &Studio::inputCanvasesChanged, &Studio::overlayChannelsChanged, &Studio::mediaInputsChanged})
+        connect(this, changed, this, &Studio::videoTallyChanged);
     connect(this, &Studio::transportChanged, this, [this] { transportCacheClock_.invalidate(); });
     connect(this, &Studio::statusChanged, this, &Studio::transportChanged);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::transportChanged);
@@ -1272,10 +1275,30 @@ bool Studio::sceneSourceAvailable(int slot) const
     return (slot >= 0 && slot < sceneSource) || (input && input->bin);
 }
 
-bool Studio::sourceOnAir(int source) const
+bool Studio::sourceOnAir(int source, bool includePreparingOverlays) const
 {
     return usesSource(program_, source) || (transitioning() && usesSource(fadeTarget_, source))
-        || overlayInputLive(source);
+        || overlayInputLive(source, includePreparingOverlays);
+}
+
+QVariantMap Studio::videoTally() const
+{
+    QVariantMap tally;
+    const auto append = [this, &tally](int slot) {
+        const bool program = sourceOnAir(slot, false);
+        const bool preview = usesSource(preview_, slot);
+        if (program || preview)
+            tally.insert(QString::number(slot), QVariantMap{{"program", program}, {"preview", preview}});
+    };
+    for (int slot = 0; slot < sceneSource; ++slot)
+        append(slot);
+    for (int index : sceneOrder_)
+        append(sceneSlots[index]);
+    for (const auto &input : mediaInputs_) {
+        if (input->bin && !input->audioOnly)
+            append(input->slot);
+    }
+    return tally;
 }
 
 bool Studio::sceneEditable() const

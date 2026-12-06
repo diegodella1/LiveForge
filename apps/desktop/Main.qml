@@ -56,6 +56,7 @@ ApplicationWindow {
         { name: "Live sources", matches: input => input.screen || input.network }
     ]
     readonly property var visibleInputs: switcherSources.filter(inputGroups[inputGroup].matches)
+    readonly property var videoTally: studio.videoTally
     function openCameras(slot: int) {
         cameraSlot.currentIndex = slot
         deviceList.model = studio.cameras()
@@ -1064,14 +1065,17 @@ ApplicationWindow {
         required property var input
         property bool editControls: true
         property bool selectable: true
-        readonly property bool onProgram: input.audioOnly ? transport.playing && hasSound && !audio.muted && audio.gain > 0 : input.slot === studio.program
-        readonly property bool inPreview: input.audioOnly ? input.slot === studio.previewAudio : studio.previewAudio < 0 && input.slot === studio.preview
+        readonly property var tallyState: window.videoTally[String(input.slot)] || ({ program: false, preview: false })
+        readonly property bool onProgram: input.audioOnly ? transport.playing && hasSound && !audio.muted && audio.gain > 0 : tallyState.program
+        readonly property bool inPreview: input.audioOnly ? input.slot === studio.previewAudio : studio.previewAudio < 0 && tallyState.preview
         readonly property var transport: studio.inputTransports[String(input.slot)] || { available: false, playing: false, loop: false, count: 1, index: 0 }
         readonly property var audio: studio.audioSettings[String(input.slot)] || { gain: 1, muted: false, follow: true }
         readonly property int preferredOverlay: studio.inputOverlayChannels[String(input.slot)] || 0
         readonly property var liveOverlays: studio.overlayChannels.map((channel, index) => channel.liveSource === input.slot ? index + 1 : 0).filter(Boolean)
         readonly property bool hasSound: studio.audioChannels.some(channel => channel.slot === input.slot && channel.hasAudio !== false)
-        readonly property bool canPreview: input.loaded === undefined || input.available || onProgram || inPreview
+        readonly property bool canPreview: input.loaded === undefined || input.available
+            || (input.audioOnly ? onProgram || inPreview : input.slot === studio.program
+                || (studio.previewAudio < 0 && input.slot === studio.preview))
         readonly property bool canRename: input.slot >= 2
         readonly property bool pictureExpected: !input.audioOnly && input.available !== false
         readonly property string pictureId: [input.slot, input.id || "", input.path || ""].join(":")

@@ -44,6 +44,7 @@ class Studio final : public QObject {
     Q_PROPERTY(int previewAudio READ previewAudio NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap inputTransports READ inputTransports NOTIFY transportChanged)
     Q_PROPERTY(int program READ program NOTIFY selectionChanged)
+    Q_PROPERTY(QVariantMap videoTally READ videoTally NOTIFY videoTallyChanged)
     Q_PROPERTY(QString projectName READ projectName NOTIFY projectChanged)
     Q_PROPERTY(bool hasProject READ hasProject NOTIFY projectChanged)
     Q_PROPERTY(bool recoveryAvailable READ recoveryAvailable NOTIFY recoveryChanged)
@@ -209,6 +210,7 @@ public:
     QString overlayState() const { return overlayState_; }
     QVariantList overlayChannels() const;
     QVariantMap inputOverlayChannels() const;
+    QVariantMap videoTally() const;
     Q_INVOKABLE bool assignInputOverlay(int source, int channel);
     Q_INVOKABLE void cueInputOverlay(int source, int slot);
     Q_INVOKABLE void toggleOverlayChannel(int slot);
@@ -441,6 +443,7 @@ public:
 
 signals:
     void selectionChanged();
+    void videoTallyChanged();
     void projectChanged();
     void recoveryChanged();
     void sceneChanged();
@@ -621,7 +624,7 @@ private:
     QVariantMap overlayPreferences_;
     QString overlayInputChannel(int slot) const;
     bool overlayInputReady(int slot) const;
-    bool overlayInputLive(int slot) const;
+    bool overlayInputLive(int slot, bool includePreparing) const;
     bool overlayReferences(int slot) const;
     std::unique_ptr<OverlayFeed> openOverlayFeed(int slot, const OverlayCue &cue, bool preview);
     void closeOverlayFeed(std::unique_ptr<OverlayFeed> &feed);
@@ -880,7 +883,7 @@ private:
     void discardSceneHistoryForSource(int source);
     void updateSceneActivity(bool refresh = false);
     bool usesSource(int input, int source) const;
-    bool sourceOnAir(int source) const;
+    bool sourceOnAir(int source, bool includePreparingOverlays = true) const;
     struct ClipRange {
         qint64 inMs = 0;
         qint64 outMs = -1;

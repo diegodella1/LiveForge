@@ -378,13 +378,14 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
     const int previousPreview = studio.preview();
     if (!tile || !overlay || !QMetaObject::invokeMethod(overlay, "clicked")
         || !waitFor([&] { return studio.overlayChannels()[2].toMap().value("liveSource").toInt() == slot; }, 4000)
-        || studio.program() != program || studio.preview() != previousPreview)
+        || studio.program() != program || studio.preview() != previousPreview
+        || !tile->property("onProgram").toBool())
         return fail("input overlay button preserves selection");
     tile->forceActiveFocus();
     QKeyEvent overlayKey(QEvent::KeyPress, Qt::Key_3, Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &overlayKey);
     if (!waitFor([&] { return !studio.overlayChannels()[2].toMap().value("live").toBool(); }, 1000)
-        || studio.inputOverlayChannels().value(suffix).toInt() != 2)
+        || studio.inputOverlayChannels().value(suffix).toInt() != 2 || tile->property("onProgram").toBool())
         return fail("focused input overlay number key");
     auto *overlayTake = find(QStringLiteral("liveforgeOverlayTake2"));
     if (!overlayTake || !QMetaObject::invokeMethod(overlay, "cueRequested")
@@ -397,6 +398,7 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
         || !QMetaObject::invokeMethod(overlayTake, "clicked")
         || studio.overlayChannels()[2].toMap().value("live").toBool())
         return fail("overlay cue and central take");
+    qInfo("Source overlay tally: PASS");
     qInfo("Input desk: checking rename and persistence");
     if (!tile || !settings || !QMetaObject::invokeMethod(tile, "clicked") || studio.preview() != slot
         || !QMetaObject::invokeMethod(settings, "clicked")
@@ -1337,6 +1339,7 @@ int main(int argc, char **argv)
     const QCommandLineOption sceneColorTest("scene-color-test", "Verify color correction in a recorded scene.", "project");
     const QCommandLineOption sceneChromaTest("scene-chroma-test", "Verify chroma keying in a recorded scene.", "project");
     const QCommandLineOption nestedSceneTest("nested-scene-test", "Verify nested scenes and write the project.", "path");
+    const QCommandLineOption videoTallyTest("video-tally-test", "Verify Preview and Program tally for nested and overlaid sources.");
     const QCommandLineOption networkInputTest("network-input-test", "Verify a loopback input during a sender restart.", "address");
     const QCommandLineOption displaySnapshot("display-snapshot", "Capture the fullscreen Program window.", "path");
     const QCommandLineOption backupRecord("record-backup", "Record a second copy of Program during the smoke test.", "path");
@@ -1374,7 +1377,7 @@ int main(int argc, char **argv)
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
                        overlappingOutputs, systemCheck, playlistNext, playlistTrim, playlistPreload, playlistTimingTest,
                        playlistReturn, rundownTest, startupProject,
-                       showGuestReturns, guestReturnsTest, inputTilesTest, showSceneLayouts, showLumaScope, showVideoScope,
+                       showGuestReturns, guestReturnsTest, inputTilesTest, showSceneLayouts, showLumaScope, showVideoScope, videoTallyTest,
                        scopeProgram, multiviewSnapshot});
     parser.addOption(srtListenerTest);
     const QCommandLineOption productionAudioTest("production-audio-test", "Measure production audio DSP and record a processing sequence.", "directory");
@@ -1918,6 +1921,41 @@ int main(int argc, char **argv)
     }
     if (parser.isSet(networkInputTest))
         return probeNetworkInput(studio, QUrl(parser.value(networkInputTest)), parser.value(recording)) ? 0 : 29;
+    if (parser.isSet(videoTallyTest)) {
+        const auto tally = [&](int slot, const QString &output) {
+            return studio.videoTally().value(QString::number(slot)).toMap().value(output).toBool();
+        };
+        studio.editScene(0);
+        const int child = studio.sceneEditorSlot();
+        studio.configureScene(0, -1, 40, 0, 0, 100);
+        studio.editScene(1);
+        const int parent = studio.sceneEditorSlot();
+        studio.configureScene(1, child, 45, 0, 0, 100);
+        studio.configureLayer(0, 2, 25, 100, 100, 100, false);
+        if (!tally(0, "preview") || !tally(child, "preview") || !tally(parent, "preview")
+            || tally(2, "preview") || tally(0, "program"))
+            return 28;
+        studio.moveTBar(0.5);
+        if (!tally(0, "program") || !tally(1, "program"))
+            return 28;
+        studio.moveTBar(0);
+        if (tally(0, "program"))
+            return 28;
+        studio.take();
+        if (!tally(0, "program") || !tally(child, "program") || !tally(parent, "program")
+            || tally(0, "preview") || tally(2, "program"))
+            return 28;
+        studio.select(1);
+        studio.take();
+        if (tally(0, "program") || !studio.toggleInputOverlay(0, 0)
+            || !waitFor([&] { return tally(0, "program"); }, 4000))
+            return 28;
+        studio.toggleOverlayChannel(0);
+        if (tally(0, "program"))
+            return 28;
+        qInfo("Video tally: PASS nested Preview and Program, hidden layer, transition and live overlay");
+        return 0;
+    }
     if (parser.isSet(nestedSceneTest)) {
         const bool passed = probeNestedScenes(studio, parser.value(clip), parser.value(nestedSceneTest),
                                               parser.value(recording));

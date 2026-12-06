@@ -54,6 +54,7 @@ jobs:
             GST_DEBUG_DUMP_DOT_DIR="$PWD/build/gst-diagnostics" build/liveforge --input-tiles-test build/tile-fixture.png
           check scene-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --show-layers --ui-snapshot build/scene-guides.png
           check input-viewer-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-viewer-guides-test
+          check video-tally env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --video-tally-test
           check av python3 tools/verify_av.py build/liveforge
           check dual-record python3 tools/verify_dual_record.py build/liveforge build/dual-record
           check iso python3 tools/verify_iso.py build/liveforge build/iso-check
@@ -249,6 +250,9 @@ jobs:
             build/liveforge.exe --show-video-scope "$scope" --ui-snapshot "build/scope-$scope.png" || exit 1
           done
           build/liveforge.exe --show-video-scope waveform --scope-program --ui-snapshot build/scope-program.png
+      - name: Verify nested and overlay video tally
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --video-tally-test
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

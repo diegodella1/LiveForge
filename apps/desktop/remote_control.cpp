@@ -256,6 +256,7 @@ QByteArray RemoteControl::state() const
 {
     return QJsonDocument(QJsonObject{{"version", 1}, {"inputs", inputs()},
         {"preview", studio_.preview()}, {"program", studio_.program()},
+        {"videoTally", QJsonObject::fromVariantMap(studio_.videoTally())},
         {"previewName", studio_.inputName(studio_.preview())}, {"programName", studio_.inputName(studio_.program())},
         {"transitioning", studio_.transitioning()}, {"blackedOut", studio_.blackedOut()},
         {"record", studio_.recordState()}, {"rtmp", studio_.streamState()}, {"srt", studio_.srtState()},

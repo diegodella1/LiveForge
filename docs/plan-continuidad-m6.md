@@ -4,9 +4,9 @@ El plan partió de `f74b71b` y se trabaja en `codex/liveforge-m6-validation`. El
 
 ## Punto de reanudación
 
-`ef957be` pasó las suites de Ubuntu y Windows y la aceptación de ambos instaladores. Esa revisión combina el ajuste de reloj de Program, el de Clip y la corrección de la muestra de color del ISO. Sigue en marcha el banco de 30 minutos con el ajuste de Program. [CI de `ef957be`](https://github.com/diegodella1/LiveForge/actions/runs/47594982272) [Banco de 30 minutos](https://github.com/diegodella1/LiveForge/actions/runs/47594031260)
+`ef957be` pasó las suites de Ubuntu y Windows y la aceptación de ambos instaladores. Esa revisión combina el ajuste de reloj de Program, el de Clip y la corrección de la muestra de color del ISO. El banco de 30 minutos de `ecccaa9` pasó con los 60 pulsos y un desfase de −30 a −20 ms. No estimó cuadros faltantes en Program ni en ISO. Los últimos cuadros quedaron a 131 y 6 ms de la parada, respectivamente. [CI de `ef957be`](https://github.com/diegodella1/LiveForge/actions/runs/47594982272) [Informe de 30 minutos](https://github.com/diegodella1/LiveForge/actions/runs/47594031260/artifacts/15965103396)
 
-Se está reanalizando el banco de dos horas anterior al ajuste de ISO con las marcas originales del video. Sigue en marcha la corrida comparativa. La trazabilidad de los cortes de audio en Windows y la negociación de Multiview quedan abiertas hasta repetir sus pruebas con estabilidad. [Banco anterior](https://github.com/diegodella1/LiveForge/actions/runs/47583957247) [Banco con ajuste de ISO](https://github.com/diegodella1/LiveForge/actions/runs/47589631763)
+Se está reanalizando el banco de dos horas anterior al ajuste de ISO con las marcas originales del video. Sigue en marcha la corrida comparativa. `62a8149` inició otro banco Base con los ajustes de reloj de Program e ISO y el analizador corregido. La trazabilidad de los cortes de audio en Windows y la negociación de Multiview quedan abiertas hasta repetir sus pruebas con estabilidad. [Banco anterior](https://github.com/diegodella1/LiveForge/actions/runs/47583957247) [Banco con ajuste de ISO](https://github.com/diegodella1/LiveForge/actions/runs/47589631763) [Banco con ambos ajustes](https://github.com/diegodella1/LiveForge/actions/runs/47597456367)
 
 ## Registro de validación
 
@@ -80,9 +80,17 @@ La suite local de playlist pasó orden, repetición, fallback, edición, avance 
 
 `COMP-007` incorpora waveform de luma y vectorscopio al panel de video con histograma. En Omarchy, las tres vistas mostraron barras de color en Preview y la señal negra en Program. Falta la validación en los escritorios de referencia. [Registro de scopes](validation.md#video-scopes)
 
+Windows y Ubuntu CI abrieron los tres scopes con `7d6403c`. Ubuntu volvió a perder una miniatura de Multiview y el grafo identificó el canal de la cámara 1. Windows registró fallas en LUT de Preview y en el audio grabado de la escena anidada. Los instaladores pasaron la aceptación de paquetes de esa corrida. [CI de `7d6403c`](https://github.com/diegodella1/LiveForge/actions/runs/47595382606)
+
+Las comprobaciones de scopes de Preview y Program pasaron en Ubuntu y Windows con `c734ba6`. Windows pasó la suite completa. La suite de Ubuntu volvió a fallar en la recuperación de RTSP. [CI de `c734ba6`](https://github.com/diegodella1/LiveForge/actions/runs/47595714046)
+
+`CTRL-006` propaga tally a las fuentes visibles de escenas anidadas y overlays al aire. El escritorio y la API de control usan el mismo estado. Omarchy pasó la prueba aislada de Preview, Program, capa oculta, T-bar y overlay. El ensayo del escritorio completo volvió a detenerse en las miniaturas. Quedan las pruebas de controladores y NDI. [Registro de tally](validation.md#video-tally)
+
 La reapertura del proyecto en Ubuntu reprodujo la negociación de video intermitente. En una de tres repeticiones falló el fundido después de perder la negociación del carril de Clip inactivo. El código de encuadre ahora omite escrituras de recorte con los mismos valores. La calificación de Multiview sigue abierta. Los logs de la reproducción están en `build/local/m6-multiview-ubuntu-baseline/`.
 
 El ensayo local con `7cebfb6` mantuvo dos grabaciones de Program, dos ISO, RTMP y SRT durante un minuto simultáneo, con Program A a 1080p30 y las tres grabaciones secundarias a 720p30. Se desconectó RTMP y se cerraron las cuatro grabaciones. El informe estimó cuatro cuadros faltantes en el ISO del clip y cero en las otras grabaciones. Está en `build/local/m6-production-60s-retry/recorder-report.json`. El perfil Production de ocho horas a 1080p60 sigue pendiente.
+
+Con `c734ba6`, la misma configuración mantuvo las seis salidas juntas durante diez minutos y cerró las cuatro grabaciones tras desconectar RTMP. Los dos Program promediaron 27,9 fps y perdieron 1323 y 1322 cuadros. Los contadores coincidieron en cada salida entre el video crudo de Program, la entrada del codificador, su salida y la grabación. Los ISO promediaron 29,73 y 29,75 fps y perdieron 169 y 203 cuadros. El último cuadro quedó a 119 ms o menos del cierre en Program y a 33 ms o menos en ISO. También pasó la reconexión sucesiva de dos receptores SRT con Aux 7. El informe está en `build/local/m6-production-detached/evidence/recorder-report.json`.
 
 El ensayo local de rundown de `230e7f7` pasó la agenda, la interrupción, el fallback, el reinicio sin duplicar tomas y el desarmado externo. El perfil Channel de 72 horas sigue pendiente. El log está en `build/local/m6-rundown-engine-bus.log`. [CI de `230e7f7`](https://github.com/diegodella1/LiveForge/actions/runs/47591327484)
 

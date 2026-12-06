@@ -181,11 +181,11 @@ bool Studio::overlayInputReady(int slot) const
     return input && input->bin && input->decoder && input->receivedPicture.load(std::memory_order_acquire);
 }
 
-bool Studio::overlayInputLive(int source) const
+bool Studio::overlayInputLive(int source, bool includePreparing) const
 {
-    return std::any_of(overlays_.begin(), overlays_.end(), [this, source](const OverlayChannel &channel) {
+    return std::any_of(overlays_.begin(), overlays_.end(), [this, source, includePreparing](const OverlayChannel &channel) {
         return (channel.live && usesSource(channel.live->cue.source, source))
-            || (channel.pending && usesSource(channel.pending->cue.source, source));
+            || (includePreparing && channel.pending && usesSource(channel.pending->cue.source, source));
     });
 }
 

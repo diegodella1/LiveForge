@@ -19,7 +19,7 @@ Library, mixer, playlists, graphics, schedule, guest returns and histogram tools
 
 **Add input…** offers cameras, video/audio files, audio devices, images, public HTTPS pages, local HTML, screen capture, network streams and lists. The project library stores up to 64 entries, with up to 16 media inputs loaded. Actual capacity depends on resolution, decoding cost and hardware.
 
-Source cards show thumbnails, names, state and Preview/Program indicators. Use **All**, **Cameras**, **Media**, **Audio**, **Scenes** and **Live sources** to filter the bank. A scene produces its thumbnail when active and retains its previous view when inactive.
+Source cards show thumbnails, names, state and Preview/Program indicators. Video tally includes visible scene layers and nested sources. Program also includes live overlay sources and both sides of an active transition. Use **All**, **Cameras**, **Media**, **Audio**, **Scenes** and **Live sources** to filter the bank. A scene produces its thumbnail when active and retains its previous view when inactive.
 
 - Click **⋯** or right-click a card for its actions. Double-click opens its editor; screen sources open their action menu.
 - **Rename input…** or **F2** renames the focused source. Scene cards use **Rename scene…**.
@@ -259,6 +259,8 @@ Project format additions include playlist trims (2), scheduling (3), fallback st
 The panel selects Preview, cuts/fades, controls blackout, advances clips and holds/resumes scheduling. In browsers supporting Web MIDI, choose **MIDI control → Enable MIDI**, grant device access, select an action and Learn a note/control. Bindings are stored in that browser and can be removed there.
 
 Current API: `GET /v1/state` and `POST /v1/action`, with `Authorization: Bearer <token>`. Actions include `preview` with an input `id`, `cut`, `fade`, `nextClip`, and `blackout`/`scheduleHeld` with boolean `enabled` values. These endpoints are the current implementation, separate from the PRD's proposed future API.
+
+`GET /v1/state` exposes video tally as `videoTally`. Match its keys against the `slot` values in `inputs`. Each active entry provides independent `program` and `preview` booleans. An absent entry has both indicators off.
 
 ## Installation
 
