@@ -201,13 +201,17 @@ void Studio::applyInputCanvas(int slot) {
     if (canvas && canvasStructures_.value(slot) != structure) { gst_object_unref(canvas); disconnectInputCanvas(slot); canvas = nullptr; }
     const bool newCanvas = !canvas;
     if (newCanvas) {
-        QString graph = "queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0 ! mixer.sink_0 ";
+        QString graph = "queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+                        "! valve name=layer_gate_0 drop-mode=transform-to-gap "
+                        "! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0 ! mixer.sink_0 ";
         const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
         for (int i = 1; i < layers.size(); ++i) {
             const int source = layers[i].toMap().value("source").toInt();
             const auto *input = mediaInput(source);
             const auto inputCaps = input && input->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_);
-            graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2 "
+            graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! %3 "
+                                    "! valve name=layer_gate_%2 drop-mode=transform-to-gap "
+                                    "! videoconvert ! %4 ! videocrop name=crop_%2 "
                                     "! queue name=cv%5_l%2 max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
                 .arg(source).arg(i).arg(inputCaps, alphaCaps).arg(slot);
         }
@@ -224,6 +228,7 @@ void Studio::applyInputCanvas(int slot) {
     for (int i = 0; i < layers.size(); ++i) {
         const auto v = layers[i].toMap();
         const double scale = v.value("scale", 100).toDouble() / 100;
+        const double alpha = v.value("visible", true).toBool() ? v.value("opacity", 100).toDouble() / 100 : 0.0;
         const int l = std::lround(v.value("left").toDouble() * 19.2), r = std::lround(v.value("right").toDouble() * 19.2);
         const int t = std::lround(v.value("top").toDouble() * 10.8), b = std::lround(v.value("bottom").toDouble() * 10.8);
         auto *crop = find(canvas, name("crop_", i));
@@ -232,8 +237,12 @@ void Studio::applyInputCanvas(int slot) {
         g_object_set(pad, "xpos", int(std::lround(v.value("x").toDouble() * 19.2 + l * scale)),
             "ypos", int(std::lround(v.value("y").toDouble() * 10.8 + t * scale)),
             "width", std::max(1, int(std::lround((1920-l-r)*scale))), "height", std::max(1, int(std::lround((1080-t-b)*scale))),
-            "alpha", v.value("visible", true).toBool() ? v.value("opacity", 100).toDouble()/100 : 0.0, "zorder", guint(i), nullptr);
+            "alpha", alpha, "zorder", guint(i), nullptr);
         gst_object_unref(pad);
+        // Preserve pad timing while a hidden layer skips color conversion and crop.
+        auto *gate = find(canvas, name("layer_gate_", i));
+        g_object_set(gate, "drop", alpha == 0.0, nullptr);
+        gst_object_unref(gate);
     }
     gst_object_unref(mixer);
     if (newCanvas) {

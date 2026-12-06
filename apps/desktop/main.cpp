@@ -2062,6 +2062,12 @@ int main(int argc, char **argv)
             "resize and crop live overlay")) return 40;
         if (!check(studio.editInputLayer(base, 1, {{"scale",25},{"left",0}})
             && waitFor([&] { return pixel(1300,800,Qt::blue); }, 5000), "restore live overlay size")) return 40;
+        if (!check(studio.editInputLayer(base, 0, {{"opacity",0}})
+            && waitFor([&] { return pixel(500,300,Qt::black) && pixel(1300,800,Qt::blue); }, 5000),
+            "hide base and retain live overlay")) return 40;
+        if (!check(studio.editInputLayer(base, 0, {{"opacity",100}})
+            && waitFor([&] { return pixel(500,300,Qt::red) && pixel(1300,800,Qt::blue); }, 5000),
+            "restore base and retain live overlay")) return 40;
         QImage program;
         QObject::connect(&studio,&Studio::monitorFrame,&studio,[&](bool pgm,const QImage &image) { if(pgm) program=image; });
         studio.select(base); studio.take(false);
