@@ -600,10 +600,11 @@ bool Studio::start()
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%4 "
         "appsrc name=graphic format=time is-live=true do-timestamp=true max-buffers=1 leaky-type=downstream "
         "! %3 ! intervideosink channel=lf-graphic sync=false async=false "
-        "videotestsrc is-live=true pattern=black ! %1 "
+        // The fade-to-black layer is uniform, so only the mixer needs its full rectangle.
+        "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=16,height=16,framerate=%7/1,pixel-aspect-ratio=1/1,colorimetry=bt709 "
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%5 "
     ).arg(video, audio, overlayVideo, QString::number(overlayPad), QString::number(blackoutPad),
-          QString::number(gst_util_uint64_scale_round(2, GST_SECOND, videoRate_)));
+          QString::number(gst_util_uint64_scale_round(2, GST_SECOND, videoRate_)), QString::number(videoRate_));
     const int drawingPad = blackoutPad + int(sceneSlots.size());
     graph += QStringLiteral(
         "appsrc name=telestrator_image is-live=true format=time do-timestamp=true max-bytes=0 "
@@ -779,6 +780,10 @@ bool Studio::start()
         g_object_set(pad, "zorder", zorder, "alpha", 0.0, nullptr);
         gst_object_unref(pad);
     }
+    const auto blackoutPadName = QByteArray("sink_") + QByteArray::number(blackoutPad);
+    auto *blackoutSink = gst_element_get_static_pad(compositor, blackoutPadName.constData());
+    g_object_set(blackoutSink, "width", frameWidth, "height", frameHeight, nullptr);
+    gst_object_unref(blackoutSink);
     for (int index = 1; index < int(sceneSlots.size()); ++index) {
         const auto name = QByteArray("sink_") + QByteArray::number(sceneMixPad(index));
         auto *pad = gst_element_get_static_pad(compositor, name.constData());
