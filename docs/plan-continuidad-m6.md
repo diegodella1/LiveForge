@@ -46,6 +46,8 @@ Hay dos corridas de dos horas en Ubuntu CI para comparar el comportamiento antes
 
 La prueba de cierre de stinger capturó el hilo principal esperando la desactivación de un pad de video mientras otro hilo esperaba una consulta que bajaba por el grafo. `92e7468` agrega un flush antes de detener ese grafo, después de cerrar las salidas. La suite de stinger completó el cierre en la siguiente corrida de Ubuntu, que siguió fallando en el audio de la escena anidada. [Pila de ejecución de la falla](https://github.com/diegodella1/LiveForge/actions/runs/47587770599/artifacts/15960649786) [Pruebas de Ubuntu con el flush](https://github.com/diegodella1/LiveForge/actions/runs/47588818055/job/145890113038)
 
+El audio de la escena anidada se reprodujo con dos fallas. Al reiniciar el clip, el audio conservaba la referencia de reloj anterior. El búfer de arranque de la grabación descartaba audio mientras esperaba el primer cuadro del codificador. Tras corregir ambas causas, la prueba local encontró audio y video a 14 ms, frente a 1431 ms del primer paquete de audio en la captura anterior. Pasaron las pruebas locales de escena anidada y A/V de Program. [Corrida de Ubuntu y Windows](https://github.com/diegodella1/LiveForge/actions/runs/47590087158)
+
 ## Secuencia de trabajo
 
 | Hito | Trabajo sin equipos | Aceptación pendiente de acceso |
