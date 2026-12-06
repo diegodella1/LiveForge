@@ -285,3 +285,41 @@ jobs:
         with:
           name: omt-linux-sdk-probe
           path: build/omt-sdk.log
+
+  omt-windows-sdk:
+    if: github.event_name == 'workflow_dispatch' && inputs.workload == 'omt'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: curl unzip mingw-w64-ucrt-x86_64-gcc
+      - name: Verify the official SDK and exchange video and audio
+        run: |
+          set -euo pipefail
+          mkdir -p build/omt-sdk/settings
+          {
+            archive=build/omt-sdk/omt-v1.0.0.19.zip
+            curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+              https://github.com/openmediatransport/libomtnet/releases/download/v1.0.0.19/OpenMediaTransport.Binaries.Release.v1.0.0.19.zip \
+              --output "$archive"
+            printf '%s  %s\n' c62460174499dabe703e3e57372daf5f1dd95f890355d11e30052b9ed35bdac4 "$archive" | sha256sum -c -
+            unzip -q "$archive" 'Libraries/Winx64/*' -d build/omt-sdk
+            sdk="$PWD/build/omt-sdk/Libraries/Winx64"
+            g++ -std=c++20 -Wall -Wextra -pthread -I"$sdk" tools/verify_omt.cpp \
+              -L"$sdk" -l:libomt.dll -o build/omt-sdk/verify-omt.exe
+            PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
+              timeout 25s build/omt-sdk/verify-omt.exe
+          } 2>&1 | tee build/omt-sdk.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: omt-windows-sdk-probe
+          path: build/omt-sdk.log

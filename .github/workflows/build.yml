@@ -130,6 +130,8 @@ jobs:
           name: ubuntu-check-logs
           path: |
             build/check-logs/*.log
+            build/playlist-check/preload-00000.mkv
+            build/playlist-check/preload.timeline.json
             build/rundown-check/rehearsal.png
             build/telestrator-check/native.log
             build/srt-input-check/*.log
