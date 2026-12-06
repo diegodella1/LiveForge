@@ -531,6 +531,7 @@ void Studio::openMediaInput(MediaInput &input)
     // An RTMP playback endpoint is already a live stream. The URI decoder's
     // automatic network buffering can wait indefinitely on a low-bitrate feed.
     const auto decoder = QString::fromLatin1(rtmp ? LiveForgeMedia::rtmpDecoder : LiveForgeMedia::decoder);
+    const auto audioSink = QByteArray("bank_audio_out_") + QByteArray::number(input.slot);
     // Match the receive period so a late decoder block leaves whole periods of
     // silence instead of shifting subsequent audio by a fraction of a period.
     QString audioSplit;
@@ -545,11 +546,11 @@ void Studio::openMediaInput(MediaInput &input)
         "video_output. ! queue ! intervideosink name=picture channel=%2 "
         "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false "
         "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %3 %7! tee name=audio_output "
-        "audio_output. ! queue ! interaudiosink name=sound channel=%4 async=false "
+        "audio_output. ! queue ! interaudiosink name=%8 channel=%4 async=false "
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'),
           QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'),
-          decoder, QString::fromLatin1(mpegDeinterlacingStage(url)), audioSplit);
+          decoder, QString::fromLatin1(mpegDeinterlacingStage(url)), audioSplit, QString::fromLatin1(audioSink));
 
     if (input.audioOnly) {
         graph = QStringLiteral(
@@ -643,7 +644,7 @@ void Studio::openMediaInput(MediaInput &input)
     watchMediaPicture(input);
     input.state = input.network ? tr("Connecting") : tr("Loading");
     if (input.network) {
-        if (auto *sound = gst_bin_get_by_name(GST_BIN(input.decoder), "sound")) {
+        if (auto *sound = gst_bin_get_by_name(GST_BIN(input.decoder), audioSink.constData())) {
             auto *soundPad = gst_element_get_static_pad(sound, "sink");
             gst_pad_add_probe(soundPad, GST_PAD_PROBE_TYPE_BUFFER,
                 +[](GstPad *, GstPadProbeInfo *, gpointer data) {

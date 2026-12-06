@@ -17,7 +17,7 @@ def tone(file, color, frequency, seconds=12):
         "-t", str(seconds), "-c:v", "libx264", "-c:a", "aac", str(file))
 
 
-def levels(file, second, frequencies=(600, 1000), channel=None, *, align_to_recording=False):
+def recording_pcm(file, second, channel=None, *, align_to_recording=False):
     # When comparing with picture, preserve the audio start offset and any
     # gaps instead of treating the first decoded audio sample as time zero.
     filters = ["aresample=48000:async=1:first_pts=0"] if align_to_recording else []
@@ -25,20 +25,27 @@ def levels(file, second, frequencies=(600, 1000), channel=None, *, align_to_reco
     filters.append(f"atrim=start_sample={start_sample}:end_sample={start_sample + 9600}")
     if channel is not None:
         filters.append(f"pan=mono|c0=c{channel}")
-    pcm = run("ffmpeg", "-v", "error", "-i", str(file), "-vn", "-af", ",".join(filters),
-              "-ar", "48000", "-ac", "1", "-f", "s16le", "-", stdout=subprocess.PIPE).stdout
-    return tone_levels(pcm, frequencies)
+    return run("ffmpeg", "-v", "error", "-i", str(file), "-vn", "-af", ",".join(filters),
+               "-ar", "48000", "-ac", "1", "-f", "s16le", "-", stdout=subprocess.PIPE).stdout
+
+
+def levels(file, second, frequencies=(600, 1000), channel=None, *, align_to_recording=False):
+    return tone_levels(recording_pcm(file, second, channel, align_to_recording=align_to_recording), frequencies)
 
 
 def tone_levels(pcm, frequencies):
     samples = array("h", pcm)
     assert len(samples) == 9600, len(samples)
+    return [amplitude for amplitude, _ in tone_spectrum(samples, frequencies)]
+
+
+def tone_spectrum(samples, frequencies):
     result = []
     for frequency in frequencies:
         phase = math.tau * frequency / 48000
         sine = sum(sample * math.sin(i * phase) for i, sample in enumerate(samples))
         cosine = sum(sample * math.cos(i * phase) for i, sample in enumerate(samples))
-        result.append(2 * math.hypot(sine, cosine) / len(samples))
+        result.append((2 * math.hypot(sine, cosine) / len(samples), math.degrees(math.atan2(sine, cosine))))
     return result
 
 

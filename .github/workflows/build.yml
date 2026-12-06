@@ -92,7 +92,8 @@ jobs:
           check scope-program env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
             build/liveforge --show-video-scope waveform --scope-program --ui-snapshot build/scope-program.png
           check transition python3 tools/verify_stinger.py build/liveforge build/transition-check --trace-hang
-          check guest-returns python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
+          check guest-returns env GST_DEBUG_NO_COLOR=1 GST_DEBUG=interaudiosrc:5,interaudiosink:5,splitmuxsink:5 \
+            GST_DEBUG_FILE="$PWD/build/guest-returns-gst.log" python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
           check overlay python3 tools/verify_overlays.py build/liveforge build/overlay-check
           check telestrator python3 tools/verify_overlays.py build/liveforge build/telestrator-check --telestrator-only
           check project-history env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
@@ -159,6 +160,12 @@ jobs:
             build/recording-segments/*.timeline.json
             build/mezzanine-check/*.timeline.json
             build/input-audio-gst.log
+            build/guest-returns-gst.log
+            build/guest-returns-check/routing.log
+            build/guest-returns-check/program-audio.json
+            build/guest-returns-check/program*.mkv
+            build/guest-returns-check/program.timeline.json
+            build/guest-returns-check/*.pcm
             build/input-audio-check/routing.log
             build/input-audio-check/device-*.pcm
             build/input-audio-check/mix-*.mkv
@@ -323,6 +330,13 @@ jobs:
           GST_DEBUG_NO_COLOR: '1'
           GST_DEBUG_FILE: build/input-audio-gst.log
         run: python tools/verify_input_audio.py build/liveforge.exe build/input-audio-check
+      - name: Verify four independent guest returns and Program recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          GST_DEBUG: interaudiosrc:5,interaudiosink:5,splitmuxsink:5
+          GST_DEBUG_NO_COLOR: '1'
+          GST_DEBUG_FILE: build/guest-returns-gst.log
+        run: python tools/verify_guest_returns.py build/liveforge.exe build/guest-returns-check
       - name: Verify transitions
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_stinger.py build/liveforge.exe build/transition-check
@@ -412,6 +426,12 @@ jobs:
             build/legacy-input/*.log
             build/dual-record/*.timeline.json
             build/input-audio-gst.log
+            build/guest-returns-gst.log
+            build/guest-returns-check/routing.log
+            build/guest-returns-check/program-audio.json
+            build/guest-returns-check/program*.mkv
+            build/guest-returns-check/program.timeline.json
+            build/guest-returns-check/*.pcm
             build/input-audio-check/routing.log
             build/input-audio-check/device-*.pcm
             build/input-audio-check/mix-*.mkv

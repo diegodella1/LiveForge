@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Measure the guest and Program mixes while muting and removing input feeds."""
 import argparse
+from array import array
+import json
 import os
 from pathlib import Path
 import subprocess
 
 from verify_av import run
-from verify_input_audio import levels, tone, tone_levels
+from verify_input_audio import recording_pcm, tone, tone_levels, tone_spectrum
 
 
 FREQUENCIES = (600, 850, 1100, 1350)
@@ -27,6 +29,26 @@ def check_levels(values, audible):
             assert value < 50, (values, audible)
 
 
+def program_report(directory):
+    file = directory / "program-00000.mkv"
+    report = {"frequencies_hz": FREQUENCIES, "window_seconds": 0.2, "slice_seconds": 0.02, "windows": []}
+    for second in (0.8, 4.8):
+        pcm = recording_pcm(file, second)
+        samples = array("h", pcm)
+        slices = []
+        # Each selected tone completes an integer number of cycles in 20 ms.
+        # Keep the existing 200 ms level check and record phase changes inside it.
+        for start in range(0, len(samples), 960):
+            window = samples[start:start + 960]
+            amplitude, phase = zip(*tone_spectrum(window, FREQUENCIES))
+            slices.append({"seconds_since_audio_start": round(second + start / 48000, 2),
+                           "amplitudes": amplitude, "phase_degrees": phase})
+        report["windows"].append({"seconds_since_audio_start": second, "amplitudes": tone_levels(pcm, FREQUENCIES),
+                                  "slices": slices})
+    (directory / "program-audio.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return [window["amplitudes"] for window in report["windows"]]
+
+
 def verify(binary, directory):
     directory.mkdir(parents=True, exist_ok=False)
     colors = ("red", "blue", "lime", "yellow")
@@ -38,8 +60,16 @@ def verify(binary, directory):
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
-    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-    run(str(binary.resolve()), "--guest-returns-test", str(directory), *args, env=env, timeout=30)
+    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QT_FORCE_STDERR_LOGGING="1")
+    log = directory / "routing.log"
+    try:
+        with log.open("wb") as output:
+            run(str(binary.resolve()), "--guest-returns-test", str(directory), *args, env=env, timeout=30,
+                stdout=output, stderr=subprocess.STDOUT)
+    finally:
+        print(log.read_text(encoding="utf-8", errors="replace"), end="")
+
+    before, after = program_report(directory)
 
     every_source = set(range(4))
     check_levels(capture_levels(directory / "self-only.pcm", 0.2), set())
@@ -51,9 +81,8 @@ def verify(binary, directory):
             assert 3.7 < output.stat().st_size / (48000 * 4) < 4.3, output.stat().st_size
         else:
             check_levels(capture_levels(output, 5.2), every_source - {guest, 1, 2})
-    program = directory / "program-00000.mkv"
-    check_levels(levels(program, 0.8, FREQUENCIES), every_source)
-    check_levels(levels(program, 4.8, FREQUENCIES), every_source - {1, 2})
+    check_levels(before, every_source)
+    check_levels(after, every_source - {1, 2})
     print("PASS four simultaneous mix-minus outputs, independent Program recording, mute and removal isolation")
 
 
