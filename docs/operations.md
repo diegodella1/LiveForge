@@ -154,7 +154,7 @@ The scene inspector locks when its scene contributes to Program. Prepare scene c
 
 **Tools → Multiview…** shows Preview, Program and sources. Assign inputs to cells or Reset to automatic assignments; choices persist with the project. Clicking a source cues Preview. Fullscreen expands the view; Esc returns. **Tools → Fullscreen output 1… / Fullscreen output 2…** opens independent windows on selected monitors. Each can show Program or Preview at 1920×1080. Choose different monitors when both are visible. Esc closes the focused output; closing one leaves the other and Program processing running. Display removal closes the affected window. Display assignments are session-only and are not restored from projects; physical monitor hotplug/resolution qualification remains open.
 
-**Tools → Luma histogram…** analyzes Preview or Program.
+**Tools → Video scopes…** analyzes Preview or Program. The **Luma histogram** counts samples by brightness. The **Luma waveform** shows brightness by horizontal position on a 0–100 scale. The **Vectorscope** plots Cb and Cr with neutral colors at the center. The panel samples the SDR monitor image up to five times a second. [ITU-R BT.709](https://www.itu.int/rec/R-REC-BT.709-6-201506-I/en)
 
 ### Direct input overlays
 

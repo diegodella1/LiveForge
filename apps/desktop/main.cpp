@@ -58,12 +58,27 @@ class VideoMonitor : public QQuickPaintedItem {
     Q_PROPERTY(bool program MEMBER program_)
     Q_PROPERTY(bool fullResolution MEMBER fullResolution_)
     Q_PROPERTY(bool thumbnail MEMBER thumbnail_)
-    Q_PROPERTY(bool histogram MEMBER histogram_)
+    Q_PROPERTY(Scope scope READ scope WRITE setScope NOTIFY scopeChanged)
     Q_PROPERTY(bool hasPicture READ hasPicture NOTIFY pictureChanged)
 public:
+    enum Scope { Picture, Histogram, Waveform, Vectorscope };
+    Q_ENUM(Scope)
     explicit VideoMonitor(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent) {}
 
     bool hasPicture() const { return !image_.isNull(); }
+    Scope scope() const { return scope_; }
+
+    void setScope(Scope scope)
+    {
+        if (scope_ == scope)
+            return;
+        scope_ = scope;
+        scopeSample_.invalidate();
+        histogramBins_.fill(0);
+        scopeTrace_ = {};
+        emit scopeChanged();
+        update();
+    }
 
     Q_INVOKABLE void refreshThumbnail(int slot)
     {
@@ -107,6 +122,7 @@ public:
 
 signals:
     void pictureChanged();
+    void scopeChanged();
 
 public:
 
@@ -128,8 +144,8 @@ public:
             } else {
                 connect(studio, &Studio::monitorFrame, this, [this](bool program, const QImage &image) {
                     if (program == program_) {
-                        if (histogram_)
-                            updateHistogram(image);
+                        if (scope_ != Picture)
+                            updateScope(image);
                         else {
                             image_ = image;
                             update();
@@ -137,7 +153,7 @@ public:
                     }
                 });
             }
-            if (!program_ && !histogram_) {
+            if (!program_ && scope_ == Picture) {
                 connect(studio, &Studio::graphicPreview, this, [this](const QImage &image) {
                     graphic_ = image;
                     update();
@@ -153,7 +169,7 @@ public:
     void paint(QPainter *painter) override
     {
         painter->fillRect(boundingRect(), QColor("#101216"));
-        if (histogram_) {
+        if (scope_ == Histogram) {
             const qreal barWidth = width() / histogramBins_.size();
             painter->setPen(QColor("#343d36"));
             for (int mark = 1; mark < 4; ++mark) {
@@ -170,6 +186,10 @@ public:
             }
             return;
         }
+        if (scope_ != Picture) {
+            paintScope(painter);
+            return;
+        }
         if (!image_.isNull()) {
             const auto size = QSizeF(image_.size()).scaled(boundingRect().size(), Qt::KeepAspectRatio);
             const QRectF area((width() - size.width()) / 2, (height() - size.height()) / 2,
@@ -184,29 +204,89 @@ public:
     }
 
 private:
-    void updateHistogram(const QImage &image)
+    static double luma(QRgb pixel)
     {
-        if (image.isNull() || (histogramSample_.isValid() && !histogramSample_.hasExpired(200)))
+        return 0.2126 * qRed(pixel) + 0.7152 * qGreen(pixel) + 0.0722 * qBlue(pixel);
+    }
+
+    static QPoint chroma(QRgb pixel, double y, int grid)
+    {
+        const double cb = (qBlue(pixel) - y) / (1.8556 * 255);
+        const double cr = (qRed(pixel) - y) / (1.5748 * 255);
+        return {qRound((0.5 + cb) * (grid - 1)), qRound((0.5 - cr) * (grid - 1))};
+    }
+
+    void updateScope(const QImage &image)
+    {
+        if (image.isNull() || (scopeSample_.isValid() && !scopeSample_.hasExpired(200)))
             return;
-        histogramSample_.start();
+        scopeSample_.start();
         histogramBins_.fill(0);
-        for (int y = 0; y < image.height(); y += 4) {
+        const int columns = qMin(image.width(), 192);
+        const int rows = qMin(image.height(), 108);
+        const bool vector = scope_ == Vectorscope;
+        if (scope_ != Histogram) {
+            scopeTrace_ = QImage(vector ? vectorGrid : columns, vector ? vectorGrid : 128, QImage::Format_ARGB32);
+            scopeTrace_.fill(Qt::transparent);
+        }
+        for (int rowIndex = 0; rowIndex < rows; ++rowIndex) {
+            const int y = rowIndex * image.height() / rows;
             const auto *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
-            for (int x = 0; x < image.width(); x += 4) {
-                const auto pixel = row[x];
-                const int luma = (54 * qRed(pixel) + 183 * qGreen(pixel) + 19 * qBlue(pixel)) >> 8;
-                ++histogramBins_[luma / 4];
+            for (int column = 0; column < columns; ++column) {
+                const auto pixel = row[column * image.width() / columns];
+                const auto level = luma(pixel);
+                if (scope_ == Histogram) {
+                    ++histogramBins_[qRound(level) / 4];
+                } else {
+                    const auto point = vector ? chroma(pixel, level, vectorGrid)
+                                              : QPoint(column, 127 - qRound(level * 127 / 255));
+                    auto *trace = reinterpret_cast<QRgb *>(scopeTrace_.scanLine(point.y()));
+                    const int alpha = qAlpha(trace[point.x()]);
+                    trace[point.x()] = qRgba(166, 232, 202, alpha ? qMin(255, alpha + 8) : 96);
+                }
             }
         }
         update();
     }
 
+    void paintScope(QPainter *painter) const
+    {
+        if (scope_ == Vectorscope) {
+            const qreal side = qMin(width() - 36, height() - 20);
+            if (side <= 0)
+                return;
+            const QRectF plot((width() - side) / 2, (height() - side) / 2, side, side);
+            const auto center = plot.center();
+            painter->setPen(QColor("#343d36"));
+            painter->drawEllipse(plot);
+            painter->drawLine(QPointF(plot.left(), center.y()), QPointF(plot.right(), center.y()));
+            painter->drawLine(QPointF(center.x(), plot.top()), QPointF(center.x(), plot.bottom()));
+            painter->drawImage(plot, scopeTrace_);
+            painter->setPen(QColor("#b7c5be"));
+            painter->drawText(QPointF(plot.right() + 4, center.y() + 4), QStringLiteral("Cb"));
+            painter->drawText(QPointF(center.x() + 4, plot.top() + 4), QStringLiteral("Cr"));
+            return;
+        }
+        const QRectF plot = boundingRect().adjusted(35, 10, -8, -10);
+        for (int mark = 0; mark <= 4; ++mark) {
+            const auto y = plot.top() + plot.height() * mark / 4;
+            painter->setPen(QColor("#343d36"));
+            painter->drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
+            painter->setPen(QColor("#b7c5be"));
+            painter->drawText(QRectF(0, y - 8, 30, 16), Qt::AlignRight | Qt::AlignVCenter,
+                              QString::number(100 - mark * 25));
+        }
+        painter->drawImage(plot, scopeTrace_);
+    }
+
+    static constexpr int vectorGrid = 144;
     bool program_ = false;
     bool fullResolution_ = false;
     bool thumbnail_ = false;
-    bool histogram_ = false;
+    Scope scope_ = Picture;
     std::array<int, 64> histogramBins_{};
-    QElapsedTimer histogramSample_;
+    QImage scopeTrace_;
+    QElapsedTimer scopeSample_;
     Studio *studio_ = nullptr;
     QImage image_;
     QImage graphic_;
@@ -1263,6 +1343,7 @@ int main(int argc, char **argv)
     const QCommandLineOption inputTilesTest("input-tiles-test", "Verify the switcher tiles with a local still.", "path");
     const QCommandLineOption showSceneLayouts("show-scene-layouts", "Open the scene layout chooser for inspection.");
     const QCommandLineOption showLumaScope("show-luma-scope", "Open the luma histogram for inspection.");
+    const QCommandLineOption showVideoScope("show-video-scope", "Open a video scope for inspection.", "histogram|waveform|vectorscope");
     const QCommandLineOption sourceChangeTest("source-change-test", "Verify replacement across input kinds and save the project.", "project path");
     const QCommandLineOption libraryTest("library-test", "Verify media library operations and save a project.", "project");
     const QCommandLineOption libraryImage("library-image", "Local still image for library verification.", "path");
@@ -1275,7 +1356,7 @@ int main(int argc, char **argv)
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
                        overlappingOutputs, systemCheck, playlistNext, playlistTrim, playlistPreload, playlistTimingTest,
                        playlistReturn, rundownTest, startupProject,
-                       showGuestReturns, guestReturnsTest, inputTilesTest, showSceneLayouts, showLumaScope, multiviewSnapshot});
+                       showGuestReturns, guestReturnsTest, inputTilesTest, showSceneLayouts, showLumaScope, showVideoScope, multiviewSnapshot});
     parser.addOption(srtListenerTest);
     const QCommandLineOption productionAudioTest("production-audio-test", "Measure production audio DSP and record a processing sequence.", "directory");
     parser.addOption(productionAudioTest);
@@ -2716,9 +2797,11 @@ int main(int argc, char **argv)
     if (parser.isSet(showSceneLayouts)
         && !QMetaObject::invokeMethod(engine.rootObjects().constFirst(), "openSceneLayouts", Q_ARG(int, 0)))
         return 33;
-    if (parser.isSet(showLumaScope)) {
+    if (parser.isSet(showLumaScope) || parser.isSet(showVideoScope)) {
+        const QStringList modes{QStringLiteral("histogram"), QStringLiteral("waveform"), QStringLiteral("vectorscope")};
+        const int index = parser.isSet(showVideoScope) ? modes.indexOf(parser.value(showVideoScope)) : 0;
         auto *scope = engine.rootObjects().constFirst()->findChild<QObject *>(QStringLiteral("liveforgeLumaScope"));
-        if (!scope || !QMetaObject::invokeMethod(scope, "open"))
+        if (index < 0 || !scope || !scope->setProperty("scopeIndex", index) || !QMetaObject::invokeMethod(scope, "open"))
             return 33;
     }
     if (parser.isSet(multiviewSnapshot)) {
@@ -2946,9 +3029,11 @@ int main(int argc, char **argv)
     if (parser.isSet(snapshot)) {
         QTimer::singleShot(1000, &app, [&] {
             auto *root = engine.rootObjects().constFirst();
-            auto *window = parser.isSet(showTelestrator)
-                ? root->findChild<QQuickWindow *>(QStringLiteral("liveforgeTelestrator"))
-                : qobject_cast<QQuickWindow *>(root);
+            auto *window = qobject_cast<QQuickWindow *>(root);
+            if (parser.isSet(showTelestrator))
+                window = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeTelestrator"));
+            else if (parser.isSet(showVideoScope))
+                window = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeLumaScope"));
             app.exit(window && window->grabWindow().save(parser.value(snapshot)) ? 0 : 8);
         });
     }

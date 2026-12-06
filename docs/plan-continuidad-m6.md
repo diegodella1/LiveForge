@@ -74,6 +74,8 @@ La prueba aislada de ISO volvió a pasar en Omarchy tras extender la corrección
 
 La suite local de playlist pasó orden, repetición, fallback, edición, avance y el recorte con audio. Falló en la duración del recorte sin audio. En tres repeticiones aisladas, el binario anterior mantuvo la placa roja de 2,4 a 3,0 s frente a los 2,43 s del recorte. Las tres del binario actual duraron de 2,3 a 2,7 s. La suite completa de playlist sigue pendiente. Los archivos de comparación están en `build/local/m6-clip-clock-trim-comparison/`.
 
+`COMP-007` incorpora waveform de luma y vectorscopio al panel de video con histograma. Las tres vistas mostraron las trazas esperadas con barras de color en Preview en Omarchy. La comparación con Program y la validación en los escritorios de referencia siguen abiertas. [Registro de scopes](validation.md#video-scopes)
+
 La reapertura del proyecto en Ubuntu reprodujo la negociación de video intermitente. En una de tres repeticiones falló el fundido después de perder la negociación del carril de Clip inactivo. El código de encuadre ahora omite escrituras de recorte con los mismos valores. La calificación de Multiview sigue abierta. Los logs de la reproducción están en `build/local/m6-multiview-ubuntu-baseline/`.
 
 El ensayo local con `7cebfb6` mantuvo dos grabaciones de Program, dos ISO, RTMP y SRT durante un minuto simultáneo, con Program A a 1080p30 y las tres grabaciones secundarias a 720p30. Se desconectó RTMP y se cerraron las cuatro grabaciones. El informe estimó cuatro cuadros faltantes en el ISO del clip y cero en las otras grabaciones. Está en `build/local/m6-production-60s-retry/recorder-report.json`. El perfil Production de ocho horas a 1080p60 sigue pendiente.

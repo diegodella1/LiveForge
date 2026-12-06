@@ -1550,7 +1550,7 @@ ApplicationWindow {
                         onTriggered: guestReturnsDialog.open()
                     }
                     InputChoice { text: "Transition settings…"; onTriggered: transitionDialog.open() }
-                    InputChoice { text: "Luma histogram…"; onTriggered: lumaScope.open() }
+                    InputChoice { text: "Video scopes…"; onTriggered: lumaScope.open() }
                     InputChoice {
                         text: remoteControl.running ? "Remote control · On" : "Remote control…"
                         onTriggered: remoteDialog.open()
@@ -4266,26 +4266,36 @@ ApplicationWindow {
     ToolPanel {
         id: lumaScope
         objectName: "liveforgeLumaScope"
+        property alias scopeIndex: scopeMode.currentIndex
         width: Math.min(535, window.width - 40)
-        title: "Luma histogram"
+        title: "Video scopes"
         panelContent: ColumnLayout {
             spacing: 8
-            ComboBox {
-                id: scopeSource
-                model: ["Preview", "Program"]
-                Accessible.name: "Histogram source"
+            RowLayout {
+                ComboBox {
+                    id: scopeSource
+                    model: ["Preview", "Program"]
+                    Accessible.name: "Scope source"
+                }
+                ComboBox {
+                    id: scopeMode
+                    Layout.preferredWidth: 175
+                    model: ["Luma histogram", "Luma waveform", "Vectorscope"]
+                    Accessible.name: "Scope"
+                }
             }
             Loader {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 185
+                Layout.preferredHeight: scopeMode.currentIndex === 2 ? 240 : 185
                 active: lumaScope.visible
                 sourceComponent: VideoMonitor {
-                    histogram: true
+                    scope: [VideoMonitor.Histogram, VideoMonitor.Waveform, VideoMonitor.Vectorscope][scopeMode.currentIndex]
                     program: scopeSource.currentIndex === 1
-                    Accessible.name: "Luma distribution"
+                    Accessible.name: scopeMode.currentText
                 }
             }
             RowLayout {
+                visible: scopeMode.currentIndex === 0
                 Layout.fillWidth: true
                 Label { text: "0"; color: window.dim }
                 Item { Layout.fillWidth: true }
