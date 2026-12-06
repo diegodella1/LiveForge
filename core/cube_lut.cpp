@@ -22,6 +22,28 @@ std::array<float, 3> Cube::sample(float r, float g, float b) const {
     }
     return out;
 }
+
+std::array<guint8, 3> Cube::sampleBytes(guint8 r, guint8 g, guint8 b) const
+{
+    const auto [redOffset, redFraction] = components[0][r];
+    const auto [greenOffset, greenFraction] = components[1][g];
+    const auto [blueOffset, blueFraction] = components[2][b];
+    const auto *base = values.data() + redOffset + greenOffset + blueOffset;
+    const int blueStride = size * size;
+    const auto lerp = [](float first, float second, float fraction) { return first + (second - first) * fraction; };
+    std::array<guint8, 3> result;
+    for (int channel = 0; channel < 3; ++channel) {
+        const auto plane = [&](const auto *corner) {
+            const float low = lerp(corner[0][channel], corner[1][channel], redFraction);
+            const float high = lerp(corner[size][channel], corner[size + 1][channel], redFraction);
+            return lerp(low, high, greenFraction);
+        };
+        const float value = lerp(plane(base), plane(base + blueStride), blueFraction);
+        result[channel] = guint8(std::clamp(value, 0.f, 1.f) * 255.f + .5f);
+    }
+    return result;
+}
+
 std::shared_ptr<const Cube> load(const QString &path, QString &error) {
     QFile file(path);
     const auto fail = [&](const QString &reason) -> std::shared_ptr<const Cube> { error = reason; return {}; };
@@ -59,6 +81,17 @@ std::shared_ptr<const Cube> load(const QString &path, QString &error) {
     }
     if (!cube->size || cube->values.size() != size_t(cube->size*cube->size*cube->size)) return fail("LUT has an incomplete sample table.");
     for (int c = 0; c < 3; ++c) if (cube->maximum[c] - cube->minimum[c] < 1e-6f) return fail("LUT domain maximum must exceed its minimum.");
+    int stride = 1;
+    for (int channel = 0; channel < 3; ++channel) {
+        for (int byte = 0; byte < 256; ++byte) {
+            const float unit = (byte / 255.f - cube->minimum[channel])
+                / (cube->maximum[channel] - cube->minimum[channel]);
+            const float point = std::clamp(unit, 0.f, 1.f) * (cube->size - 1);
+            const int coordinate = std::min(int(point), cube->size - 2);
+            cube->components[channel][byte] = {coordinate * stride, point - coordinate};
+        }
+        stride *= cube->size;
+    }
     return cube;
 }
 }
@@ -72,11 +105,17 @@ static GstFlowReturn lutFrame(GstVideoFilter *filter, GstVideoFrame *frame) {
         return GST_FLOW_OK;
     auto *data = static_cast<guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(frame,0));
     const int stride = GST_VIDEO_FRAME_PLANE_STRIDE(frame,0);
+    guint32 previousColor = 0xffffffff;
+    std::array<guint8, 3> graded;
     for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(frame); ++y) {
         auto *pixel = data + y*stride;
         for (int x = 0; x < GST_VIDEO_FRAME_WIDTH(frame); ++x, pixel += 4) {
-            const auto rgb = cube->sample(pixel[2]/255.f, pixel[1]/255.f, pixel[0]/255.f);
-            for (int c = 0; c < 3; ++c) pixel[2-c] = guint8(std::clamp(rgb[c],0.f,1.f)*255.f+.5f);
+            const guint32 color = (guint32(pixel[2]) << 16) | (guint32(pixel[1]) << 8) | pixel[0];
+            if (color != previousColor) {
+                graded = cube->sampleBytes(pixel[2], pixel[1], pixel[0]);
+                previousColor = color;
+            }
+            for (int c = 0; c < 3; ++c) pixel[2-c] = graded[c];
             // Straight alpha is retained exactly.
         }
     }

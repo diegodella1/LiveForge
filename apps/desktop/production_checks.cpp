@@ -239,14 +239,24 @@ bool verifyProductionComposition(Studio &studio, const QString &directory) {
     ColorLut::configure(lut,cube); gst_element_set_state(pipeline,GST_STATE_PLAYING);
     auto *buffer = gst_buffer_new_allocate(nullptr,64*32*4,nullptr); GstMapInfo map;
     gst_buffer_map(buffer,&map,GST_MAP_WRITE);
-    for (int i=0;i<64*32;++i) { map.data[4*i]=0; map.data[4*i+1]=0; map.data[4*i+2]=255; map.data[4*i+3]=guint8(i%256); }
+    for (int i = 0; i < 64 * 32; ++i) {
+        const int color = i / 4;
+        map.data[4 * i] = guint8(color * 13);
+        map.data[4 * i + 1] = guint8(color * 71);
+        map.data[4 * i + 2] = guint8(color * 29);
+        map.data[4 * i + 3] = guint8(i);
+    }
     gst_buffer_unmap(buffer,&map); GST_BUFFER_PTS(buffer)=0; GST_BUFFER_DURATION(buffer)=GST_SECOND/30;
     gst_app_src_push_buffer(GST_APP_SRC(source),buffer); gst_app_src_end_of_stream(GST_APP_SRC(source));
     bool alpha = false;
     if (auto *sample=gst_app_sink_try_pull_sample(GST_APP_SINK(sink),3*GST_SECOND)) {
         if (gst_buffer_map(gst_sample_get_buffer(sample),&map,GST_MAP_READ)) {
             alpha=map.size==64*32*4;
-            for (int i=0;i<64*32 && alpha;++i) alpha=map.data[4*i]==255 && map.data[4*i+2]==0 && map.data[4*i+3]==guint8(i%256);
+            for (int i = 0; i < 64 * 32 && alpha; ++i) {
+                const int color = i / 4;
+                alpha = map.data[4 * i] == guint8(color * 29) && map.data[4 * i + 1] == guint8(color * 71)
+                    && map.data[4 * i + 2] == guint8(color * 13) && map.data[4 * i + 3] == guint8(i);
+            }
             gst_buffer_unmap(gst_sample_get_buffer(sample),&map);
         }
         gst_sample_unref(sample);
@@ -261,7 +271,21 @@ bool verifyProductionComposition(Studio &studio, const QString &directory) {
     auto connection=QObject::connect(&studio,&Studio::monitorFrame,&studio,[&](bool live,const QImage &frame){ (live?program:preview)=frame; });
     struct Disconnect { QMetaObject::Connection c; ~Disconnect(){QObject::disconnect(c);} } cleanup{connection};
     const auto blue=[](const QImage &frame){ if(frame.isNull()) return false; auto p=frame.pixelColor(frame.width()/2,frame.height()/2); return p.blue()>200 && p.red()<30; };
-    if (!check(studio.configureLayerLut(0,local(file.fileName())) && wait([&]{return blue(preview);},6000),"scene LUT in Preview")) return false;
+    const auto center = [&] {
+        return preview.isNull() ? QColor{} : preview.pixelColor(preview.width() / 2, preview.height() / 2);
+    };
+    const bool ungraded = wait([&] { const auto pixel = center(); return pixel.red() > 200 && pixel.blue() < 30; }, 6000);
+    if (!check(ungraded, "ungraded image in scene Preview")) {
+        qWarning() << "Ungraded Preview" << studio.notice() << studio.preview() << studio.sceneEditorSlot()
+                   << studio.mediaInputs() << center();
+        return false;
+    }
+    if (!check(studio.configureLayerLut(0, local(file.fileName())) && wait([&] { return blue(preview); }, 6000),
+               "scene LUT in Preview")) {
+        qWarning() << "Graded Preview" << studio.notice() << studio.preview() << studio.sceneEditorSlot()
+                   << studio.layerColors().value(0).toMap().value("lutPath") << studio.mediaInputs() << center();
+        return false;
+    }
     if (!check(!studio.configureLayerLut(0,local(bad.fileName())) && studio.layerColors()[0].toMap().value("lutPath").toString()==QFileInfo(file).absoluteFilePath(),"invalid LUT keeps previous grade")) return false;
     studio.configureLayerLut(0,local(file.fileName()),true); hold(250); studio.undoSceneEdit();
     if (!check(!studio.layerColors()[0].toMap().value("lutBypass").toBool(),"LUT undo")) return false;

@@ -14,6 +14,8 @@ El primer intento de dos horas en Ubuntu CI se detuvo al arrancar Chromium. La p
 
 La repetición de `74ddb40` pasó la suite Windows y la aceptación del instalador en Windows Server 2025. Ubuntu pasó instalación, arranque y actualización. La suite Ubuntu falló en el timeout de chroma y en la comprobación de señal de Program tras silenciar una entrada. CI conserva desde la próxima corrida el log y las grabaciones de esas fases. La validación en Windows 11 queda abierta. [Resultados de Windows](https://github.com/diegodella1/LiveForge/actions/runs/47601966230) [Resultados de Ubuntu](https://github.com/diegodella1/LiveForge/actions/runs/47601966230/job/146116471246)
 
+Omarchy reprodujo la falla de LUT con una imagen roja en Preview. El filtro recibía BGRA con el LUT activo. La ruta optimizada precalcula las coordenadas para componentes de ocho bits y reutiliza el resultado para colores contiguos iguales. El ensayo completo pasó audio, LUT en Preview y Program, Merge, restauración y overlays. La grabación graduada midió RGB `(0, 0, 245)`. Los informes locales están en `build/local/m6-production-processing-bytepath/`. Queda confirmar la repetición en CI.
+
 ## Registro de validación
 
 En la base `f74b71b`, la prueba aislada de escenas anidadas dio resultados intermitentes en Omarchy. Aparecieron ambos recuadros tras reabrir el proyecto, pero algunas tomas perdieron varios segundos de video al cierre y el audio entró tarde. El chequeo ahora mide el tono en el mismo instante de la grabación que los píxeles. El comando sigue siendo `python tools/verify_scene.py <binario> <directorio-nuevo> --nested-only`.
