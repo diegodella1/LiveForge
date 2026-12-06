@@ -86,6 +86,8 @@ jobs:
           path: |
             build/check-logs/*.log
             build/disk-full/recording.log
+            build/disk-full/receiver.log
+            build/disk-full/stream.flv
             build/disk-full/program.timeline.json
             build/gst-diagnostics/*.dot
             build/failed-*.png

@@ -7,6 +7,7 @@ import errno
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import time
 
@@ -135,40 +136,59 @@ def verify_disk_full(binary, directory, volume):
 
     backup = volume / "backup-00000.mkv"
     filler = volume / "fill.bin"
-    args = [str(binary), "--smoke", "20", "--record", str(directory / "program.mkv"),
-            "--record-backup", str(volume / "backup.mkv"), "--overlapping-outputs", "--expect-backup-failure"]
-    with (directory / "recording.log").open("wb") as log, subprocess.Popen(
-        args, env=recording_environment(), stdout=log, stderr=subprocess.STDOUT,
-    ) as app:
-        try:
-            deadline = time.monotonic() + 8
-            while not backup.exists() or backup.stat().st_size == 0:
-                if app.poll() is not None or time.monotonic() >= deadline:
-                    raise RuntimeError("Recorder B did not write media before the disk-full fault")
-                time.sleep(0.05)
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        endpoint = f"rtmp://127.0.0.1:{reservation.getsockname()[1]}/live/disk-full"
 
-            # Allocate on the small test mount while Recorder B is writing its first segment.
-            space = os.statvfs(volume)
-            with filler.open("xb", buffering=0) as output:
+    received = directory / "stream.flv"
+    args = [str(binary), "--smoke", "20", "--record", str(directory / "program.mkv"),
+            "--record-backup", str(volume / "backup.mkv"), "--overlapping-outputs",
+            "--expect-backup-failure", "--local-rtmp", endpoint]
+    with (directory / "receiver.log").open("wb") as stream_log, subprocess.Popen([
+        "ffmpeg", "-hide_banner", "-nostdin", "-listen", "1", "-analyzeduration", "500000",
+        "-probesize", "32768", "-i", endpoint, "-map", "0", "-c", "copy", "-flush_packets", "1", str(received),
+    ], stderr=stream_log) as receiver:
+        try:
+            time.sleep(0.5)
+            with (directory / "recording.log").open("wb") as log, subprocess.Popen(
+                args, env=recording_environment(), stdout=log, stderr=subprocess.STDOUT,
+            ) as app:
                 try:
-                    output.write(bytes((space.f_bavail + 1) * space.f_frsize))
-                except OSError as error:
-                    if error.errno != errno.ENOSPC:
-                        raise
-            assert os.statvfs(volume).f_bavail == 0, "The test volume still has free blocks"
-            assert app.wait(timeout=30) == 0, "Recorder B did not fail independently"
+                    deadline = time.monotonic() + 8
+                    while not all(path.exists() and path.stat().st_size > 0 for path in (backup, received)):
+                        if app.poll() is not None or receiver.poll() is not None or time.monotonic() >= deadline:
+                            raise RuntimeError("Recorder B and RTMP did not write media before the disk-full fault")
+                        time.sleep(0.05)
+
+                    # Allocate on the small test mount while Recorder B is writing its first segment.
+                    space = os.statvfs(volume)
+                    with filler.open("xb", buffering=0) as output:
+                        try:
+                            output.write(bytes((space.f_bavail + 1) * space.f_frsize))
+                        except OSError as error:
+                            if error.errno != errno.ENOSPC:
+                                raise
+                    assert os.statvfs(volume).f_bavail == 0, "The test volume still has free blocks"
+                    assert app.wait(timeout=30) == 0, "Recorder B did not fail independently"
+                finally:
+                    if app.poll() is None:
+                        app.kill()
+                        app.wait()
+                    filler.unlink(missing_ok=True)
+            receiver.wait(timeout=5)
         finally:
-            if app.poll() is None:
-                app.kill()
-                app.wait()
-            filler.unlink(missing_ok=True)
+            if receiver.poll() is None:
+                receiver.kill()
 
     assert backup.stat().st_size > 0, "Recorder B's partial recording was lost"
     primary = directory / "program-00000.mkv"
     check_recording_profile(primary, 1920, 1080, 4500)
     assert float(inspect(primary)["format"]["duration"]) >= 18.5
     assert peak(primary, 18) > 250, "Recorder A audio stopped after the fault"
-    print("PASS Recorder A finalized after Recorder B encountered a full volume during recording")
+    assert float(inspect(received)["format"]["duration"]) >= 17.5
+    assert peak(received, 17) > 250, "RTMP audio stopped after the fault"
+    assert len(pixel(received, 17)) == 3, "RTMP video stopped after the fault"
+    print("PASS Recorder A and RTMP continued after Recorder B encountered a full volume during recording")
 
 
 if __name__ == "__main__":
