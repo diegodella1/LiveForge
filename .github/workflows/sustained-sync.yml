@@ -227,6 +227,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: LiveForge
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           repository: openmediatransport/libomtnet
           ref: 5395139d45cf47bf9f90364bf68f9960183e7638
           path: libomtnet
@@ -269,6 +273,11 @@ jobs:
               getattr(omt, name)
           print("PASS both Linux libraries loaded and the C sender and receiver exports resolved")
           PY
+            clang++ -std=c++20 -Wall -Wextra -pthread -Ilibomt LiveForge/tools/verify_omt.cpp \
+              -Lbuild/omt-sdk -lomt -o build/omt-sdk/verify-omt
+            mkdir -p build/omt-sdk/settings
+            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
+              timeout 25s build/omt-sdk/verify-omt
           } 2>&1 | tee build/omt-sdk.log
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
