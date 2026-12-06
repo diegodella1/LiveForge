@@ -29,7 +29,6 @@ void unlinkRequested(GstElement *bin, const char *padName) {
     }
     gst_object_unref(pad);
 }
-
 }
 
 GstElement *Studio::canvasOwner(int slot) const {
@@ -208,9 +207,7 @@ void Studio::applyInputCanvas(int slot) {
             const int source = layers[i].toMap().value("source").toInt();
             const auto *input = mediaInput(source);
             const auto inputCaps = input && input->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_);
-            graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2 "
-                "! videoscale add-borders=false ! capsfilter name=layer_scale_%2 caps-change-mode=delayed "
-                "! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
+            graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2 ! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
                 .arg(source).arg(i).arg(inputCaps, alphaCaps);
         }
         graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true ! %1 ! videoconvert ! %2 ! identity name=canvas_end")
@@ -230,27 +227,10 @@ void Studio::applyInputCanvas(int slot) {
         const int t = std::lround(v.value("top").toDouble() * 10.8), b = std::lround(v.value("bottom").toDouble() * 10.8);
         auto *crop = find(canvas, name("crop_", i));
         g_object_set(crop, "left", l, "right", r, "top", t, "bottom", b, nullptr); gst_object_unref(crop);
-        const int width = std::max(1, int(std::lround((1920 - l - r) * scale)));
-        const int height = std::max(1, int(std::lround((1080 - t - b) * scale)));
-        if (i > 0) {
-            // Scaling a small layer on its own streaming thread leaves the mixer to blend it.
-            auto *filter = find(canvas, name("layer_scale_", i));
-            auto *target = scale < 1.0 ? gst_caps_new_simple("video/x-raw", "width", G_TYPE_INT, width,
-                                                              "height", G_TYPE_INT, height,
-                                                              "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, nullptr)
-                                      : gst_caps_new_any();
-            GstCaps *current = nullptr;
-            g_object_get(filter, "caps", &current, nullptr);
-            if (!current || !gst_caps_is_equal(current, target))
-                g_object_set(filter, "caps", target, nullptr);
-            if (current) gst_caps_unref(current);
-            gst_caps_unref(target);
-            gst_object_unref(filter);
-        }
         auto *pad = gst_element_get_static_pad(mixer, name("sink_", i).constData());
         g_object_set(pad, "xpos", int(std::lround(v.value("x").toDouble() * 19.2 + l * scale)),
             "ypos", int(std::lround(v.value("y").toDouble() * 10.8 + t * scale)),
-            "width", width, "height", height,
+            "width", std::max(1, int(std::lround((1920-l-r)*scale))), "height", std::max(1, int(std::lround((1080-t-b)*scale))),
             "alpha", v.value("visible", true).toBool() ? v.value("opacity", 100).toDouble()/100 : 0.0, "zorder", guint(i), nullptr);
         gst_object_unref(pad);
     }
