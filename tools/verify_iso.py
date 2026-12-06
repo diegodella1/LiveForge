@@ -113,18 +113,20 @@ def verify_live_clock(binary, directory):
     clip = directory / "clip.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=320x180:r=30",
         "-t", "12", "-c:v", "libx264", str(clip))
+    program = directory / "program.mkv"
     isolated = directory / "iso.mkv"
-    manifest = isolated.with_suffix(".timeline.json")
-    command = [str(binary.resolve()), "--smoke", "12", "--record", str(directory / "program.mkv"),
+    manifests = [path.with_suffix(".timeline.json") for path in (program, isolated)]
+    command = [str(binary.resolve()), "--smoke", "12", "--record", str(program),
                "--clip", str(clip), "--iso", str(isolated), "--iso-throughout"]
     with (directory / "recording.log").open("wb") as log, subprocess.Popen(
         command, env=recording_environment(), stdout=log, stderr=subprocess.STDOUT,
     ) as app:
         try:
             deadline = time.monotonic() + 8
-            while not manifest.exists():
+            while not all(path.is_file() and json.loads(path.read_text())["state"] == "recording"
+                          for path in manifests):
                 if app.poll() is not None or time.monotonic() >= deadline:
-                    raise RuntimeError("ISO did not start before the clock-stall probe")
+                    raise RuntimeError("Program and ISO did not start before the clock-stall probe")
                 time.sleep(0.05)
             time.sleep(0.5)
             app.send_signal(signal.SIGSTOP)
@@ -137,18 +139,19 @@ def verify_live_clock(binary, directory):
             if app.poll() is None:
                 app.kill()
 
-    data = timeline(isolated, "none")
-    packets = video_packet_metrics([directory / data["segments"][0]["file"]], 30)
-    assert packets["largest_interval_ms"] >= 650, packets
-    assert abs(data["requested_stop_ns"] / 1e9 - packets["last_pts_seconds"]) < 1, (data, packets)
-    print(f"PASS ISO preserved a {packets['largest_interval_ms']:.0f} ms gap on the recording clock")
+    for name, path, audio in (("Program", program, "program"), ("ISO", isolated, "none")):
+        data = timeline(path, audio)
+        packets = video_packet_metrics([directory / segment["file"] for segment in data["segments"]], 30)
+        assert packets["largest_interval_ms"] >= 650, (name, packets)
+        assert abs(data["requested_stop_ns"] / 1e9 - packets["last_pts_seconds"]) < 1, (name, data, packets)
+        print(f"PASS {name} preserved a {packets['largest_interval_ms']:.0f} ms gap on the recording clock")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--clock-stall-only", action="store_true", help="Check ISO timestamps across a Linux process stall")
+    parser.add_argument("--clock-stall-only", action="store_true", help="Check Program and ISO timestamps across a Linux process stall")
     args = parser.parse_args()
     if args.clock_stall_only:
         verify_live_clock(args.binary, args.directory.resolve())

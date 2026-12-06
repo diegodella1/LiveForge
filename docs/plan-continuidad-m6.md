@@ -62,15 +62,19 @@ El DEB de esa corrida pasó el ensayo RTSP en un contenedor local Ubuntu 24.04. 
 
 La repetición local de chroma key cerró el proceso y confirmó en el archivo la sustitución de verde y azul. La prueba completa de grabación sigue abierta porque el video acabó en 5,681 s y la verificación de bypass requiere un cuadro a 5,7 s. El audio continuó hasta 7,76 s. Los cuatro contadores de Program quedaron en 171 cuadros, de modo que esta caída ya era visible en la salida del mezclador. El manifiesto y los logs están en `build/local/m6-chroma-engine-bus/`.
 
+Se repitió ese ensayo con dos núcleos disponibles. Antes del ajuste, el video de Program terminaba entre 3,811 y 4,694 s antes de la parada. Al sincronizar la salida con el reloj y aplicar QoS, la diferencia bajó a 174–345 ms. Las grabaciones informaron 130–135 cuadros faltantes bajo esa carga. La prueba normal de 70 s emparejó los diez pulsos con −3,9 a −2,2 ms de desfase y contó 11 cuadros faltantes de Program. [Resultados y rutas de los archivos](validation.md#iso-continuity-multiview-and-safe-areas)
+
+La reapertura del proyecto en Ubuntu reprodujo la negociación de video intermitente. En una de tres repeticiones falló el fundido después de perder la negociación del carril de Clip inactivo. El código de encuadre ahora omite escrituras de recorte con los mismos valores. La calificación de Multiview sigue abierta. Los logs de la reproducción están en `build/local/m6-multiview-ubuntu-baseline/`.
+
 El ensayo local con `7cebfb6` mantuvo dos grabaciones de Program, dos ISO, RTMP y SRT durante un minuto simultáneo, con Program A a 1080p30 y las tres grabaciones secundarias a 720p30. Se desconectó RTMP y se cerraron las cuatro grabaciones. El informe estimó cuatro cuadros faltantes en el ISO del clip y cero en las otras grabaciones. Está en `build/local/m6-production-60s-retry/recorder-report.json`. El perfil Production de ocho horas a 1080p60 sigue pendiente.
 
 El ensayo local de rundown de `230e7f7` pasó la agenda, la interrupción, el fallback, el reinicio sin duplicar tomas y el desarmado externo. El perfil Channel de 72 horas sigue pendiente. El log está en `build/local/m6-rundown-engine-bus.log`. [CI de `230e7f7`](https://github.com/diegodella1/LiveForge/actions/runs/47591327484)
 
 ## Secuencia de trabajo
 
-`COMP-010` ya tiene telestrador local con color, grosor, borrador y limpieza en una capa propia de Program. En Omarchy pasó la verificación de la ventana y de los píxeles en una grabación con otro gráfico al aire. Windows CI también pasó esa prueba de grabación. [Pruebas registradas](validation.md) [CI de Windows](https://github.com/diegodella1/LiveForge/actions/runs/47592335347/job/145901345439)
+`COMP-010` ya tiene telestrador local con color, grosor, borrador y limpieza en una capa propia de Program. En Omarchy pasó la verificación de la ventana y de los píxeles en una grabación con otro gráfico al aire. Windows y Ubuntu CI también pasaron esa prueba de grabación. [Pruebas registradas](validation.md) [CI de `1309259`](https://github.com/diegodella1/LiveForge/actions/runs/47592750388)
 
-`IN-015` pasó la reproducción y grabación de un VOB sintético MPEG-2/AC-3 con el binario local y con el DEB en Ubuntu 24.04. Los selectores admiten las extensiones de MPEG Program Stream y se agregó el demultiplexor al paquete Windows. Quedan la validación del instalador Windows y la calificación de menús, capítulos y unidades ópticas. [Pruebas registradas](validation.md#legacy-file-playback)
+`IN-015` pasó la reproducción y grabación de un VOB sintético MPEG-2/AC-3 con el binario local, en Windows CI y con el DEB instalado en Ubuntu 24.04. El instalador Windows pasó la detección de los componentes de reproducción y su ensayo de instalación, grabación, actualización y desinstalación. Queda la calificación de menús, capítulos y unidades ópticas. [Pruebas registradas](validation.md#legacy-file-playback) [Instalador Windows](https://github.com/diegodella1/LiveForge/actions/runs/47592750388/job/145905142024)
 
 | Hito | Trabajo sin equipos | Aceptación pendiente de acceso |
 | --- | --- | --- |

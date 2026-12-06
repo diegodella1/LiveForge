@@ -474,7 +474,9 @@ bool Studio::start()
         "compositor name=mix background=black force-live=true ignore-inactive-pads=true "
         "! videoconvert ! %1 ! tee name=program "
         "program. ! queue max-size-buffers=8 max-size-bytes=0 max-size-time=0 leaky=downstream "
-        "! appsink name=program_video_tap sync=false async=false max-buffers=4 drop=true "
+        // Clock feedback lets the compositor skip overdue frames. Allow two frames of lateness.
+        "! appsink name=program_video_tap sync=true async=false qos=true max-lateness=66666667 "
+        "processing-deadline=0 max-buffers=4 drop=true "
         "program. ! queue max-size-buffers=2 leaky=downstream ! valve name=display_gate drop=true "
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=display_view sync=false async=false max-buffers=1 drop=true "
         "audiomixer name=audio_mix force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
