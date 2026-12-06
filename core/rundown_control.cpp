@@ -8,6 +8,14 @@
 #include <QLockFile>
 #include <QTimeZone>
 #include <algorithm>
+#include <utility>
+
+namespace {
+QDateTime startDeadline(const Rundown::Start &start)
+{
+    return start.utc.addSecs(start.graceSeconds + 1);
+}
+}
 
 int Studio::rundownClipIndex(const QString &id) const
 {
@@ -52,8 +60,31 @@ QVariantList Studio::rundownStarts() const
                                 {"hard", start.mode == Rundown::Mode::Hard},
                                 {"mode", start.mode == Rundown::Mode::Hard ? tr("Hard start") : tr("Soft start")},
                                 {"state", state}, {"conflict", conflict},
+                                {"deadline", startDeadline(start)},
                                 {"editable", decision == rundownExecution_.decided.cend()}});
     }
+    return rows;
+}
+
+QVariantList Studio::rehearseRundown() const
+{
+    const auto now = QDateTime::currentDateTimeUtc();
+    auto rows = rundownStarts();
+    for (auto &entry : rows) {
+        auto row = entry.toMap();
+        const bool expired = now >= row.value("deadline").toDateTime();
+        const bool pending = row.value("editable").toBool() && row.value("clipIndex").toInt() >= 0;
+        if (pending && expired)
+            row.insert("state", tr("Late window expired"));
+        row.insert("rehearsable", pending && !expired);
+        entry = row;
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const QVariant &left, const QVariant &right) {
+        const auto a = left.toMap();
+        const auto b = right.toMap();
+        return std::pair(a.value("utc").toString(), !a.value("hard").toBool())
+            < std::pair(b.value("utc").toString(), !b.value("hard").toBool());
+    });
     return rows;
 }
 
@@ -282,7 +313,7 @@ void Studio::pollRundown()
     for (const auto &start : rundownStarts_) {
         if (start.utc > now || next.decided.contains(start.id))
             continue;
-        if (now >= start.utc.addSecs(start.graceSeconds + 1) || rundownClipIndex(start.clipId) < 0) {
+        if (now >= startDeadline(start) || rundownClipIndex(start.clipId) < 0) {
             next.decided.insert(start.id, Rundown::Decision::Missed);
         } else if (canTake && (!playlistRunning_ || start.mode == Rundown::Mode::Hard)) {
             const auto priority = [](const auto &rule) {

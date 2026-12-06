@@ -471,8 +471,8 @@ ApplicationWindow {
                         color: window.dim
                         elide: Text.ElideMiddle
                         id: mediaPath
-                        HoverHandler { id: pathHover }
-                        ToolTip.visible: pathHover.hovered && truncated
+                        HoverHandler { id: mediaPathHover }
+                        ToolTip.visible: mediaPathHover.hovered && truncated
                         ToolTip.text: mediaPath.text
                     }
                     RowLayout {
@@ -3790,10 +3790,7 @@ ApplicationWindow {
                     text: "Dry run…"
                     visible: !studio.playlistRunning
                     enabled: playlistList.count > 0 && !studio.playlistRunning
-                    onClicked: {
-                        rehearsalDialog.actions = studio.rehearsePlaylist(Math.max(0, playlistList.currentIndex))
-                        rehearsalDialog.open()
-                    }
+                    onClicked: rehearsalDialog.openPlaylist(Math.max(0, playlistList.currentIndex))
                 }
                 ActionButton {
                     text: studio.playlistRunning ? "Stop to black" : "Play on Program"
@@ -3923,6 +3920,12 @@ ApplicationWindow {
                     text: "Remove start"
                     enabled: rundownDialog.selected !== null
                     onClicked: studio.removeRundownStart(rundownDialog.selected.id)
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: "Dry run…"
+                    enabled: rundownList.count > 0
+                    onClicked: rehearsalDialog.openSchedule(rundownDialog.selected?.id ?? "")
                 }
             }
         }
@@ -4092,18 +4095,67 @@ ApplicationWindow {
     Dialog {
         id: rehearsalDialog
         anchors.centerIn: parent
-        width: 560
-        title: "Playlist dry run"
+        width: Math.min(scheduled ? 660 : 560, window.width - 48)
+        title: scheduled ? "Schedule dry run" : "Playlist dry run"
         standardButtons: Dialog.Close
-        property var actions: []
+        property bool scheduled: false
+        property int playlistIndex: -1
+        property var starts: []
+        readonly property var selectedStart: starts[rehearsalStarts.currentIndex] ?? null
+        readonly property var actions: {
+            const index = scheduled ? (selectedStart?.rehearsable ? selectedStart.clipIndex : -1) : playlistIndex
+            return index >= 0 ? studio.rehearsePlaylist(index) : []
+        }
+        function openPlaylist(index: int) {
+            scheduled = false
+            playlistIndex = index
+            open()
+        }
+        function openSchedule(id: string) {
+            scheduled = true
+            starts = studio.rehearseRundown()
+            rehearsalStarts.currentIndex = Math.max(0, starts.findIndex(entry => entry.id === id))
+            open()
+        }
         contentItem: ColumnLayout {
+            ListView {
+                id: rehearsalStarts
+                visible: rehearsalDialog.scheduled
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(144, rehearsalDialog.starts.length * 44)
+                clip: true
+                model: rehearsalDialog.starts
+                ScrollBar.vertical: ScrollBar {}
+                delegate: ItemDelegate {
+                    required property int index
+                    required property var modelData
+                    width: ListView.view.width
+                    height: 44
+                    highlighted: ListView.isCurrentItem
+                    text: modelData.local + " · " + modelData.zone + " · " + modelData.mode + "\n"
+                          + (modelData.clip || "Missing clip") + " · " + modelData.state
+                          + (modelData.conflict ? " · Time conflict" : "")
+                    onClicked: rehearsalStarts.currentIndex = index
+                }
+            }
             Label {
                 Layout.fillWidth: true
+                visible: rehearsalDialog.scheduled && rehearsalDialog.selectedStart !== null
+                text: rehearsalDialog.selectedStart
+                    ? "UTC " + rehearsalDialog.selectedStart.utc + " · Late window " + rehearsalDialog.selectedStart.grace + " s"
+                    : ""
+                color: window.dim
+                wrapMode: Text.WordWrap
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: rehearsalDialog.actions.length > 0
                 wrapMode: Text.WordWrap
                 text: "File access is checked here. Codecs are checked during playback."
                 color: window.dim
             }
             ListView {
+                visible: rehearsalDialog.actions.length > 0
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(280, rehearsalDialog.actions.length * 46)
                 clip: true

@@ -335,6 +335,7 @@ public:
     Q_INVOKABLE void movePlaylistClip(int from, int to);
     Q_INVOKABLE void removePlaylistClip(int index);
     Q_INVOKABLE QVariantList rehearsePlaylist(int index) const;
+    Q_INVOKABLE QVariantList rehearseRundown() const;
     Q_INVOKABLE void startPlaylist(int index = 0);
     Q_INVOKABLE void nextPlaylistClip();
     Q_INVOKABLE void stopPlaylist();

@@ -251,6 +251,8 @@ Open **Schedule…** and choose the starting clip, local date/time and IANA zone
 
 **Edit start…** modifies pending starts while preserving their identity. Save the project to update an armed schedule. Consumed starts cannot be edited. **Soft** waits for current playback; **Hard** may interrupt it. Both respect active transitions, clip ISO and **Hold starts**. Expired lateness windows become Missed; simultaneous Hard starts take priority, with list order breaking ties.
 
+In **Schedule… → Dry run…**, review starts by their stored UTC times. At the same time, Hard starts appear before Soft starts, and the schedule order breaks ties within each group. Select a pending start to inspect its playlist actions, file availability and fallback. The rehearsal uses the current clock and journal and leaves playback, the schedule and destinations untouched.
+
 When playback is stopped, a scheduled first clip may preload up to four seconds before its start. Preparation keeps audio/video off Program. A Hard start can reuse a matching prepared clip.
 
 Enable **Arm schedule** and save to authorize execution. Opening that armed project can resume valid schedules and continue from the next saved clip. `liveforge --project /path/to/show.lfproject` opens it at startup. Save As copies and previous revisions open disarmed.

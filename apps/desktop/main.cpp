@@ -610,6 +610,16 @@ static bool prepareRundownProbe(Studio &studio, const QUrl &project, const QStri
         || studio.rundownStarts().size() != 3
         || studio.rundownStarts()[2].toMap().value("id") != currentStart)
         return false;
+    const int originalProgram = studio.program();
+    const auto rehearsal = studio.rehearseRundown();
+    const auto hardStart = rehearsal.value(1).toMap();
+    const auto softStart = rehearsal.value(2).toMap();
+    if (rehearsal.size() != 3 || rehearsal.first().toMap().value("rehearsable").toBool()
+        || hardStart.value("id").toString() != currentStart || !hardStart.value("rehearsable").toBool()
+        || !hardStart.value("conflict").toBool() || softStart.value("hard").toBool()
+        || studio.program() != originalProgram || studio.playlistRunning() || studio.rundownArmed())
+        return false;
+    qInfo("PASS rundown dry run orders simultaneous starts and leaves playback unchanged");
     studio.setRundownArmed(true);
     studio.setRundownHeld(true);
     studio.saveProject(project);
@@ -626,6 +636,7 @@ static bool prepareRundownProbe(Studio &studio, const QUrl &project, const QStri
         && starts[1].toMap().value("state") == QStringLiteral("Superseded")
         && starts[2].toMap().value("state") == QStringLiteral("Started")
         && !starts[2].toMap().value("editable").toBool()
+        && !studio.rehearseRundown().value(1).toMap().value("rehearsable").toBool()
         && !studio.addRundownStart(1, due, "UTC", 0, false, 15, currentStart).isEmpty();
 }
 
