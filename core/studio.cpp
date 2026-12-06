@@ -3051,13 +3051,13 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
         "! %1 ! tee name=clip_video_output "
         "clip_video_output. ! queue ! intervideosink name=clip_sink channel=lf-clip-%3-v "
         "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
-        "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-%3-a async=false "
+        "clip_audio_output. ! queue ! interaudiosink name=clip_audio_program channel=lf-clip-%3-a async=false "
     ).arg(LiveForgeMedia::videoCaps(videoRate_), audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder),
           QString::fromLatin1(mpegDeinterlacingStage(url)));
     if (lane == 0 && !standby) {
         graph += QStringLiteral(
             "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-clip-iso-v async=false "
-            "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-iso-a async=false");
+            "clip_audio_output. ! queue ! interaudiosink name=clip_audio_iso channel=lf-clip-iso-a async=false");
     }
     QString error;
     auto *candidate = parse(graph, error);
@@ -3069,6 +3069,32 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
     auto *decoder = element(candidate, "decoder");
     g_object_set(decoder, "uri", url.toEncoded().constData(), nullptr);
     gst_object_unref(decoder);
+
+    if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_CLIP_AUDIO")) {
+        struct ClipAudioTrace {
+            const char *branch;
+            GstClockTime lastArrival = GST_CLOCK_TIME_NONE;
+        };
+        for (const auto *branch : {"clip_audio_output", "clip_audio_program", "clip_audio_iso"}) {
+            auto *audioElement = element(candidate, branch);
+            if (!audioElement)
+                continue;
+            auto *audioPad = gst_element_get_static_pad(audioElement, "sink");
+            gst_pad_add_probe(audioPad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *, GstPadProbeInfo *info, gpointer data) {
+                auto &trace = *static_cast<ClipAudioTrace *>(data);
+                const auto now = gst_util_get_timestamp();
+                const auto previous = std::exchange(trace.lastArrival, now);
+                if (GST_CLOCK_TIME_IS_VALID(previous) && now - previous > 50 * GST_MSECOND) {
+                    const auto pts = GST_BUFFER_PTS(GST_PAD_PROBE_INFO_BUFFER(info));
+                    qInfo() << "Clip audio delivery gap" << trace.branch << "ms" << (now - previous) / GST_MSECOND
+                            << "PTS ms" << (GST_CLOCK_TIME_IS_VALID(pts) ? qint64(pts / GST_MSECOND) : -1);
+                }
+                return GST_PAD_PROBE_OK;
+            }, new ClipAudioTrace{branch}, +[](gpointer data) { delete static_cast<ClipAudioTrace *>(data); });
+            gst_object_unref(audioPad);
+            gst_object_unref(audioElement);
+        }
+    }
 
     auto *sink = element(candidate, "clip_sink");
     if (trimmed && !standby)

@@ -273,6 +273,7 @@ jobs:
         if: ${{ !cancelled() && steps.nested-scene.outcome == 'failure' }}
         continue-on-error: true
         env:
+          LIVEFORGE_TRACE_CLIP_AUDIO: '1'
           GST_DEBUG: interaudiosrc:6,interaudiosink:6
           GST_DEBUG_NO_COLOR: '1'
           GST_DEBUG_FILE: build/nested-audio-gst.log
