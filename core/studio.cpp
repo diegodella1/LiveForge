@@ -36,6 +36,7 @@
 #include <gst/video/video.h>
 #if defined(Q_OS_WIN)
 #include <io.h>
+#include <qt_windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -73,6 +74,39 @@ constexpr int lumaKeyMode = 3;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
 using LiveForgeMedia::recordingProfiles;
+
+#if defined(Q_OS_WIN)
+GstBusSyncReply prioritizeClipAudioDelivery(GstBus *, GstMessage *message, gpointer)
+{
+    if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_STREAM_STATUS)
+        return GST_BUS_PASS;
+    GstStreamStatusType type;
+    GstElement *owner = nullptr;
+    gst_message_parse_stream_status(message, &type, &owner);
+    if (!owner || (type != GST_STREAM_STATUS_TYPE_ENTER && type != GST_STREAM_STATUS_TYPE_LEAVE))
+        return GST_BUS_PASS;
+    const auto *name = GST_ELEMENT_NAME(owner);
+    if (qstrcmp(name, "clip_audio_program_delivery") != 0 && qstrcmp(name, "clip_audio_iso_delivery") != 0)
+        return GST_BUS_PASS;
+
+    // The GStreamer worker is reused. Restore its priority when it leaves the queue.
+    thread_local int previousPriority = THREAD_PRIORITY_ERROR_RETURN;
+    const auto thread = GetCurrentThread();
+    if (type == GST_STREAM_STATUS_TYPE_ENTER) {
+        const int priority = GetThreadPriority(thread);
+        if (priority != THREAD_PRIORITY_ERROR_RETURN && priority < THREAD_PRIORITY_ABOVE_NORMAL
+            && SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL)) {
+            previousPriority = priority;
+            if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_CLIP_AUDIO"))
+                qInfo() << "Prioritized clip audio delivery" << name;
+        }
+    } else if (previousPriority != THREAD_PRIORITY_ERROR_RETURN) {
+        SetThreadPriority(thread, previousPriority);
+        previousPriority = THREAD_PRIORITY_ERROR_RETURN;
+    }
+    return GST_BUS_PASS;
+}
+#endif
 
 GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
 {
@@ -3064,13 +3098,15 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
         "! %1 ! tee name=clip_video_output "
         "clip_video_output. ! queue ! intervideosink name=clip_sink channel=lf-clip-%3-v "
         "decoder. ! queue name=clip_audio_decoded ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
-        "clip_audio_output. ! queue ! interaudiosink name=clip_audio_program channel=lf-clip-%3-a async=false "
+        "clip_audio_output. ! queue name=clip_audio_program_delivery "
+        "! interaudiosink name=clip_audio_program channel=lf-clip-%3-a async=false "
     ).arg(LiveForgeMedia::videoCaps(videoRate_), audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder),
           QString::fromLatin1(mpegDeinterlacingStage(url)));
     if (lane == 0 && !standby) {
         graph += QStringLiteral(
             "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-clip-iso-v async=false "
-            "clip_audio_output. ! queue ! interaudiosink name=clip_audio_iso channel=lf-clip-iso-a async=false");
+            "clip_audio_output. ! queue name=clip_audio_iso_delivery "
+            "! interaudiosink name=clip_audio_iso channel=lf-clip-iso-a async=false");
     }
     QString error;
     auto *candidate = parse(graph, error);
@@ -3079,6 +3115,11 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
             report(error);
         return nullptr;
     }
+#if defined(Q_OS_WIN)
+    auto *bus = gst_element_get_bus(candidate);
+    gst_bus_set_sync_handler(bus, prioritizeClipAudioDelivery, nullptr, nullptr);
+    gst_object_unref(bus);
+#endif
     auto *decoder = element(candidate, "decoder");
     g_object_set(decoder, "uri", url.toEncoded().constData(), nullptr);
     gst_object_unref(decoder);
