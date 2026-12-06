@@ -178,21 +178,18 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     constexpr int productionCanvas = 0;
     studio.select(productionCanvas);
     studio.take();
-    if (!studio.editInputLayer(productionCanvas, 0, {{"opacity", 0.0}})) {
-        qWarning() << "Production could not prepare the input canvas" << studio.notice();
-        return false;
-    }
+    QVariantList layers{QVariantMap{{"source", productionCanvas}, {"opacity", 0.0}}};
     const std::array tileSources{clips[0], clips[1], graphics[0], graphics[1],
                                  clips[2], clips[3], graphics[2], graphics[3]};
     for (size_t i = 0; i < tileSources.size(); ++i) {
         const double quadrant = i >= 4 ? 50.0 : 0.0;
         const double x = quadrant + (i % 2 == 1 ? 27.5 : 0.0);
         const double y = quadrant + (i % 4 >= 2 ? 27.5 : 0.0);
-        if (!studio.editInputLayer(productionCanvas, -1,
-                {{"source", tileSources[i]}, {"scale", 22.5}, {"x", x}, {"y", y}})) {
-            qWarning() << "Production could not assemble the eight-source canvas" << studio.notice();
-            return false;
-        }
+        layers.append(QVariantMap{{"source", tileSources[i]}, {"scale", 22.5}, {"x", x}, {"y", y}});
+    }
+    if (!studio.setInputCanvasLayers(productionCanvas, layers)) {
+        qWarning() << "Production could not assemble the eight-source canvas" << studio.notice();
+        return false;
     }
 
     // Four tiles occupy each diagonal quadrant of the 640 × 360 monitor.

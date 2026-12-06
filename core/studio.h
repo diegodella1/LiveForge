@@ -369,6 +369,7 @@ public:
     QVariantMap inputFraming() const { return inputFraming_; }
     QVariantMap inputCanvases() const { return inputCanvases_; }
     Q_INVOKABLE bool editInputLayer(int slot, int index, const QVariantMap &changes);
+    bool setInputCanvasLayers(int slot, const QVariantList &layers);
     Q_INVOKABLE void removeInputLayer(int slot, int index);
     Q_INVOKABLE void resetInputCanvas(int slot);
     Q_INVOKABLE void watchInput(int slot);
@@ -786,6 +787,7 @@ private:
     bool ensureInputTap(int slot);
     void refreshInputCanvases();
     void applyInputCanvas(int slot);
+    bool updateInputCanvasLayers(int slot, const QVariantList &layers);
     void disconnectInputCanvas(int slot);
     bool canvasReferences(int slot) const;
     bool validInputGraph(const SceneEntries &scenes, const QVariantMap &canvases) const;

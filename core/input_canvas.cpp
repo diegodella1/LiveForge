@@ -99,6 +99,26 @@ bool Studio::editInputLayer(int slot, int index, const QVariantMap &changes) {
         report(tr("Choose a loaded visual input for this layer.")); return false;
     }
     layer.insert("source", source); layers[index] = layer;
+    return updateInputCanvasLayers(slot, layers);
+}
+
+bool Studio::setInputCanvasLayers(int slot, const QVariantList &layers)
+{
+    if (!canvasOwner(slot) || layers.isEmpty() || layers.first().toMap().value("source", -1).toInt() != slot)
+        return false;
+    for (const auto &entry : layers) {
+        const int source = entry.toMap().value("source", -1).toInt();
+        const auto *input = mediaInput(source);
+        if (!sceneSourceAvailable(source) || (input && input->audioOnly)) {
+            report(tr("Choose a loaded visual input for this layer."));
+            return false;
+        }
+    }
+    return updateInputCanvasLayers(slot, layers);
+}
+
+bool Studio::updateInputCanvasLayers(int slot, const QVariantList &layers)
+{
     auto proposed = inputCanvases_; proposed.insert(QString::number(slot), layers);
     if (!validInputGraph(scenes_, proposed)) { report(tr("Invalid transform or circular input/scene reference.")); return false; }
     const auto previous = inputCanvases_;
