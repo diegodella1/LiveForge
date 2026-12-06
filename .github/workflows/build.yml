@@ -230,9 +230,20 @@ jobs:
       - name: Verify HTTP input and reconnection while recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_network_input.py build/liveforge.exe build/http-input-check --http
-      - name: Verify RTMP playback input and reconnection while recording
+      - name: Prepare the loopback RTMP ingest service
+        id: rtmp-service
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: python tools/verify_network_input.py build/liveforge.exe build/rtmp-input-check --rtmp
+        run: |
+          set -euo pipefail
+          archive=build/mediamtx_v1.22.1_windows_amd64.zip
+          curl -fsSL --retry 2 --max-time 120 \
+            https://github.com/bluenviron/mediamtx/releases/download/v1.22.1/mediamtx_v1.22.1_windows_amd64.zip \
+            -o "$archive"
+          printf '%s  %s\n' 6e089bab90e6bc95ac1493665935c27c6f0c317df085785f14ed704c366b80a2 "$archive" | sha256sum -c -
+          python -m zipfile -e "$archive" build/rtmp-service
+      - name: Verify RTMP playback input and reconnection while recording
+        if: ${{ !cancelled() && steps.rtmp-service.outcome == 'success' }}
+        run: python tools/verify_network_input.py build/liveforge.exe build/rtmp-input-check --rtmp --rtmp-service build/rtmp-service/mediamtx.exe
       - name: Verify independent Program recorders and sink failure isolation
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record
