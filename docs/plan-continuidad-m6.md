@@ -38,6 +38,10 @@ El banco de 30 minutos de `f016e0a` pasó en Ubuntu con 60 pulsos y un desfase d
 
 La comparación de 30 minutos de `7a74306` emparejó los 60 pulsos con el mismo rango de desfase. Los cuatro contadores y el archivo de Program coincidieron en 54.005 cuadros. Los intervalos máximos fueron de 34 ms en Program e ISO. CI conservó los MKV sintéticos y los manifiestos. [Grabaciones e informe de la comparación](https://github.com/diegodella1/LiveForge/actions/runs/47582611046/artifacts/15959968141)
 
+El banco local de dos horas con `9f408b0` cerró los archivos y falló la aceptación. El último paquete llegó a 3542,235 s en Program y a 4052,728 s en ISO, frente a una parada solicitada cerca de 7199 s. El reanálisis conservó los 46 segmentos de Program con marcas inválidas y dejó constancia de que no pudo emparejar pulsos. Está en `build/ubuntu-24.04/revision-9f408b0/sustained/reanalysis/sync-report.json`. Una prueba corta con pausa controlada reprodujo el hueco escondido en el ISO anterior. La corrección toma la marca del reloj cuando la fuente de ISO se atrasa.
+
+La prueba de cierre de stinger capturó el hilo principal esperando la desactivación de un pad de video mientras otro hilo esperaba una consulta que bajaba por el grafo. `92e7468` agrega un flush antes de detener ese grafo, después de cerrar las salidas. [Pila de ejecución de la falla](https://github.com/diegodella1/LiveForge/actions/runs/47587770599/artifacts/15960649786)
+
 ## Secuencia de trabajo
 
 | Hito | Trabajo sin equipos | Aceptación pendiente de acceso |
