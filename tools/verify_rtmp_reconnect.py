@@ -39,6 +39,7 @@ http {{
     scgi_temp_path "{target.parent}/scgi";
 }}
 rtmp {{
+    access_log "{target.with_suffix('.access.log')}";
     server {{
         listen 127.0.0.1:{port};
         application live {{

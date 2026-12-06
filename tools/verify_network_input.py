@@ -82,8 +82,16 @@ def verify(binary, directory, protocol, rtmp_server_module):
         env.setdefault("GST_DEBUG", "2")
     with ExitStack() as cleanup:
         if rtmp_server_module:
-            cleanup.enter_context(receiver(port, directory / "ingest.flv", rtmp_server_module))
-            time.sleep(0.5)
+            service = cleanup.enter_context(receiver(port, directory / "ingest.flv", rtmp_server_module))
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                        break
+                except OSError:
+                    if service.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError(f"The RTMP service did not start. See {directory / 'ingest.log'}")
+                    time.sleep(0.1)
 
         def sender(color):
             sender_log = directory / f"{color}.log"
