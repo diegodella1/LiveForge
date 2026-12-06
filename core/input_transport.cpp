@@ -336,6 +336,9 @@ void Studio::restartInput(int slot)
         if (!clip_ || playlistRunning_)
             return;
         clipStopped_ = false;
+        // A flushing seek resets running time. Transition through PAUSED so
+        // the clip sinks receive a new base time before rendering again.
+        gst_element_set_state(clip_, GST_STATE_PAUSED);
         gst_element_seek_simple(clip_, GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), 0);
         gst_element_set_state(clip_, GST_STATE_PLAYING);
         sourceState_ = tr("Clip playing");
