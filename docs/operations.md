@@ -345,6 +345,15 @@ These checks require FFmpeg and fresh output directories. Network tests use loca
 
 For sustained sync, use `--seconds 1800 --period 30`; `--first-pulse` places pulses near segment boundaries and `--compare-iso` adds a source reference. Inspect offsets/unmatched events in `sync-report.json`.
 
+Use separate output directories for each sustained profile. The second command uses a one-minute Production startup check. To run its full eight-hour workload on a reference host, omit `--seconds`.
+
+```sh
+python3 tools/verify_base_profile.py build/liveforge build/rehearsal-base --seconds 7200
+python3 tools/verify_base_profile.py build/liveforge build/rehearsal-production --production --seconds 60
+```
+
+Both profiles require a working sandboxed browser and a loopback RTMP listener in FFmpeg. Production also requires SRT. Review the profile JSON for measured frame cadence, estimated missing frames and HTML motion. The output folder holds segmented recordings, receiver captures, application logs and timeline manifests.
+
 Windows package checks are documented in the [README](../README.md#verification). `--transport`, `--extended`, `--canvas-only`, `--stream-only` and `--desktop-only` select relevant scenarios. The last option accepts a local `--sample`, public `--web-url` and `--screen`. Browser audio/capture need an appropriate Windows desktop session. Stream fixtures need FFmpeg native RTMP listening; `--receiver-ffmpeg` selects a separate build if the media-analysis FFmpeg uses librtmp.
 
 Consult [validation](validation.md) and the [requirement matrix](requirements.csv) for what was actually run. Short functional checks do not certify long production sessions or untested hardware.
