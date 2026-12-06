@@ -259,7 +259,7 @@ def verify_production(binary, directory, seconds):
     capture_inputs = {
         "rtmp-1": ["-listen", "1", "-i", rtmp_urls[0]],
         "rtmp-2": ["-listen", "1", "-i", rtmp_urls[1]],
-        "srt": ["-f", "mpegts", "-i", srt_url + "?mode=listener&timeout=8000000"],
+        "srt": ["-f", "mpegts", "-i", srt_url + "?mode=listener"],
     }
     with ExitStack() as cleanup:
         receivers = {}
@@ -273,7 +273,7 @@ def verify_production(binary, directory, seconds):
             receivers[output] = receiver
         app_log = cleanup.enter_context((directory / "liveforge.log").open("wb"))
         try:
-            run(*command, env=env, timeout=seconds + 100, stdout=app_log, stderr=app_log)
+            run(*command, env=env, timeout=seconds + 130, stdout=app_log, stderr=app_log)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             print((directory / "liveforge.log").read_text(encoding="utf-8", errors="replace"), end="", flush=True)
             raise

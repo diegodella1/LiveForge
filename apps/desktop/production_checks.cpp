@@ -177,6 +177,9 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     studio.editScene(0);
     studio.configureScene(1, firstScene, 50, 0, 0, 100);
     studio.configureLayer(0, secondScene, 50, 100, 100, 100, true);
+    const int productionScene = studio.sceneEditorSlot();
+    qInfo() << "Production scene" << productionScene << "children" << firstScene << secondScene
+            << "layout" << studio.scene() << "layers" << studio.extraLayers();
 
     // Each child scene occupies one quadrant of the 640 × 360 monitor.
     const std::array colors{QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue), QColor(Qt::yellow),
@@ -189,9 +192,10 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     std::array<QElapsedTimer, 4> motion;
     std::array<QColor, 8> lastColors;
     std::array<int, 4> markerPositions{-1, -1, -1, -1};
+    bool observeProgram = false;
     const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &image) {
-            if (!program || image.isNull() || (sampled.isValid() && !sampled.hasExpired(125)))
+            if (program != observeProgram || image.isNull() || (sampled.isValid() && !sampled.hasExpired(125)))
                 return;
             sampled.start();
             const auto pixel = [&](int x, int y) {
@@ -248,9 +252,24 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             << "RTMP" << studio.streamState() << studio.rtmpDestinations().value(1).toMap().value("state").toString()
             << "SRT" << studio.srtState() << studio.notice();
     };
+    if (!wait(pictureReady, 35000)) {
+        logStatus("Production Preview picture did not start");
+        for (const auto &source : studio.mediaInputs()) {
+            const auto input = source.toMap();
+            qInfo().noquote() << input.value("name").toString() << input.value("state").toString()
+                              << input.value("error").toString();
+        }
+        QObject::disconnect(picture);
+        return false;
+    }
+    observeProgram = true;
+    visible.invalidate();
+    for (auto &timer : motion)
+        timer.invalidate();
+    markerPositions.fill(-1);
     studio.take();
-    if (!wait(pictureReady, 45000)) {
-        logStatus("Production picture did not start");
+    if (!wait([&] { return studio.program() == productionScene && pictureReady(); }, 15000)) {
+        logStatus("Production Program picture did not start");
         QObject::disconnect(picture);
         return false;
     }
