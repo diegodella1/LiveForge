@@ -16,6 +16,8 @@ La repetición de `74ddb40` pasó la suite Windows y la aceptación del instalad
 
 Omarchy reprodujo la falla de LUT con una imagen roja en Preview. El filtro recibía BGRA con el LUT activo. La ruta optimizada precalcula las coordenadas para componentes de ocho bits y reutiliza el resultado para colores contiguos iguales. El ensayo completo pasó audio, LUT en Preview y Program, Merge, restauración y overlays. La grabación graduada midió RGB `(0, 0, 245)`. Los informes locales están en `build/local/m6-production-processing-bytepath/`. Queda confirmar la repetición en CI.
 
+En los primeros ocho segundos del ensayo Base local de 15 s, los dos marcadores animados quedaron en una posición fija en las muestras de Program y RTMP. El trabajador Chromium entregó capturas con desplazamiento y una prueba aislada de un solo navegador reprodujo el movimiento en Program. El informe Base ahora mide el desplazamiento de los marcadores en muestras de los archivos inicial, intermedio y final. Se reanudó el banco local de dos horas. La continuidad de las animaciones con la carga Base queda por confirmar.
+
 ## Registro de validación
 
 En la base `f74b71b`, la prueba aislada de escenas anidadas dio resultados intermitentes en Omarchy. Aparecieron ambos recuadros tras reabrir el proyecto, pero algunas tomas perdieron varios segundos de video al cierre y el audio entró tarde. El chequeo ahora mide el tono en el mismo instante de la grabación que los píxeles. El comando sigue siendo `python tools/verify_scene.py <binario> <directorio-nuevo> --nested-only`.

@@ -54,10 +54,32 @@ def check_picture(path):
         assert all(value > 160 if bright else value < 80 for value, bright in zip(rgb, expected)), (path, point, rgb)
 
 
+def browser_motion(path):
+    pictures = run("ffmpeg", "-v", "error", "-i", str(path), "-t", "8",
+                   "-vf", "fps=2,scale=320:180", "-pix_fmt", "rgb24",
+                   "-f", "rawvideo", "-", stdout=subprocess.PIPE).stdout
+    frame_size = 320 * 180 * 3
+    positions = {"blue": [], "yellow": []}
+    for offset in range(0, len(pictures), frame_size):
+        picture = memoryview(pictures)[offset:offset + frame_size]
+        for page, left, right in (("blue", 0, 144), ("yellow", 176, 320)):
+            # Each local page moves a white bar near the top of its inset.
+            marker = next((x for x in range(left, right)
+                           if any(min(sample(picture, x, y)) > 210 for y in range(99, 113))), None)
+            if marker is not None:
+                positions[page].append(marker)
+    return {
+        page: {"samples_with_marker": len(samples),
+               "horizontal_span_pixels": max(samples) - min(samples) if samples else None}
+        for page, samples in positions.items()
+    }
+
+
 def summarize(segments, seconds):
     assert segments, "No finalized video segments"
-    for index in sorted({0, len(segments) // 2, len(segments) - 1}):
-        check_picture(segments[index])
+    sampled_segments = [segments[index] for index in sorted({0, len(segments) // 2, len(segments) - 1})]
+    for segment in sampled_segments:
+        check_picture(segment)
     tracks = json.loads(run(
         "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate",
         "-of", "json", str(segments[0]), stdout=subprocess.PIPE,
@@ -69,12 +91,14 @@ def summarize(segments, seconds):
     span = timing["last_pts_seconds"] - timing["first_pts_seconds"]
     assert span >= seconds - 1, timing
     timing["observed_fps"] = round((timing["packets_with_pts"] - 1) / span, 3)
+    timing["browser_motion"] = {segment.name: browser_motion(segment) for segment in sampled_segments}
     return timing
 
 
 def verify(binary, directory, seconds):
     directory.mkdir(parents=True, exist_ok=False)
     env = media_environment()
+    env["QT_FORCE_STDERR_LOGGING"] = "1"
     runtime = run(str(binary.resolve()), "--system-check", env=env, timeout=15, stdout=subprocess.PIPE).stdout
     (directory / "system-check.json").write_bytes(runtime)
     videos, pages = make_sources(directory, seconds)
