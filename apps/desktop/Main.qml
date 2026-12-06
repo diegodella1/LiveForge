@@ -375,6 +375,7 @@ ApplicationWindow {
                     spacing: 4
                     EditorField {
                         id: mediaSearch
+                        objectName: "liveforgeMediaSearch"
                         Layout.fillWidth: true
                         placeholderText: "Find a video, image or page"
                         Accessible.name: "Search media library"
@@ -386,8 +387,11 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         Layout.minimumHeight: 220
                         clip: true
-                        model: studio.mediaInputs.filter(input =>
-                            input.name.toLowerCase().includes(mediaSearch.text.trim().toLowerCase()))
+                        model: {
+                            const query = mediaSearch.text.trim().toLowerCase()
+                            const inputs = studio.mediaInputs
+                            return query ? inputs.filter(input => input.name.toLowerCase().includes(query)) : inputs
+                        }
                         ScrollBar.vertical: ScrollBar {}
                         delegate: ItemDelegate {
                             id: mediaRow

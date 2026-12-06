@@ -1597,7 +1597,7 @@ int main(int argc, char **argv)
     }
 
     std::optional<QTemporaryDir> fixtureSettings;
-    if (parser.isSet(inputTilesTest)) {
+    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -1640,7 +1640,8 @@ int main(int argc, char **argv)
         if (images.size() != 1)
             return 2;
         const auto local = [](const QString &path) { return QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath()); };
-        return probeMediaCatalog(studio, local(images.first()), local(parser.value(catalogTest))) ? 0 : 55;
+        if (!probeMediaCatalog(studio, local(images.first()), local(parser.value(catalogTest))))
+            return 55;
     }
     if (parser.isSet(baseProfile)) {
         return verifyBaseProfile(studio, parser.values(bankFile), parser.values(browserSource), parser.value(recording),
@@ -3103,6 +3104,25 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "Could not open the project for the snapshot: %s\n", qPrintable(studio.notice()));
             return 8;
         }
+    }
+    if (parser.isSet(catalogTest)) {
+        auto *root = engine.rootObjects().constFirst();
+        auto *search = root->findChild<QObject *>(QStringLiteral("liveforgeMediaSearch"));
+        auto *list = root->findChild<QObject *>(QStringLiteral("liveforgeMediaList"));
+        if (!search || !list || !root->setProperty("showLibrary", true)
+            || !waitFor([&] { return list->property("count").toInt() == 1000; }, 4000))
+            return 55;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        if (!search->setProperty("text", QStringLiteral("LAST CATALOG ENTRY"))
+            || !waitFor([&] { return list->property("count").toInt() == 1; }, 2000))
+            return 55;
+        const auto searchMs = elapsed.elapsed();
+        if (!search->setProperty("text", QString())
+            || !waitFor([&] { return list->property("count").toInt() == 1000; }, 2000))
+            return 55;
+        qInfo() << "PASS media catalog search over 1,000 entries, filter ms" << searchMs;
+        return 0;
     }
     if (parser.isSet(inputTilesTest)) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
