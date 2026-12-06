@@ -2,9 +2,9 @@
 
 ## Current source: 0.36.0
 
-M2 now includes direct input overlays (1–8, preferred channel and live tally), scene/input-composition overlays with nonduplicated Follow audio, prepared alpha/audio stingers with a cut point, and directional Slide/Wipe/Fly plus Zoom. M3 now has two independent full-resolution Program/Preview display windows. Schema 9 preserves the new settings; reopening a project leaves outputs and overlays off air.
+The validation branch includes scene overlays, prepared stingers, stereo matrices for Program and Aux 1–7, loudness and true-peak metering, independent Program recorders, simultaneous RTMP/SRT, video and audio ISO, and a recording throughput check. The automated rundown checks cover scheduled takes, fallback and recovery without replaying confirmed takes.
 
-Software checks and limits are recorded in [validation](validation.md). Complete bus/channel routing, loudness/true-peak metering, remaining key/color/scopes, auxiliary mixes and the two-hour Base profile keep M2 open. NDI, expanded output routes, multitrack and eight-hour Production qualification keep M3 open. Physical displays/capture/audio devices, clean Windows/Ubuntu installations and real-provider guest calls still require their own acceptance evidence.
+CI exercised clean installation, recording, upgrade and project retention on Ubuntu 24.04 and Windows Server 2025. The Windows 11 desktop rehearsal, physical devices and real-provider calls still require acceptance. M6 also remains open for the remaining PRD requirements, the sustained Base, Production and Channel profiles, and the LiveForge license decision. [Validation evidence](validation.md) [Continuation plan](plan-continuidad-m6.md)
 
 ## Earlier increments
 
