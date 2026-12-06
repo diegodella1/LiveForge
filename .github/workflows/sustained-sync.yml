@@ -9,10 +9,10 @@ on:
         default: '30'
         options: ['1', '30', '120']
       workload:
-        description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, or network inputs
+        description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, audio-delay, base, outputs, production, channel, network]
+        options: [sync, audio-delay, base, outputs, production, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   ubuntu-software:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[sync-check]')
+    if: (github.event_name == 'workflow_dispatch' && inputs.workload != 'omt') || contains(github.event.head_commit.message, '[sync-check]')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.minutes == '120' && 155 || 55 }}
     steps:
@@ -219,3 +219,59 @@ jobs:
           path: |
             build/sustained-sync/sync-*.mkv
             build/sustained-sync/clip-iso-*.mkv
+
+  omt-sdk:
+    if: github.event_name == 'workflow_dispatch' && inputs.workload == 'omt'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: openmediatransport/libomtnet
+          ref: 5395139d45cf47bf9f90364bf68f9960183e7638
+          path: libomtnet
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: openmediatransport/libomt
+          ref: bb4b67be8e5964f1017592b9fc5406495e704e5d
+          path: libomt
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: openmediatransport/libvmx
+          ref: 31724bb96530325a989bc157c8e07538d6f1c4db
+          path: libvmx
+          persist-credentials: false
+      - name: Install the Linux SDK build dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y clang dotnet-sdk-8.0 zlib1g-dev
+      - name: Build the SDK and load both native libraries
+        run: |
+          set -euo pipefail
+          mkdir -p build/omt-sdk
+          {
+            dotnet --list-sdks
+            clang++ --version
+            dotnet build libomtnet/libomtnet.csproj --configuration Release --framework netstandard2.0
+            (cd libomt/build && bash buildlinuxx64.sh)
+            (cd libvmx/build && bash buildlinuxx64.sh)
+            cp libomt/bin/Release/net8.0/linux-x64/native/libomt.so libvmx/build/libvmx.so build/omt-sdk/
+            LD_LIBRARY_PATH="$PWD/build/omt-sdk" python3 - <<'PY'
+          import ctypes
+          from pathlib import Path
+
+          sdk = Path("build/omt-sdk").resolve()
+          ctypes.CDLL(str(sdk / "libvmx.so"))
+          omt = ctypes.CDLL(str(sdk / "libomt.so"))
+          for name in ("omt_send_create", "omt_send_destroy", "omt_receive_create", "omt_receive_destroy"):
+              getattr(omt, name)
+          print("PASS both Linux libraries loaded and the C sender and receiver exports resolved")
+          PY
+          } 2>&1 | tee build/omt-sdk.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: omt-linux-sdk-probe
+          path: build/omt-sdk.log
