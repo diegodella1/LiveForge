@@ -1074,7 +1074,7 @@ private:
     bool playlistRestoreProgram_ = false;
     bool chromaAvailable_ = false;
     std::array<std::array<std::atomic_uint, sceneBranchCount>, sceneSlots.size()> lumaKeys_{};
-    std::atomic_bool clipChromaActive_{false};
+    std::atomic_bool clipClockCorrection_{true};
     QString playlistFallbackId_;
     int playlistPreviousSource_ = -1;
     QString playlistPreviousIdentity_;

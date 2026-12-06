@@ -72,7 +72,8 @@ def verify(binary, directory):
         assert {entry["codec_type"] for entry in main["streams"]} == {"video", "audio"}, main
         expected_tracks = {"video", "audio"} if options else {"video"}
         assert {entry["codec_type"] for entry in iso["streams"]} == expected_tracks, iso
-        red, green, blue = pixel(isolated, 2)
+        # Sample the magenta plate before the white flash used for clock alignment.
+        red, green, blue = pixel(isolated, 1)
         assert red > 190 and blue > 190 and green < 30, (red, green, blue)
         late = pixel(program, 6)
         assert len(late) == 3 and max(late) < 12, late
@@ -96,6 +97,7 @@ def verify(binary, directory):
             assert iso_flash < 2.15, f"Taking the clip appears to have restarted the ISO, flash at {iso_flash:.3f} s"
             alignment = flash(program) - (delay + iso_flash)
             assert abs(alignment) < 0.15, f"Program and ISO flash differ by {alignment:.3f} s"
+            print(f"Program minus ISO flash on the shared clock: {alignment * 1000:+.1f} ms")
             tracks = inspect(library)
             assert {track["codec_type"] for track in tracks["streams"]} == {"video", "audio"}, tracks
             assert float(tracks["format"]["duration"]) >= 3.5, tracks

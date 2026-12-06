@@ -42,10 +42,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: synthetic-program-iso-sync
+          name: synthetic-program-iso-report
           path: |
             build/sustained-sync.log
             build/sustained-sync/sync-report.json
             build/sustained-sync/*.timeline.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-program-iso-sync
+          path: |
             build/sustained-sync/sync-*.mkv
             build/sustained-sync/clip-iso-*.mkv

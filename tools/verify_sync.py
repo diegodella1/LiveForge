@@ -162,6 +162,19 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
         ]
     report = directory / "sync-report.json"
     report.write_text(json.dumps(result, indent=2) + "\n")
+
+    for name in ("program", "iso"):
+        packets = result.get(f"{name}_video_packets")
+        if packets is None:
+            continue
+        tail = result.get(f"{name}_video_tail_gap_ns")
+        tail_summary = "unavailable" if tail is None else f"{tail / 1e6:.1f} ms"
+        print(f"{name.upper()}: {packets['packets_with_pts']} video packets, "
+              f"final timestamp {packets['last_pts_seconds']} s, "
+              f"largest interval {packets['largest_interval_ms']} ms, stop gap {tail_summary}")
+    print(f"Matched A/V events: {len(offsets)} of at least {expected}; "
+          f"unpaired video {len(unmatched_flashes)}, unpaired audio {len(unmatched_beeps)}, "
+          f"audio pulses missing from ISO {len(iso_missing)}")
     if invalid_markers or out_of_order_markers:
         raise RuntimeError(f"Program segment markers are invalid or out of order in {report}")
     if any(abs(gap) >= 100 for gap in marker_gaps_ms):

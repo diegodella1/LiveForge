@@ -1,8 +1,14 @@
 # Plan de continuidad de Live Forge hasta M6
 
-Punto de partida verificado: `main` local y GitHub quedaron en `f74b71b`. Antes de retomar, comprobar la rama, el último commit y los cambios locales. Los equipos físicos y las cuentas para pruebas con invitados no están disponibles por ahora. El objetivo es completar el desarrollo y la validación reproducible hasta un candidato instalable de M6, dejando registradas las pruebas de aceptación que requieran acceso externo.
+El plan partió de `f74b71b` y se trabaja en `codex/liveforge-m6-validation`. El objetivo sigue siendo completar el desarrollo y la validación hasta un candidato instalable de M6. Los equipos físicos y las cuentas para la aceptación con invitados requieren acceso externo.
 
 ## Punto de reanudación
+
+`1309259` pasó las suites de Ubuntu y Windows y las verificaciones de ambos instaladores. `ecccaa9` incorpora el ajuste de reloj de Program y el chequeo de pérdida de cuadros durante una pausa controlada. En esa revisión pasaron la suite, la instalación y la actualización de Ubuntu. Windows registró una falla en la prueba de ISO. Sigue en marcha el banco de 30 minutos. [Instaladores de `1309259`](https://github.com/diegodella1/LiveForge/actions/runs/47592750388) [CI de `ecccaa9`](https://github.com/diegodella1/LiveForge/actions/runs/47594014457) [Banco de 30 minutos](https://github.com/diegodella1/LiveForge/actions/runs/47594031260)
+
+Queda comparar los bancos de dos horas de la revisión anterior y del ajuste de ISO. La trazabilidad de los cortes de audio en Windows y la negociación de Multiview quedan abiertas hasta repetir sus pruebas con estabilidad. [Banco anterior](https://github.com/diegodella1/LiveForge/actions/runs/47583957247) [Banco con ajuste de ISO](https://github.com/diegodella1/LiveForge/actions/runs/47589631763)
+
+## Registro de validación
 
 En la base `f74b71b`, la prueba aislada de escenas anidadas dio resultados intermitentes en Omarchy. Aparecieron ambos recuadros tras reabrir el proyecto, pero algunas tomas perdieron varios segundos de video al cierre y el audio entró tarde. El chequeo ahora mide el tono en el mismo instante de la grabación que los píxeles. El comando sigue siendo `python tools/verify_scene.py <binario> <directorio-nuevo> --nested-only`.
 
@@ -14,7 +20,7 @@ El `.deb` generado con `624d544` pasó instalación, arranque, grabación y desi
 
 El `.deb` de `9f408b0` con el cierre del motor corregido pasó instalación, grabación corta, actualización y desinstalación en la repetición en serie. Está en `build/ubuntu-24.04/revision-9f408b0/` con su inventario SPDX y checksums. [CI de `9f408b0`](https://github.com/diegodella1/LiveForge/actions/runs/47575706020)
 
-El siguiente paso técnico es comparar los PTS del mixer de escena y del `program_audio_tap` al reabrir el proyecto y hacer Take. En el banco sintético de 70 segundos se observaron pérdidas bajo carga concurrente, y la repetición en serie midió de −1,5 a −1,1 ms de desfase en los nueve pulsos. RTSP pasó la recuperación de audio y video en la repetición en serie. La terminal interrumpió el primer banco de dos horas. El segundo corre en el contenedor desacoplado `liveforge-m6-sync-9f408b0`, con el binario fijo de `9f408b0` y el mismo clip de 7199 segundos. Los resultados quedan en `build/ubuntu-24.04/revision-9f408b0/sustained/retry.log` y `retry.exit`.
+En el banco sintético de 70 segundos se observaron pérdidas bajo carga concurrente. La repetición en serie midió de −1,5 a −1,1 ms de desfase en los nueve pulsos y pasó la recuperación de audio y video de RTSP. El primer banco local de dos horas se interrumpió. La repetición con el binario fijo de `9f408b0` dejó sus resultados en `build/ubuntu-24.04/revision-9f408b0/sustained/retry.log` y `retry.exit`.
 
 El rundown corto pasó agenda, fallback y reinicio sin duplicar tomas. El instalador Windows de `624d544` pasó el ensayo de instalación, grabación, actualización y desinstalación en CI. Todavía se requieren los perfiles largos de producción y Canal, la validación en Windows 11 y las pruebas con equipos e invitados del plan. [Verificación del instalador Windows](https://github.com/diegodella1/LiveForge/actions/runs/47575245351/job/145848875157)
 
@@ -63,6 +69,10 @@ El DEB de esa corrida pasó el ensayo RTSP en un contenedor local Ubuntu 24.04. 
 La repetición local de chroma key cerró el proceso y confirmó en el archivo la sustitución de verde y azul. La prueba completa de grabación sigue abierta porque el video acabó en 5,681 s y la verificación de bypass requiere un cuadro a 5,7 s. El audio continuó hasta 7,76 s. Los cuatro contadores de Program quedaron en 171 cuadros, de modo que esta caída ya era visible en la salida del mezclador. El manifiesto y los logs están en `build/local/m6-chroma-engine-bus/`.
 
 Se repitió ese ensayo con dos núcleos disponibles. Antes del ajuste, el video de Program terminaba entre 3,811 y 4,694 s antes de la parada. Al sincronizar la salida con el reloj y aplicar QoS, la diferencia bajó a 174–345 ms. Las grabaciones informaron 130–135 cuadros faltantes bajo esa carga. La prueba normal de 70 s emparejó los diez pulsos con −3,9 a −2,2 ms de desfase y contó 11 cuadros faltantes de Program. [Resultados y rutas de los archivos](validation.md#iso-continuity-multiview-and-safe-areas)
+
+La prueba aislada de ISO volvió a pasar en Omarchy tras extender la corrección de reloj al Clip manual. El destello apareció en Program 35 ms antes que en el ISO. También pasaron las comprobaciones de pistas y audio aislado. El ensayo está en `build/local/m6-clip-clock-final-iso/`.
+
+La suite local de playlist pasó orden, repetición, fallback, edición, avance y el recorte con audio. Falló en la duración del recorte sin audio. En tres repeticiones aisladas, el binario anterior mantuvo la placa roja de 2,4 a 3,0 s frente a los 2,43 s del recorte. Las tres del binario actual duraron de 2,3 a 2,7 s. La suite completa de playlist sigue pendiente. Los archivos de comparación están en `build/local/m6-clip-clock-trim-comparison/`.
 
 La reapertura del proyecto en Ubuntu reprodujo la negociación de video intermitente. En una de tres repeticiones falló el fundido después de perder la negociación del carril de Clip inactivo. El código de encuadre ahora omite escrituras de recorte con los mismos valores. La calificación de Multiview sigue abierta. Los logs de la reproducción están en `build/local/m6-multiview-ubuntu-baseline/`.
 

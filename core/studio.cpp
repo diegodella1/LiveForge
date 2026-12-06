@@ -122,7 +122,7 @@ GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
 }
 
 struct InterVideoTiming {
-    const std::atomic_bool *chromaActive;
+    const std::atomic_bool *enabled;
     guint32 segmentSequence = GST_SEQNUM_INVALID;
     GstClockTime correctedThrough = GST_CLOCK_TIME_NONE;
 };
@@ -130,7 +130,7 @@ struct InterVideoTiming {
 GstPadProbeReturn keepInterVideoTimestampsCurrent(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
 {
     auto &timing = *static_cast<InterVideoTiming *>(data);
-    if (timing.chromaActive && !timing.chromaActive->load(std::memory_order_relaxed)) {
+    if (timing.enabled && !timing.enabled->load(std::memory_order_relaxed)) {
         timing.correctedThrough = GST_CLOCK_TIME_NONE;
         return GST_PAD_PROBE_OK;
     }
@@ -629,7 +629,7 @@ bool Studio::start()
         auto *source = element(pipeline_, name);
         auto *pad = gst_element_get_static_pad(source, "src");
         gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
-                          new InterVideoTiming{&clipChromaActive_},
+                          new InterVideoTiming{&clipClockCorrection_},
                           [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
         gst_object_unref(pad);
         gst_object_unref(source);
@@ -1704,21 +1704,10 @@ void Studio::discardSceneHistoryForSource(int source)
 
 void Studio::updateSceneActivity(bool refresh)
 {
-    bool clipChromaActive = false;
     for (int index = 0; index < int(scenes_.size()); ++index) {
         auto &entry = scenes_[index];
         const auto slot = sceneSlots[index];
         const bool active = !entry.id.isEmpty() && (usesSource(preview_, slot) || sourceOnAir(slot) || usesSource(inputViewerSlot_, slot));
-        if (active && chromaAvailable_ && !playlistRunning_ && !clipChromaActive) {
-            for (int branch = 0; branch < sceneBranchCount; ++branch) {
-                const auto layer = entry.layerAt(branch);
-                if (entry.chroma[branch].mode != 0 && layer.visible && layer.opacity > 0
-                    && usesSource(layer.source, clipSource)) {
-                    clipChromaActive = true;
-                    break;
-                }
-            }
-        }
         if (!refresh && active == entry.active)
             continue;
         entry.active = active;
@@ -1742,7 +1731,6 @@ void Studio::updateSceneActivity(bool refresh)
             }
         }
     }
-    clipChromaActive_.store(clipChromaActive, std::memory_order_relaxed);
 }
 
 void Studio::disconnectNestedScene(int scene, int branch)
@@ -3544,7 +3532,8 @@ void Studio::beginPlaylist(int index)
         playlistPreviousIdentity_ = playlistSourceIdentity(program_);
     }
     playlistRunning_ = true;
-    clipChromaActive_.store(false, std::memory_order_relaxed);
+    // Playlist clips retain their segment timing through trims and scheduled takes.
+    clipClockCorrection_.store(false, std::memory_order_relaxed);
     playlistStarting_.invalidate();
     rundownPreloadId_.clear();
     playlistFailures_ = 0;
@@ -3582,6 +3571,7 @@ void Studio::endPlaylist(int source, bool clearCheckpoint)
     playlistStarting_.invalidate();
     pendingPlaylistSeek_.reset();
     playlistRunning_ = false;
+    clipClockCorrection_.store(true, std::memory_order_relaxed);
     playlistIndex_ = -1;
     takePlaylistSource(source);
     release(clip_);
