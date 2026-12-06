@@ -84,9 +84,11 @@ def document(installer, version, components, relationship, scope):
     with installer.open("rb") as source:
         checksum = hashlib.file_digest(source, "sha256").hexdigest()
     date = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    url = f"{REPOSITORY}/releases/download/v{version}/{quote(installer.name)}"
-    packages = [entry(INSTALLER_ID, "LiveForge", version, packageFileName=installer.name,
-                      downloadLocation=url, checksums=[{"algorithm": "SHA256", "checksumValue": checksum}])]
+    package = entry(INSTALLER_ID, "LiveForge", version, packageFileName=installer.name,
+                    checksums=[{"algorithm": "SHA256", "checksumValue": checksum}])
+    if revision := os.environ.get("GITHUB_SHA"):
+        package["sourceInfo"] = f"Built from {REPOSITORY}/commit/{revision}."
+    packages = [package]
     relationships = [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES",
                       "relatedSpdxElement": INSTALLER_ID}]
     for index, (name, component_version, provenance) in enumerate(components, 1):
@@ -99,7 +101,7 @@ def document(installer, version, components, relationship, scope):
         "dataLicense": "CC0-1.0",
         "SPDXID": "SPDXRef-DOCUMENT",
         "name": installer.name,
-        "documentNamespace": f"{url}.spdx/{checksum}/{date}",
+        "documentNamespace": f"{REPOSITORY}/spdx/{quote(installer.name)}/{checksum}/{date}",
         "creationInfo": {"created": date, "creators": ["Tool: LiveForge installer inventory"]},
         "comment": scope,
         "packages": packages,
