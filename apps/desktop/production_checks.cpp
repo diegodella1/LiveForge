@@ -207,6 +207,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     std::array<int, 4> pageMarkerMax{-1, -1, -1, -1};
     std::array<int, 4> pageMarkerPositions{-1, -1, -1, -1};
     std::array<QElapsedTimer, 4> pageMotionAge;
+    QImage lastProgramFrame;
     int sampledFrames = 0;
     const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &image) {
@@ -214,6 +215,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
                 return;
             sampled.start();
             ++sampledFrames;
+            lastProgramFrame = image;
             for (size_t i = 0; i < graphics.size(); ++i) {
                 const auto page = studio.browserFrame(graphics[i]);
                 for (int x = 0; x < page.width(); ++x) {
@@ -298,6 +300,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     };
     if (!wait([&] { return studio.program() == productionCanvas && pictureReady(); }, 35000)) {
         logStatus("Production Program picture did not start");
+        lastProgramFrame.save(QFileInfo(recording).dir().filePath("production-program.png"));
         for (const auto &source : studio.mediaInputs()) {
             const auto input = source.toMap();
             qInfo().noquote() << input.value("name").toString() << input.value("state").toString()
@@ -357,6 +360,8 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         run.exec();
     }
     logStatus(completed ? "Production overlap completed" : "Production overlap interrupted");
+    if (!completed)
+        lastProgramFrame.save(QFileInfo(recording).dir().filePath("production-program.png"));
     QObject::disconnect(picture);
     studio.stopRtmpDestination(0);
     studio.stopRtmpDestination(1);
