@@ -167,21 +167,23 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             return false;
         }
     }
-    studio.editScene(1);
-    const int firstScene = studio.sceneEditorSlot();
-    configureProfileTiles(studio, clips[0], clips[1], graphics[0], graphics[1]);
-    const int secondScene = studio.createScene();
-    if (secondScene < 0)
-        return false;
-    configureProfileTiles(studio, clips[2], clips[3], graphics[2], graphics[3]);
     studio.editScene(0);
-    studio.configureScene(1, firstScene, 50, 0, 0, 100);
-    studio.configureLayer(0, secondScene, 50, 100, 100, 100, true);
+    studio.configureScene(1, -1, 50, 0, 0, 100);
     const int productionScene = studio.sceneEditorSlot();
-    qInfo() << "Production scene" << productionScene << "children" << firstScene << secondScene
-            << "layout" << studio.scene() << "layers" << studio.extraLayers();
+    const std::array tileSources{clips[0], clips[1], graphics[0], graphics[1],
+                                 clips[2], clips[3], graphics[2], graphics[3]};
+    for (size_t i = 0; i < tileSources.size(); ++i) {
+        const double quadrant = i >= 4 ? 50.0 : 0.0;
+        const double x = quadrant + (i % 2 == 1 ? 27.5 : 0.0);
+        const double y = quadrant + (i % 4 >= 2 ? 27.5 : 0.0);
+        if (!studio.editInputLayer(productionScene, -1,
+                {{"source", tileSources[i]}, {"scale", 22.5}, {"x", x}, {"y", y}})) {
+            qWarning() << "Production could not assemble the eight-source canvas" << studio.notice();
+            return false;
+        }
+    }
 
-    // Each child scene occupies one quadrant of the 640 × 360 monitor.
+    // Four tiles occupy each diagonal quadrant of the 640 × 360 monitor.
     const std::array colors{QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue), QColor(Qt::yellow),
                             QColor(Qt::magenta), QColor(Qt::cyan), QColor(255, 128, 0), QColor(128, 0, 255)};
     const std::array centers{QPoint(80, 45), QPoint(240, 45), QPoint(80, 135), QPoint(240, 135),
