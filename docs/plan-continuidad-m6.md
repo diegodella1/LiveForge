@@ -84,6 +84,8 @@ Windows y Ubuntu CI abrieron los tres scopes con `7d6403c`. Ubuntu volvió a per
 
 Las comprobaciones de scopes de Preview y Program pasaron en Ubuntu y Windows con `c734ba6`. Windows pasó la suite completa. La suite de Ubuntu volvió a fallar en la recuperación de RTSP. [CI de `c734ba6`](https://github.com/diegodella1/LiveForge/actions/runs/47595714046)
 
+El emisor RTSP de reemplazo arrancó y la aplicación volvió a informar que recibía la fuente. Program siguió grabando, pero el chequeo no encontró a la vez el cuadro cian y el audio. La prueba ahora registra el píxel central, los dos niveles de audio y el estado del grabador al fallar. El chequeo compartido pasó con una reconexión SRT de loopback en Omarchy. El log local está en `build/local/m6-recovery-diagnostics/run.log`. [Logs de la falla de RTSP](https://github.com/diegodella1/LiveForge/actions/runs/47595714046/artifacts/15964549267)
+
 `CTRL-006` propaga tally a las fuentes visibles de escenas anidadas y overlays al aire. El escritorio y la API de control usan el mismo estado. Omarchy pasó la prueba aislada de Preview, Program, capa oculta, T-bar y overlay. El ensayo del escritorio completo volvió a detenerse en las miniaturas. Quedan las pruebas de controladores y NDI. [Registro de tally](validation.md#video-tally)
 
 La reapertura del proyecto en Ubuntu reprodujo la negociación de video intermitente. En una de tres repeticiones falló el fundido después de perder la negociación del carril de Clip inactivo. El código de encuadre ahora omite escrituras de recorte con los mismos valores. La calificación de Multiview sigue abierta. Los logs de la reproducción están en `build/local/m6-multiview-ubuntu-baseline/`.

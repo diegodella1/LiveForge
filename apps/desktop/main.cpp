@@ -958,7 +958,8 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
         || !entry().value("network").toBool() || !studio.setMediaInputLoaded(slot, true))
         return false;
     const auto receiving = [&] { return entry().value("available").toBool(); };
-    const auto audioPresent = [&] { return studio.audioLevels().value(QString::number(slot)).toDouble() > 0.02; };
+    const auto sourcePeak = [&] { return studio.audioLevels().value(QString::number(slot)).toDouble(); };
+    const auto audioPresent = [&] { return sourcePeak() > 0.02; };
     if (!waitFor(receiving, 16000)) {
         qWarning().noquote() << "Network source did not start:" << entry().value("state").toString();
         return false;
@@ -986,20 +987,22 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
         qWarning("Network source did not recover during Program recording");
         return false;
     }
-    bool programPicture = false;
+    QColor programCenter;
     const auto monitor = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &frame) {
-            if (program && !frame.isNull()) {
-                const auto center = frame.pixelColor(frame.width() / 2, frame.height() / 2);
-                programPicture = center.red() < 60 && center.green() > 180 && center.blue() > 180;
-            }
+            if (program && !frame.isNull())
+                programCenter = frame.pixelColor(frame.width() / 2, frame.height() / 2);
         });
     const bool programRecovered = waitFor([&] {
-        return programPicture && audioPresent() && studio.peak() > 0.02;
+        return programCenter.isValid() && programCenter.red() < 60 && programCenter.green() > 180
+            && programCenter.blue() > 180 && audioPresent() && studio.peak() > 0.02;
     }, 8500);
     QObject::disconnect(monitor);
     if (!programRecovered) {
-        qWarning("Program did not receive the recovered cyan fixture and audio");
+        qWarning() << "Program recovery detail" << "input" << entry().value("state").toString()
+                   << "center pixel" << programCenter << "input peak" << sourcePeak()
+                   << "Program peak" << studio.peak() << "recorder" << studio.recordState()
+                   << "engine notice" << studio.notice();
         return false;
     }
     std::fprintf(stderr, "Network source recovered\n");
