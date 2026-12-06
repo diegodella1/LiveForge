@@ -299,6 +299,8 @@ Current API: `GET /v1/state` and `POST /v1/action`, with `Authorization: Bearer 
 
 Download assets from the selected release. Windows setup bundles Qt, GStreamer and Python. The installed Edge or Chrome browser supplies browser rendering. Development installers are unsigned. SPDX inventories identify the installer by SHA-256, record the source revision for CI builds and list dependencies with available third-party notices. [LiveForge releases](https://github.com/diegodella1/LiveForge/releases)
 
+The `release-manifest` CI artifact is generated after both platform suites and installer checks pass. It contains `release-manifest.json` with the source revision and workflow run, plus `SHA256SUMS` for both installers and their SPDX inventories. To verify all four downloads, place them beside `SHA256SUMS` and run `sha256sum --check SHA256SUMS`. On Windows, use `Get-FileHash -Algorithm SHA256` and compare each installed package download with the matching entry.
+
 On Ubuntu 24.04:
 
 ```sh

@@ -455,9 +455,30 @@ jobs:
           } else {
             ./packaging/windows/verify-installer.ps1
           }
+  verify-release-manifest:
+    needs: [ubuntu, windows, verify-windows-installer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: '*-installer'
+          merge-multiple: true
+      - name: Check installer inventory and record exact candidate hashes
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^project\(LiveForge VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)
+          python3 packaging/release_manifest.py dist build/release-manifest "$version" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest
+          path: build/release-manifest
+          if-no-files-found: error
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [ubuntu, windows, verify-windows-installer]
+    needs: verify-release-manifest
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -471,6 +492,10 @@ jobs:
           path: dist
           pattern: '*-installer'
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+          path: dist
       - name: Publish the verified development installers
         env:
           GH_TOKEN: ${{ github.token }}
@@ -486,11 +511,6 @@ jobs:
             fi
             exit 0
           fi
-          (
-            cd dist
-            sha256sum "LiveForge-$version-windows-x64-setup.exe" "liveforge_${version}_amd64.deb" \
-              ubuntu-x64.spdx.json windows-x64.spdx.json > SHA256SUMS
-          )
           gh release create "v$version" --target "$GITHUB_SHA" --title "LiveForge $version" --prerelease \
             --notes $'Development preview for x86-64.\n\n- Windows 11: Run the setup executable, then open LiveForge from Start. The installer is unsigned.\n- Ubuntu 24.04: Open the DEB in a package installer, or install it using APT.\n\nThe Windows package launch and Program recording were exercised on the build runner. Camera devices, long sessions and native Windows 11 production testing remain open.' \
-            dist/*-setup.exe dist/*.deb dist/*.spdx.json dist/SHA256SUMS
+            dist/*-setup.exe dist/*.deb dist/*.spdx.json dist/SHA256SUMS dist/release-manifest.json
