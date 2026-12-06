@@ -131,6 +131,7 @@ jobs:
             build/production-profile.log
             build/production-profile/*.log
             build/production-profile/*.json
+            build/production-profile/*.dot
             build/production-profile/production-program.png
             build/production-profile/production-preview.png
             build/production-profile/production-canvas.png

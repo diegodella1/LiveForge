@@ -351,6 +351,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     }
     if (!previewReady || !wait([&] { return studio.program() == productionCanvas && pictureReady(); }, 18000)) {
         logStatus(previewReady ? "Production Program picture did not start" : "Production Preview picture did not start");
+        studio.dumpProductionGraphs();
         lastMonitorFrame.save(QFileInfo(recording).dir().filePath(previewReady ? "production-program.png" : "production-preview.png"));
         logCanvasMotion();
         for (const auto &source : studio.mediaInputs()) {
@@ -400,6 +401,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     bool completed = false;
     if (wait(healthy, 20000)) {
         logStatus("Production overlap started");
+        studio.dumpProductionGraphs();
         QEventLoop run;
         QTimer watchdog, checkpoint;
         watchdog.setInterval(250);

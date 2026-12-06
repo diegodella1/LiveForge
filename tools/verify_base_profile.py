@@ -321,6 +321,7 @@ def verify_production(binary, directory, seconds):
     system = profile_environment(directory)
     env = media_environment()
     env["QT_FORCE_STDERR_LOGGING"] = "1"
+    env["GST_DEBUG_DUMP_DOT_DIR"] = str(directory)
     runtime = run(str(binary.resolve()), "--system-check", env=env, timeout=15, stdout=subprocess.PIPE).stdout
     (directory / "system-check.json").write_bytes(runtime)
     videos, pages = make_sources(directory, seconds, production=True)

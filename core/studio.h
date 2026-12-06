@@ -152,6 +152,7 @@ public:
     ~Studio() override;
     bool start();
     void observeProgramFrames();
+    void dumpProductionGraphs() const;
     QVariantMap programFrameStats() const;
     int preview() const { return preview_; }
     int program() const { return program_; }

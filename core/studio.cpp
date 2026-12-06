@@ -838,6 +838,19 @@ void Studio::observeProgramFrames()
     gst_object_unref(tee);
 }
 
+void Studio::dumpProductionGraphs() const
+{
+    if (!pipeline_ || !qEnvironmentVariableIsSet("GST_DEBUG_DUMP_DOT_DIR"))
+        return;
+    GST_DEBUG_BIN_TO_DOT_FILE_WITH_TS(GST_BIN(pipeline_), GST_DEBUG_GRAPH_SHOW_MEDIA_TYPE, "production-studio");
+    for (const auto &input : mediaInputs_) {
+        if (!input->decoder || !GST_IS_BIN(input->decoder))
+            continue;
+        const auto file = QByteArray("production-input-") + QByteArray::number(input->slot);
+        GST_DEBUG_BIN_TO_DOT_FILE_WITH_TS(GST_BIN(input->decoder), GST_DEBUG_GRAPH_SHOW_MEDIA_TYPE, file.constData());
+    }
+}
+
 QVariantMap Studio::programFrameStats() const
 {
     if (!pipeline_)
