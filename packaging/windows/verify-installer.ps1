@@ -106,6 +106,7 @@ if ((Get-Item "$work/workspace.png").Length -lt 1024) {
 }
 Invoke-LiveForge '--project-history history.liveforge'
 Invoke-LiveForge '--project-portability-test'
+Invoke-LiveForge '--pdf-input-test installed-pdf'
 if ($PortableFixture) {
     Invoke-LiveForge "--read-portable-fixture `"$PortableFixture`""
     Write-Host 'Opened the Ubuntu portable project fixture in the Windows installation.'

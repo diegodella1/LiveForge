@@ -196,6 +196,7 @@ jobs:
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge \
             --project examples/first-show/First-show.lfproject --ui-snapshot build/installed.png
           test -s build/installed.png
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --pdf-input-test build/installed-pdf
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
           python3 tools/verify_legacy_input.py /usr/bin/liveforge build/installed-legacy-input
           python3 packaging/installer_sbom.py dist/*.deb dist/ubuntu-x64.spdx.json
