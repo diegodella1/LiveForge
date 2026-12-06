@@ -2,9 +2,9 @@
 
 ## Current source: 0.36.0
 
-The validation branch includes scene overlays, prepared stingers, stereo matrices for Program and Aux 1–7, loudness and true-peak metering, independent Program recorders, simultaneous RTMP/SRT, video and audio ISO, and a recording throughput check. The automated rundown checks cover scheduled takes, fallback and recovery without replaying confirmed takes.
+The validation branch includes scene overlays, prepared stingers, stereo matrices for Program and Aux 1–7, loudness and true-peak metering, independent Program recorders, video and audio ISO, and a recording throughput check. Ubuntu CI passed four independent RTMP destinations and one SRT output at 30 fps with four recorders running. It also passed two RTMP destinations and SRT for one minute at nominal 60 fps. The automated rundown checks cover scheduled takes, fallback and recovery without replaying confirmed takes. [30 fps output report](https://github.com/diegodella1/LiveForge/actions/runs/47666614480/artifacts/15994733122) [60 fps output report](https://github.com/diegodella1/LiveForge/actions/runs/47666611493/artifacts/15995331537)
 
-CI exercised clean installation, recording, upgrade and project retention on Ubuntu 24.04 and Windows Server 2025. The Windows 11 desktop rehearsal, physical devices and real-provider calls still require acceptance. M6 also remains open for the remaining PRD requirements, the sustained Base, Production and Channel profiles, and the LiveForge license decision. [Validation evidence](validation.md) [Continuation plan](plan-continuidad-m6.md)
+CI passed clean installation, recording, upgrade and project retention on Ubuntu 24.04 and Windows Server 2025 at `f3c5851`, which includes the independent RTMP destinations. The Windows 11 desktop rehearsal, physical devices and real-provider calls still require acceptance. M6 also remains open for the remaining PRD requirements, the sustained Base, Production and Channel profiles, and the LiveForge license decision. [Installer validation](https://github.com/diegodella1/LiveForge/actions/runs/47667146224) [Validation evidence](validation.md) [Continuation plan](plan-continuidad-m6.md)
 
 ## Earlier increments
 
