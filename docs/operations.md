@@ -341,7 +341,7 @@ python3 tools/verify_guest_returns.py build/liveforge build/test-guest-returns
 python3 tools/verify_overlays.py build/liveforge build/test-overlays
 ```
 
-These checks require FFmpeg and fresh output directories. Network tests use local sockets. Pass `--http` for an HTTP transport stream, `--hls` for a live playlist over HTTP, or `--rtmp` to receive from an RTMP playback listener. RTSP fixtures use `--rtsp` and require Python GI and the GStreamer RTSP server bindings.
+These checks require FFmpeg and fresh output directories. Network tests use local sockets. Pass `--http` for an HTTP transport stream, `--hls` for a live playlist over HTTP, or `--rtmp` for an RTMP playback URL. To use the Windows CI fixture, pass `--mediamtx path/to/mediamtx.exe` with `--rtmp` or `--rtsp`. The Ubuntu CI RTSP fixture uses `--rtsp` with Python GI and the GStreamer RTSP server bindings. The Ubuntu RTMP fixture passes `--rtmp-server-module` with the path to the nginx RTMP module.
 
 For sustained sync, use `--seconds 1800 --period 30`; `--first-pulse` places pulses near segment boundaries and `--compare-iso` adds a source reference. Inspect offsets/unmatched events in `sync-report.json`.
 
