@@ -94,6 +94,8 @@ El banco de catálogo de `f2891d5` pasó en Windows Server 2025 y Ubuntu 24.04. 
 
 En Omarchy, el binario del DEB de `f2891d5` pasó con el runtime local de GStreamer. Añadió las entradas en 238 ms y reabrió el catálogo en 6,28 s. El proceso alcanzó 344.284 KiB de memoria residente. La prueba corrió con prioridad reducida mientras Channel grababa en el mismo equipo. El informe está en `build/local/m6-ci-catalog-f2891d5/catalog-resources-omarchy.json`.
 
+`013a636` pasó en Windows Server 2025 la búsqueda de una de las 1.000 entradas, con una coincidencia en la interfaz al escribir el nombre y la lista completa al limpiar el filtro. [Búsqueda del catálogo en Windows](https://github.com/diegodella1/LiveForge/actions/runs/47681223525/job/146182475480)
+
 En la base `f74b71b`, la prueba aislada de escenas anidadas dio resultados intermitentes en Omarchy. Aparecieron ambos recuadros tras reabrir el proyecto, pero algunas tomas perdieron varios segundos de video al cierre y el audio entró tarde. El chequeo ahora mide el tono en el mismo instante de la grabación que los píxeles. El comando sigue siendo `python tools/verify_scene.py <binario> <directorio-nuevo> --nested-only`.
 
 GitHub Actions compiló `f74b71b` en Ubuntu y Windows. Ubuntu falló al mostrar la miniatura compartida de Multiview, con un error de negociación de video. Windows pasó los chequeos de DSP, LUT y overlays, y falló al comparar el pico de una muestra AAC del stinger. La prueba de stinger ahora mide la amplitud de la señal sostenida y conserva la comprobación de silencio antes y después. [Ejecución de CI de la revisión base](https://github.com/diegodella1/LiveForge/actions/runs/47572094168)
