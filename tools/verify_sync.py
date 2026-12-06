@@ -180,6 +180,7 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
     result = {"seconds": seconds, "period": period, "segments": len(segments), "program_audio_delay_ms": audio_delay_ms,
               "first_pulse_seconds": first_pulse,
               "flashes": len(flashes), "beeps": len(beeps), "expected_at_least": expected,
+              "program_flash_seconds": flashes, "program_beep_seconds": beeps,
               "unmatched_video_seconds": unmatched_flashes, "unmatched_audio_seconds": unmatched_beeps,
               "audio_minus_video_ms": offsets,
               "absolute_av_offset_p95_ms": absolute_offsets[p95_index] if offsets else None,
