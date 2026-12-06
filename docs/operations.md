@@ -157,6 +157,8 @@ Use **Add input… → Local HTML…** to open a template or an existing widget.
 
 **Network stream…** accepts RTSP over TCP, SRT, RTMP(S) playback URLs from an ingest service, and HTTP(S) media. Enter the playlist URL for an HLS source. Use the browser-source dialog for HTTPS pages you want to render. Wait for **Receiving**, check Preview and the audio meter, then take the input. Source loss produces black and **Reconnecting** while the receiver retries. SRT modes are expressed in the URL as in `srt://host:7001?mode=rendezvous&localport=7002`. The project keeps the media URL.
 
+An optional OMT receiver accepts an explicit address such as `omt://host:6400` from **Network stream…**. It supplies video and the first two audio channels to the studio. Build `liveforge-omt-receive` with `-DLIVEFORGE_OMT_SDK_DIR=/path/to/sdk` pointing to the directory containing `libomt.h` and the platform library. Put the resulting executable beside LiveForge or on its executable search path and make the SDK's native libraries available to the loader. Ubuntu also requires the Avahi service. [OMT SDK build instructions](https://github.com/openmediatransport/libomt#readme)
+
 ## Scenes, Multiview and graphics
 
 Up to six scene slots are available. **Add input… → Scene** creates one; its menu renames, duplicates, reorders or removes it. Source references remain stable when scenes are reordered.

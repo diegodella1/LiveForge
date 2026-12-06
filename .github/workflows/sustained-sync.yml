@@ -309,14 +309,13 @@ jobs:
             mkdir -p build/omt-sdk/settings
             OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
               timeout 25s build/omt-sdk/verify-omt
-            clang++ -std=c++20 -Wall -Wextra -Ilibomt LiveForge/workers/omt/receive.cpp \
-              -Lbuild/omt-sdk -lomt -o build/omt-sdk/liveforge-omt-receive
-            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
-              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/omt-sdk/liveforge-omt-receive
-            cmake -S LiveForge -B build/studio -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cp libomt/libomt.h build/omt-sdk/
+            cmake -S LiveForge -B build/studio -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIVEFORGE_OMT_SDK_DIR="$PWD/build/omt-sdk"
             cmake --build build/studio
             OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
-              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/omt-sdk/liveforge-omt-receive \
+              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/studio/liveforge-omt-receive
+            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
+              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/studio/liveforge-omt-receive \
               build/studio/liveforge build/omt-studio
           } 2>&1 | tee build/omt-sdk.log
       - uses: actions/upload-artifact@v4
@@ -366,13 +365,11 @@ jobs:
               -L"$sdk" -l:libomt.dll -o build/omt-sdk/verify-omt.exe
             PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
               timeout 25s build/omt-sdk/verify-omt.exe
-            g++ -std=c++20 -Wall -Wextra -I"$sdk" workers/omt/receive.cpp \
-              -L"$sdk" -l:libomt.dll -o build/omt-sdk/liveforge-omt-receive.exe
+            cmake --preset release "-DLIVEFORGE_OMT_SDK_DIR=$(cygpath -m "$sdk")" && cmake --build --preset release
             PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
-              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/omt-sdk/liveforge-omt-receive.exe
-            cmake --preset release && cmake --build --preset release
+              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/liveforge-omt-receive.exe
             PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
-              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/omt-sdk/liveforge-omt-receive.exe \
+              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/liveforge-omt-receive.exe \
               build/liveforge.exe build/omt-studio
           } 2>&1 | tee build/omt-sdk.log
       - uses: actions/upload-artifact@v4
