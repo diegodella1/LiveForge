@@ -4132,14 +4132,33 @@ ApplicationWindow {
                 onCurrentIndexChanged: if (rehearsalDialog.scheduled) rehearsalDialog.updateScheduleActions()
                 ScrollBar.vertical: ScrollBar {}
                 delegate: ItemDelegate {
+                    id: cueRow
                     required property int index
                     required property var modelData
                     width: ListView.view.width
                     height: 44
+                    topPadding: 4
+                    bottomPadding: 4
                     highlighted: ListView.isCurrentItem
-                    text: modelData.local + " · " + modelData.zone + " · " + modelData.mode + "\n"
-                          + (modelData.clip || "Missing clip") + " · " + modelData.state
-                          + (modelData.conflict ? " · Time conflict" : "")
+                    readonly property string startLabel: modelData.local + " · " + modelData.zone + " · " + modelData.mode
+                    readonly property string statusLabel: modelData.state + (modelData.conflict ? " · Time conflict" : "")
+                    readonly property string clipLabel: modelData.clip || "Missing clip"
+                    text: startLabel + ". " + statusLabel + ". " + clipLabel
+                    contentItem: Column {
+                        spacing: 2
+                        Label {
+                            width: parent.width
+                            text: cueRow.startLabel
+                            elide: Text.ElideRight
+                            color: cueRow.highlighted ? window.surface : window.ink
+                        }
+                        Label {
+                            width: parent.width
+                            text: cueRow.statusLabel + " · " + cueRow.clipLabel
+                            elide: Text.ElideRight
+                            color: cueRow.highlighted ? window.surface : window.dim
+                        }
+                    }
                     onClicked: rehearsalStarts.currentIndex = index
                 }
             }
