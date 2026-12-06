@@ -118,16 +118,16 @@ GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
     return GST_PAD_PROBE_OK;
 }
 
-struct ClipVideoTiming {
+struct InterVideoTiming {
     const std::atomic_bool *chromaActive;
     guint32 segmentSequence = GST_SEQNUM_INVALID;
     GstClockTime correctedThrough = GST_CLOCK_TIME_NONE;
 };
 
-GstPadProbeReturn keepClipTimestampsCurrent(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
+GstPadProbeReturn keepInterVideoTimestampsCurrent(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
 {
-    auto &timing = *static_cast<ClipVideoTiming *>(data);
-    if (!timing.chromaActive->load(std::memory_order_relaxed)) {
+    auto &timing = *static_cast<InterVideoTiming *>(data);
+    if (timing.chromaActive && !timing.chromaActive->load(std::memory_order_relaxed)) {
         timing.correctedThrough = GST_CLOCK_TIME_NONE;
         return GST_PAD_PROBE_OK;
     }
@@ -589,9 +589,9 @@ bool Studio::start()
     for (const auto *name : {"clip_video_input_0", "clip_video_input_1"}) {
         auto *source = element(pipeline_, name);
         auto *pad = gst_element_get_static_pad(source, "src");
-        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepClipTimestampsCurrent,
-                          new ClipVideoTiming{&clipChromaActive_},
-                          [](gpointer state) { delete static_cast<ClipVideoTiming *>(state); });
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
+                          new InterVideoTiming{&clipChromaActive_},
+                          [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
         gst_object_unref(pad);
         gst_object_unref(source);
     }
@@ -5664,7 +5664,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                                "max-bytes=0 ");
     } else {
         const auto &profile = ::recordingProfiles[output.recordingProfile];
-        graph = QStringLiteral("intervideosrc channel=%1 ! %2 ").arg(isoChannel, video);
+        graph = QStringLiteral("intervideosrc name=iso_video_in channel=%1 ! %2 ").arg(isoChannel, video);
         if (profile.width != frameWidth || profile.height != frameHeight) {
             graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ")
                          .arg(profile.width).arg(profile.height);
@@ -5751,6 +5751,14 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     }
     output.state = tr("Starting");
     if (recording && route < 0) {
+        // An ISO samples the latest picture even when the source misses a turn.
+        auto *source = element(output.pipeline, "iso_video_in");
+        auto *pad = gst_element_get_static_pad(source, "src");
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
+                          new InterVideoTiming{nullptr},
+                          [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
+        gst_object_unref(pad);
+        gst_object_unref(source);
         // ISO timestamps are relative to a fixed base on the engine clock.
         if (auto *clock = gst_element_get_clock(pipeline_)) {
             const auto now = gst_clock_get_time(clock);
