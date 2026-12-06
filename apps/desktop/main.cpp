@@ -1278,6 +1278,8 @@ int main(int argc, char **argv)
     const QCommandLineOption smoke("smoke", "Record a test output for the given number of seconds.", "seconds");
     const QCommandLineOption baseProfile("base-profile", "Record and stream two videos and two HTML sources concurrently.", "seconds");
     parser.addOption(baseProfile);
+    const QCommandLineOption productionProfile("production-profile", "Record and stream four videos and four HTML sources at 1080p60.", "seconds");
+    parser.addOption(productionProfile);
     const QCommandLineOption recording("record", "Recording base path for the development smoke test.", "path");
     const QCommandLineOption audioDelay("program-audio-delay", "Apply a Program audio delay to a development test.", "ms");
     const QCommandLineOption programHd("program-hd", "Use the 720p profile for Recorder A in the smoke test.");
@@ -1454,6 +1456,14 @@ int main(int argc, char **argv)
     if (parser.isSet(baseProfile)) {
         return verifyBaseProfile(studio, parser.values(bankFile), parser.values(browserSource), parser.value(recording),
                                  QUrl(parser.value(stream)), parser.value(baseProfile).toInt()) ? 0 : 53;
+    }
+    if (parser.isSet(productionProfile)) {
+        if (requestedRate != "60" || parser.values(extraRtmp).size() != 1)
+            return 2;
+        return verifyProductionProfile(studio, parser.values(bankFile), parser.values(browserSource),
+                                       parser.value(recording), parser.value(backupRecord), QUrl(parser.value(stream)),
+                                       QUrl(parser.value(extraRtmp)), QUrl(parser.value(srt)),
+                                       parser.value(productionProfile).toInt()) ? 0 : 54;
     }
     if (parser.isSet(audioDelay)) {
         bool valid = false;

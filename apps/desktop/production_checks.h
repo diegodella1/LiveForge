@@ -5,6 +5,9 @@ class QUrl;
 class Studio;
 bool verifyBaseProfile(Studio &studio, const QStringList &videos, const QStringList &pages,
                        const QString &recording, const QUrl &receiver, int seconds);
+bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QStringList &pages,
+                             const QString &recording, const QString &backup, const QUrl &primaryRtmp,
+                             const QUrl &secondaryRtmp, const QUrl &srt, int seconds);
 bool verifyInputOverlays(Studio &studio, const QString &directory, const QString &media);
 bool verifyStinger(Studio &studio, const QString &directory, const QString &media);
 bool verifyMotionTransitions(Studio &studio, const QString &directory);

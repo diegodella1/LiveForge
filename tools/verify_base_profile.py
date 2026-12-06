@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Verify the Base workload with four sources and simultaneous recording and streaming."""
+"""Verify the Base or Production workload through real recordings and loopback streams."""
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -15,21 +16,27 @@ from verify_scene import frame, sample
 from verify_sync import video_packet_metrics
 
 
-def make_sources(directory, seconds):
+def make_sources(directory, seconds, production=False):
+    fps = 60 if production else 30
+    video_sources = [("red", 650), ("lime", 1250)]
+    html_sources = [("blue", "#0000ff"), ("yellow", "#ffff00")]
+    if production:
+        video_sources.extend((('magenta', 850), ('cyan', 1500)))
+        html_sources.extend((('orange', '#ff8000'), ('purple', '#8000ff')))
     videos = []
-    for color, tone in (("red", 650), ("lime", 1250)):
+    for color, tone in video_sources:
         fixture = directory / f"{color}-template.mp4"
         video = directory / f"{color}.mp4"
-        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=640x360:rate=30",
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=640x360:rate={fps}",
             "-f", "lavfi", "-i", f"sine=frequency={tone}:sample_rate=48000",
             "-vf", "drawbox=x=20:y=20:w=80:h=20:color=white:t=fill:enable='lt(mod(t,2),1)'",
             "-t", "8", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(fixture))
         run("ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", str(fixture),
-            "-t", str(seconds + 60), "-c", "copy", str(video))
+            "-t", str(seconds + (100 if production else 60)), "-c", "copy", str(video))
         videos.append(video)
 
     pages = []
-    for name, color in (("blue", "#0000ff"), ("yellow", "#ffff00")):
+    for name, color in html_sources:
         page = directory / f"{name}.html"
         page.write_text(f"""<!doctype html><meta charset="utf-8">
 <style>
@@ -42,10 +49,20 @@ span {{ display: block; width: 12vw; height: 8vh; background: white; animation: 
     return videos, pages
 
 
-def check_picture(path):
+def check_picture(path, production=False):
     output = run("ffprobe", "-v", "error", "-show_entries", "format=duration",
                  "-of", "csv=p=0", str(path), text=True, stdout=subprocess.PIPE).stdout
     picture = frame(path, min(2.0, float(output) / 3))
+    if production:
+        for point, expected in (
+            ((40, 22), (255, 0, 0)), ((120, 22), (0, 255, 0)),
+            ((40, 67), (0, 0, 255)), ((120, 67), (255, 255, 0)),
+            ((200, 112), (255, 0, 255)), ((280, 112), (0, 255, 255)),
+            ((200, 157), (255, 128, 0)), ((280, 157), (128, 0, 255)),
+        ):
+            rgb = sample(picture, *point)
+            assert max(abs(value - reference) for value, reference in zip(rgb, expected)) < 65, (path, point, rgb)
+        return
     for point, expected in (
         ((80, 45), (True, False, False)), ((240, 45), (False, True, False)),
         ((80, 135), (False, False, True)), ((240, 135), (True, True, False)),
@@ -54,18 +71,22 @@ def check_picture(path):
         assert all(value > 160 if bright else value < 80 for value, bright in zip(rgb, expected)), (path, point, rgb)
 
 
-def browser_motion(path):
+def browser_motion(path, production=False):
     pictures = run("ffmpeg", "-v", "error", "-i", str(path), "-t", "8",
                    "-vf", "fps=2,scale=320:180", "-pix_fmt", "rgb24",
                    "-f", "rawvideo", "-", stdout=subprocess.PIPE).stdout
     frame_size = 320 * 180 * 3
-    positions = {"blue": [], "yellow": []}
+    regions = (("blue", 0, 144, 99, 113), ("yellow", 176, 320, 99, 113))
+    if production:
+        regions = (("blue", 0, 72, 49, 57), ("yellow", 88, 160, 49, 57),
+                   ("orange", 160, 232, 139, 147), ("purple", 248, 320, 139, 147))
+    positions = {page: [] for page, *_ in regions}
     for offset in range(0, len(pictures), frame_size):
         picture = memoryview(pictures)[offset:offset + frame_size]
-        for page, left, right in (("blue", 0, 144), ("yellow", 176, 320)):
+        for page, left, right, top, bottom in regions:
             # Each local page moves a white bar near the top of its inset.
             marker = next((x for x in range(left, right)
-                           if any(min(sample(picture, x, y)) > 210 for y in range(99, 113))), None)
+                           if any(min(sample(picture, x, y)) > 210 for y in range(top, bottom))), None)
             if marker is not None:
                 positions[page].append(marker)
     markers = {
@@ -86,23 +107,24 @@ def check_browser_motion(timing):
             assert (marker["samples_with_marker"] >= 3 and marker["horizontal_span_pixels"] >= 8), (page, result)
 
 
-def summarize(segments, seconds):
+def summarize(segments, seconds, production=False):
     assert segments, "No finalized video segments"
     sampled_segments = [segments[index] for index in sorted({0, len(segments) // 2, len(segments) - 1})]
     for segment in sampled_segments:
-        check_picture(segment)
+        check_picture(segment, production)
     tracks = json.loads(run(
         "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate",
         "-of", "json", str(segments[0]), stdout=subprocess.PIPE,
     ).stdout)["streams"]
     video = next(track for track in tracks if track["codec_type"] == "video")
-    assert (video["width"], video["height"], video["r_frame_rate"]) == (1920, 1080, "30/1"), video
+    fps = 60 if production else 30
+    assert (video["width"], video["height"], video["r_frame_rate"]) == (1920, 1080, f"{fps}/1"), video
     assert video["codec_name"] == "h264" and any(track["codec_name"] == "aac" for track in tracks), tracks
-    timing = video_packet_metrics(segments, 30)
+    timing = video_packet_metrics(segments, fps)
     assert timing["observed_fps"] is not None, timing
     span = timing["last_pts_seconds"] - timing["first_pts_seconds"]
     assert span >= seconds - 1, timing
-    timing["browser_motion"] = {segment.name: browser_motion(segment) for segment in sampled_segments}
+    timing["browser_motion"] = {segment.name: browser_motion(segment, production) for segment in sampled_segments}
     return timing
 
 
@@ -163,12 +185,89 @@ def verify(binary, directory, seconds):
               f"{timing['largest_interval_ms']:.1f} ms maximum frame interval")
 
 
+def verify_production(binary, directory, seconds):
+    directory.mkdir(parents=True, exist_ok=False)
+    env = media_environment()
+    env["QT_FORCE_STDERR_LOGGING"] = "1"
+    runtime = run(str(binary.resolve()), "--system-check", env=env, timeout=15, stdout=subprocess.PIPE).stdout
+    (directory / "system-check.json").write_bytes(runtime)
+    videos, pages = make_sources(directory, seconds, production=True)
+    with ExitStack() as sockets:
+        rtmp_urls = []
+        for index in (1, 2):
+            probe = sockets.enter_context(socket.socket())
+            probe.bind(("127.0.0.1", 0))
+            rtmp_urls.append(f"rtmp://127.0.0.1:{probe.getsockname()[1]}/live/production-{index}")
+        udp = sockets.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        udp.bind(("127.0.0.1", 0))
+        srt_url = f"srt://127.0.0.1:{udp.getsockname()[1]}"
+    command = [str(binary.resolve()), "--video-rate", "60", "--production-profile", str(seconds),
+               "--record", str(directory / "program-a.mkv"), "--record-backup", str(directory / "program-b.mkv"),
+               "--local-rtmp", rtmp_urls[0], "--extra-local-rtmp", rtmp_urls[1], "--local-srt", srt_url]
+    for video in videos:
+        command += ["--bank-file", str(video)]
+    for page in pages:
+        command += ["--browser-source", str(page)]
+
+    def close_receiver(receiver):
+        if receiver.poll() is None:
+            receiver.kill()
+            receiver.wait()
+
+    capture_inputs = {
+        "rtmp-1": ["-listen", "1", "-i", rtmp_urls[0]],
+        "rtmp-2": ["-listen", "1", "-i", rtmp_urls[1]],
+        "srt": ["-f", "mpegts", "-i", srt_url + "?mode=listener&timeout=8000000"],
+    }
+    with ExitStack() as cleanup:
+        receivers = {}
+        for output, arguments in capture_inputs.items():
+            log = cleanup.enter_context((directory / f"{output}.log").open("wb"))
+            receiver = cleanup.enter_context(subprocess.Popen([
+                "ffmpeg", "-hide_banner", "-nostdin", *arguments, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
+                "-f", "segment", "-segment_time", "60", str(directory / f"{output}-%03d.mkv"),
+            ], stderr=log))
+            cleanup.callback(close_receiver, receiver)
+            receivers[output] = receiver
+        app_log = cleanup.enter_context((directory / "liveforge.log").open("wb"))
+        try:
+            run(*command, env=env, timeout=seconds + 100, stdout=app_log, stderr=app_log)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            print((directory / "liveforge.log").read_text(encoding="utf-8", errors="replace"), end="", flush=True)
+            raise
+        for output, receiver in receivers.items():
+            if receiver.wait(timeout=15) != 0:
+                raise RuntimeError(f"{output} receiver did not finalize. See {directory / f'{output}.log'}")
+
+    report = {"requested_seconds": seconds, "system": platform.platform(),
+              "available_cpus": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
+              "outputs": {}}
+    for name in ("program-a", "program-b"):
+        manifest = json.loads((directory / f"{name}.timeline.json").read_text(encoding="utf-8"))
+        assert manifest["state"] == "closed" and manifest["video"]["fps"] == 60, manifest
+        timing = summarize([directory / item["file"] for item in manifest["segments"]], seconds, production=True)
+        timing["recorder_video"] = manifest["video"]
+        timing["recorder_video_tail_gap_ns"] = manifest["video_tail_gap_ns"]
+        report["outputs"][name] = timing
+    for name in capture_inputs:
+        report["outputs"][name] = summarize(sorted(directory.glob(f"{name}-*.mkv")), seconds, production=True)
+    (directory / "production-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, indent=2), flush=True)
+    for timing in report["outputs"].values():
+        check_browser_motion(timing)
+    print(f"PASS eight sources, two recorders and three streams for {seconds} seconds at nominal 1080p60")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--seconds", type=int, default=7200)
+    parser.add_argument("--seconds", type=int)
+    parser.add_argument("--production", action="store_true", help="Use the eight-source Production workload at 1080p60.")
     args = parser.parse_args()
-    if not 10 <= args.seconds <= 7200:
-        parser.error("--seconds must be between 10 and 7200")
-    verify(args.binary, args.directory.resolve(), args.seconds)
+    maximum = 8 * 3600 if args.production else 7200
+    seconds = args.seconds if args.seconds is not None else maximum
+    if not 10 <= seconds <= maximum:
+        parser.error(f"--seconds must be between 10 and {maximum} for the selected workload")
+    exercise = verify_production if args.production else verify
+    exercise(args.binary, args.directory.resolve(), seconds)

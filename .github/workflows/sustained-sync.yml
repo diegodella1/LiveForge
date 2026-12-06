@@ -9,10 +9,10 @@ on:
         default: '30'
         options: ['1', '30', '120']
       workload:
-        description: Program/ISO pulses, four-source Base, or simultaneous output exercise
+        description: Program/ISO pulses, Base, Production, or simultaneous output exercise
         type: choice
         default: sync
-        options: [sync, base, outputs]
+        options: [sync, base, outputs, production]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -51,7 +51,7 @@ jobs:
         if: ${{ inputs.workload == 'sync' && inputs.video_rate == '60' }}
         run: python3 tools/verify_av.py build/liveforge --video-rate 60 --directory build/av-60
       - name: Compare synthetic pulses
-        if: ${{ inputs.workload != 'base' && inputs.workload != 'outputs' }}
+        if: ${{ inputs.workload == 'sync' || github.event_name == 'push' }}
         env:
           RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
           VIDEO_RATE: ${{ inputs.video_rate || '30' }}
@@ -59,16 +59,16 @@ jobs:
           set -o pipefail
           python3 tools/verify_sync.py build/liveforge build/sustained-sync \
             --seconds "$RECORDING_SECONDS" --period 30 --video-rate "$VIDEO_RATE" --compare-iso 2>&1 | tee build/sustained-sync.log
-      - name: Select the sandboxed browser for the Base workload
-        if: ${{ inputs.workload == 'base' }}
+      - name: Select the sandboxed browser for HTML workloads
+        if: ${{ inputs.workload == 'base' || inputs.workload == 'production' }}
         run: |
           # Ubuntu's AppArmor profile covers Chrome's installed path.
           browser=$(command -v google-chrome-stable)
           browser_path=$(mktemp -d "${RUNNER_TEMP}/liveforge-browser.XXXXXX")
           ln -s "$(readlink -f "$browser")" "$browser_path/chromium"
           echo "$browser_path" >> "$GITHUB_PATH"
-      - name: Check browser startup for the Base workload
-        if: ${{ inputs.workload == 'base' }}
+      - name: Check browser startup for HTML workloads
+        if: ${{ inputs.workload == 'base' || inputs.workload == 'production' }}
         run: |
           browser=$(command -v chromium)
           profile=$(mktemp -d)
@@ -99,6 +99,25 @@ jobs:
           lscpu > build/output-cpu.txt
           python3 -u tools/verify_rtmp.py build/liveforge build/output-profile --production --secondary-hd \
             --extra-rtmp "$EXTRA_RTMP" --video-rate "$VIDEO_RATE" --overlap-seconds "$OVERLAP_SECONDS" 2>&1 | tee build/output-profile.log
+      - name: Record and stream the eight-source Production workload
+        if: ${{ inputs.workload == 'production' }}
+        env:
+          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
+        run: |
+          set -o pipefail
+          lscpu > build/production-cpu.txt
+          python3 -u tools/verify_base_profile.py build/liveforge build/production-profile \
+            --production --seconds "$RECORDING_SECONDS" 2>&1 | tee build/production-profile.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'production' }}
+        with:
+          name: production-profile-report
+          path: |
+            build/production-cpu.txt
+            build/base-browser.log
+            build/production-profile.log
+            build/production-profile/*.log
+            build/production-profile/*.json
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.workload == 'outputs' }}
         with:
@@ -119,7 +138,7 @@ jobs:
             build/base-profile/*.log
             build/base-profile/*.json
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && inputs.workload != 'base' && inputs.workload != 'outputs' }}
+        if: ${{ always() && (inputs.workload == 'sync' || github.event_name == 'push') }}
         with:
           name: synthetic-program-iso-report
           path: |
@@ -128,7 +147,7 @@ jobs:
             build/sustained-sync/*.timeline.json
             build/av-60/*.timeline.json
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && inputs.workload != 'base' && inputs.workload != 'outputs' }}
+        if: ${{ always() && (inputs.workload == 'sync' || github.event_name == 'push') }}
         with:
           name: synthetic-program-iso-sync
           path: |

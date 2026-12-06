@@ -23,6 +23,14 @@ bool wait(const std::function<bool()> &ready, int ms) {
     return ready();
 }
 void hold(int ms) { wait([] { return false; }, ms); }
+
+void configureProfileTiles(Studio &studio, int background, int inset, int leftPage, int rightPage)
+{
+    studio.configureScene(background, inset, 45, 100, 0, 100);
+    studio.configureLayer(0, leftPage, 45, 0, 100, 100, true);
+    studio.configureLayer(1, rightPage, 45, 100, 100, 100, true);
+}
+
 std::vector<float> render(const QVariantMap &changes, double hz, double left, double right, const QString &file,
                           int matrix = AudioProcessing::identityMatrix) {
     GError *error = nullptr;
@@ -101,9 +109,7 @@ bool verifyBaseProfile(Studio &studio, const QStringList &videos, const QStringL
                 visible.start();
         });
     studio.editScene(0);
-    studio.configureScene(background, inset, 45, 100, 0, 100);
-    studio.configureLayer(0, leftPage, 45, 0, 100, 100, true);
-    studio.configureLayer(1, rightPage, 45, 100, 100, 100, true);
+    configureProfileTiles(studio, background, inset, leftPage, rightPage);
     studio.take();
     if (!wait([&] { return visible.isValid(); }, 20000)) {
         QObject::disconnect(picture);
@@ -133,6 +139,149 @@ bool verifyBaseProfile(Studio &studio, const QStringList &videos, const QStringL
     studio.stopStreaming();
     studio.stopRecording();
     return wait([&] { return studio.recordState() == "Idle" && studio.streamState() == "Idle"; }, 15000)
+        && completed;
+}
+
+bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QStringList &pages,
+                             const QString &recording, const QString &backup, const QUrl &primaryRtmp,
+                             const QUrl &secondaryRtmp, const QUrl &srt, int seconds)
+{
+    const auto loopback = [](const QUrl &url, const QString &scheme) {
+        return url.isValid() && url.scheme() == scheme && url.host() == "127.0.0.1" && url.port() > 0
+            && url.userInfo().isEmpty() && !url.hasQuery() && !url.hasFragment();
+    };
+    if (videos.size() != 4 || pages.size() != 4 || recording.isEmpty() || backup.isEmpty() || recording == backup
+        || seconds < 10 || seconds > 8 * 3600 || !studio.htmlAvailable() || !studio.srtAvailable()
+        || !loopback(primaryRtmp, "rtmp") || !loopback(secondaryRtmp, "rtmp") || primaryRtmp == secondaryRtmp
+        || !loopback(srt, "srt")) {
+        qWarning("Production requires four videos, four HTML pages, two recordings, two loopback RTMP receivers and a loopback SRT receiver");
+        return false;
+    }
+    const auto local = [](const QString &path) { return QUrl::fromLocalFile(path); };
+    std::array<int, 4> clips, graphics;
+    for (int i = 0; i < 4; ++i) {
+        clips[i] = studio.addMediaInput(local(videos[i]));
+        graphics[i] = studio.addMediaInput(local(pages[i]));
+        if (clips[i] < 0 || graphics[i] < 0) {
+            qWarning().noquote() << "Production could not load the sources:" << studio.notice();
+            return false;
+        }
+    }
+    studio.editScene(1);
+    const int firstScene = studio.sceneEditorSlot();
+    configureProfileTiles(studio, clips[0], clips[1], graphics[0], graphics[1]);
+    const int secondScene = studio.createScene();
+    if (secondScene < 0)
+        return false;
+    configureProfileTiles(studio, clips[2], clips[3], graphics[2], graphics[3]);
+    studio.editScene(0);
+    studio.configureScene(1, firstScene, 50, 0, 0, 100);
+    studio.configureLayer(0, secondScene, 50, 100, 100, 100, true);
+
+    // Each child scene occupies one quadrant of the 640 × 360 monitor.
+    const std::array colors{QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue), QColor(Qt::yellow),
+                            QColor(Qt::magenta), QColor(Qt::cyan), QColor(255, 128, 0), QColor(128, 0, 255)};
+    const std::array centers{QPoint(80, 45), QPoint(240, 45), QPoint(80, 135), QPoint(240, 135),
+                             QPoint(400, 225), QPoint(560, 225), QPoint(400, 315), QPoint(560, 315)};
+    const std::array markerOrigins{QPoint(0, 99), QPoint(176, 99), QPoint(320, 279), QPoint(496, 279)};
+    constexpr int maxStillMs = 12000;
+    QElapsedTimer visible, sampled;
+    std::array<QElapsedTimer, 4> motion;
+    std::array<int, 4> markerPositions{-1, -1, -1, -1};
+    const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
+        [&](bool program, const QImage &image) {
+            if (!program || image.isNull() || (sampled.isValid() && !sampled.hasExpired(125)))
+                return;
+            sampled.start();
+            const auto pixel = [&](int x, int y) {
+                return image.pixelColor(x * image.width() / 640, y * image.height() / 360);
+            };
+            bool allVisible = true;
+            for (size_t i = 0; i < colors.size(); ++i) {
+                const auto color = pixel(centers[i].x(), centers[i].y());
+                const auto &expected = colors[i];
+                allVisible = allVisible && std::max({std::abs(color.red() - expected.red()),
+                    std::abs(color.green() - expected.green()), std::abs(color.blue() - expected.blue())}) < 65;
+            }
+            if (!allVisible)
+                return;
+            visible.start();
+            for (size_t i = 0; i < markerOrigins.size(); ++i) {
+                const auto origin = markerOrigins[i];
+                int left = -1;
+                for (int x = 0; x < 144 && left < 0; ++x) {
+                    for (int y = 2; y <= 8; ++y) {
+                        const auto color = pixel(origin.x() + x, origin.y() + y);
+                        if (std::min({color.red(), color.green(), color.blue()}) > 210) {
+                            left = x;
+                            break;
+                        }
+                    }
+                }
+                if (left < 0)
+                    continue;
+                if (markerPositions[i] < 0)
+                    markerPositions[i] = left;
+                else if (std::abs(left - markerPositions[i]) >= 8) {
+                    markerPositions[i] = left;
+                    motion[i].start();
+                }
+            }
+        });
+    const auto pictureReady = [&] {
+        return visible.isValid() && !visible.hasExpired(2500)
+            && std::all_of(motion.cbegin(), motion.cend(), [=](const auto &timer) {
+                return timer.isValid() && !timer.hasExpired(maxStillMs);
+            });
+    };
+    const auto logStatus = [&](const char *stage) {
+        QVariantList motionAge;
+        for (const auto &timer : motion)
+            motionAge.append(timer.isValid() ? timer.elapsed() : -1);
+        qInfo().noquote() << stage << "color age (ms)" << (visible.isValid() ? visible.elapsed() : -1)
+            << "browser motion ages (ms)" << motionAge << "recorders" << studio.recordState() << studio.backupRecordState()
+            << "RTMP" << studio.streamState() << studio.rtmpDestinations().value(1).toMap().value("state").toString()
+            << "SRT" << studio.srtState() << studio.notice();
+    };
+    studio.take();
+    if (!wait(pictureReady, 45000)) {
+        logStatus("Production picture did not start");
+        QObject::disconnect(picture);
+        return false;
+    }
+
+    studio.recordTo(local(recording));
+    studio.recordBackupTo(local(backup));
+    studio.startRtmpDestination(0, primaryRtmp.toString(), {}, false);
+    studio.startRtmpDestination(1, secondaryRtmp.toString(), {}, false);
+    studio.sendSrt(srt.toString());
+    const auto healthy = [&] {
+        return pictureReady() && studio.recordState() == "Recording" && studio.backupRecordState() == "Recording"
+            && studio.streamState() == "Sending" && studio.rtmpDestinations().value(1).toMap().value("state").toString() == "Sending"
+            && studio.srtState() == "Sending";
+    };
+    bool completed = false;
+    if (wait(healthy, 20000)) {
+        logStatus("Production overlap started");
+        QEventLoop run;
+        QTimer watchdog, checkpoint;
+        watchdog.setInterval(250);
+        checkpoint.setInterval(60000);
+        QObject::connect(&watchdog, &QTimer::timeout, &run, [&] { if (!healthy()) run.quit(); });
+        QObject::connect(&checkpoint, &QTimer::timeout, &run, [&] { logStatus("Production overlap checkpoint"); });
+        QTimer::singleShot(seconds * 1000, Qt::PreciseTimer, &run, [&] { completed = healthy(); run.quit(); });
+        watchdog.start();
+        checkpoint.start();
+        run.exec();
+    }
+    logStatus(completed ? "Production overlap completed" : "Production overlap interrupted");
+    QObject::disconnect(picture);
+    studio.stopRtmpDestination(0);
+    studio.stopRtmpDestination(1);
+    studio.stopSrt();
+    studio.stopRecording();
+    studio.stopBackupRecording();
+    return wait([&] { return studio.recordState() == "Idle" && studio.backupRecordState() == "Idle"; }, 15000)
         && completed;
 }
 
