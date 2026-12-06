@@ -324,11 +324,12 @@ jobs:
             OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-receiver" \
               python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/omt-receiver/liveforge-omt-receive \
               build/studio/liveforge build/omt-studio
+            tar -C build -czf build/omt-receiver-ubuntu-x64.tar.gz omt-receiver
           } 2>&1 | tee build/omt-sdk.log
       - uses: actions/upload-artifact@v4
         with:
           name: omt-receiver-ubuntu-x64
-          path: build/omt-receiver/
+          path: build/omt-receiver-ubuntu-x64.tar.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
