@@ -103,6 +103,7 @@ if ((Get-Item "$work/workspace.png").Length -lt 1024) {
     throw 'The installed app did not render the workspace.'
 }
 Invoke-LiveForge '--project-history history.liveforge'
+Invoke-LiveForge '--project-portability-test'
 $project = Join-Path $work.FullName 'history.liveforge'
 $projectHash = (Get-FileHash $project -Algorithm SHA256).Hash
 Invoke-LiveForge '--smoke 6 --record program.mkv'

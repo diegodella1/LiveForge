@@ -386,10 +386,18 @@ static bool probeStudioProfile(Studio &studio)
 
 static bool probePortableProject(Studio &studio)
 {
+    const auto fail = [](const char *check) {
+        std::fprintf(stderr, "Portable project check failed: %s\n", check);
+        return false;
+    };
     QTemporaryDir workspace;
     if (!workspace.isValid())
-        return false;
+        return fail("create fixture directory");
     QDir directory(workspace.path());
+    const auto sourceProject = QUrl::fromLocalFile(directory.filePath(QStringLiteral("source.lfproject")));
+    studio.saveProject(sourceProject);
+    if (!studio.hasProject())
+        return fail("save the source project");
     const auto included = directory.filePath(QStringLiteral("included.png"));
     const auto omitted = directory.filePath(QStringLiteral("omitted.png"));
     QImage slate(24, 24, QImage::Format_ARGB32);
@@ -398,10 +406,10 @@ static bool probePortableProject(Studio &studio)
     if (!slate.save(included) || !slate.save(omitted)
         || studio.addMediaInput(local(included), false) < 0 || studio.addMediaInput(local(omitted), false) < 0
         || studio.addNetworkInput(QUrl(QStringLiteral("https://example.invalid/live.m3u8?token=fixture-private")), false) < 0)
-        return false;
+        return fail("prepare local and remote media inputs");
     const auto originalProject = studio.projectName();
     if (studio.portableProjectAssets().size() != 2)
-        return false;
+        return fail("list the local assets");
     studio.setRundownArmed(true);
     studio.exportPortableProject(local(directory.absolutePath()), {included});
     QStringList packages;
@@ -410,13 +418,13 @@ static bool probePortableProject(Studio &studio)
             return packages.size() == 1;
         }, 5000) || studio.projectName() != originalProject || !studio.rundownArmed()
         || !directory.rename(packages.first(), QStringLiteral("relocated")))
-        return false;
+        return fail("export and relocate the folder without changing the original");
 
     const QDir relocated(directory.filePath(QStringLiteral("relocated")));
     QFile manifestFile(relocated.filePath(QStringLiteral("manifest.json")));
     QFile portableProject(relocated.filePath(QStringLiteral("project.lfproject")));
     if (!manifestFile.open(QIODevice::ReadOnly) || !portableProject.open(QIODevice::ReadOnly))
-        return false;
+        return fail("read the relocated manifest and project");
     const auto manifest = QJsonDocument::fromJson(manifestFile.readAll()).object();
     const auto projectBytes = portableProject.readAll();
     portableProject.close();
@@ -424,19 +432,21 @@ static bool probePortableProject(Studio &studio)
     const auto assets = manifest.value("assets").toArray();
     if (assets.size() != 1 || manifest.value("omittedAssets").toArray().size() != 2
         || armed != QJsonValue(false) || projectBytes.contains("fixture-private") || projectBytes.contains("example.invalid"))
-        return false;
+        return fail("export only selected assets, remove the URL, and disarm the schedule");
     const auto copied = assets.first().toObject();
     QFile bundledAsset(relocated.filePath(copied.value("path").toString()));
     if (!bundledAsset.open(QIODevice::ReadOnly)
         || QCryptographicHash::hash(bundledAsset.readAll(), QCryptographicHash::Sha256).toHex() != copied.value("sha256").toString().toLatin1())
-        return false;
+        return fail("check the selected asset hash");
+    bundledAsset.close();
     studio.openPortableProject(local(relocated.absolutePath()));
     if (!waitFor([&] { return studio.projectName() == QStringLiteral("project"); }, 5000))
-        return false;
+        return fail("open the relocated project");
     const auto relocatedAssets = studio.portableProjectAssets();
-    if (studio.mediaInputs().size() != 3 || relocatedAssets != QStringList{QFileInfo(bundledAsset).absoluteFilePath()}
+    if (studio.mediaInputs().size() != 3 || relocatedAssets.size() != 1
+        || QFileInfo(relocatedAssets.first()).canonicalFilePath() != QFileInfo(bundledAsset).canonicalFilePath()
         || studio.rundownArmed())
-        return false;
+        return fail("restore the moved media, placeholders and disarmed schedule");
 
     // An escaping asset path cannot use the hash of a matching file outside the package.
     manifestFile.close();
@@ -454,12 +464,12 @@ static bool probePortableProject(Studio &studio)
     };
     if (!replaceManifest(changedManifest) || !PortableProject::validate(local(relocated.absolutePath()), 4 * 1024 * 1024).first.isEmpty()
         || !replaceManifest(manifest))
-        return false;
-    bundledAsset.close();
+        return fail("reject a path outside the portable project");
     if (!bundledAsset.open(QIODevice::ReadWrite) || bundledAsset.write("X", 1) != 1)
-        return false;
+        return fail("alter the copied fixture");
     bundledAsset.close();
-    return PortableProject::validate(local(relocated.absolutePath()), 4 * 1024 * 1024).first.isEmpty();
+    return PortableProject::validate(local(relocated.absolutePath()), 4 * 1024 * 1024).first.isEmpty()
+        || fail("reject an asset with a different hash");
 }
 
 static QQuickItem *findVisualItem(QQuickItem *root, const QString &name)
@@ -1665,6 +1675,8 @@ int main(int argc, char **argv)
     const QCommandLineOption snapshot("ui-snapshot", "Capture the desktop after the monitors start.", "path");
     const QCommandLineOption multiviewSnapshot("multiview-snapshot", "Capture the Multiview window.", "path");
     const QCommandLineOption projectHistory("project-history", "Verify in-place save and recovery of the preceding revision.", "new project path");
+    const QCommandLineOption projectPortability("project-portability-test", "Verify portable copies and studio profiles.");
+    parser.addOption(projectPortability);
     const QCommandLineOption cameraProbe("camera-probe", "Count camera frames without storing them.", "device name");
     const QCommandLineOption cameraAudioProbe("camera-audio-probe",
         "Count samples from a named camera audio device without storing them.", "device name");
@@ -1778,7 +1790,7 @@ int main(int argc, char **argv)
     }
 
     std::optional<QTemporaryDir> fixtureSettings;
-    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || parser.isSet(projectHistory)) {
+    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || parser.isSet(projectPortability)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -2437,6 +2449,9 @@ int main(int argc, char **argv)
         if (studio.layerTransforms() != transformed || studio.sceneCanUndo() || studio.sceneCanRedo())
             return 22;
         std::fprintf(stderr, "Save, unchanged save, previous revision and current project: PASS\n");
+        return 0;
+    }
+    if (parser.isSet(projectPortability)) {
         if (!probePortableProject(studio)) {
             std::fprintf(stderr, "Portable project export and relocation: FAIL (%s)\n", qPrintable(studio.notice()));
             return 22;
