@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Exercise scheduled Channel playout, restart, fallback and RTMP recovery."""
+import argparse
+import json
+from pathlib import Path
+import socket
+import subprocess
+import time
+
+from verify_av import run
+from verify_playlist import fixture, media_environment
+from verify_rtmp_reconnect import receiver, wait_media
+from verify_rundown import wait_for_marker
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def channel_clips(directory, seconds):
+    first = fixture(directory, "red", sound=True, duration="20")
+    resume = fixture(directory, "blue", sound=True, duration="5")
+    count = min(32, (seconds - 12) // 8)
+    length = (seconds - 12) // count
+    media = []
+    for color in ("cyan", "yellow"):
+        template = fixture(directory, color, sound=True, duration="5", name=f"{color}-template")
+        target = directory / f"{color}.mp4"
+        run("ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", str(template),
+            "-t", str(length), "-c", "copy", str(target))
+        media.append(target)
+    return [first, resume, directory / "missing-before.mp4",
+            *(media[index % len(media)] for index in range(count)), directory / "missing-after.mp4"]
+
+
+def verify(binary, directory, seconds):
+    directory.mkdir(parents=True, exist_ok=False)
+    project = directory / "channel.lfproject"
+    journal = project.with_suffix(".lfproject.rundown")
+    recording = directory / "channel.mkv"
+    slate, graphic = directory / "slate.png", directory / "graphic.png"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=lime:s=640x360", "-frames:v", "1", str(slate))
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        "color=magenta:s=160x90,format=rgba,pad=640:360:0:0:color=black@0", "-frames:v", "1", str(graphic))
+    clips = channel_clips(directory, seconds)
+    command = [str(binary.resolve()), "--playlist-project", str(project), "--rundown-test"]
+    prepare = [*command, "channel-prepare", "--library-image", str(slate), "--overlay", str(graphic)]
+    for clip in clips:
+        prepare.extend(("--playlist-clip", str(clip)))
+    env = media_environment()
+    env["QT_FORCE_STDERR_LOGGING"] = "1"
+    marker = directory / "prepare.out"
+    with marker.open("w") as stdout, (directory / "prepare.log").open("w") as stderr, subprocess.Popen(
+        prepare, env=env, stdout=stdout, stderr=stderr,
+    ) as process:
+        try:
+            wait_for_marker(marker, "CHANNEL_READY_TO_RESTART", process)
+            before = read_json(journal)
+            saved = read_json(project)
+            missed, confirmed = saved["rundown"]["starts"]
+            assert before["decided"] == {missed["id"]: "missed", confirmed["id"]: "started"}, before
+            assert before["nextClip"] == saved["playlist"][1]["id"], before
+            (directory / "journal-before-restart.json").write_text(json.dumps(before, indent=2) + "\n")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    original, recovered = directory / "initial" / "channel.mkv", directory / "reconnected" / "channel.mkv"
+    original.parent.mkdir()
+    recovered.parent.mkdir()
+    endpoint = f"rtmp://127.0.0.1:{port}/live/channel"
+    with (directory / "channel.log").open("w") as log:
+        try:
+            sender = None
+            with receiver(port, original, None) as listener:
+                time.sleep(0.5)
+                sender = subprocess.Popen([
+                    *command, "channel-resume", "--smoke", str(seconds), "--record", str(recording),
+                    "--local-rtmp", endpoint,
+                ], env=env, stdout=log, stderr=log)
+                wait_media(original, sender, listener)
+                time.sleep(1.2)
+            time.sleep(1.6)
+            with receiver(port, recovered, None) as listener:
+                wait_media(recovered, sender, listener)
+                deadline = time.monotonic() + seconds + 25
+                progress_at = time.monotonic()
+                size = recovered.stat().st_size
+                while sender.poll() is None:
+                    current = recovered.stat().st_size
+                    if current > size:
+                        size, progress_at = current, time.monotonic()
+                    if listener.poll() is not None or time.monotonic() - progress_at > 15 or time.monotonic() > deadline:
+                        raise RuntimeError("Channel receiver stopped advancing after reconnect")
+                    time.sleep(0.5)
+                if sender.returncode:
+                    raise RuntimeError(f"Channel exited with {sender.returncode}. See {directory / 'channel.log'}")
+                if listener.wait(timeout=10) != 0:
+                    raise RuntimeError("Channel receiver did not finalize")
+        finally:
+            if sender is not None and sender.poll() is None:
+                sender.kill()
+                sender.wait(timeout=10)
+
+    after = read_json(journal)
+    assert after["decided"] == before["decided"] and after["nextClip"] == "", after
+    manifest = read_json(recording.with_suffix(".timeline.json"))
+    segments = manifest["segments"]
+    assert manifest["state"] == "closed" and segments, manifest
+    span = (segments[-1]["end_ns"] - segments[0]["start_ns"]) / 1e9
+    assert span >= seconds - 1, span
+    assert manifest["video"]["height"] == 1080 and manifest["video"]["fps"] == 30, manifest["video"]
+    for capture in (original, recovered, directory / segments[0]["file"], directory / segments[-1]["file"]):
+        tracks = json.loads(run("ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height",
+                               "-of", "json", str(capture), stdout=subprocess.PIPE).stdout)["streams"]
+        assert any(track == {"codec_name": "h264", "width": 1920, "height": 1080} for track in tracks), (capture, tracks)
+        assert any(track["codec_name"] == "aac" for track in tracks), (capture, tracks)
+    report = {"requested_seconds": seconds, "recorded_seconds": span, "segments": len(segments),
+              "journal_after_restart": after, "video": manifest["video"],
+              "rtmp_initial_bytes": original.stat().st_size, "rtmp_reconnect_bytes": recovered.stat().st_size}
+    (directory / "channel-report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(f"PASS Channel playout, overlay, fallback and RTMP reconnect for {span:.2f} seconds")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--seconds", type=int, default=72 * 3600)
+    args = parser.parse_args()
+    if not 35 <= args.seconds <= 72 * 3600:
+        parser.error("--seconds must be between 35 and 259200")
+    verify(args.binary.resolve(), args.directory.resolve(), args.seconds)

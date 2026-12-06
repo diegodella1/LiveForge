@@ -665,6 +665,103 @@ static bool probeRundownFallback(Studio &studio, const QUrl &project, const QStr
     return waitFor([&] { return studio.recordState() == "Idle"; }, 7500) && played;
 }
 
+static bool prepareChannelProfile(Studio &studio, const QUrl &project, const QStringList &files,
+                                  const QString &slate, const QString &graphic)
+{
+    if (files.size() < 5 || slate.isEmpty() || graphic.isEmpty()
+        || studio.addMediaInput(QUrl::fromLocalFile(slate)) < 0)
+        return false;
+    studio.setPlaylistFallbackId(studio.mediaInputs().first().toMap().value("id").toString());
+    studio.setPlaylistRestoreProgram(true);
+    studio.loadOverlay(QUrl::fromLocalFile(graphic));
+    QList<QUrl> entries;
+    for (const auto &file : files)
+        entries.append(QUrl::fromLocalFile(file));
+    studio.appendPlaylist(entries);
+    const auto date = QStringLiteral("yyyy-MM-dd HH:mm:ss");
+    const auto now = QDateTime::currentDateTimeUtc();
+    if (!studio.addRundownStart(0, now.addSecs(-20).toString(date), "UTC", 0, false, 0).isEmpty()
+        || !studio.addRundownStart(0, now.addSecs(3).toString(date), "UTC", 0, true, 10).isEmpty())
+        return false;
+    studio.setRundownArmed(true);
+    studio.saveProject(project);
+    return studio.rundownSaved() && waitFor([&] {
+        return studio.playlistRunning() && studio.playlistIndex() == 0 && studio.program() == 2;
+    }, 12000);
+}
+
+static bool runChannelProfile(Studio &studio, const QUrl &project, const QString &recording,
+                              const QUrl &receiver, int seconds)
+{
+    if (seconds < 35 || seconds > 72 * 3600 || recording.isEmpty() || receiver.scheme() != "rtmp"
+        || receiver.host() != "127.0.0.1" || receiver.port() < 1 || !receiver.userInfo().isEmpty())
+        return false;
+    studio.openProject(project);
+    studio.setRundownHeld(true);
+    if (!studio.rundownSaved() || !studio.rundownArmed() || studio.playlistFallbackId().isEmpty())
+        return false;
+    studio.setOverlay(true);
+    studio.recordTo(QUrl::fromLocalFile(recording));
+    studio.streamTo(receiver.toString(), true);
+    if (!waitFor([&] { return studio.recordState() == "Recording" && studio.streamState() == "Sending"; }, 15000)) {
+        qWarning() << "Channel outputs did not start" << studio.recordState() << studio.streamState() << studio.notice();
+        return false;
+    }
+    QElapsedTimer latestFrame;
+    bool resumed = false, cyan = false, yellow = false, fallback = false, replayed = false;
+    const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
+        [&](bool program, const QImage &frame) {
+            if (!program || frame.isNull())
+                return;
+            const auto graphic = frame.pixelColor(frame.width() / 8, frame.height() / 8);
+            if (graphic.red() > 160 && graphic.blue() > 160 && graphic.green() < 80)
+                latestFrame.start();
+            const auto color = frame.pixelColor(frame.width() / 2, frame.height() / 2);
+            const bool red = color.red() > 160, green = color.green() > 160, blue = color.blue() > 160;
+            resumed |= blue && !red && !green;
+            cyan |= blue && green && !red;
+            yellow |= red && green && !blue;
+            fallback |= green && !red && !blue;
+            replayed |= red && !green && !blue;
+        });
+    studio.setRundownHeld(false);
+    QElapsedTimer elapsed, interruption;
+    elapsed.start();
+    int reconnects = 0;
+    const auto clockOrFailure = [&] {
+        if (studio.streamState() != "Sending") {
+            if (!interruption.isValid())
+                interruption.start();
+            if (interruption.hasExpired(20000))
+                return true;
+        } else if (interruption.isValid()) {
+            ++reconnects;
+            interruption.invalidate();
+        }
+        return replayed || studio.recordState() != "Recording"
+            || (elapsed.hasExpired(5000) && (!latestFrame.isValid() || latestFrame.hasExpired(5000)))
+            || elapsed.hasExpired(seconds * 1000);
+    };
+    QEventLoop session;
+    QTimer watchdog;
+    QObject::connect(&watchdog, &QTimer::timeout, &session, [&] {
+        if (clockOrFailure())
+            session.quit();
+    });
+    watchdog.start(250);
+    session.exec();
+    QObject::disconnect(picture);
+    const bool passed = elapsed.hasExpired(seconds * 1000) && resumed && cyan && yellow && fallback && !replayed
+        && reconnects > 0 && latestFrame.isValid() && !latestFrame.hasExpired(5000)
+        && studio.recordState() == "Recording" && studio.streamState() == "Sending";
+    qInfo() << "Channel elapsed ms" << elapsed.elapsed() << "resume, cyan, yellow, fallback, replay"
+            << resumed << cyan << yellow << fallback << replayed << "reconnects" << reconnects
+            << studio.recordState() << studio.streamState() << studio.notice();
+    studio.stopStreaming();
+    studio.stopRecording();
+    return waitFor([&] { return studio.recordState() == "Idle"; }, 15000) && passed;
+}
+
 static bool probeGuestReturns(Studio &studio, const QStringList &files, const QDir &directory)
 {
     if (files.size() != 4 || !directory.exists())
@@ -1486,6 +1583,17 @@ int main(int argc, char **argv)
         if (parser.value(playlistProject).isEmpty())
             return 2;
         const auto scenario = parser.value(rundownTest);
+        if (scenario == "channel-prepare") {
+            if (!prepareChannelProfile(studio, project, parser.values(playlistClip),
+                                       parser.value(libraryImage), parser.value(overlay)))
+                return 54;
+            std::puts("CHANNEL_READY_TO_RESTART");
+            std::fflush(stdout);
+            return app.exec();
+        }
+        if (scenario == "channel-resume")
+            return requestedRate == "30" && runChannelProfile(studio, project, parser.value(recording),
+                QUrl(parser.value(stream)), parser.value(smoke).toInt()) ? 0 : 54;
         if (scenario == "interrupt")
             return probeRundownInterruption(studio, project, parser.values(playlistClip)) ? 0 : 11;
         if (scenario == "warm")

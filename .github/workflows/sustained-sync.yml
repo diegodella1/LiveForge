@@ -9,10 +9,10 @@ on:
         default: '30'
         options: ['1', '30', '120']
       workload:
-        description: Program/ISO pulses, Base, Production, or simultaneous output exercise
+        description: Program/ISO pulses, Base, Production, Channel, or simultaneous output exercise
         type: choice
         default: sync
-        options: [sync, base, outputs, production]
+        options: [sync, base, outputs, production, channel]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -118,6 +118,25 @@ jobs:
             build/production-profile.log
             build/production-profile/*.log
             build/production-profile/*.json
+      - name: Run scheduled Channel playout through restart and reconnect
+        if: ${{ inputs.workload == 'channel' }}
+        env:
+          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
+        run: |
+          set -o pipefail
+          lscpu > build/channel-cpu.txt
+          python3 -u tools/verify_channel_profile.py build/liveforge build/channel-profile \
+            --seconds "$RECORDING_SECONDS" 2>&1 | tee build/channel-profile.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'channel' }}
+        with:
+          name: channel-profile-report
+          path: |
+            build/channel-cpu.txt
+            build/channel-profile.log
+            build/channel-profile/**/*.log
+            build/channel-profile/*.json
+            build/channel-profile/*.rundown
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.workload == 'outputs' }}
         with:
