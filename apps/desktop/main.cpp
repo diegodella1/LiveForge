@@ -1738,7 +1738,8 @@ int main(int argc, char **argv)
     const QCommandLineOption mixerControlsTest("mixer-controls-test", "Verify five audio-only inputs, master and source framing.", "directory");
     const QCommandLineOption inputCanvasTest("input-canvas-test", "Verify per-input layers, full-size viewer, seek and persistence.", "directory");
     const QCommandLineOption streamStatusTest("stream-status-test", "Verify invalid and unreachable stream diagnostics.");
-    parser.addOptions({inputCanvasTest, streamStatusTest});
+    const QCommandLineOption remoteControlTest("remote-control-test", "Verify authenticated loopback controller requests.");
+    parser.addOptions({inputCanvasTest, streamStatusTest, remoteControlTest});
     const QCommandLineOption inputTransportTest("input-transport-test", "Verify input transport, take restart and media lists.", "directory");
     parser.addOption(inputTransportTest);
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
@@ -1822,7 +1823,7 @@ int main(int argc, char **argv)
 
     std::optional<QTemporaryDir> fixtureSettings;
     const bool portabilityTest = parser.isSet(projectPortability) || parser.isSet(writePortableFixture);
-    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest) {
+    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest || parser.isSet(remoteControlTest)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -1833,6 +1834,8 @@ int main(int argc, char **argv)
     }
     if (splash) splash->stage(QStringLiteral("Preparing video and audio…"));
     Studio studio(nullptr, requestedRate == "60" ? LiveForgeMedia::FrameRate::Fps60 : LiveForgeMedia::FrameRate::Fps30);
+    if (parser.isSet(remoteControlTest))
+        return verifyRemoteControls(studio) ? 0 : 1;
     if (parser.isSet(segmentSeconds) || parser.isSet(segmentMebibytes)) {
         bool durationValid = false;
         bool sizeValid = false;

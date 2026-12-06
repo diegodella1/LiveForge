@@ -60,6 +60,8 @@ jobs:
           check input-canvas env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
             timeout --kill-after=5s 75s build/liveforge --input-canvas-test build/input-canvas
           check video-tally env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --video-tally-test
+          check remote-controls env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            build/liveforge --remote-control-test
           check av python3 tools/verify_av.py build/liveforge
           check recording-segments python3 tools/verify_av.py build/liveforge --directory build/recording-segments --segments
           check mezzanine python3 tools/verify_av.py build/liveforge --directory build/mezzanine-check --mezzanine
@@ -276,6 +278,9 @@ jobs:
       - name: Verify 1080p60 Program recording and video counters
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_av.py build/liveforge.exe --directory build/program-av-60 --video-rate 60
+      - name: Verify authenticated loopback controller requests
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 build/liveforge.exe --remote-control-test
       - name: Verify HLS input and reconnection while recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_network_input.py build/liveforge.exe build/hls-input-check --hls

@@ -1,5 +1,6 @@
 #include "production_checks.h"
 #include "core/studio.h"
+#include "remote_control.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
@@ -7,6 +8,10 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QTcpServer>
 #include <QThread>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
@@ -76,6 +81,62 @@ double peak(const std::vector<float> &v, int channel) {
     for (size_t i = 48000; i < v.size(); i += 2) p = std::max(p, double(std::abs(v[i + channel])));
     return p;
 }
+}
+
+bool verifyRemoteControls(Studio &studio)
+{
+    QTcpServer probe;
+    if (!probe.listen(QHostAddress::LocalHost))
+        return false;
+    const auto port = probe.serverPort();
+    probe.close();
+    RemoteControl service(studio);
+    if (const auto error = service.start(port, false, {}, {}); !error.isEmpty()) {
+        qWarning().noquote() << error;
+        return false;
+    }
+    QNetworkAccessManager client;
+    client.setProxy(QNetworkProxy::NoProxy);
+    const QUrl base(service.addresses().front());
+    const auto request = [&](const QByteArray &body, bool authorized, int expected,
+                             const char *field = nullptr, const QJsonValue &value = {}) {
+        QNetworkRequest message(base.resolved(QUrl(body.isEmpty() ? "v1/state" : "v1/action")));
+        message.setTransferTimeout(3000);
+        message.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+        if (authorized)
+            message.setRawHeader("Authorization", "Bearer " + service.token().toLatin1());
+        auto *reply = body.isEmpty() ? client.get(message) : client.post(message, body);
+        const bool finished = wait([&] { return reply->isFinished(); }, 4000);
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const auto response = QJsonDocument::fromJson(reply->readAll()).object();
+        reply->deleteLater();
+        if (!finished || status != expected || (field && response.value(QLatin1String(field)) != value)) {
+            qWarning() << "Remote control response" << status << "expected" << expected << "field" << field;
+            return false;
+        }
+        return true;
+    };
+    studio.select(0);
+    if (studio.program() != 0)
+        studio.take(0);
+    if (!wait([&] { return studio.program() == 0 && !studio.transitioning(); }, 3000))
+        return false;
+    if (!request({}, false, 401) || !request({}, true, 200, "program", 0)
+        || !request(R"({"action":"preview","id":"builtin:1"})", true, 200, "preview", 1)
+        || !request(R"({"action":"cut"})", true, 200)
+        || !wait([&] { return studio.program() == 1 && !studio.transitioning(); }, 3000)
+        || !request({}, true, 200, "program", 1)
+        || !request(R"({"action":"preview","id":"builtin:0"})", true, 200, "preview", 0)
+        || !request(R"({"action":"fade"})", true, 200)
+        || !wait([&] { return studio.program() == 0 && !studio.transitioning(); }, 3000)
+        || !request(R"({"action":"blackout","enabled":true})", true, 200, "blackedOut", true)
+        || !request(R"({"action":"blackout","enabled":false})", true, 200, "blackedOut", false))
+        return false;
+    service.setProperty("locked", true);
+    if (!request(R"({"action":"preview","id":"builtin:1"})", true, 409, "locked", true))
+        return false;
+    qInfo("PASS authenticated controller requests, Preview, Cut, Fade, blackout and operator lock");
+    return true;
 }
 
 bool verifyBaseProfile(Studio &studio, const QStringList &videos, const QStringList &pages,

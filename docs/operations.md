@@ -297,6 +297,22 @@ Current API: `GET /v1/state` and `POST /v1/action`, with `Authorization: Bearer 
 
 `GET /v1/state` exposes video tally as `videoTally`. Match its keys against the `slot` values in `inputs`. Each active entry provides independent `program` and `preview` booleans. An absent entry has both indicators off.
 
+### Stream Deck with Bitfocus Companion
+
+Run Companion on the LiveForge computer for loopback control. Start the service from **Tools → Remote control…** and copy the displayed address and access code. If Companion runs on another computer, start the LAN HTTPS service and use an address whose certificate Companion trusts.
+
+In Companion, add a **Generic: HTTP Requests** connection. Set the base URL to the displayed LiveForge address without the trailing slash. Add a POST action to a button's press step, set the URI to `/v1/action`, select `application/json`, and set the header field to `{"Authorization":"Bearer ACCESS_CODE"}` using your current access code. Repeat the header on each action. Refresh the code in Companion after restarting the LiveForge service. [Bitfocus HTTP connection](https://bitfocus.io/connections/generic-http)
+
+| Button | JSON body |
+| --- | --- |
+| Preview Black | `{"action":"preview","id":"builtin:1"}` |
+| Cut | `{"action":"cut"}` |
+| Fade | `{"action":"fade"}` |
+| Blackout on | `{"action":"blackout","enabled":true}` |
+| Blackout off | `{"action":"blackout","enabled":false}` |
+
+Use the same header with `GET /v1/state` to look up `inputs[].id` for project sources. During rehearsal, press **Preview Black** and verify Preview before pressing **Cut**. A `401` means the access code is missing or expired. A `409` means LiveForge rejected the action in its current state, for example when remote control is locked or a take is already underway.
+
 ## Installation
 
 Download assets from the selected release. Windows setup bundles Qt, GStreamer and Python. The installed Edge or Chrome browser supplies browser rendering. Development installers are unsigned. SPDX inventories identify the installer by SHA-256, record the source revision for CI builds and list dependencies with available third-party notices. [LiveForge releases](https://github.com/diegodella1/LiveForge/releases)
