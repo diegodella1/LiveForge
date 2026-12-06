@@ -176,7 +176,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         return false;
     }
     constexpr int productionCanvas = 0;
-    studio.select(productionCanvas);
+    studio.select(1);
     studio.take();
     QVariantList layers{QVariantMap{{"source", productionCanvas}, {"opacity", 0.0}}};
     const std::array tileSources{clips[0], clips[1], graphics[0], graphics[1],
@@ -191,6 +191,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         qWarning() << "Production could not assemble the eight-source canvas" << studio.notice();
         return false;
     }
+    studio.select(productionCanvas);
 
     // Four tiles occupy each diagonal quadrant of the 640 × 360 monitor.
     const std::array colors{QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue), QColor(Qt::yellow),
@@ -207,15 +208,16 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     std::array<int, 4> pageMarkerMax{-1, -1, -1, -1};
     std::array<int, 4> pageMarkerPositions{-1, -1, -1, -1};
     std::array<QElapsedTimer, 4> pageMotionAge;
-    QImage lastProgramFrame;
+    bool monitorProgram = false;
+    QImage lastMonitorFrame;
     int sampledFrames = 0;
     const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &image) {
-            if (!program || image.isNull() || (sampled.isValid() && !sampled.hasExpired(125)))
+            if (program != monitorProgram || image.isNull() || (sampled.isValid() && !sampled.hasExpired(125)))
                 return;
             sampled.start();
             ++sampledFrames;
-            lastProgramFrame = image;
+            lastMonitorFrame = image;
             for (size_t i = 0; i < graphics.size(); ++i) {
                 const auto page = studio.browserFrame(graphics[i]);
                 for (int x = 0; x < page.width(); ++x) {
@@ -298,9 +300,23 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             << "RTMP" << studio.streamState() << studio.rtmpDestinations().value(1).toMap().value("state").toString()
             << "SRT" << studio.srtState() << studio.notice();
     };
-    if (!wait([&] { return studio.program() == productionCanvas && pictureReady(); }, 35000)) {
-        logStatus("Production Program picture did not start");
-        lastProgramFrame.save(QFileInfo(recording).dir().filePath("production-program.png"));
+    const bool previewReady = wait([&] { return studio.preview() == productionCanvas && pictureReady(); }, 30000);
+    if (previewReady) {
+        logStatus("Production sources prewarmed in Preview");
+        visible.invalidate();
+        sampled.invalidate();
+        for (auto &timer : motion)
+            timer.invalidate();
+        markerPositions.fill(-1);
+        lastColors = {};
+        lastMonitorFrame = {};
+        sampledFrames = 0;
+        monitorProgram = true;
+        studio.take();
+    }
+    if (!previewReady || !wait([&] { return studio.program() == productionCanvas && pictureReady(); }, 18000)) {
+        logStatus(previewReady ? "Production Program picture did not start" : "Production Preview picture did not start");
+        lastMonitorFrame.save(QFileInfo(recording).dir().filePath(previewReady ? "production-program.png" : "production-preview.png"));
         for (const auto &source : studio.mediaInputs()) {
             const auto input = source.toMap();
             qInfo().noquote() << input.value("name").toString() << input.value("state").toString()
@@ -361,7 +377,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     }
     logStatus(completed ? "Production overlap completed" : "Production overlap interrupted");
     if (!completed)
-        lastProgramFrame.save(QFileInfo(recording).dir().filePath("production-program.png"));
+        lastMonitorFrame.save(QFileInfo(recording).dir().filePath("production-program.png"));
     QObject::disconnect(picture);
     studio.stopRtmpDestination(0);
     studio.stopRtmpDestination(1);

@@ -119,6 +119,7 @@ jobs:
             build/production-profile/*.log
             build/production-profile/*.json
             build/production-profile/production-program.png
+            build/production-profile/production-preview.png
       - name: Run scheduled Channel playout through restart and reconnect
         if: ${{ inputs.workload == 'channel' }}
         env:
