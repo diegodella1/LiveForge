@@ -253,7 +253,8 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           ffmpeg -v error -f lavfi -i smptebars=size=640x360 -frames:v 1 -threads 1 build/catalog-fixture.png
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --media-catalog-test build/catalog.lfproject --library-image build/catalog-fixture.png
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            build/liveforge.exe --media-catalog-test build/catalog.lfproject --library-image build/catalog-fixture.png
       - name: Verify independent Program recorders and sink failure isolation
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record

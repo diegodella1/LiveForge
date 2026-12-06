@@ -312,7 +312,10 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         lastMonitorFrame = {};
         sampledFrames = 0;
         monitorProgram = true;
+        QElapsedTimer takeTime;
+        takeTime.start();
         studio.take();
+        qInfo() << "Production Take returned in ms" << takeTime.elapsed();
     }
     if (!previewReady || !wait([&] { return studio.program() == productionCanvas && pictureReady(); }, 18000)) {
         logStatus(previewReady ? "Production Program picture did not start" : "Production Preview picture did not start");
