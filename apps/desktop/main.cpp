@@ -1743,7 +1743,8 @@ int main(int argc, char **argv)
     const QCommandLineOption streamStatusTest("stream-status-test", "Verify invalid and unreachable stream diagnostics.");
     const QCommandLineOption remoteControlTest("remote-control-test", "Verify authenticated loopback controller requests.");
     const QCommandLineOption videoDelayTest("video-delay-test", "Verify input video delay with a bank file and save its project.", "project");
-    parser.addOptions({inputCanvasTest, streamStatusTest, remoteControlTest, videoDelayTest});
+    const QCommandLineOption pdfInputTest("pdf-input-test", "Verify native PDF page changes and project restoration.", "directory");
+    parser.addOptions({inputCanvasTest, streamStatusTest, remoteControlTest, videoDelayTest, pdfInputTest});
     const QCommandLineOption inputTransportTest("input-transport-test", "Verify input transport, take restart and media lists.", "directory");
     parser.addOption(inputTransportTest);
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
@@ -1828,7 +1829,7 @@ int main(int argc, char **argv)
     std::optional<QTemporaryDir> fixtureSettings;
     const bool portabilityTest = parser.isSet(projectPortability) || parser.isSet(writePortableFixture);
     if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest
-        || parser.isSet(remoteControlTest) || parser.isSet(videoDelayTest)) {
+        || parser.isSet(remoteControlTest) || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -1881,6 +1882,8 @@ int main(int argc, char **argv)
         return started && verifyRemoteControls(studio) ? 0 : 1;
     if (parser.isSet(videoDelayTest))
         return started && verifyVideoDelay(studio, parser.value(bankFile), parser.value(videoDelayTest)) ? 0 : 1;
+    if (parser.isSet(pdfInputTest))
+        return started && verifyPdfInput(studio, parser.value(pdfInputTest)) ? 0 : 1;
     if (parser.isSet(catalogTest)) {
         const auto images = parser.values(libraryImage);
         if (images.size() != 1)

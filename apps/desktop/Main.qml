@@ -117,6 +117,10 @@ ApplicationWindow {
             actions.unshift({ label: "Interact with page…", enabled: input.loaded, run: () => {
                 browserPanel.slot = slot; browserPanel.open()
             }})
+        if (input && input.document)
+            actions.unshift({ label: "Document pages…", enabled: input.loaded, run: () => {
+                documentPanel.slot = slot; documentPanel.open()
+            }})
         return actions
     }
 
@@ -1902,6 +1906,11 @@ ApplicationWindow {
                         onTriggered: { inputBankFiles.kind = "Image"; inputBankFiles.open() }
                     }
                     InputChoice {
+                        text: "PDF document…"
+                        enabled: studio.pdfAvailable
+                        onTriggered: { inputBankFiles.kind = "PDF"; inputBankFiles.open() }
+                    }
+                    InputChoice {
                         text: "Network stream…"
                         onTriggered: {
                             networkAddressDialog.inputId = ""
@@ -2710,6 +2719,7 @@ ApplicationWindow {
         title: "Add " + kind.toLowerCase() + " input"
         fileMode: FileDialog.OpenFiles
         nameFilters: kind === "Image" ? ["Images (*.png *.jpg *.jpeg *.webp *.bmp)"] :
+                     kind === "PDF" ? ["PDF documents (*.pdf)"] :
                      kind === "HTML" ? ["HTML documents (*.html *.htm)"] :
                      kind === "Audio" ? ["Audio (*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.opus *.aiff *.wma)", "All files (*)"] :
                      window.videoFileFilters
@@ -2769,6 +2779,12 @@ ApplicationWindow {
             }
             ActionButton {
                 Layout.fillWidth: true
+                text: "PDF document…"
+                enabled: studio.pdfAvailable
+                onClicked: changeSourceDialog.chooseFile("PDF")
+            }
+            ActionButton {
+                Layout.fillWidth: true
                 text: "Web page…"
                 enabled: studio.htmlAvailable
                 onClicked: {
@@ -2805,6 +2821,7 @@ ApplicationWindow {
         title: "Choose replacement " + kind.toLowerCase()
         nameFilters: kind === "HTML" ? ["HTML documents (*.html *.htm)"] :
                      kind === "Image" ? ["Images (*.png *.jpg *.jpeg *.webp *.bmp)"] :
+                     kind === "PDF" ? ["PDF documents (*.pdf)"] :
                                         window.videoFileFilters
         onAccepted: studio.changeMediaSource(inputId, selectedFile)
     }
@@ -4879,6 +4896,47 @@ ApplicationWindow {
                     }
                     color: framingPanel.delayInfo.memoryLimited ? window.red : window.dim
                 }
+            }
+        }
+    }
+
+    ToolPanel {
+        id: documentPanel
+        objectName: "liveforgeDocumentPages"
+        title: "Document pages"
+        width: 560
+        property int slot: -1
+        readonly property var input: studio.mediaInputs.find(entry => entry.slot === slot && entry.document)
+        panelContent: ColumnLayout {
+            VideoMonitor {
+                id: documentPicture; thumbnail: true
+                Layout.fillWidth: true; Layout.preferredHeight: 280
+                Timer { interval: 150; running: documentPanel.visible; repeat: true; onTriggered: documentPicture.refreshThumbnail(documentPanel.slot) }
+            }
+            RowLayout {
+                enabled: documentPanel.input?.documentPages > 0 && !documentPanel.input?.documentRendering
+                ActionButton {
+                    text: "Previous"
+                    enabled: documentPanel.input?.documentPage > 0
+                    onClicked: studio.selectDocumentPage(documentPanel.slot, documentPanel.input.documentPage - 1)
+                }
+                SpinBox {
+                    from: 1; to: Math.max(1, documentPanel.input?.documentPages || 0); editable: true
+                    value: (documentPanel.input?.documentPage || 0) + 1
+                    Accessible.name: "Document page"
+                    onValueModified: studio.selectDocumentPage(documentPanel.slot, value - 1)
+                }
+                Label { text: "of " + (documentPanel.input?.documentPages || 0) }
+                ActionButton {
+                    text: "Next"
+                    enabled: (documentPanel.input?.documentPage || 0) + 1 < (documentPanel.input?.documentPages || 0)
+                    onClicked: studio.selectDocumentPage(documentPanel.slot, documentPanel.input.documentPage + 1)
+                }
+            }
+            Label {
+                Layout.fillWidth: true; wrapMode: Text.Wrap
+                text: documentPanel.input?.error || (documentPanel.input?.documentRendering ? "Rendering page…" : (documentPanel.input?.name || "Source unavailable"))
+                color: documentPanel.input?.error ? window.red : window.dim
             }
         }
     }

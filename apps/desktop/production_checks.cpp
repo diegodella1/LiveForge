@@ -11,6 +11,9 @@
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
+#include <QPageSize>
+#include <QPainter>
+#include <QPdfWriter>
 #include <QTcpServer>
 #include <QThread>
 #include <gst/app/gstappsink.h>
@@ -234,6 +237,61 @@ bool verifyVideoDelay(Studio &studio, const QString &media, const QString &proje
         return false;
     }
     qInfo("PASS delayed pixels and timestamps, seek and project restoration");
+    return true;
+}
+
+bool verifyPdfInput(Studio &studio, const QString &directory)
+{
+    if (!studio.pdfAvailable() || !QDir().mkpath(directory))
+        return false;
+    const QDir result(directory);
+    const auto file = result.absoluteFilePath("slides.pdf");
+    {
+        QPdfWriter writer(file);
+        writer.setPageSize(QPageSize(QSizeF(160, 90), QPageSize::Millimeter));
+        writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout::Millimeter);
+        QPainter painter(&writer);
+        if (!painter.isActive())
+            return false;
+        painter.fillRect(painter.viewport(), Qt::red);
+        if (!writer.newPage())
+            return false;
+        painter.fillRect(painter.viewport(), Qt::blue);
+    }
+    const int slot = studio.addMediaInput(QUrl::fromLocalFile(file));
+    if (slot < 0)
+        return false;
+    const auto pageVisible = [&](int index, QColor expected) {
+        const auto sources = studio.mediaInputs();
+        if (sources.size() != 1)
+            return false;
+        const auto source = sources.constFirst().toMap();
+        if (source.value("documentPages").toInt() != 2 || source.value("documentPage").toInt() != index)
+            return false;
+        const auto image = studio.inputThumbnail(slot);
+        if (image.isNull())
+            return false;
+        const auto pixel = image.pixelColor(image.width() / 2, image.height() / 2);
+        return std::abs(expected.red() - pixel.red()) < 30 && std::abs(expected.blue() - pixel.blue()) < 30 && pixel.green() < 30;
+    };
+    if (!wait([&] { return pageVisible(0, Qt::red); }, 6000)) {
+        qWarning().noquote() << "The first PDF page did not reach the input" << studio.mediaInputs() << studio.notice();
+        return false;
+    }
+    studio.selectDocumentPage(slot, 1);
+    if (!wait([&] { return pageVisible(1, Qt::blue); }, 6000)) {
+        qWarning().noquote() << "The next PDF page did not reach the input" << studio.mediaInputs() << studio.notice();
+        return false;
+    }
+    const auto project = QUrl::fromLocalFile(result.absoluteFilePath("slides.lfproject"));
+    studio.saveProject(project);
+    studio.selectDocumentPage(slot, 0);
+    if (!wait([&] { return pageVisible(0, Qt::red); }, 6000))
+        return false;
+    studio.openProject(project);
+    if (!wait([&] { return pageVisible(1, Qt::blue); }, 6000))
+        return false;
+    qInfo("PASS native PDF page change and project restoration");
     return true;
 }
 

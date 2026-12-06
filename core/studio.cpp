@@ -76,6 +76,7 @@ constexpr int auxiliaryBusesProjectVersion = 13;
 constexpr int auxiliaryRoutesProjectVersion = 14;
 constexpr int busChannelMatrixProjectVersion = 15;
 constexpr int videoDelayProjectVersion = 16;
+constexpr int documentProjectVersion = 17;
 constexpr int lumaKeyMode = 3;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
@@ -4638,6 +4639,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     }
     QJsonArray inputs;
     bool inputDelayUsed = false;
+    bool documentsUsed = false;
     for (const auto &input : mediaInputs_) {
         const auto address = mediaUrl(*input);
         QJsonObject entry{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
@@ -4658,6 +4660,10 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         if (input->videoDelayMs > 0) {
             entry.insert("videoDelayMs", input->videoDelayMs);
             inputDelayUsed = true;
+        }
+        if (input->image && isPdfFile(input->path)) {
+            entry.insert("documentPage", input->documentPage);
+            documentsUsed = true;
         }
         if (!input->files.isEmpty()) {
             QJsonArray files;
@@ -4740,6 +4746,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (independentAuxiliaryRoutes) projectVersion = auxiliaryRoutesProjectVersion;
     if (customBusChannelMatrices) projectVersion = busChannelMatrixProjectVersion;
     if (inputDelayUsed) projectVersion = videoDelayProjectVersion;
+    if (documentsUsed) projectVersion = documentProjectVersion;
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
@@ -5013,7 +5020,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > videoDelayProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > documentProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -5170,6 +5177,13 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         if (!screen)
             input->path = capture || network || (input->web && isRemotePage(QUrl(path))) ? path : projectFolder.absoluteFilePath(path);
         input->image = kind.isUndefined() ? isImageFile(path) : kind.toString() == "image";
+        if (const auto value = item.value("documentPage"); !value.isUndefined()) {
+            input->documentPage = value.toInt(-1);
+            if (projectVersion < documentProjectVersion || !input->image || !isPdfFile(path) || input->documentPage < 0) {
+                report(tr("Invalid PDF page for input %1.").arg(name));
+                return false;
+            }
+        }
         if (const auto value = item.value("videoDelayMs"); !value.isUndefined()) {
             input->videoDelayMs = value.toInt(-1);
             if (projectVersion < videoDelayProjectVersion || !input->canDelayVideo() || input->videoDelayMs < 0
@@ -5886,6 +5900,9 @@ QVariantList Studio::runtimeChecks() const
     checks.append(QVariantMap{{"id", "browser"}, {"name", tr("Browser sources")}, {"available", browser},
                               {"required", false}, {"detail", browser ? tr("Browser worker detected")
                                                                     : tr("Browser worker dependencies unavailable")}});
+    const bool pdf = pdfAvailable();
+    checks.append(QVariantMap{{"id", "pdf"}, {"name", tr("PDF sources")}, {"available", pdf},
+                              {"required", false}, {"detail", pdf ? tr("Qt PDF is available") : tr("Requires a build with Qt PDF")}});
     return checks;
 }
 

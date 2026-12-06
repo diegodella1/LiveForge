@@ -9,6 +9,11 @@
 #include <QImageReader>
 #include <QPainter>
 #include <QUuid>
+#if defined(LIVEFORGE_QT_PDF)
+#include <QPdfDocument>
+#include <QThreadPool>
+#include <QtConcurrentRun>
+#endif
 #if defined(Q_OS_LINUX)
 #include <QDBusConnection>
 #elif defined(Q_OS_WIN)
@@ -115,7 +120,21 @@ bool Studio::isImageFile(const QString &path)
 {
     const auto suffix = QFileInfo(path).suffix().toLower();
     return suffix == "png" || suffix == "jpg" || suffix == "jpeg"
-        || suffix == "webp" || suffix == "bmp";
+        || suffix == "webp" || suffix == "bmp" || isPdfFile(path);
+}
+
+bool Studio::isPdfFile(const QString &path)
+{
+    return QFileInfo(path).suffix().compare(QStringLiteral("pdf"), Qt::CaseInsensitive) == 0;
+}
+
+bool Studio::pdfAvailable() const
+{
+#if defined(LIVEFORGE_QT_PDF)
+    return true;
+#else
+    return false;
+#endif
 }
 
 bool Studio::isHtmlFile(const QString &path)
@@ -366,6 +385,9 @@ QVariantList Studio::mediaInputsMatching(const QString &query) const
                                   {"receivedNetworkAudio", input->receivedNetworkAudio.load(std::memory_order_acquire)},
                                   {"audioOnly", input->audioOnly}, {"audioCapture", !input->audioDevice.isEmpty()},
                                   {"sequenceKind", input->sequenceKind},
+                                  {"document", input->image && isPdfFile(input->path)},
+                                  {"documentPage", input->documentPage}, {"documentPages", input->documentPages},
+                                  {"documentRendering", bool(input->documentRender)},
                                   {"loaded", input->loaded},
                                   {"available", input->bin && input->decoder
                                        && (!input->network || input->state == tr("Receiving"))}});
@@ -548,6 +570,8 @@ bool Studio::attachMediaInput(MediaInput &input)
 void Studio::openMediaInput(MediaInput &input)
 {
     resetInputVideoDelay(input);
+    input.documentRender.reset();
+    input.documentPages = 0;
     input.slideTimer.invalidate();
     input.browser.reset();
     closeDecoder(input.browserAudio);
@@ -744,16 +768,53 @@ void Studio::watchMediaPicture(MediaInput &input)
 
 void Studio::openImageInput(MediaInput &input)
 {
+    input.state = tr("Error");
+    if (isPdfFile(input.path)) {
+#if defined(LIVEFORGE_QT_PDF)
+        if (startStillDecoder(input, true))
+            renderDocumentPage(input, input.documentPage);
+#else
+        input.loadError = tr("PDF sources require a LiveForge build with Qt PDF.");
+#endif
+        return;
+    }
     QImageReader reader(input.path);
     reader.setAutoTransform(true);
     const auto image = reader.read();
-    input.state = tr("Error");
-    if (image.isNull())
-        return;
+    if (!image.isNull() && startStillDecoder(input, false) && !publishStill(input, image, true)) {
+        closeDecoder(input.decoder);
+        input.state = tr("Error");
+    }
+}
 
+bool Studio::startStillDecoder(MediaInput &input, bool replaceable)
+{
+    const auto graph = QStringLiteral(
+        "appsrc name=still format=time caps=video/x-raw,format=BGRA,width=1920,height=1080,framerate=0/1,pixel-aspect-ratio=1/1 "
+        "! imagefreeze is-live=true allow-replace=%3 ! %1 ! intervideosink name=picture channel=%2"
+    ).arg(LiveForgeMedia::alphaVideoCaps(videoRate_), channel(input.channelToken, 'v'),
+          replaceable ? QStringLiteral("true") : QStringLiteral("false"));
+    GError *error = nullptr;
+    input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);
+    if (error || !input.decoder) {
+        g_clear_error(&error);
+        closeDecoder(input.decoder);
+        return false;
+    }
+    watchMediaPicture(input);
+    if (gst_element_set_state(input.decoder, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        closeDecoder(input.decoder);
+        return false;
+    }
+    input.state = tr("Loading");
+    return true;
+}
+
+bool Studio::publishStill(MediaInput &input, const QImage &image, bool complete)
+{
     QImage canvas(1920, 1080, QImage::Format_ARGB32);
-    if (canvas.isNull())
-        return;
+    if (image.isNull() || canvas.isNull() || !input.decoder)
+        return false;
     canvas.fill(Qt::transparent);
     const auto size = image.size().scaled(canvas.size(), Qt::KeepAspectRatio);
     const QPoint center((canvas.width() - size.width()) / 2, (canvas.height() - size.height()) / 2);
@@ -762,35 +823,71 @@ void Studio::openImageInput(MediaInput &input)
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
         painter.drawImage(QRect(center, size), image);
     }
-    const auto graph = QStringLiteral(
-        "appsrc name=still format=time caps=video/x-raw,format=BGRA,width=1920,height=1080,framerate=0/1,pixel-aspect-ratio=1/1 "
-        "! imagefreeze is-live=true ! %1 ! intervideosink name=picture channel=%2"
-    ).arg(LiveForgeMedia::alphaVideoCaps(videoRate_), channel(input.channelToken, 'v'));
-    GError *error = nullptr;
-    input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);
-    if (error || !input.decoder) {
-        g_clear_error(&error);
-        closeDecoder(input.decoder);
-        return;
-    }
     auto *buffer = gst_buffer_new_allocate(nullptr, canvas.sizeInBytes(), nullptr);
-    if (!buffer) {
-        closeDecoder(input.decoder);
-        return;
-    }
+    if (!buffer)
+        return false;
     gst_buffer_fill(buffer, 0, canvas.constBits(), canvas.sizeInBytes());
     GST_BUFFER_PTS(buffer) = 0;
     GST_BUFFER_DURATION(buffer) = GST_SECOND / videoRate_;
     auto *source = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(input.decoder), "still"));
-    gst_app_src_push_buffer(source, buffer);
-    gst_app_src_end_of_stream(source);
+    const auto flow = gst_app_src_push_buffer(source, buffer);
+    if (complete)
+        gst_app_src_end_of_stream(source);
     gst_object_unref(source);
-    watchMediaPicture(input);
-    if (gst_element_set_state(input.decoder, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
-        closeDecoder(input.decoder);
+    return flow == GST_FLOW_OK;
+}
+
+void Studio::selectDocumentPage(int slot, int page)
+{
+    auto *input = mediaInput(slot);
+    if (!input || !input->loaded || input->replacement || !input->decoder || input->documentRender
+        || page < 0 || page >= input->documentPages || page == input->documentPage)
         return;
-    }
-    input.state = tr("Loading");
+    renderDocumentPage(*input, page);
+}
+
+void Studio::renderDocumentPage(MediaInput &input, int page)
+{
+#if defined(LIVEFORGE_QT_PDF)
+    input.documentRender = std::make_unique<QFutureWatcher<RenderedDocumentPage>>();
+    auto *watcher = input.documentRender.get();
+    connect(watcher, &QFutureWatcher<RenderedDocumentPage>::finished, this, [this, &input, watcher, page] {
+        const auto result = watcher->result();
+        input.documentRender.release()->deleteLater();
+        if (publishStill(input, result.image, false)) {
+            input.documentPage = std::clamp(page, 0, result.pages - 1);
+            input.documentPages = result.pages;
+            input.loadError.clear();
+            input.state = tr("Ready");
+        } else {
+            input.loadError = tr("The PDF page could not be opened. Check that the file is readable and unlocked.");
+            if (!input.documentPages) {
+                closeDecoder(input.decoder);
+                input.state = tr("Error");
+            }
+            report(input.loadError);
+        }
+        emit mediaInputsChanged();
+    });
+    static QThreadPool renderer;
+    renderer.setMaxThreadCount(1);
+    watcher->setFuture(QtConcurrent::run(&renderer, [path = input.path, page] {
+        QPdfDocument document(nullptr);
+        if (document.load(path) != QPdfDocument::Error::None || document.pageCount() <= 0)
+            return RenderedDocumentPage{};
+        const int index = std::clamp(page, 0, document.pageCount() - 1);
+        auto points = document.pagePointSize(index);
+        if (!std::isfinite(points.width()) || !std::isfinite(points.height()) || points.isEmpty())
+            return RenderedDocumentPage{};
+        points.scale(QSizeF(1920, 1080), Qt::KeepAspectRatio);
+        const QSize pixels(std::max(1, qRound(points.width())), std::max(1, qRound(points.height())));
+        return RenderedDocumentPage{document.render(index, pixels), document.pageCount()};
+    }));
+    emit mediaInputsChanged();
+#else
+    Q_UNUSED(input);
+    Q_UNUSED(page);
+#endif
 }
 
 void Studio::openWebInput(MediaInput &input)
@@ -880,6 +977,8 @@ void Studio::openWebInput(MediaInput &input)
 
 void Studio::detachMediaInput(MediaInput &input)
 {
+    input.documentRender.reset();
+    input.documentPages = 0;
     if (input.replacement) {
         detachMediaInput(*input.replacement);
         input.replacement.reset();
@@ -1210,6 +1309,7 @@ int Studio::duplicateMediaInput(int slot)
         copy->audioOnly = input->audioOnly;
         copy->loop = input->loop;
         copy->videoDelayMs = input->videoDelayMs;
+        copy->documentPage = input->documentPage;
         copy->files = input->files;
         copy->imageSeconds = input->imageSeconds;
         copy->sequenceKind = input->sequenceKind;
@@ -1256,6 +1356,7 @@ void Studio::relinkMediaInput(int slot, const QUrl &url)
         }
     }
     input->path = remote ? QString::fromUtf8(url.toEncoded()) : file.absoluteFilePath();
+    input->documentPage = 0;
     report({});
     if (input->loaded) {
         openMediaInput(*input);

@@ -52,6 +52,7 @@ class Studio final : public QObject {
     Q_PROPERTY(bool hasProject READ hasProject NOTIFY projectChanged)
     Q_PROPERTY(bool recoveryAvailable READ recoveryAvailable NOTIFY recoveryChanged)
     Q_PROPERTY(bool htmlAvailable READ htmlAvailable CONSTANT)
+    Q_PROPERTY(bool pdfAvailable READ pdfAvailable CONSTANT)
     Q_PROPERTY(bool screenCaptureAvailable READ screenCaptureAvailable CONSTANT)
     Q_PROPERTY(int fadeMilliseconds READ fadeMilliseconds NOTIFY statusChanged)
     Q_PROPERTY(QString transitionStyle READ transitionStyle WRITE setTransitionStyle NOTIFY statusChanged)
@@ -189,6 +190,7 @@ public:
     QVariantList nestedSceneSources() const;
     bool transitioning() const { return fade_.isValid() || manualFade_; }
     bool htmlAvailable() const;
+    bool pdfAvailable() const;
     int fadeMilliseconds() const { return configuredFadeMilliseconds_; }
     bool blackoutAudio() const { return blackoutAudio_; }
     bool blackedOut() const { return blackedOut_; }
@@ -313,6 +315,7 @@ public:
     Q_INVOKABLE void relinkMediaInput(int slot, const QUrl &url);
     Q_INVOKABLE bool changeMediaSource(const QString &id, const QUrl &url);
     Q_INVOKABLE void renameMediaInput(int slot, const QString &name);
+    Q_INVOKABLE void selectDocumentPage(int slot, int page);
     Q_INVOKABLE void moveMediaInput(int slot, int steps);
     Q_INVOKABLE void removeMediaInput(int slot);
     Q_INVOKABLE void playMediaInput(int slot, bool play);
@@ -739,6 +742,11 @@ private:
     void closeBusDeviceRoutes();
     void pollBusDeviceRoutes();
 
+    struct RenderedDocumentPage {
+        QImage image;
+        int pages = 0;
+    };
+
     struct MediaInput {
         int slot = -1;
         QString id;
@@ -751,6 +759,9 @@ private:
         std::atomic<GstClockTime> lastNetworkPicture{0};
         std::atomic_bool receivedNetworkAudio{false};
         bool image = false;
+        int documentPage = 0;
+        int documentPages = 0;
+        std::unique_ptr<QFutureWatcher<RenderedDocumentPage>> documentRender;
         bool audioOnly = false;
         QString audioDevice;
         QImage browserFrame;
@@ -824,6 +835,7 @@ private:
     static bool validMediaSlot(int slot);
     int nextMediaSlot() const;
     static bool isImageFile(const QString &path);
+    static bool isPdfFile(const QString &path);
     static bool isHtmlFile(const QString &path);
     static bool isRemotePage(const QUrl &url);
     static bool isNetworkStream(const QUrl &url);
@@ -840,6 +852,9 @@ private:
     void openMediaInput(MediaInput &input);
     void resetInputVideoDelay(MediaInput &input);
     void openImageInput(MediaInput &input);
+    bool startStillDecoder(MediaInput &input, bool replaceable);
+    bool publishStill(MediaInput &input, const QImage &image, bool complete);
+    void renderDocumentPage(MediaInput &input, int page);
     void openWebInput(MediaInput &input);
     bool openScreenDecoder(MediaInput &input, const QString &source);
     void startScreenDecoder(MediaInput &input);
