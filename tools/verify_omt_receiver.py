@@ -63,6 +63,8 @@ def verify_studio(sender, receiver, binary, directory):
     recording = directory / "program.mkv"
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QT_FORCE_STDERR_LOGGING="1")
     env["PATH"] = str(Path(receiver).parent) + os.pathsep + env["PATH"]
+    if sys.platform.startswith("linux"):
+        env.pop("LD_LIBRARY_PATH", None)
     with (
         log.open("wb") as output,
         subprocess.Popen([sender, "--send-fixture", "magenta"]) as first,

@@ -312,12 +312,23 @@ jobs:
             cp libomt/libomt.h build/omt-sdk/
             cmake -S LiveForge -B build/studio -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIVEFORGE_OMT_SDK_DIR="$PWD/build/omt-sdk"
             cmake --build build/studio
-            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
-              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/studio/liveforge-omt-receive
-            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
-              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/studio/liveforge-omt-receive \
+            mkdir -p build/omt-receiver
+            cp build/studio/liveforge-omt-receive build/omt-sdk/libomt.so build/omt-sdk/libvmx.so build/omt-receiver/
+            cp libomt/LICENSE.txt build/omt-receiver/LICENSE-libomt.txt
+            cp libomtnet/LICENSE.txt build/omt-receiver/LICENSE-libomtnet.txt
+            cp libvmx/LICENSE.txt build/omt-receiver/LICENSE-libvmx.txt
+            (cd build/omt-receiver && sha256sum liveforge-omt-receive libomt.so libvmx.so LICENSE-*.txt > SHA256SUMS)
+            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-receiver" \
+              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/omt-receiver/liveforge-omt-receive
+            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-receiver" \
+              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/omt-receiver/liveforge-omt-receive \
               build/studio/liveforge build/omt-studio
           } 2>&1 | tee build/omt-sdk.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omt-receiver-ubuntu-x64
+          path: build/omt-receiver/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
@@ -366,12 +377,27 @@ jobs:
             PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
               timeout 25s build/omt-sdk/verify-omt.exe
             cmake --preset release "-DLIVEFORGE_OMT_SDK_DIR=$(cygpath -m "$sdk")" && cmake --build --preset release
-            PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
-              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/liveforge-omt-receive.exe
-            PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
-              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/liveforge-omt-receive.exe \
+            mkdir -p build/omt-receiver
+            cp build/liveforge-omt-receive.exe "$sdk/libomt.dll" "$sdk/libvmx.dll" build/omt-receiver/
+            unzip -p "$archive" LICENSE.txt > build/omt-receiver/LICENSE-libomtnet.txt
+            curl --fail --silent --show-error --location --retry 2 --max-time 20 \
+              https://raw.githubusercontent.com/openmediatransport/libomt/bb4b67be8e5964f1017592b9fc5406495e704e5d/LICENSE.txt \
+              -o build/omt-receiver/LICENSE-libomt.txt
+            curl --fail --silent --show-error --location --retry 2 --max-time 20 \
+              https://raw.githubusercontent.com/openmediatransport/libvmx/31724bb96530325a989bc157c8e07538d6f1c4db/LICENSE.txt \
+              -o build/omt-receiver/LICENSE-libvmx.txt
+            (cd build/omt-receiver && sha256sum liveforge-omt-receive.exe libomt.dll libvmx.dll LICENSE-*.txt > SHA256SUMS)
+            PATH="$PWD/build/omt-receiver:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
+              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/omt-receiver/liveforge-omt-receive.exe
+            PATH="$PWD/build/omt-receiver:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
+              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/omt-receiver/liveforge-omt-receive.exe \
               build/liveforge.exe build/omt-studio
           } 2>&1 | tee build/omt-sdk.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omt-receiver-windows-x64
+          path: build/omt-receiver/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:

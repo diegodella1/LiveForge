@@ -2,6 +2,8 @@
 #include "workers/omt/frame.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QtEndian>
@@ -30,6 +32,7 @@ bool OmtReceiver::available()
 
 void OmtReceiver::start(const QUrl &address, GstElement *decoder)
 {
+    const auto executable = receiverPath();
     decoder_ = decoder;
     process_ = new QProcess(QCoreApplication::instance());
     const auto system = QProcessEnvironment::systemEnvironment();
@@ -40,6 +43,13 @@ void OmtReceiver::start(const QUrl &address, GstElement *decoder)
         if (system.contains(QString::fromLatin1(key)))
             environment.insert(QString::fromLatin1(key), system.value(QString::fromLatin1(key)));
     }
+#if defined(Q_OS_LINUX)
+    auto libraryPath = QFileInfo(executable).absolutePath();
+    const auto additionalLibraries = system.value(QStringLiteral("LD_LIBRARY_PATH"));
+    if (!additionalLibraries.isEmpty())
+        libraryPath += QDir::listSeparator() + additionalLibraries;
+    environment.insert(QStringLiteral("LD_LIBRARY_PATH"), libraryPath);
+#endif
     process_->setProcessEnvironment(environment);
     connect(process_, &QProcess::readyReadStandardOutput, this, &OmtReceiver::readFrames);
     connect(process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -50,7 +60,7 @@ void OmtReceiver::start(const QUrl &address, GstElement *decoder)
         const auto detail = QString::fromUtf8(process_->readAllStandardError().trimmed().left(300));
         fail(detail.isEmpty() ? tr("The OMT receiver stopped.") : detail);
     });
-    process_->start(receiverPath(), {QString::fromUtf8(address.toEncoded())});
+    process_->start(executable, {QString::fromUtf8(address.toEncoded())});
     if (process_)
         process_->closeWriteChannel();
 }
