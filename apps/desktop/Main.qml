@@ -4115,6 +4115,8 @@ ApplicationWindow {
             rehearsalStarts.currentIndex = Math.max(0, starts.findIndex(entry => entry.id === id))
             updateScheduleActions()
             open()
+            rehearsalStarts.positionViewAtIndex(rehearsalStarts.currentIndex, ListView.Contain)
+            rehearsalStarts.forceActiveFocus()
         }
         panelContent: ColumnLayout {
             ListView {
@@ -4144,6 +4146,13 @@ ApplicationWindow {
                 text: rehearsalDialog.selectedStart
                     ? "UTC " + rehearsalDialog.selectedStart.utc + " · Late window " + rehearsalDialog.selectedStart.grace + " s"
                     : ""
+                color: window.dim
+                wrapMode: Text.WordWrap
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: rehearsalDialog.scheduled && studio.rundownArmed && studio.rundownSaved && !studio.rundownHeld
+                text: "The armed schedule continues during rehearsal."
                 color: window.dim
                 wrapMode: Text.WordWrap
             }
