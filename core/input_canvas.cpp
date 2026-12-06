@@ -4,7 +4,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <gst/app/gstappsink.h>
-#include <gst/base/gstaggregator.h>
 #include <gst/video/video.h>
 #include <algorithm>
 #include <cmath>
@@ -222,15 +221,6 @@ void Studio::applyInputCanvas(int slot) {
         }
     }
     auto *mixer = find(canvas, "mixer");
-    if (newCanvas) {
-        const auto now = gst_element_get_current_running_time(pipeline_);
-        if (GST_CLOCK_TIME_IS_VALID(now)) {
-            const auto frame = gst_util_uint64_scale(now, videoRate_, GST_SECOND);
-            const auto start = gst_util_uint64_scale(frame, GST_SECOND, videoRate_);
-            g_object_set(mixer, "start-time-selection", GST_AGGREGATOR_START_TIME_SELECTION_SET,
-                         "start-time", start, nullptr);
-        }
-    }
     for (int i = 0; i < layers.size(); ++i) {
         const auto v = layers[i].toMap();
         const double scale = v.value("scale", 100).toDouble() / 100;
