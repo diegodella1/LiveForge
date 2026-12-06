@@ -4,7 +4,7 @@ El plan partió de `f74b71b` y se trabaja en `codex/liveforge-m6-validation`. El
 
 ## Punto de reanudación
 
-`1309259` pasó las suites de Ubuntu y Windows y las verificaciones de ambos instaladores. `ecccaa9` incorpora el ajuste de reloj de Program y el chequeo de pérdida de cuadros durante una pausa controlada. En esa revisión pasaron la suite, la instalación y la actualización de Ubuntu. Windows registró una falla en la prueba de ISO. Sigue en marcha el banco de 30 minutos. [Instaladores de `1309259`](https://github.com/diegodella1/LiveForge/actions/runs/47592750388) [CI de `ecccaa9`](https://github.com/diegodella1/LiveForge/actions/runs/47594014457) [Banco de 30 minutos](https://github.com/diegodella1/LiveForge/actions/runs/47594031260)
+`1309259` pasó las suites de Ubuntu y Windows y las verificaciones de ambos instaladores. En `ecccaa9` pasaron la suite, la instalación y la actualización de Ubuntu con el ajuste de reloj de Program. La prueba de ISO de Windows pasó en `ef957be`, con el ajuste de reloj de Clip y la muestra de color fuera del destello. Sigue en marcha el banco de 30 minutos. [Instaladores de `1309259`](https://github.com/diegodella1/LiveForge/actions/runs/47592750388) [Ubuntu con ajuste de Program](https://github.com/diegodella1/LiveForge/actions/runs/47594014457) [ISO en Windows](https://github.com/diegodella1/LiveForge/actions/runs/47594982272/job/145909748687) [Banco de 30 minutos](https://github.com/diegodella1/LiveForge/actions/runs/47594031260)
 
 Queda comparar los bancos de dos horas de la revisión anterior y del ajuste de ISO. La trazabilidad de los cortes de audio en Windows y la negociación de Multiview quedan abiertas hasta repetir sus pruebas con estabilidad. [Banco anterior](https://github.com/diegodella1/LiveForge/actions/runs/47583957247) [Banco con ajuste de ISO](https://github.com/diegodella1/LiveForge/actions/runs/47589631763)
 
@@ -74,7 +74,7 @@ La prueba aislada de ISO volvió a pasar en Omarchy tras extender la corrección
 
 La suite local de playlist pasó orden, repetición, fallback, edición, avance y el recorte con audio. Falló en la duración del recorte sin audio. En tres repeticiones aisladas, el binario anterior mantuvo la placa roja de 2,4 a 3,0 s frente a los 2,43 s del recorte. Las tres del binario actual duraron de 2,3 a 2,7 s. La suite completa de playlist sigue pendiente. Los archivos de comparación están en `build/local/m6-clip-clock-trim-comparison/`.
 
-`COMP-007` incorpora waveform de luma y vectorscopio al panel de video con histograma. Las tres vistas mostraron las trazas esperadas con barras de color en Preview en Omarchy. La comparación con Program y la validación en los escritorios de referencia siguen abiertas. [Registro de scopes](validation.md#video-scopes)
+`COMP-007` incorpora waveform de luma y vectorscopio al panel de video con histograma. En Omarchy, las tres vistas mostraron barras de color en Preview y la señal negra en Program. Falta la validación en los escritorios de referencia. [Registro de scopes](validation.md#video-scopes)
 
 La reapertura del proyecto en Ubuntu reprodujo la negociación de video intermitente. En una de tres repeticiones falló el fundido después de perder la negociación del carril de Clip inactivo. El código de encuadre ahora omite escrituras de recorte con los mismos valores. La calificación de Multiview sigue abierta. Los logs de la reproducción están en `build/local/m6-multiview-ubuntu-baseline/`.
 

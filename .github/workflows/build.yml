@@ -72,6 +72,8 @@ jobs:
             check "scope-$scope" env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
               build/liveforge --show-video-scope "$scope" --ui-snapshot "build/scope-$scope.png"
           done
+          check scope-program env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            build/liveforge --show-video-scope waveform --scope-program --ui-snapshot build/scope-program.png
           check transition python3 tools/verify_stinger.py build/liveforge build/transition-check --trace-hang
           check guest-returns python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
           check overlay python3 tools/verify_overlays.py build/liveforge build/overlay-check
@@ -246,6 +248,7 @@ jobs:
           for scope in histogram waveform vectorscope; do
             build/liveforge.exe --show-video-scope "$scope" --ui-snapshot "build/scope-$scope.png" || exit 1
           done
+          build/liveforge.exe --show-video-scope waveform --scope-program --ui-snapshot build/scope-program.png
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

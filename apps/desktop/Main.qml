@@ -4267,6 +4267,7 @@ ApplicationWindow {
         id: lumaScope
         objectName: "liveforgeLumaScope"
         property alias scopeIndex: scopeMode.currentIndex
+        property alias sourceIndex: scopeSource.currentIndex
         width: Math.min(535, window.width - 40)
         title: "Video scopes"
         panelContent: ColumnLayout {

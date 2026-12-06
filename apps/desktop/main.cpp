@@ -55,7 +55,7 @@ public:
 
 class VideoMonitor : public QQuickPaintedItem {
     Q_OBJECT
-    Q_PROPERTY(bool program MEMBER program_)
+    Q_PROPERTY(bool program READ program WRITE setProgram NOTIFY programChanged)
     Q_PROPERTY(bool fullResolution MEMBER fullResolution_)
     Q_PROPERTY(bool thumbnail MEMBER thumbnail_)
     Q_PROPERTY(Scope scope READ scope WRITE setScope NOTIFY scopeChanged)
@@ -66,18 +66,26 @@ public:
     explicit VideoMonitor(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent) {}
 
     bool hasPicture() const { return !image_.isNull(); }
+    bool program() const { return program_; }
     Scope scope() const { return scope_; }
+
+    void setProgram(bool program)
+    {
+        if (program_ == program)
+            return;
+        program_ = program;
+        if (scope_ != Picture)
+            resetScope();
+        emit programChanged();
+    }
 
     void setScope(Scope scope)
     {
         if (scope_ == scope)
             return;
         scope_ = scope;
-        scopeSample_.invalidate();
-        histogramBins_.fill(0);
-        scopeTrace_ = {};
+        resetScope();
         emit scopeChanged();
-        update();
     }
 
     Q_INVOKABLE void refreshThumbnail(int slot)
@@ -122,6 +130,7 @@ public:
 
 signals:
     void pictureChanged();
+    void programChanged();
     void scopeChanged();
 
 public:
@@ -204,6 +213,14 @@ public:
     }
 
 private:
+    void resetScope()
+    {
+        scopeSample_.invalidate();
+        histogramBins_.fill(0);
+        scopeTrace_ = {};
+        update();
+    }
+
     static double luma(QRgb pixel)
     {
         return 0.2126 * qRed(pixel) + 0.7152 * qGreen(pixel) + 0.0722 * qBlue(pixel);
@@ -1344,6 +1361,7 @@ int main(int argc, char **argv)
     const QCommandLineOption showSceneLayouts("show-scene-layouts", "Open the scene layout chooser for inspection.");
     const QCommandLineOption showLumaScope("show-luma-scope", "Open the luma histogram for inspection.");
     const QCommandLineOption showVideoScope("show-video-scope", "Open a video scope for inspection.", "histogram|waveform|vectorscope");
+    const QCommandLineOption scopeProgram("scope-program", "Inspect Program instead of Preview in the video scope.");
     const QCommandLineOption sourceChangeTest("source-change-test", "Verify replacement across input kinds and save the project.", "project path");
     const QCommandLineOption libraryTest("library-test", "Verify media library operations and save a project.", "project");
     const QCommandLineOption libraryImage("library-image", "Local still image for library verification.", "path");
@@ -1356,7 +1374,8 @@ int main(int argc, char **argv)
                        monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, playlistLiveEdit,
                        overlappingOutputs, systemCheck, playlistNext, playlistTrim, playlistPreload, playlistTimingTest,
                        playlistReturn, rundownTest, startupProject,
-                       showGuestReturns, guestReturnsTest, inputTilesTest, showSceneLayouts, showLumaScope, showVideoScope, multiviewSnapshot});
+                       showGuestReturns, guestReturnsTest, inputTilesTest, showSceneLayouts, showLumaScope, showVideoScope,
+                       scopeProgram, multiviewSnapshot});
     parser.addOption(srtListenerTest);
     const QCommandLineOption productionAudioTest("production-audio-test", "Measure production audio DSP and record a processing sequence.", "directory");
     parser.addOption(productionAudioTest);
@@ -2801,7 +2820,9 @@ int main(int argc, char **argv)
         const QStringList modes{QStringLiteral("histogram"), QStringLiteral("waveform"), QStringLiteral("vectorscope")};
         const int index = parser.isSet(showVideoScope) ? modes.indexOf(parser.value(showVideoScope)) : 0;
         auto *scope = engine.rootObjects().constFirst()->findChild<QObject *>(QStringLiteral("liveforgeLumaScope"));
-        if (index < 0 || !scope || !scope->setProperty("scopeIndex", index) || !QMetaObject::invokeMethod(scope, "open"))
+        if (index < 0 || !scope || !scope->setProperty("scopeIndex", index)
+            || !scope->setProperty("sourceIndex", parser.isSet(scopeProgram) ? 1 : 0)
+            || !QMetaObject::invokeMethod(scope, "open"))
             return 33;
     }
     if (parser.isSet(multiviewSnapshot)) {

@@ -114,7 +114,7 @@ The Omarchy production audio probe measured a 997 Hz stereo reference at −20.0
 
 ## Video scopes
 
-The Omarchy build opened the histogram, waveform and vectorscope as separate captures of the same Preview color bars. The histogram showed peaks at the plate levels, the waveform covered more than 60% of the window width and the vectorscope showed chroma points in all four quadrants. The captures are in `build/local/m6-video-scopes/`. Reproduce each with `--show-video-scope histogram|waveform|vectorscope --ui-snapshot <path>`, choosing one scope per invocation. Each update takes at most 192×108 samples of the SDR monitor image, with at most five updates per second while the panel is visible. Program-source behavior and reference-display calibration remain open. [ITU-R BT.709](https://www.itu.int/rec/R-REC-BT.709-6-201506-I/en)
+The Omarchy build verified all three views with color bars in Preview and black in Program. Preview showed peaks across the luma histogram, a waveform spanning more than 60% of the window width and chroma points in all four quadrants. Program showed one low histogram bin, a flat waveform at zero and a centered vectorscope trace. The six captures are in `build/local/m6-video-scope-sources/`. Reproduce each with `--show-video-scope <histogram|waveform|vectorscope> --ui-snapshot <path>`, adding `--scope-program` for Program. Each update takes at most 192×108 samples of the SDR monitor image, with at most five updates per second while the panel is visible. Reference-display calibration remains open. [ITU-R BT.709](https://www.itu.int/rec/R-REC-BT.709-6-201506-I/en)
 
 ## Program and Aux 1 send matrix
 
