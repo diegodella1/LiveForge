@@ -72,12 +72,21 @@ jobs:
           check overlay python3 tools/verify_overlays.py build/liveforge build/overlay-check
           check project-history env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
           exit "$failed"
+      - name: Verify recording isolation when a volume fills
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          volume=$(mktemp -d)
+          sudo mount -t tmpfs -o "size=2m,mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$volume"
+          trap 'sudo umount "$volume"; rmdir "$volume"' EXIT
+          python3 tools/verify_dual_record.py build/liveforge build/disk-full --full-volume "$volume"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ubuntu-check-logs
           path: |
             build/check-logs/*.log
+            build/disk-full/recording.log
+            build/disk-full/program.timeline.json
             build/gst-diagnostics/*.dot
             build/failed-*.png
             build/scene-guides.png
