@@ -4092,32 +4092,31 @@ ApplicationWindow {
             }
         }
     }
-    Dialog {
+    ToolPanel {
         id: rehearsalDialog
-        anchors.centerIn: parent
+        transientParent: scheduled ? rundownDialog : playlistDialog
         width: Math.min(scheduled ? 660 : 560, window.width - 48)
         title: scheduled ? "Schedule dry run" : "Playlist dry run"
-        standardButtons: Dialog.Close
         property bool scheduled: false
-        property int playlistIndex: -1
         property var starts: []
+        property var actions: []
         readonly property var selectedStart: starts[rehearsalStarts.currentIndex] ?? null
-        readonly property var actions: {
-            const index = scheduled ? (selectedStart?.rehearsable ? selectedStart.clipIndex : -1) : playlistIndex
-            return index >= 0 ? studio.rehearsePlaylist(index) : []
+        function updateScheduleActions() {
+            actions = selectedStart?.rehearsable ? studio.rehearsePlaylist(selectedStart.clipIndex) : []
         }
         function openPlaylist(index: int) {
             scheduled = false
-            playlistIndex = index
+            actions = studio.rehearsePlaylist(index)
             open()
         }
         function openSchedule(id: string) {
             scheduled = true
             starts = studio.rehearseRundown()
             rehearsalStarts.currentIndex = Math.max(0, starts.findIndex(entry => entry.id === id))
+            updateScheduleActions()
             open()
         }
-        contentItem: ColumnLayout {
+        panelContent: ColumnLayout {
             ListView {
                 id: rehearsalStarts
                 visible: rehearsalDialog.scheduled
@@ -4125,6 +4124,7 @@ ApplicationWindow {
                 Layout.preferredHeight: Math.min(144, rehearsalDialog.starts.length * 44)
                 clip: true
                 model: rehearsalDialog.starts
+                onCurrentIndexChanged: if (rehearsalDialog.scheduled) rehearsalDialog.updateScheduleActions()
                 ScrollBar.vertical: ScrollBar {}
                 delegate: ItemDelegate {
                     required property int index
