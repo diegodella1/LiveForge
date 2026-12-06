@@ -6853,6 +6853,9 @@ void Studio::tick()
             clearNextPlaylistClip();
             rundownTracking_ = false;
             rundownLock_.reset();
+            // Wake queued downstream queries before removing the failed pipeline's links.
+            gst_element_send_event(pipeline_, gst_event_new_flush_start());
+            gst_element_set_state(pipeline_, GST_STATE_NULL);
             resetOverlayChannels({});
             clearMediaInputs();
             clearNestedSceneLinks();

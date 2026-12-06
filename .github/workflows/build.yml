@@ -51,10 +51,12 @@ jobs:
           }
           ffmpeg -v error -f lavfi -i smptebars=size=640x360 -frames:v 1 -threads 1 build/tile-fixture.png
           check input-tiles env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 \
-            GST_DEBUG_DUMP_DOT_DIR="$PWD/build/gst-diagnostics" build/liveforge --input-tiles-test build/tile-fixture.png
+            GST_DEBUG_DUMP_DOT_DIR="$PWD/build/gst-diagnostics" timeout --kill-after=5s 75s \
+            build/liveforge --input-tiles-test build/tile-fixture.png
           check scene-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --show-layers --ui-snapshot build/scene-guides.png
           check input-viewer-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-viewer-guides-test
-          check input-canvas env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-canvas-test build/input-canvas
+          check input-canvas env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout --kill-after=5s 75s build/liveforge --input-canvas-test build/input-canvas
           check video-tally env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --video-tally-test
           check av python3 tools/verify_av.py build/liveforge
           check dual-record python3 tools/verify_dual_record.py build/liveforge build/dual-record
