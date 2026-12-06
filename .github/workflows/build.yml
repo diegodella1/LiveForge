@@ -209,9 +209,10 @@ jobs:
         run: python tools/verify_production_processing.py build/liveforge.exe build/production-processing-check
       - name: Verify Program recording and video counters
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: |
-          python tools/verify_av.py build/liveforge.exe --directory build/program-av
-          python tools/verify_av.py build/liveforge.exe --directory build/program-av-60 --video-rate 60
+        run: python tools/verify_av.py build/liveforge.exe --directory build/program-av
+      - name: Verify 1080p60 Program recording and video counters
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_av.py build/liveforge.exe --directory build/program-av-60 --video-rate 60
       - name: Verify independent Program recorders and sink failure isolation
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record
