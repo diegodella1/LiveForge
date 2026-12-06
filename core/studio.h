@@ -27,6 +27,7 @@
 #include <QVariantList>
 #include <gst/gst.h>
 #include "browser_renderer.h"
+#include "omt_receiver.h"
 #include "audio_processor.h"
 #include "stinger.h"
 #include "cube_lut.h"
@@ -53,6 +54,7 @@ class Studio final : public QObject {
     Q_PROPERTY(bool recoveryAvailable READ recoveryAvailable NOTIFY recoveryChanged)
     Q_PROPERTY(bool htmlAvailable READ htmlAvailable CONSTANT)
     Q_PROPERTY(bool pdfAvailable READ pdfAvailable CONSTANT)
+    Q_PROPERTY(bool omtAvailable READ omtAvailable CONSTANT)
     Q_PROPERTY(bool screenCaptureAvailable READ screenCaptureAvailable CONSTANT)
     Q_PROPERTY(int fadeMilliseconds READ fadeMilliseconds NOTIFY statusChanged)
     Q_PROPERTY(QString transitionStyle READ transitionStyle WRITE setTransitionStyle NOTIFY statusChanged)
@@ -191,6 +193,7 @@ public:
     bool transitioning() const { return fade_.isValid() || manualFade_; }
     bool htmlAvailable() const;
     bool pdfAvailable() const;
+    bool omtAvailable() const;
     int fadeMilliseconds() const { return configuredFadeMilliseconds_; }
     bool blackoutAudio() const { return blackoutAudio_; }
     bool blackedOut() const { return blackedOut_; }
@@ -798,6 +801,7 @@ private:
         GstElement *auxiliaryGain = nullptr;
         InputAudio audio;
         std::unique_ptr<BrowserRenderer> browser;
+        std::unique_ptr<OmtReceiver> omt;
         std::unique_ptr<MediaInput> replacement;
         QElapsedTimer replacementStarted;
         // Program, Preview, the scene branches, then Program and Aux audio.
@@ -856,6 +860,7 @@ private:
     bool publishStill(MediaInput &input, const QImage &image, bool complete);
     void renderDocumentPage(MediaInput &input, int page);
     void openWebInput(MediaInput &input);
+    void openOmtInput(MediaInput &input);
     bool openScreenDecoder(MediaInput &input, const QString &source);
     void startScreenDecoder(MediaInput &input);
     void stopScreenInput(MediaInput &input);

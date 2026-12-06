@@ -259,6 +259,8 @@ bool Studio::isNetworkStream(const QUrl &url)
         return false;
     if (url.scheme() == "rtsp")
         return url.port(554) > 0 && !url.hasQuery();
+    if (url.scheme() == "omt")
+        return url.port() > 0 && url.path().isEmpty() && !url.hasQuery();
     if (url.scheme() == "http" || url.scheme() == "https")
         return url.port(url.scheme() == "https" ? 443 : 80) > 0;
     if (url.scheme() == "rtmp" || url.scheme() == "rtmps")
@@ -575,6 +577,7 @@ void Studio::openMediaInput(MediaInput &input)
     input.documentPages = 0;
     input.slideTimer.invalidate();
     input.browser.reset();
+    input.omt.reset();
     closeDecoder(input.browserAudio);
     closeDecoder(input.decoder);
     input.receivedPicture.store(false, std::memory_order_relaxed);
@@ -599,6 +602,10 @@ void Studio::openMediaInput(MediaInput &input)
         return;
     }
     const auto url = mediaUrl(input);
+    if (url.scheme() == "omt") {
+        openOmtInput(input);
+        return;
+    }
     const bool rtmp = input.network && (url.scheme() == "rtmp" || url.scheme() == "rtmps");
     // An RTMP playback endpoint is already a live stream. The URI decoder's
     // automatic network buffering can wait indefinitely on a low-bitrate feed.
@@ -976,6 +983,70 @@ void Studio::openWebInput(MediaInput &input)
     input.browser->start(mediaUrl(input));
 }
 
+bool Studio::omtAvailable() const
+{
+    return OmtReceiver::available();
+}
+
+void Studio::openOmtInput(MediaInput &input)
+{
+    input.state = tr("Error");
+    if (!omtAvailable()) {
+        input.loadError = tr("OMT input requires the LiveForge OMT receiver and its SDK libraries.");
+        if (input.bin)
+            report(input.loadError);
+        return;
+    }
+    const auto graph = QStringLiteral(
+        "appsrc name=omt_video format=time is-live=true max-bytes=0 max-buffers=3 leaky-type=downstream "
+        "! videoconvert ! videoscale add-borders=true ! videorate ! %1 ! tee name=omt_picture "
+        "omt_picture. ! queue max-size-buffers=3 leaky=downstream ! intervideosink name=picture channel=%2 sync=false async=false "
+        "omt_picture. ! queue max-size-buffers=3 leaky=downstream ! intervideosink channel=%2-iso sync=false async=false "
+        "appsrc name=omt_audio format=time is-live=true max-bytes=0 max-buffers=8 leaky-type=downstream "
+        "! audioconvert ! audioresample ! %3 ! tee name=omt_sound "
+        "omt_sound. ! queue ! interaudiosink name=omt_audio_out channel=%4 sync=false async=false "
+        "omt_sound. ! queue ! interaudiosink channel=%4-iso sync=false async=false")
+        .arg(LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'),
+             QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'));
+    GError *error = nullptr;
+    input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);
+    if (error || !input.decoder) {
+        input.loadError = error ? QString::fromUtf8(error->message) : tr("Could not create the OMT input pipeline.");
+        g_clear_error(&error);
+        closeDecoder(input.decoder);
+        return;
+    }
+    watchMediaPicture(input);
+    auto *sound = gst_bin_get_by_name(GST_BIN(input.decoder), "omt_audio_out");
+    auto *pad = gst_element_get_static_pad(sound, "sink");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+        auto &source = *static_cast<MediaInput *>(data);
+        source.receivedNetworkAudio.store(true, std::memory_order_release);
+        if (source.audioOnly)
+            source.lastNetworkPicture.store(gst_util_get_timestamp(), std::memory_order_release);
+        return source.audioOnly ? GST_PAD_PROBE_OK : GST_PAD_PROBE_REMOVE;
+    }, &input, nullptr);
+    gst_object_unref(pad);
+    gst_object_unref(sound);
+    if (gst_element_set_state(input.decoder, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        input.loadError = tr("Could not start the OMT input pipeline.");
+        closeDecoder(input.decoder);
+        return;
+    }
+    input.omt = std::make_unique<OmtReceiver>();
+    connect(input.omt.get(), &OmtReceiver::failed, this, [this, &input](const QString &reason) {
+        input.state = tr("Error");
+        input.loadError = reason;
+        if (input.bin) {
+            report(reason);
+            emit mediaInputsChanged();
+        }
+    });
+    input.state = tr("Connecting");
+    input.networkTimer.start();
+    input.omt->start(mediaUrl(input), input.decoder);
+}
+
 void Studio::detachMediaInput(MediaInput &input)
 {
     input.documentRender.reset();
@@ -985,6 +1056,7 @@ void Studio::detachMediaInput(MediaInput &input)
         input.replacement.reset();
     }
     input.browser.reset();
+    input.omt.reset();
     closeDecoder(input.browserAudio);
     closeDecoder(input.decoder);
 #if defined(Q_OS_LINUX)
@@ -1560,6 +1632,7 @@ bool Studio::pollMediaInput(MediaInput &input)
             if (input.bin)
                 report(tr("Input %1: %2").arg(input.name, input.loadError));
             input.browser.reset();
+            input.omt.reset();
             closeDecoder(input.decoder);
             if (input.gain)
                 g_object_set(input.gain, "mute", TRUE, nullptr);
@@ -1595,6 +1668,7 @@ bool Studio::pollMediaInput(MediaInput &input)
         const bool timedOut = last ? gst_util_get_timestamp() - last > 5 * GST_SECOND
                                    : input.networkTimer.hasExpired(12000);
         if (input.bin && (input.state == tr("Error") || input.state == tr("Ended") || timedOut)) {
+            input.omt.reset();
             closeDecoder(input.decoder);
             input.networkTimer.restart();
             input.state = tr("Reconnecting");

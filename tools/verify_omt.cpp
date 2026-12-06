@@ -8,11 +8,12 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <numbers>
 #include <thread>
 
 namespace {
 
-bool verifyLoopback(bool sendOnly)
+bool verifyLoopback(bool sendOnly, const char *color)
 {
     using namespace std::chrono_literals;
     constexpr int width = 320;
@@ -33,11 +34,14 @@ bool verifyLoopback(bool sendOnly)
         return false;
     }
 
+    const bool cyan = color && std::strcmp(color, "cyan") == 0;
+    const std::array<std::uint8_t, 4> uyvy = color
+        ? (cyan ? std::array<std::uint8_t, 4>{166, 170, 16, 170}
+                : std::array<std::uint8_t, 4>{202, 106, 222, 106})
+        : std::array<std::uint8_t, 4>{128, 100, 128, 100};
     std::array<std::uint8_t, width * height * 2> pixels;
-    for (std::size_t i = 0; i < pixels.size(); i += 2) {
-        pixels[i] = 128;
-        pixels[i + 1] = 100;
-    }
+    for (std::size_t i = 0; i < pixels.size(); i += uyvy.size())
+        std::copy(uyvy.begin(), uyvy.end(), pixels.begin() + i);
     OMTMediaFrame video{};
     video.Type = OMTFrameType_Video;
     video.Codec = OMTCodec_UYVY;
@@ -47,12 +51,20 @@ bool verifyLoopback(bool sendOnly)
     video.FrameRateN = 25;
     video.FrameRateD = 1;
     video.AspectRatio = float(width) / height;
+    video.ColorSpace = OMTColorSpace_BT601;
     video.Data = pixels.data();
     video.DataLength = int(pixels.size());
 
     std::array<float, 2 * audioSamples> samples;
     std::fill_n(samples.begin(), audioSamples, 0.25f);
     std::fill_n(samples.begin() + audioSamples, audioSamples, -0.125f);
+    if (color) {
+        const int frequency = cyan ? 1000 : 750;
+        for (int i = 0; i < audioSamples; ++i) {
+            const auto sample = float(0.25 * std::sin(2 * std::numbers::pi * frequency * i / 48000));
+            samples[i] = samples[audioSamples + i] = sample;
+        }
+    }
     OMTMediaFrame audio{};
     audio.Type = OMTFrameType_Audio;
     audio.Codec = OMTCodec_FPA1;
@@ -104,11 +116,14 @@ bool verifyLoopback(bool sendOnly)
 
 int main(int argc, char **argv)
 {
-    const bool sendOnly = argc == 2 && std::strcmp(argv[1], "--send-fixture") == 0;
+    const bool sendOnly = (argc == 2 || argc == 3) && std::strcmp(argv[1], "--send-fixture") == 0;
     if (argc > 1 && !sendOnly)
         return 2;
+    const auto *color = argc == 3 ? argv[2] : nullptr;
+    if (color && std::strcmp(color, "cyan") != 0 && std::strcmp(color, "magenta") != 0)
+        return 2;
     omt_setloggingfilename(nullptr);
-    const bool passed = verifyLoopback(sendOnly);
+    const bool passed = verifyLoopback(sendOnly, color);
     omt_shutdown();
     return passed ? 0 : 1;
 }

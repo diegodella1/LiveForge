@@ -5894,6 +5894,9 @@ QVariantList Studio::runtimeChecks() const
                {"mpegpsdemux", "mpegvideoparse", "avdec_mpeg2video", "avdec_ac3"});
     components("deinterlace", tr("Interlaced MPEG file input"), false, {"deinterlace"});
     components("chroma", tr("Scene chroma key"), false, {"alpha"});
+    const bool omt = omtAvailable();
+    checks.append(QVariantMap{{"id", "omt-input"}, {"name", tr("OMT input")}, {"available", omt}, {"required", false},
+                              {"detail", omt ? tr("OMT receiver detected") : tr("Requires the optional OMT receiver")}});
 
     const bool screen = screenCaptureAvailable();
     checks.append(QVariantMap{{"id", "screen"}, {"name", tr("Screen and window capture")}, {"available", screen},

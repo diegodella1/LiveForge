@@ -1,4 +1,5 @@
 #include "libomt.h"
+#include "frame.h"
 
 #include <array>
 #include <bit>
@@ -14,17 +15,17 @@
 namespace {
 
 constexpr auto frameTypes = OMTFrameType(OMTFrameType_Video | OMTFrameType_Audio);
-constexpr std::uint32_t frameMagic = 0x31544d4f; // OMT1
-constexpr std::uint32_t maxPayload = 32 * 1024 * 1024;
 static_assert(std::endian::native == std::endian::little);
+static_assert(sizeof(std::array<std::uint32_t, 10>) == OmtWire::headerSize);
+static_assert(OMTFrameType_Video == OmtWire::video && OMTFrameType_Audio == OmtWire::audio);
 
 bool writeFrame(const OMTMediaFrame &frame)
 {
-    if (!frame.Data || frame.DataLength <= 0 || std::uint32_t(frame.DataLength) > maxPayload)
+    if (!frame.Data || frame.DataLength <= 0 || std::uint32_t(frame.DataLength) > OmtWire::maxPayload)
         return true;
     const auto timestamp = std::uint64_t(frame.Timestamp);
     // Dimensions and stride for video, sample rate, channels and plane length for audio.
-    std::array<std::uint32_t, 10> header{frameMagic, std::uint32_t(frame.Type), std::uint32_t(frame.DataLength),
+    std::array<std::uint32_t, 10> header{OmtWire::magic, std::uint32_t(frame.Type), std::uint32_t(frame.DataLength),
         0, 0, 0, 0, 0, std::uint32_t(timestamp), std::uint32_t(timestamp >> 32)};
     if (frame.Type == OMTFrameType_Video && frame.Codec == OMTCodec_UYVY) {
         if (frame.Width <= 0 || frame.Width > 8192 || frame.Width % 2 != 0

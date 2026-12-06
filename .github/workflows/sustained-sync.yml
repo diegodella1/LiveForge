@@ -276,7 +276,11 @@ jobs:
       - name: Install the Linux SDK build dependencies
         run: |
           sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y avahi-daemon clang dotnet-sdk-8.0 zlib1g-dev
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y avahi-daemon clang dotnet-sdk-8.0 zlib1g-dev \
+            ninja-build qt6-base-dev qt6-declarative-dev ffmpeg libebur128-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav
           sudo systemctl start dbus avahi-daemon
       - name: Build the SDK and load both native libraries
         run: |
@@ -309,12 +313,20 @@ jobs:
               -Lbuild/omt-sdk -lomt -o build/omt-sdk/liveforge-omt-receive
             OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
               python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/omt-sdk/liveforge-omt-receive
+            cmake -S LiveForge -B build/studio -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build/studio
+            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
+              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/omt-sdk/liveforge-omt-receive \
+              build/studio/liveforge build/omt-studio
           } 2>&1 | tee build/omt-sdk.log
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
           name: omt-linux-sdk-probe
-          path: build/omt-sdk.log
+          path: |
+            build/omt-sdk.log
+            build/omt-studio/studio.log
+            build/omt-studio/*.timeline.json
 
   omt-windows-sdk:
     if: github.event_name == 'workflow_dispatch' && inputs.workload == 'omt'
@@ -330,7 +342,14 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          install: curl unzip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python
+          install: >-
+            curl unzip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-libebur128
+            mingw-w64-ucrt-x86_64-gstreamer mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-plugins-ugly mingw-w64-ucrt-x86_64-gst-libav
+            mingw-w64-ucrt-x86_64-ffmpeg
       - name: Verify the official SDK and exchange video and audio
         run: |
           set -euo pipefail
@@ -351,9 +370,16 @@ jobs:
               -L"$sdk" -l:libomt.dll -o build/omt-sdk/liveforge-omt-receive.exe
             PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
               python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/omt-sdk/liveforge-omt-receive.exe
+            cmake --preset release && cmake --build --preset release
+            PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
+              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/omt-sdk/liveforge-omt-receive.exe \
+              build/liveforge.exe build/omt-studio
           } 2>&1 | tee build/omt-sdk.log
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
           name: omt-windows-sdk-probe
-          path: build/omt-sdk.log
+          path: |
+            build/omt-sdk.log
+            build/omt-studio/studio.log
+            build/omt-studio/*.timeline.json

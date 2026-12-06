@@ -2904,7 +2904,9 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: window.dim
-                text: "Use an RTSP, SRT, RTMP(S), or HTTP(S) media address without a username or password."
+                text: studio.omtAvailable
+                    ? "Use an RTSP, SRT, RTMP(S), HTTP(S), or OMT media address without a username or password."
+                    : "Use an RTSP, SRT, RTMP(S), or HTTP(S) media address without a username or password."
             }
             EditorField {
                 id: networkAddress
