@@ -199,7 +199,8 @@ void Studio::applyInputCanvas(int slot) {
     for (const auto &entry : layers) structure += QString::number(entry.toMap().value("source").toInt()) + ',';
     auto *canvas = find(owner, name("canvas_mix_", slot));
     if (canvas && canvasStructures_.value(slot) != structure) { gst_object_unref(canvas); disconnectInputCanvas(slot); canvas = nullptr; }
-    if (!canvas) {
+    const bool newCanvas = !canvas;
+    if (newCanvas) {
         QString graph = "queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0 ! mixer.sink_0 ";
         const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
         for (int i = 1; i < layers.size(); ++i) {
@@ -218,17 +219,6 @@ void Studio::applyInputCanvas(int slot) {
             report(tr("Could not create input layers: %1").arg(error ? QString::fromUtf8(error->message) : tr("Unknown media error")));
             if (error) g_error_free(error); if (canvas) gst_object_unref(canvas); return;
         }
-        gst_object_set_name(GST_OBJECT(canvas), name("canvas_mix_", slot).constData());
-        gst_bin_add(GST_BIN(owner), canvas); gst_object_ref(canvas);
-        auto *raw = find(owner, name("canvas_raw_", slot));
-        auto *selector = find(owner, name("canvas_output_", slot));
-        auto *out = selector ? gst_element_request_pad_simple(selector, "sink_%u") : nullptr;
-        auto *src = gst_element_get_static_pad(canvas, "src");
-        const bool ok = raw && out && gst_pad_link(src, out) == GST_PAD_LINK_OK && gst_element_sync_state_with_parent(canvas) && gst_element_link(raw, canvas);
-        if (ok) { g_object_set(selector, "active-pad", out, nullptr); canvasStructures_.insert(slot, structure); }
-        if (src) gst_object_unref(src); if (out) gst_object_unref(out);
-        if (raw) gst_object_unref(raw); if (selector) gst_object_unref(selector);
-        if (!ok) { gst_object_unref(canvas); disconnectInputCanvas(slot); report(tr("Could not connect the input compositor.")); return; }
     }
     auto *mixer = find(canvas, "mixer");
     for (int i = 0; i < layers.size(); ++i) {
@@ -245,7 +235,38 @@ void Studio::applyInputCanvas(int slot) {
             "alpha", v.value("visible", true).toBool() ? v.value("opacity", 100).toDouble()/100 : 0.0, "zorder", guint(i), nullptr);
         gst_object_unref(pad);
     }
-    gst_object_unref(mixer); gst_object_unref(canvas);
+    gst_object_unref(mixer);
+    if (newCanvas) {
+        // Negotiate the first frame using the saved crop and layer dimensions.
+        gst_object_set_name(GST_OBJECT(canvas), name("canvas_mix_", slot).constData());
+        if (!gst_bin_add(GST_BIN(owner), canvas)) {
+            gst_object_unref(canvas);
+            report(tr("Could not add the input compositor."));
+            return;
+        }
+        gst_object_ref(canvas);
+        auto *raw = find(owner, name("canvas_raw_", slot));
+        auto *selector = find(owner, name("canvas_output_", slot));
+        auto *out = selector ? gst_element_request_pad_simple(selector, "sink_%u") : nullptr;
+        auto *src = gst_element_get_static_pad(canvas, "src");
+        const bool ok = raw && out && gst_pad_link(src, out) == GST_PAD_LINK_OK
+            && gst_element_sync_state_with_parent(canvas) && gst_element_link(raw, canvas);
+        if (ok) {
+            g_object_set(selector, "active-pad", out, nullptr);
+            canvasStructures_.insert(slot, structure);
+        } else if (out && !gst_pad_is_linked(out)) {
+            gst_element_release_request_pad(selector, out);
+        }
+        if (src) gst_object_unref(src);
+        if (out) gst_object_unref(out);
+        if (raw) gst_object_unref(raw);
+        if (selector) gst_object_unref(selector);
+        if (!ok) {
+            disconnectInputCanvas(slot);
+            report(tr("Could not connect the input compositor."));
+        }
+    }
+    gst_object_unref(canvas);
 }
 
 void Studio::watchInput(int slot) {
