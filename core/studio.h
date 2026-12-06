@@ -102,6 +102,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList isolatedRecordings READ isolatedRecordings NOTIFY statusChanged)
     Q_PROPERTY(int recorderLimit READ recorderLimit CONSTANT)
     Q_PROPERTY(QStringList recordingProfiles READ recordingProfiles CONSTANT)
+    Q_PROPERTY(QVariantMap recordingWriteCheck READ recordingWriteCheck NOTIFY recordingWriteCheckChanged)
     Q_PROPERTY(QString streamState READ streamState NOTIFY statusChanged)
     Q_PROPERTY(QString streamError READ streamError NOTIFY statusChanged)
     Q_PROPERTY(double streamKbps READ streamKbps NOTIFY statusChanged)
@@ -421,6 +422,8 @@ public:
     Q_INVOKABLE QVariantList checkMediaFiles() const;
     Q_INVOKABLE void relinkMissingFiles(const QUrl &folder);
     Q_INVOKABLE QVariantMap recordingStorage(const QUrl &folder, int recordings, int profile = 0) const;
+    QVariantMap recordingWriteCheck() const { return recordingWriteCheck_; }
+    Q_INVOKABLE void checkRecordingWrite(const QUrl &folder);
     Q_INVOKABLE QVariantList runtimeChecks() const;
     Q_INVOKABLE void renameBuiltInInput(int slot, const QString &name);
     QStringList builtInInputNames() const;
@@ -448,6 +451,7 @@ signals:
     void busDeviceRoutesChanged();
     void statusChanged();
     void meterChanged();
+    void recordingWriteCheckChanged();
     void audioSettingsChanged();
     void inputFramingChanged();
     void inputCanvasesChanged();
@@ -1030,6 +1034,8 @@ private:
     mutable QElapsedTimer transportCacheClock_;
     mutable QVariantMap transportCache_;
     QFutureWatcher<qint64> inputDurationProbe_;
+    QVariantMap recordingWriteCheck_;
+    QFutureWatcher<QVariantMap> recordingWriteProbe_;
     QString inputDurationPath_;
     QHash<QString, qint64> inputDurations_;
     void probeNextInputDuration();

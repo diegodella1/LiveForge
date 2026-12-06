@@ -97,6 +97,9 @@ jobs:
         run: |
           sudo apt-get install -y ./dist/*.deb
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --system-check > build/system-check.json
+          mkdir -p build/installed-write-check
+          QT_QPA_PLATFORM=offscreen /usr/bin/liveforge --check-recording-write build/installed-write-check
+          rmdir build/installed-write-check
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge \
             --project examples/first-show/First-show.lfproject --ui-snapshot build/installed.png
           test -s build/installed.png
@@ -172,6 +175,9 @@ jobs:
       - name: Verify Program recording and video counters
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_av.py build/liveforge.exe --directory build/program-av
+      - name: Verify independent Program recorders and sink failure isolation
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record
       - name: Verify audio routing and bus channel maps
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_input_audio.py build/liveforge.exe build/input-audio-check
@@ -197,6 +203,7 @@ jobs:
           path: |
             build/scene-guides.png
             build/program-av/session.timeline.json
+            build/dual-record/*.timeline.json
             build/input-audio-check/routing.log
             build/input-audio-check/device-*.pcm
             build/input-audio-check/aux-6*.mkv

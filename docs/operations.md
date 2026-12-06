@@ -190,6 +190,8 @@ Stinger paths are relative to the project where possible. Loading a project prep
 
 Choose 1080p30 or 720p30 per recorder. Matching Program profiles share video encoding; ISOs encode their own sources. **Check storage…** estimates available time for the selected profile and recorder count; calculate mixed profiles separately. **Tools → Prepare production…** combines missing-media checks, runtime availability and storage estimates.
 
+Select **Measure write speed** in either storage panel to compare the destination with the estimated recording rate. LiveForge writes and flushes a temporary 16 MiB sample in the selected folder, then removes it. The result describes that short sample. Rehearse the intended output load to check sustained throughput.
+
 ### Aligning Program and ISO recordings
 
 Each recorder writes `name.timeline.json` beside its MKVs. Compare recordings sharing `clock_id`. A frame's engine-clock position is `offset_ns` plus its original MKV timestamp. If an editor rebases each segment to zero, place its start at `offset_ns + start_ns`. Values are nanoseconds.

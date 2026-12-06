@@ -1255,6 +1255,8 @@ int main(int argc, char **argv)
     parser.addOption(dualDisplaysTest);
     const QCommandLineOption productionCompositionTest("production-composition-test", "Verify 3D LUT pixels, alpha, persistence and Program.", "directory");
     parser.addOption(productionCompositionTest);
+    const QCommandLineOption recordingWriteCheck("check-recording-write", "Measure recording-folder write speed and report it as JSON.", "directory");
+    parser.addOption(recordingWriteCheck);
     parser.process(app);
 
     std::optional<QTemporaryDir> fixtureSettings;
@@ -1269,6 +1271,16 @@ int main(int argc, char **argv)
     }
     if (splash) splash->stage(QStringLiteral("Preparing video and audio…"));
     Studio studio;
+    if (parser.isSet(recordingWriteCheck)) {
+        const auto folder = QFileInfo(parser.value(recordingWriteCheck)).absoluteFilePath();
+        studio.checkRecordingWrite(QUrl::fromLocalFile(folder));
+        if (!waitFor([&] { return !studio.recordingWriteCheck().value("pending").toBool(); }, 30000))
+            return 1;
+        const auto result = studio.recordingWriteCheck();
+        const auto json = QJsonDocument::fromVariant(result).toJson();
+        std::fputs(json.constData(), stdout);
+        return result.value("bytesPerSecond").toDouble() > 0 ? 0 : 1;
+    }
     if (parser.isSet(systemCheck)) {
         const auto checks = studio.runtimeChecks();
         const bool missing = std::any_of(checks.begin(), checks.end(), [](const auto &entry) {

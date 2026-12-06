@@ -73,6 +73,11 @@ $systemCheck = Get-Content "$work/liveforge-out.log" -Raw | ConvertFrom-Json
 if (!$systemCheck.gstreamer -or !$systemCheck.checks) {
     throw 'The installed app did not report its media components.'
 }
+$writeCheck = New-Item -ItemType Directory -Path (Join-Path $work.FullName 'write-check')
+Invoke-LiveForge '--check-recording-write write-check'
+if (Get-ChildItem $writeCheck.FullName -Force) {
+    throw 'The recording write check left a temporary file behind.'
+}
 Copy-Item (Join-Path $PSScriptRoot '../../examples/first-show') -Destination $work.FullName -Recurse
 Invoke-LiveForge '--project first-show/First-show.lfproject --ui-snapshot workspace.png'
 if ((Get-Item "$work/workspace.png").Length -lt 1024) {

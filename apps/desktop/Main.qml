@@ -5349,6 +5349,29 @@ ApplicationWindow {
             studio.recordBackupBus(selectedFile, backupAudio.currentIndex, backupProfile.currentIndex)
         }
     }
+    component RecordingWriteCheck: ColumnLayout {
+        id: writeCheck
+        required property url folder
+        required property var estimate
+        readonly property var result: studio.recordingWriteCheck
+        readonly property bool matchesFolder: result.folder !== undefined && result.folder.toString() === folder.toString()
+
+        ActionButton {
+            text: writeCheck.result.pending ? "Measuring write speed…" : "Measure write speed"
+            enabled: writeCheck.estimate.bytesPerSecond !== undefined && !writeCheck.result.pending
+            onClicked: studio.checkRecordingWrite(writeCheck.folder)
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: !writeCheck.matchesFolder || writeCheck.result.pending ? "" : writeCheck.result.error ||
+                  "%1/s measured · %2/s estimated for these recordings"
+                      .arg(writeCheck.result.rate).arg(writeCheck.estimate.writeRate)
+            color: writeCheck.result.error || writeCheck.result.bytesPerSecond < writeCheck.estimate.bytesPerSecond
+                   ? window.red : window.dim
+            wrapMode: Text.WordWrap
+        }
+    }
     Dialog {
         id: recordingStorageDialog
         anchors.centerIn: parent
@@ -5397,6 +5420,11 @@ ApplicationWindow {
                     .arg(recordingStorageDialog.storageInfo.available || "").arg(recordingStorageDialog.storageInfo.perHour || "")
                     .arg(recordingStorageDialog.storageInfo.hours || "").arg(recordingStorageDialog.storageInfo.minutes || "")
                 wrapMode: Text.Wrap
+            }
+            RecordingWriteCheck {
+                Layout.fillWidth: true
+                folder: recordingStorageDialog.folder
+                estimate: recordingStorageDialog.storageInfo
             }
         }
     }
@@ -5693,6 +5721,11 @@ ApplicationWindow {
                                .arg(productionCheck.storage.minutes))
                     wrapMode: Text.WordWrap
                     color: productionCheck.storage.error ? window.red : window.dim
+                }
+                RecordingWriteCheck {
+                    Layout.fillWidth: true
+                    folder: productionCheck.folder
+                    estimate: productionCheck.storage
                 }
                 Label {
                     Layout.fillWidth: true

@@ -18,6 +18,7 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTemporaryFile>
 #include <QUuid>
 #include <QUrlQuery>
 #include <QDebug>
@@ -32,6 +33,11 @@
 #include <gst/app/gstappsrc.h>
 #include <gst/pbutils/pbutils.h>
 #include <gst/video/video.h>
+#if defined(Q_OS_WIN)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 using LiveForgeMedia::video;
@@ -345,6 +351,12 @@ Studio::Studio(QObject *parent) : QObject(parent)
             startOutput(stream_, false, streamUrl_);
     });
     connect(&browser_, &BrowserRenderer::failed, this, &Studio::browserFailed);
+    connect(&recordingWriteProbe_, &QFutureWatcher<QVariantMap>::finished, this, [this] {
+        const auto folder = recordingWriteCheck_.value("folder");
+        recordingWriteCheck_ = recordingWriteProbe_.result();
+        recordingWriteCheck_.insert("folder", folder);
+        emit recordingWriteCheckChanged();
+    });
     connect(&browser_, &BrowserRenderer::frameReady, this, [this](const QImage &image) {
         if (!pushGraphic(image)) {
             browserFailed(tr("The HTML renderer returned an invalid frame."));
@@ -5360,9 +5372,48 @@ QVariantMap Studio::recordingStorage(const QUrl &folder, int recordings, int pro
     const auto minutes = qint64(available / (bytesPerHour / 60.0));
     const QLocale locale;
     return {{"folder", QDir::toNativeSeparators(directory.absoluteFilePath())},
+            {"bytesPerSecond", bytesPerHour / 3600}, {"writeRate", locale.formattedDataSize(bytesPerHour / 3600)},
             {"available", locale.formattedDataSize(available)},
             {"perHour", locale.formattedDataSize(bytesPerHour)},
             {"hours", locale.toString(minutes / 60)}, {"minutes", locale.toString(minutes % 60)}};
+}
+
+void Studio::checkRecordingWrite(const QUrl &folder)
+{
+    if (recordingWriteCheck_.value("pending").toBool())
+        return;
+    recordingWriteCheck_ = {{"folder", folder}, {"pending", true}};
+    recordingWriteProbe_.setFuture(QtConcurrent::run([folder]() -> QVariantMap {
+        const QFileInfo directory(folder.toLocalFile());
+        if (!folder.isLocalFile() || !directory.isDir())
+            return {{"error", tr("Choose an existing recording folder.")}};
+
+        QTemporaryFile sample(QDir(directory.absoluteFilePath()).filePath(".liveforge-write-XXXXXX"));
+        if (!sample.open())
+            return {{"error", tr("Could not create the write sample. %1").arg(sample.errorString())}};
+
+        constexpr qint64 sampleBytes = 16 * 1024 * 1024;
+        QList<quint32> data(sampleBytes / sizeof(quint32));
+        QRandomGenerator::global()->fillRange(data.data(), data.size());
+        QElapsedTimer elapsed;
+        elapsed.start();
+        if (sample.write(reinterpret_cast<const char *>(data.constData()), sampleBytes) != sampleBytes
+            || !sample.flush())
+            return {{"error", tr("Could not write the sample. %1").arg(sample.errorString())}};
+
+#if defined(Q_OS_WIN)
+        const bool synced = ::_commit(sample.handle()) == 0;
+#else
+        const bool synced = ::fsync(sample.handle()) == 0;
+#endif
+        if (!synced)
+            return {{"error", tr("The destination could not confirm the sample write.")}};
+
+        const double rate = sampleBytes * 1e9 / std::max<qint64>(1, elapsed.nsecsElapsed());
+        return {{"bytesPerSecond", rate},
+                {"rate", QLocale().formattedDataSize(qint64(rate))}};
+    }));
+    emit recordingWriteCheckChanged();
 }
 
 void Studio::recordBackupTo(const QUrl &url, bool auxiliary, int profile)
