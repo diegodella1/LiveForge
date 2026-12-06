@@ -249,13 +249,6 @@ void Studio::applyInputCanvas(int slot) {
         auto *selector = find(owner, name("canvas_output_", slot));
         auto *out = selector ? gst_element_request_pad_simple(selector, "sink_%u") : nullptr;
         auto *src = gst_element_get_static_pad(canvas, "src");
-        // Program's pacing feedback must not drop frames in the shared canvas
-        // also feeding Preview, thumbnails and other input canvases.
-        gst_pad_add_probe(src, GST_PAD_PROBE_TYPE_EVENT_UPSTREAM,
-            +[](GstPad *, GstPadProbeInfo *info, gpointer) {
-                return GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_QOS
-                    ? GST_PAD_PROBE_DROP : GST_PAD_PROBE_OK;
-            }, nullptr, nullptr);
         const bool ok = raw && out && gst_pad_link(src, out) == GST_PAD_LINK_OK
             && gst_element_sync_state_with_parent(canvas) && gst_element_link(raw, canvas);
         if (ok) {
