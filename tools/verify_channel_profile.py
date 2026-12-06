@@ -8,6 +8,7 @@ import subprocess
 import time
 
 from verify_av import run
+from verify_base_profile import profile_environment
 from verify_playlist import fixture, media_environment
 from verify_rtmp_reconnect import receiver, wait_media
 from verify_rundown import wait_for_marker
@@ -36,6 +37,7 @@ def channel_clips(directory, seconds):
 
 def verify(binary, directory, seconds):
     directory.mkdir(parents=True, exist_ok=False)
+    system = profile_environment(directory)
     project = directory / "channel.lfproject"
     journal = project.with_suffix(".lfproject.rundown")
     recording = directory / "channel.mkv"
@@ -138,7 +140,7 @@ def verify(binary, directory, seconds):
         assert r < 80 and g > 160 and b < 80, (capture, "fallback slate", (r, g, b))
         r, g, b = sample(picture, 40, 22)
         assert r > 160 and g < 80 and b > 160, (capture, "overlay", (r, g, b))
-    report = {"requested_seconds": seconds, "recorded_seconds": span, "segments": len(segments),
+    report = {"requested_seconds": seconds, "recorded_seconds": span, "segments": len(segments), **system,
               "journal_after_restart": after, "video": manifest["video"],
               "observed_program_fps": round(manifest["video"]["encoded_frames"] / span, 3),
               "rtmp_seconds": {"initial": durations[original], "reconnected": durations[recovered]},

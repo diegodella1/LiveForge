@@ -686,7 +686,8 @@ static bool prepareChannelProfile(Studio &studio, const QUrl &project, const QSt
     studio.setRundownHeld(true);
     studio.setRundownArmed(true);
     studio.saveProject(project);
-    waitFor([&] { return QDateTime::currentDateTimeUtc() >= now.addSecs(4); }, 5000);
+    if (!waitFor([&] { return QDateTime::currentDateTimeUtc() >= now.addSecs(4); }, 6500))
+        return false;
     studio.setRundownHeld(false);
     return studio.rundownSaved() && waitFor([&] {
         return studio.playlistRunning() && studio.playlistIndex() == 0 && studio.program() == 2;
@@ -1431,7 +1432,7 @@ int main(int argc, char **argv)
     const QCommandLineOption playlistPreload("playlist-preload", "Verify the trimmed second clip is ready before the first ends.");
     const QCommandLineOption playlistTimingTest("playlist-timing-test", "Verify discovered and trimmed playlist durations.");
     const QCommandLineOption playlistReturn("playlist-return", "Restore the previous Program source after the playlist ends.");
-    const QCommandLineOption rundownTest("rundown-test", "Verify scheduling, the writer lease or the restart cursor.", "scenario");
+    const QCommandLineOption rundownTest("rundown-test", "Verify schedules, the restart cursor, the writer lease, or Channel playout.", "scenario");
     const QCommandLineOption startupProject("project", "Open a saved project when LiveForge starts.", "path");
     const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
     const QCommandLineOption isoAudio("iso-audio", "Include source audio in the isolated recording.");

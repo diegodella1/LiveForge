@@ -156,6 +156,10 @@ Con `c734ba6`, la misma configuración mantuvo las seis salidas juntas durante d
 
 El ensayo local de rundown de `230e7f7` pasó la agenda, la interrupción, el fallback, el reinicio sin duplicar tomas y el desarmado externo. El perfil Channel de 72 horas sigue pendiente. El log está en `build/local/m6-rundown-engine-bus.log`. [CI de `230e7f7`](https://github.com/diegodella1/LiveForge/actions/runs/47591327484)
 
+`a74d6ac` pasó el banco Channel de un minuto en Ubuntu CI. Un arranque vencido se marcó como perdido y otro salió al aire dentro de su ventana de atraso. El proceso se reinició después de confirmar el primer clip. La grabación retomó el siguiente, reprodujo los siete clips esperados, saltó los archivos ausentes y terminó en la placa de respaldo con el gráfico al aire. RTMP reconectó durante la grabación. El grabador cerró dos segmentos con 1805 cuadros a 1080p30 y un cuadro faltante estimado. El journal conservó las decisiones y agotó el cursor. [Informe y journal de Channel](https://github.com/diegodella1/LiveForge/actions/runs/47673645116/artifacts/15997539546)
+
+`ef4d7dc` añade comprobaciones de la placa y el gráfico en el video grabado y recibido. Se repite el minuto y se extiende la misma prueba a 30 minutos en CI. [Comprobación de un minuto](https://github.com/diegodella1/LiveForge/actions/runs/47673959631) [Comprobación de 30 minutos](https://github.com/diegodella1/LiveForge/actions/runs/47673964313)
+
 ## Secuencia de trabajo
 
 `COMP-010` ya tiene telestrador local con color, grosor, borrador y limpieza en una capa propia de Program. En Omarchy pasó la verificación de la ventana y de los píxeles en una grabación con otro gráfico al aire. Windows y Ubuntu CI también pasaron esa prueba de grabación. [Pruebas registradas](validation.md) [CI de `1309259`](https://github.com/diegodella1/LiveForge/actions/runs/47592750388)
