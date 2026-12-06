@@ -69,7 +69,7 @@ jobs:
           check hls-input python3 tools/verify_network_input.py build/liveforge build/hls-input-check --hls
           check rtmp-input python3 tools/verify_network_input.py build/liveforge build/rtmp-input-check --rtmp \
             --rtmp-server-module /usr/lib/nginx/modules/ngx_rtmp_module.so
-          check scene python3 tools/verify_scene.py build/liveforge build/scene-check
+          check scene python3 tools/verify_scene.py build/liveforge build/scene-check --trace-hang
           check dual-scene python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
           check media-library python3 tools/verify_media_library.py build/liveforge build/media-library-check
           check media-catalog env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
@@ -134,6 +134,7 @@ jobs:
             build/scene-check/nested-*.mkv
             build/scene-check/nested.log
             build/scene-check/chroma.log
+            build/scene-check/chroma.backtrace.log
             build/scene-check/chroma-program*.mkv
             build/scene-check/chroma-program.timeline.json
             build/input-audio-check/routing.log

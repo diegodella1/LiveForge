@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from verify_av import trace_hang
+
 
 def verify(args):
     out = args.directory.resolve()
@@ -29,12 +31,7 @@ def verify(args):
             except subprocess.TimeoutExpired:
                 try:
                     if args.trace_hang:
-                        with log.with_suffix('.backtrace.log').open('wb') as trace:
-                            subprocess.run(["sudo", "-n", "gdb", "--batch", "--nx", "-p", str(process.pid),
-                                            "-ex", "set debuginfod enabled off", "-ex", "thread apply all bt 20"],
-                                           stdout=trace, stderr=subprocess.STDOUT, timeout=20, check=False)
-                except (OSError, subprocess.TimeoutExpired) as error:
-                    print(f"Could not collect the backtrace: {error}", file=sys.stderr)
+                        trace_hang(process, log.with_suffix('.backtrace.log'))
                 finally:
                     process.kill()
                     stdout, stderr = process.communicate()

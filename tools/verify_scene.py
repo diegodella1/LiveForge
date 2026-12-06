@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from verify_av import run
+from verify_av import run, trace_hang
 from verify_input_audio import levels
 
 
@@ -25,7 +25,7 @@ def sample(image, x, y):
     return pixel
 
 
-def verify(binary, directory, nested_only=False):
+def verify(binary, directory, nested_only=False, collect_hang=False):
     directory.mkdir(parents=True, exist_ok=False)
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
@@ -55,7 +55,7 @@ def verify(binary, directory, nested_only=False):
     print("PASS recorded PiP placement and opacity, Preview isolation, and Program edit lock")
 
     verify_nested_scene(binary, directory, env)
-    verify_scene_effects(binary, directory, env)
+    verify_scene_effects(binary, directory, env, collect_hang)
 
 
 def verify_nested_scene(binary, directory, env):
@@ -89,7 +89,7 @@ def verify_nested_scene(binary, directory, env):
     print("PASS three-level nested scene, cycle rejection and a single copy of the shared audio")
 
 
-def verify_scene_effects(binary, directory, env):
+def verify_scene_effects(binary, directory, env, collect_hang):
     color_clip = directory / "color.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=640x360:r=30",
         "-c:v", "libx264", "-t", "12", str(color_clip))
@@ -123,10 +123,22 @@ def verify_scene_effects(binary, directory, env):
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=yellow:s=640x360", "-frames:v", "1", str(background))
     chroma_project = directory / "chroma.lfproject"
     chroma_log = directory / "chroma.log"
+    command = [str(binary.resolve()), "--scene-chroma-test", str(chroma_project), "--clip", str(plate),
+               "--library-image", str(background), "--record", str(directory / "chroma-program.mkv")]
     with chroma_log.open("wb") as output:
-        run(str(binary.resolve()), "--scene-chroma-test", str(chroma_project), "--clip", str(plate),
-            "--library-image", str(background), "--record", str(directory / "chroma-program.mkv"),
-            env={**env, "QT_FORCE_STDERR_LOGGING": "1"}, timeout=28, stdout=output, stderr=subprocess.STDOUT)
+        with subprocess.Popen(command, env={**env, "QT_FORCE_STDERR_LOGGING": "1", "LIVEFORGE_TRACE_SHUTDOWN": "1"},
+                              stdout=output, stderr=subprocess.STDOUT) as process:
+            try:
+                status = process.wait(timeout=28)
+            except subprocess.TimeoutExpired:
+                try:
+                    if collect_hang:
+                        trace_hang(process, directory / "chroma.backtrace.log")
+                finally:
+                    process.kill()
+                raise
+            if status:
+                raise subprocess.CalledProcessError(status, command)
     recording = directory / "chroma-program-00000.mkv"
     green_key = frame(recording, 1.4)
     yellow = sample(green_key, 60, 80)
@@ -157,5 +169,6 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--nested-only", action="store_true", help="Run only the three-level Program recording.")
+    parser.add_argument("--trace-hang", action="store_true", help="Collect a GDB backtrace through sudo if chroma hangs.")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve(), args.nested_only)
+    verify(args.binary, args.directory.resolve(), args.nested_only, args.trace_hang)
