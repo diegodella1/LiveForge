@@ -133,7 +133,7 @@ def verify(binary, directory, seconds):
         durations[capture] = float(data["format"]["duration"])
     assert durations[original] + durations[recovered] >= seconds - 20, durations
     final_segment_seconds = (segments[-1]["end_ns"] - segments[-1]["start_ns"]) / 1e9
-    for capture, seconds_into_file in ((last_segment, final_segment_seconds / 2),
+    for capture, seconds_into_file in ((last_segment, max(final_segment_seconds / 2, final_segment_seconds - 0.5)),
                                        (recovered, durations[recovered] - 0.5)):
         picture = frame(capture, max(0, seconds_into_file))
         r, g, b = sample(picture, 160, 90)
