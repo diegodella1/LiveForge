@@ -221,6 +221,12 @@ void Studio::applyInputCanvas(int slot) {
         }
     }
     auto *mixer = find(canvas, "mixer");
+    if (newCanvas) {
+        const int workers = qEnvironmentVariableIntValue("LIVEFORGE_CANVAS_BLEND_THREADS");
+        if (workers > 0 && workers <= 64
+            && g_object_class_find_property(G_OBJECT_GET_CLASS(mixer), "max-threads"))
+            g_object_set(mixer, "max-threads", guint(workers), nullptr);
+    }
     for (int i = 0; i < layers.size(); ++i) {
         const auto v = layers[i].toMap();
         const double scale = v.value("scale", 100).toDouble() / 100;

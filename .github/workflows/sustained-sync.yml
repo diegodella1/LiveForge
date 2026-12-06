@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, audio-delay, base, outputs, production, channel, network, omt]
+        options: [sync, audio-delay, base, outputs, production, production-threads, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -73,7 +73,7 @@ jobs:
             --program-audio-delay 120 --video-rate "$VIDEO_RATE" 2>&1 | tee build/audio-delay-delayed.log || failed=1
           exit "$failed"
       - name: Select the sandboxed browser for HTML workloads
-        if: ${{ inputs.workload == 'base' || inputs.workload == 'production' }}
+        if: ${{ inputs.workload == 'base' || inputs.workload == 'production' || inputs.workload == 'production-threads' }}
         run: |
           # Ubuntu's AppArmor profile covers Chrome's installed path.
           browser=$(command -v google-chrome-stable)
@@ -81,7 +81,7 @@ jobs:
           ln -s "$(readlink -f "$browser")" "$browser_path/chromium"
           echo "$browser_path" >> "$GITHUB_PATH"
       - name: Check browser startup for HTML workloads
-        if: ${{ inputs.workload == 'base' || inputs.workload == 'production' }}
+        if: ${{ inputs.workload == 'base' || inputs.workload == 'production' || inputs.workload == 'production-threads' }}
         run: |
           browser=$(command -v chromium)
           profile=$(mktemp -d)
@@ -135,6 +135,32 @@ jobs:
             build/production-profile/production-program.png
             build/production-profile/production-preview.png
             build/production-profile/production-canvas.png
+      - name: Compare canvas blending workers on the same runner
+        if: ${{ inputs.workload == 'production-threads' }}
+        run: |
+          set -o pipefail
+          lscpu > build/production-cpu.txt
+          mkdir -p build/production-threads
+          failed=0
+          for workers in 0 1 2 0; do
+            attempt="workers-$workers"
+            if [[ -e "build/production-threads/$attempt.log" ]]; then
+              attempt="$attempt-repeat"
+            fi
+            LIVEFORGE_CANVAS_BLEND_THREADS="$workers" python3 -u tools/verify_base_profile.py \
+              build/liveforge "build/production-threads/$attempt" --production --seconds 60 \
+              2>&1 | tee "build/production-threads/$attempt.log" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'production-threads' }}
+        with:
+          name: production-canvas-workers
+          path: |
+            build/production-cpu.txt
+            build/base-browser.log
+            build/production-threads/**/*.json
+            build/production-threads/**/*.log
       - name: Run scheduled Channel playout through restart and reconnect
         if: ${{ inputs.workload == 'channel' }}
         env:
