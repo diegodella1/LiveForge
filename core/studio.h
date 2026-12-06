@@ -785,7 +785,6 @@ private:
     GstElement *inputViewer_ = nullptr;
     int inputViewerSlot_ = -1;
     GstElement *canvasOwner(int slot) const;
-    void keepInterVideoCurrent(GstElement *source, const std::atomic_bool *enabled = nullptr) const;
     bool ensureInputTap(int slot);
     void refreshInputCanvases();
     void applyInputCanvas(int slot);
