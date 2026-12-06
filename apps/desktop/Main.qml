@@ -32,6 +32,7 @@ ApplicationWindow {
     readonly property color edge: "#343d36"
     readonly property color green: "#a6e8ca"
     readonly property color red: "#ffafa6"
+    readonly property var videoFileFilters: ["Videos (*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.mpg *.mpeg *.vob)", "All files (*)"]
     readonly property var sceneInputs: studio.builtInInputNames
     readonly property var switcherSources: sceneInputs.map((name, slot) => ({
             name, slot,
@@ -2450,6 +2451,7 @@ ApplicationWindow {
     FileDialog {
         id: clipDialog
         title: "Open a local clip"
+        nameFilters: window.videoFileFilters
         onAccepted: { studio.loadClip(selectedFile); studio.select(2) }
     }
     Dialog {
@@ -2584,7 +2586,7 @@ ApplicationWindow {
         nameFilters: kind === "Image" ? ["Images (*.png *.jpg *.jpeg *.webp *.bmp)"] :
                      kind === "HTML" ? ["HTML documents (*.html *.htm)"] :
                      kind === "Audio" ? ["Audio (*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.opus *.aiff *.wma)", "All files (*)"] :
-                     ["Video (*.mp4 *.mov *.mkv *.webm *.avi *.m4v)", "All files (*)"]
+                     window.videoFileFilters
         onAccepted: {
             window.showLibrary = true
             mediaSearch.clear()
@@ -2677,7 +2679,7 @@ ApplicationWindow {
         title: "Choose replacement " + kind.toLowerCase()
         nameFilters: kind === "HTML" ? ["HTML documents (*.html *.htm)"] :
                      kind === "Image" ? ["Images (*.png *.jpg *.jpeg *.webp *.bmp)"] :
-                                        ["Videos (*.mp4 *.mov *.mkv *.webm *.avi *.m4v)", "All files (*)"]
+                                        window.videoFileFilters
         onAccepted: studio.changeMediaSource(inputId, selectedFile)
     }
     Dialog {
@@ -3561,6 +3563,7 @@ ApplicationWindow {
         id: playlistFiles
         title: "Add videos to the playlist"
         fileMode: FileDialog.OpenFiles
+        nameFilters: window.videoFileFilters
         onAccepted: studio.appendPlaylist(selectedFiles)
     }
     Dialog {
@@ -4305,7 +4308,7 @@ ApplicationWindow {
         fileMode: FileDialog.OpenFiles
         nameFilters: kind === "images" ? ["Images (*.png *.jpg *.jpeg *.webp *.bmp)"] :
                      kind === "audio" ? ["Audio (*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.opus *.aiff *.wma)", "All files (*)"] :
-                     ["Video (*.mp4 *.mov *.mkv *.webm *.avi *.m4v)", "All files (*)"]
+                     window.videoFileFilters
         onAccepted: {
             if (appendSlot >= 0) {
                 studio.appendSequenceFiles(appendSlot, selectedFiles)

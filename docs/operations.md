@@ -31,6 +31,8 @@ Source cards show thumbnails, names, state and Preview/Program indicators. Use *
 
 PNG sources preserve alpha. Supported image/video/audio formats depend on installed decoders. Windows file decoding uses CPU-compatible frames; 4K/60 media can require substantial CPU time.
 
+Local video pickers include authored MPEG Program Stream files (`.mpg`, `.mpeg`, `.vob`). **System check** reports the MPEG-2 and AC-3 playback components. The file path covers unencrypted clips with those codecs. DVD menus, chapter navigation, optical devices and other legacy codecs require separate backends and qualification.
+
 ## Playback and per-input controls
 
 Cards provide **Play**, **Pause**, **Stop**, **Loop**, previous/next and **≡** list editing where applicable. Audio controls include mute, volume −/+, a slider and percentage. Controls that do not apply to a source are disabled; live cameras do not have file-loop controls.

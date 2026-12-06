@@ -5,6 +5,7 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 ## Unreleased
 
 - Added a local Program telestrator with selectable stroke color and width, eraser, clear and an independent live tally. Hiding the layer preserves its drawing for the current project session.
+- Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
 
 ## 0.36.0
 

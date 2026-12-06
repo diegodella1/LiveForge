@@ -124,6 +124,7 @@ jobs:
             --project examples/first-show/First-show.lfproject --ui-snapshot build/installed.png
           test -s build/installed.png
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
+          python3 tools/verify_legacy_input.py /usr/bin/liveforge build/installed-legacy-input
           python3 packaging/installer_sbom.py dist/*.deb dist/ubuntu-x64.spdx.json
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --project-history build/installed.lfproject
           sha256sum build/installed.lfproject > build/installed-project.sha256
@@ -219,6 +220,9 @@ jobs:
       - name: Verify isolated source recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_iso.py build/liveforge.exe build/iso-check
+      - name: Verify MPEG-2 and AC-3 from an authored VOB
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_legacy_input.py build/liveforge.exe build/legacy-input
       - name: Verify the independent Program drawing layer
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_overlays.py build/liveforge.exe build/telestrator-check --telestrator-only
@@ -236,6 +240,7 @@ jobs:
             build/scene-guides.png
             build/program-av/session.timeline.json
             build/telestrator-check/native.log
+            build/legacy-input/recording.log
             build/dual-record/*.timeline.json
             build/input-audio-check/routing.log
             build/input-audio-check/device-*.pcm

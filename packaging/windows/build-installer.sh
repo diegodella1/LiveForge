@@ -29,7 +29,7 @@ EOF
 plugins=(
     coreelements alpha app aiff audioconvert audiomixer audioparsers audioresample audiotestsrc
     autodetect avi compositor d3d11 flv flac imagefreeze inter isomp4 jpeg level libav
-    matroska mediafoundation mpg123 mpegtsdemux mpegtsmux multifile ogg opus opusparse playback png rawparse rtmp2 rtp
+    matroska mediafoundation mpg123 mpegpsdemux mpegtsdemux mpegtsmux multifile ogg opus opusparse playback png rawparse rtmp2 rtp
     rtpmanager rtsp srt typefindfunctions udp videoconvertscale videocrop videofilter
     videoparsersbad videorate videotestsrc volume vorbis wasapi2 wavparse x264
 )

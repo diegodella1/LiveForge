@@ -8,9 +8,15 @@ Ubuntu CI for `aa61bb7` filled a dedicated 2 MiB temporary filesystem after Reco
 
 The expanded test on `2323f08` also verified loopback RTMP before the volume filled and decoded its audio and video at second 17. Recorder A finalized and Recorder B's partial file survived the fault. [Ubuntu disk-full and RTMP test](https://github.com/diegodella1/LiveForge/actions/runs/47587770599/job/145886751837)
 
-## ISO continuity, Multiview and safe areas
+## Program drawing
 
-The local telestrator check opened the panel from the Graphics menu and captured it offscreen. The Program recording showed the colored stroke with the expected width, partial erase, hide, restore and clear in order, with the existing corner graphic preserved throughout. The original independent-graphics and Program audio/video checks also passed. The new probe runs in Windows and Ubuntu CI. Local files are at `build/local/m6-telestrator-panel.png` and `build/local/m6-telestrator-final/`.
+The local telestrator check opened the panel from the Graphics menu and captured it offscreen. The Program recording showed the colored stroke with the expected width, partial erase, hide, restore and clear in order, with the existing corner graphic preserved throughout. The original independent-graphics and Program audio/video checks also passed. Local files are at `build/local/m6-telestrator-panel.png` and `build/local/m6-telestrator-final/`. [Telestrator CI](https://github.com/diegodella1/LiveForge/actions/runs/47592335347)
+
+## Legacy file playback
+
+The software playback path took a synthetic unencrypted 720×480 MPEG-2/AC-3 VOB from Clip to Program. The saved Program showed the expected magenta picture and the 750 Hz tone at second four. The same probe passed with the `7cebfb6` DEB extracted in Ubuntu 24.04. The Windows installer now stages the MPEG Program Stream demuxer and checks for the playback components. Optical devices, disc menus and chapter navigation still require dedicated validation. Local evidence is in `build/local/m6-legacy-vob/` and `build/local/m6-legacy-ubuntu-package/`. [Ubuntu fixture package](https://github.com/diegodella1/LiveForge/actions/runs/47590087158/artifacts/15962133404) [GStreamer file demuxer](https://gstreamer.freedesktop.org/documentation/mpegpsdemux/index.html) [MSYS2 package contents](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-gst-plugins-bad)
+
+## ISO continuity, Multiview and safe areas
 
 On `5b87e5f`, CI passed the ISO probe on Ubuntu and Windows, including source audio and the common Program/ISO timeline after Take. Ubuntu also passed the input desktop and Multiview probe. The remaining Ubuntu source failure was a 100-second native stinger timeout. The remaining Windows failure was the Aux 7 level in the PCM device probe. The installer checks passed on both runners. [CI run and installer artifacts](https://github.com/diegodella1/LiveForge/actions/runs/47578411125)
 

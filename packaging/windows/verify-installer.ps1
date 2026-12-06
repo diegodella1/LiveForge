@@ -73,6 +73,10 @@ $systemCheck = Get-Content "$work/liveforge-out.log" -Raw | ConvertFrom-Json
 if (!$systemCheck.gstreamer -or !$systemCheck.checks) {
     throw 'The installed app did not report its media components.'
 }
+$legacyInput = $systemCheck.checks | Where-Object { $_.id -eq 'mpeg-program-stream' }
+if (!$legacyInput.available) {
+    throw 'The installed MPEG Program Stream playback components are unavailable.'
+}
 $writeCheck = New-Item -ItemType Directory -Path (Join-Path $work.FullName 'write-check')
 Invoke-LiveForge '--check-recording-write write-check'
 if (Get-ChildItem $writeCheck.FullName -Force) {

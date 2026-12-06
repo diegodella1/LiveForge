@@ -5439,6 +5439,8 @@ QVariantList Studio::runtimeChecks() const
     components("rtmp", tr("RTMP output"), false, {"rtmp2sink", "flvmux"});
     components("srt", tr("SRT input and output"), false, {"srtsrc", "srtsink", "mpegtsmux", "tsdemux"});
     components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
+    components("mpeg-program-stream", tr("MPEG-2 / AC-3 file input"), false,
+               {"mpegpsdemux", "mpegvideoparse", "avdec_mpeg2video", "avdec_ac3"});
     components("chroma", tr("Scene chroma key"), false, {"alpha"});
 
     const bool screen = screenCaptureAvailable();
