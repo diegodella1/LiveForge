@@ -768,6 +768,35 @@ bool Studio::start()
     return true;
 }
 
+void Studio::observeProgramFrames()
+{
+    if (!pipeline_)
+        return;
+    auto *tee = element(pipeline_, "program");
+    auto *pad = gst_element_get_static_pad(tee, "sink");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+        static_cast<std::atomic<quint64> *>(data)->fetch_add(1, std::memory_order_relaxed);
+        return GST_PAD_PROBE_OK;
+    }, &mixedProgramFrames_, nullptr);
+    gst_object_unref(pad);
+    gst_object_unref(tee);
+}
+
+QVariantMap Studio::programFrameStats() const
+{
+    if (!pipeline_)
+        return {};
+    auto *tap = element(pipeline_, "program_video_tap");
+    auto *stats = gst_base_sink_get_stats(GST_BASE_SINK(tap));
+    guint64 rendered = 0, dropped = 0;
+    gst_structure_get_uint64(stats, "rendered", &rendered);
+    gst_structure_get_uint64(stats, "dropped", &dropped);
+    gst_structure_free(stats);
+    gst_object_unref(tap);
+    return {{"mixed", qulonglong(mixedProgramFrames_.load(std::memory_order_relaxed))},
+            {"tap_rendered", qulonglong(rendered)}, {"tap_dropped", qulonglong(dropped)}};
+}
+
 void Studio::report(const QString &notice)
 {
     notice_ = notice;

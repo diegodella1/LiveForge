@@ -192,6 +192,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         return false;
     }
     studio.select(productionCanvas);
+    studio.observeProgramFrames();
 
     // Four tiles occupy each diagonal quadrant of the 640 × 360 monitor.
     const std::array colors{QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue), QColor(Qt::yellow),
@@ -301,7 +302,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             << "source browser marker spans" << pageMotion << "source motion ages (ms)" << sourceMotionAge
             << "browser motion ages (ms)" << motionAge << "recorders" << studio.recordState() << studio.backupRecordState()
             << "RTMP" << studio.streamState() << studio.rtmpDestinations().value(1).toMap().value("state").toString()
-            << "SRT" << studio.srtState() << studio.notice();
+            << "SRT" << studio.srtState() << "Program frame counters" << studio.programFrameStats() << studio.notice();
     };
     const auto logCanvasMotion = [&] {
         // The source thumbnail samples the composed canvas before the Program mixer.

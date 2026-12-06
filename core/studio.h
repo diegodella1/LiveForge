@@ -148,6 +148,8 @@ public:
     explicit Studio(QObject *parent = nullptr, LiveForgeMedia::FrameRate rate = LiveForgeMedia::FrameRate::Fps30);
     ~Studio() override;
     bool start();
+    void observeProgramFrames();
+    QVariantMap programFrameStats() const;
     int preview() const { return preview_; }
     int program() const { return program_; }
     QString projectName() const;
@@ -1038,6 +1040,7 @@ private:
     bool displayActive_ = false;
     bool previewDisplayActive_ = false;
     bool monitorFeedsActive_ = false;
+    std::atomic<quint64> mixedProgramFrames_{0};
     qreal peak_ = 0;
     QString notice_;
     static constexpr qint64 projectSizeLimit = 4 * 1024 * 1024;
