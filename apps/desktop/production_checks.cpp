@@ -205,6 +205,8 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     std::array<int, 4> markerPositions{-1, -1, -1, -1};
     std::array<int, 4> pageMarkerMin{960, 960, 960, 960};
     std::array<int, 4> pageMarkerMax{-1, -1, -1, -1};
+    std::array<int, 4> pageMarkerPositions{-1, -1, -1, -1};
+    std::array<QElapsedTimer, 4> pageMotionAge;
     int sampledFrames = 0;
     const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &image) {
@@ -220,6 +222,12 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
                         continue;
                     pageMarkerMin[i] = std::min(pageMarkerMin[i], x);
                     pageMarkerMax[i] = std::max(pageMarkerMax[i], x);
+                    if (pageMarkerPositions[i] < 0) {
+                        pageMarkerPositions[i] = x;
+                    } else if (std::abs(x - pageMarkerPositions[i]) >= page.width() / 20) {
+                        pageMarkerPositions[i] = x;
+                        pageMotionAge[i].start();
+                    }
                     break;
                 }
             }
@@ -273,14 +281,17 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         for (const auto &timer : motion)
             motionAge.append(timer.isValid() ? timer.elapsed() : -1);
         QVariantList pageMotion;
+        QVariantList sourceMotionAge;
         for (size_t i = 0; i < graphics.size(); ++i)
             pageMotion.append(pageMarkerMax[i] < 0 ? -1 : pageMarkerMax[i] - pageMarkerMin[i]);
+        for (const auto &timer : pageMotionAge)
+            sourceMotionAge.append(timer.isValid() ? timer.elapsed() : -1);
         qInfo().noquote() << stage << "sampled frames" << sampledFrames << "last frame age (ms)"
             << (sampled.isValid() ? sampled.elapsed() : -1) << "tile colors" << actual
             << "color age (ms)" << (visible.isValid() ? visible.elapsed() : -1)
             << "browser marker positions" << markerPositions[0] << markerPositions[1]
             << markerPositions[2] << markerPositions[3]
-            << "source browser marker spans" << pageMotion
+            << "source browser marker spans" << pageMotion << "source motion ages (ms)" << sourceMotionAge
             << "browser motion ages (ms)" << motionAge << "recorders" << studio.recordState() << studio.backupRecordState()
             << "RTMP" << studio.streamState() << studio.rtmpDestinations().value(1).toMap().value("state").toString()
             << "SRT" << studio.srtState() << studio.notice();
