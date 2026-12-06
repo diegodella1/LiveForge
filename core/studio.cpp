@@ -1,6 +1,7 @@
 #include "studio.h"
 #include "media_caps.h"
 #include "portable_project.h"
+#include "video_delay.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -74,6 +75,7 @@ constexpr int channelMatrixProjectVersion = 12;
 constexpr int auxiliaryBusesProjectVersion = 13;
 constexpr int auxiliaryRoutesProjectVersion = 14;
 constexpr int busChannelMatrixProjectVersion = 15;
+constexpr int videoDelayProjectVersion = 16;
 constexpr int lumaKeyMode = 3;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
@@ -222,7 +224,7 @@ using LiveForgeMedia::audio;
 constexpr auto studioFactories = {
     "compositor", "input-selector", "audiomixer", "intervideosrc", "intervideosink", "interaudiosrc",
     "videoconvert", "videoscale", "videorate", "audioconvert", "audioresample", "level",
-    "valve", "videocrop", "videoflip", "videobalance", "appsrc", "appsink", "uridecodebin",
+    "valve", "videocrop", "videoflip", "videobalance", "appsrc", "appsink", "uridecodebin", "lfvideodelay",
     "videotestsrc", "audiotestsrc", "tee", "queue", "volume", "capsfilter"
 };
 
@@ -4635,6 +4637,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         }
     }
     QJsonArray inputs;
+    bool inputDelayUsed = false;
     for (const auto &input : mediaInputs_) {
         const auto address = mediaUrl(*input);
         QJsonObject entry{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
@@ -4652,6 +4655,10 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         }
         if (input->screen)
             entry.insert("showCursor", input->screenCursor);
+        if (input->videoDelayMs > 0) {
+            entry.insert("videoDelayMs", input->videoDelayMs);
+            inputDelayUsed = true;
+        }
         if (!input->files.isEmpty()) {
             QJsonArray files;
             for (int index = 0; index < input->files.size(); ++index)
@@ -4732,6 +4739,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (extraSendsUsed || customBusNames) projectVersion = auxiliaryBusesProjectVersion;
     if (independentAuxiliaryRoutes) projectVersion = auxiliaryRoutesProjectVersion;
     if (customBusChannelMatrices) projectVersion = busChannelMatrixProjectVersion;
+    if (inputDelayUsed) projectVersion = videoDelayProjectVersion;
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
@@ -5005,7 +5013,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > busChannelMatrixProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > videoDelayProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -5162,6 +5170,14 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         if (!screen)
             input->path = capture || network || (input->web && isRemotePage(QUrl(path))) ? path : projectFolder.absoluteFilePath(path);
         input->image = kind.isUndefined() ? isImageFile(path) : kind.toString() == "image";
+        if (const auto value = item.value("videoDelayMs"); !value.isUndefined()) {
+            input->videoDelayMs = value.toInt(-1);
+            if (projectVersion < videoDelayProjectVersion || !input->canDelayVideo() || input->videoDelayMs < 0
+                || input->videoDelayMs > VideoDelay::maximumMilliseconds(input->hasAlpha())) {
+                report(tr("Invalid video delay for input %1.").arg(name));
+                return false;
+            }
+        }
         input->loop = item.value("loop").toBool();
         input->paused = input->audioOnly && !capture && !network;
         const auto files = item.value("files").toArray();

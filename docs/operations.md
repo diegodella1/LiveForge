@@ -55,6 +55,12 @@ Add files, reorder with ↑/↓, remove with × and select the current item. Ima
 
 Order, intervals, selected item and loop settings are saved. Reopened lists remain stopped.
 
+### Input video delay
+
+Open **Zoom and framing** for a video source and set **Video delay (ms)**. Use **Delayed video ready** to confirm the buffer is ready before taking the source live. The maximum is 400 ms for opaque video and 180 ms for browser graphics with alpha. A setting of 0 bypasses the delay.
+
+The delay applies to the picture in Preview, Program and scenes. Audio and source ISO use live timing. Seeking, replacing a source or losing its frame history restarts buffering. During buffering, existing views can hold the last picture until a delayed frame arrives. The panel reports lost history and memory pressure. History is kept in RAM, with limits of 96 MiB per source and 256 MiB across the studio. Only the configured delay is saved in the project.
+
 ## Enlarged viewer and input layers
 
 Click **⛶** on a visual card to open its independent full-resolution viewer. **Full screen** expands the window. **Edit layers** shows the composition controls.
@@ -285,7 +291,7 @@ Unsaved changes are copied locally every five seconds. On startup, restore a rec
 
 Use **Tools → Export studio profile…** to back up both camera assignments, their audio inputs, the monitoring output, and shortcut bindings in a `.lfprofile` file. On the receiving studio, choose **Tools → Import studio profile…**. Take affected cameras off Program and stop their ISO recordings before changing their assignments. Stop audio monitoring before changing its output. If LiveForge cannot match a device on the receiving system, the import lists its saved name so you can assign the replacement. A missing camera with a saved device ID retains its slot for reconnection. The profile controls device assignments and shortcuts independently of the project file.
 
-Project format additions include playlist trims (2), scheduling (3), fallback stills (4), scene color (5), chroma (6) and luma key (7). Open projects with a build supporting their features; the illustrative PRD schema is not the development application's schema.
+Project format additions include playlist trims (2), scheduling (3), fallback stills (4), scene color (5), chroma (6), luma key (7) and input video delay (16). Open projects with a build supporting their features; the illustrative PRD schema is not the development application's schema.
 
 ## Remote control
 

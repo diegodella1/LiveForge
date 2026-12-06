@@ -4809,14 +4809,28 @@ ApplicationWindow {
         title: "Zoom and framing"
         width: 620
         property int slot: 0
+        property var delayInfo: ({supported: false})
         readonly property var settings: studio.inputFraming[String(slot)] || { zoom: 1, x: 0, y: 0 }
+        function refreshDelay() {
+            const current = studio.inputVideoDelay(slot)
+            if (JSON.stringify(current) !== JSON.stringify(delayInfo))
+                delayInfo = current
+        }
+        onSlotChanged: refreshDelay()
+        onVisibleChanged: if (visible) refreshDelay()
         panelContent: ColumnLayout {
             spacing: 12
             Label { text: (window.switcherSources.find(input => input.slot === framingPanel.slot) || {}).name || "Input"; font.bold: true }
             VideoMonitor {
                 id: framingPicture; thumbnail: true
                 Layout.fillWidth: true; Layout.preferredHeight: 260
-                Timer { interval: 150; running: framingPanel.visible; repeat: true; onTriggered: framingPicture.refreshThumbnail(framingPanel.slot) }
+                Timer {
+                    interval: 150; running: framingPanel.visible; repeat: true
+                    onTriggered: {
+                        framingPicture.refreshThumbnail(framingPanel.slot)
+                        framingPanel.refreshDelay()
+                    }
+                }
             }
             Label { text: "Applies to this source in Preview, Program and scenes."; color: window.dim }
             RowLayout {
@@ -4841,6 +4855,30 @@ ApplicationWindow {
                     onMoved: studio.configureInputFraming(framingPanel.slot, framingPanel.settings.zoom, framingPanel.settings.x, value)
                 }
                 ActionButton { text: "Reset"; onClicked: studio.configureInputFraming(framingPanel.slot, 1, 0, 0) }
+            }
+            RowLayout {
+                visible: framingPanel.delayInfo.supported
+                Label { text: "Video delay (ms)" }
+                SpinBox {
+                    from: 0; to: framingPanel.delayInfo.limitMs || 0; stepSize: 10; editable: true
+                    value: framingPanel.delayInfo.delayMs || 0
+                    onValueModified: {
+                        studio.configureInputVideoDelay(framingPanel.slot, value)
+                        framingPanel.refreshDelay()
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: {
+                        const info = framingPanel.delayInfo
+                        if (!info.delayMs) return "Audio and source ISO use live timing."
+                        if (info.memoryLimited) return "Video delay memory limit reached."
+                        const state = info.ready ? "Delayed video ready" : "Buffering delayed video"
+                        return info.historyLosses ? state + " · History lost " + info.historyLosses + " time(s)" : state
+                    }
+                    color: framingPanel.delayInfo.memoryLimited ? window.red : window.dim
+                }
             }
         }
     }

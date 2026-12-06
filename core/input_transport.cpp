@@ -82,6 +82,7 @@ bool Studio::seekInput(int slot, qint64 milliseconds)
         return false;
     }
     if (input) {
+        resetInputVideoDelay(*input);
         input->stopped = false;
         if (input->state == tr("Ended")) { input->paused = true; gst_element_set_state(decoder, GST_STATE_PAUSED); input->state = tr("Paused"); }
     } else clipStopped_ = false;

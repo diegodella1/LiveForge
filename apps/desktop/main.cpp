@@ -1,6 +1,7 @@
 #include "production_checks.h"
 #include "core/portable_project.h"
 #include "core/studio.h"
+#include "core/video_delay.h"
 #include "keyboard_bindings.h"
 #include "remote_control.h"
 
@@ -1660,6 +1661,7 @@ int main(int argc, char **argv)
 #endif
     AudioProcessing::registerElement();
     ColorLut::registerElement();
+    VideoDelay::registerElement();
     app.setApplicationName(QStringLiteral("LiveForge"));
     app.setApplicationVersion(QStringLiteral(LIVEFORGE_VERSION));
     app.setDesktopFileName(QStringLiteral("liveforge"));
@@ -1740,7 +1742,8 @@ int main(int argc, char **argv)
     const QCommandLineOption inputCanvasTest("input-canvas-test", "Verify per-input layers, full-size viewer, seek and persistence.", "directory");
     const QCommandLineOption streamStatusTest("stream-status-test", "Verify invalid and unreachable stream diagnostics.");
     const QCommandLineOption remoteControlTest("remote-control-test", "Verify authenticated loopback controller requests.");
-    parser.addOptions({inputCanvasTest, streamStatusTest, remoteControlTest});
+    const QCommandLineOption videoDelayTest("video-delay-test", "Verify input video delay with a bank file and save its project.", "project");
+    parser.addOptions({inputCanvasTest, streamStatusTest, remoteControlTest, videoDelayTest});
     const QCommandLineOption inputTransportTest("input-transport-test", "Verify input transport, take restart and media lists.", "directory");
     parser.addOption(inputTransportTest);
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
@@ -1824,7 +1827,8 @@ int main(int argc, char **argv)
 
     std::optional<QTemporaryDir> fixtureSettings;
     const bool portabilityTest = parser.isSet(projectPortability) || parser.isSet(writePortableFixture);
-    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest || parser.isSet(remoteControlTest)) {
+    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest
+        || parser.isSet(remoteControlTest) || parser.isSet(videoDelayTest)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -1875,6 +1879,8 @@ int main(int argc, char **argv)
         qWarning().noquote() << studio.notice();
     if (parser.isSet(remoteControlTest))
         return started && verifyRemoteControls(studio) ? 0 : 1;
+    if (parser.isSet(videoDelayTest))
+        return started && verifyVideoDelay(studio, parser.value(bankFile), parser.value(videoDelayTest)) ? 0 : 1;
     if (parser.isSet(catalogTest)) {
         const auto images = parser.values(libraryImage);
         if (images.size() != 1)

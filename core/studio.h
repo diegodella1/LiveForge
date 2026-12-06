@@ -387,6 +387,8 @@ public:
     Q_INVOKABLE void watchInput(int slot);
     QImage inputFrame(int slot);
     Q_INVOKABLE void configureInputFraming(int slot, double zoom, double x, double y);
+    Q_INVOKABLE QVariantMap inputVideoDelay(int slot) const;
+    Q_INVOKABLE void configureInputVideoDelay(int slot, int milliseconds);
     Q_INVOKABLE int addAudioInput(const QUrl &url, bool load = true);
     Q_INVOKABLE int addAudioCapture(int device);
     Q_INVOKABLE void browserInput(int slot, const QVariantMap &event);
@@ -756,6 +758,8 @@ private:
         bool network = false;
         QElapsedTimer networkTimer;
         bool hasAlpha() const { return image || web; }
+        bool canDelayVideo() const { return !image && !audioOnly; }
+        int videoDelayMs = 0;
         bool screen = false;
         bool screenCursor = true;
         bool hasAudio() const { return browserAudio || (!hasAlpha() && !screen); }
@@ -834,6 +838,7 @@ private:
     bool attachMediaInput(MediaInput &input);
     void detachMediaInput(MediaInput &input);
     void openMediaInput(MediaInput &input);
+    void resetInputVideoDelay(MediaInput &input);
     void openImageInput(MediaInput &input);
     void openWebInput(MediaInput &input);
     bool openScreenDecoder(MediaInput &input, const QString &source);

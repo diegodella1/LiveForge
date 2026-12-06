@@ -15,3 +15,4 @@ bool verifyProductionAudio(Studio &studio, const QString &directory, const QStri
 bool verifyProductionComposition(Studio &studio, const QString &directory);
 bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringList &media);
 bool verifyRemoteControls(Studio &studio);
+bool verifyVideoDelay(Studio &studio, const QString &media, const QString &project);

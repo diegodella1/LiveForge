@@ -1,6 +1,7 @@
 #include "studio.h"
 #include <gst/base/gstbasesrc.h>
 #include "media_caps.h"
+#include "video_delay.h"
 #include <QSet>
 #include <QUrlQuery>
 
@@ -372,12 +373,54 @@ QVariantList Studio::mediaInputsMatching(const QString &query) const
     return result;
 }
 
+QVariantMap Studio::inputVideoDelay(int slot) const
+{
+    const auto *input = mediaInput(slot);
+    if (!input || !input->canDelayVideo())
+        return {{"supported", false}};
+    gboolean ready = FALSE;
+    gboolean memoryLimited = FALSE;
+    guint64 losses = 0;
+    if (input->bin) {
+        auto *delay = gst_bin_get_by_name(GST_BIN(input->bin), "input_video_delay");
+        g_object_get(delay, "ready", &ready, "history-losses", &losses, "memory-limited", &memoryLimited, nullptr);
+        gst_object_unref(delay);
+    }
+    return {{"supported", true}, {"delayMs", input->videoDelayMs}, {"limitMs", VideoDelay::maximumMilliseconds(input->hasAlpha())},
+            {"ready", bool(ready)}, {"memoryLimited", bool(memoryLimited)}, {"historyLosses", qulonglong(losses)}};
+}
+
+void Studio::configureInputVideoDelay(int slot, int milliseconds)
+{
+    auto *input = mediaInput(slot);
+    if (!input || !input->canDelayVideo() || milliseconds < 0 || milliseconds > VideoDelay::maximumMilliseconds(input->hasAlpha())
+        || input->videoDelayMs == milliseconds)
+        return;
+    input->videoDelayMs = milliseconds;
+    if (input->bin) {
+        auto *delay = gst_bin_get_by_name(GST_BIN(input->bin), "input_video_delay");
+        g_object_set(delay, "delay-ms", milliseconds, nullptr);
+        gst_object_unref(delay);
+    }
+    emit mediaInputsChanged();
+}
+
+void Studio::resetInputVideoDelay(MediaInput &input)
+{
+    if (!input.bin || input.videoDelayMs == 0)
+        return;
+    auto *delay = gst_bin_get_by_name(GST_BIN(input.bin), "input_video_delay");
+    VideoDelay::resetHistory(delay);
+    gst_object_unref(delay);
+}
+
 bool Studio::attachMediaInput(MediaInput &input)
 {
     const auto videoChannel = channel(input.channelToken, 'v');
     const auto audioChannel = channel(input.channelToken, 'a');
     auto graph = QStringLiteral(
-        "intervideosrc channel=%1 timeout=%5 ! %2 ! videocrop name=input_crop ! videoscale ! %2 ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=image allow-not-linked=true "
+        "intervideosrc channel=%1 timeout=%5 ! %2 ! videocrop name=input_crop ! videoscale ! %2 "
+        "! lfvideodelay name=input_video_delay ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=image allow-not-linked=true "
         "image. ! videocrop name=mix_crop_%6 ! queue name=main_out max-size-buffers=3 leaky=downstream "
         "image. %7! queue name=preview_out max-size-buffers=2 leaky=downstream "
         "interaudiosrc name=input_audio_%6 channel=%3 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
@@ -461,6 +504,9 @@ bool Studio::attachMediaInput(MediaInput &input)
         return false;
     }
     input.bin = bin;
+    auto *delay = gst_bin_get_by_name(GST_BIN(bin), "input_video_delay");
+    g_object_set(delay, "delay-ms", input.videoDelayMs, nullptr);
+    gst_object_unref(delay);
     auto *processor = gst_bin_get_by_name(GST_BIN(bin), "input_processor");
     AudioProcessing::configure(processor, input.audio.processing);
     AudioProcessing::setChannelMatrix(processor, input.audio.channelMatrix);
@@ -501,6 +547,7 @@ bool Studio::attachMediaInput(MediaInput &input)
 
 void Studio::openMediaInput(MediaInput &input)
 {
+    resetInputVideoDelay(input);
     input.slideTimer.invalidate();
     input.browser.reset();
     closeDecoder(input.browserAudio);
@@ -1162,6 +1209,7 @@ int Studio::duplicateMediaInput(int slot)
         copy->audio.peak = 0.0;
         copy->audioOnly = input->audioOnly;
         copy->loop = input->loop;
+        copy->videoDelayMs = input->videoDelayMs;
         copy->files = input->files;
         copy->imageSeconds = input->imageSeconds;
         copy->sequenceKind = input->sequenceKind;
@@ -1249,6 +1297,8 @@ bool Studio::changeMediaSource(const QString &id, const QUrl &url)
     next->loaded = input.loaded;
     if (input.audioOnly && !next->web && !next->image)
         next->audioOnly = true;
+    if (next->canDelayVideo())
+        next->videoDelayMs = std::min(input.videoDelayMs, VideoDelay::maximumMilliseconds(next->hasAlpha()));
     next->audio = input.audio;
     next->audio.peak = 0.0;
     if (next->audioOnly)

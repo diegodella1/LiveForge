@@ -173,6 +173,70 @@ bool verifyRemoteControls(Studio &studio)
     return true;
 }
 
+bool verifyVideoDelay(Studio &studio, const QString &media, const QString &project)
+{
+    // A pixel contains its source frame index, independent of the presentation clock.
+    auto *pipeline = gst_parse_launch("appsrc name=source is-live=true format=time "
+        "caps=video/x-raw,format=GRAY8,width=4,height=4,framerate=20/1 ! lfvideodelay delay-ms=150 "
+        "! appsink name=result sync=false async=false", nullptr);
+    if (!pipeline)
+        return false;
+    auto *source = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline), "source"));
+    auto *sink = GST_APP_SINK(gst_bin_get_by_name(GST_BIN(pipeline), "result"));
+    bool passed = gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
+    const auto push = [&](guint64 index, bool discontinuity = false) {
+        auto *buffer = gst_buffer_new_allocate(nullptr, 16, nullptr);
+        gst_buffer_memset(buffer, 0, guint8(index), 16);
+        GST_BUFFER_PTS(buffer) = index * 50 * GST_MSECOND;
+        GST_BUFFER_DURATION(buffer) = 50 * GST_MSECOND;
+        if (discontinuity)
+            GST_BUFFER_FLAG_SET(buffer, GST_BUFFER_FLAG_DISCONT);
+        return gst_app_src_push_buffer(source, buffer) == GST_FLOW_OK;
+    };
+    const auto read = [&](guint64 pts, guint8 value) {
+        auto *sample = gst_app_sink_try_pull_sample(sink, GST_SECOND);
+        if (!sample)
+            return false;
+        auto *buffer = gst_sample_get_buffer(sample);
+        guint8 actual = 0;
+        const bool valid = gst_buffer_extract(buffer, 0, &actual, 1) == 1 && actual == value
+            && GST_BUFFER_PTS(buffer) == pts * GST_MSECOND;
+        gst_sample_unref(sample);
+        return valid;
+    };
+    passed = passed && push(0) && push(1) && push(2) && push(3) && read(150, 0)
+        && push(5, true) && push(6) && push(7) && push(8) && read(400, 5);
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(source);
+    gst_object_unref(sink);
+    gst_object_unref(pipeline);
+    if (!passed) {
+        qWarning("Video delay did not retain the expected picture on the output timeline");
+        return false;
+    }
+
+    const int slot = studio.addMediaInput(QUrl::fromLocalFile(media));
+    if (slot < 0)
+        return false;
+    studio.configureInputVideoDelay(slot, 200);
+    const auto ready = [&] { return studio.inputVideoDelay(slot).value("ready").toBool(); };
+    if (!wait(ready, 6000) || !studio.seekInput(slot, 250)
+        || !wait([&] { return ready() && studio.inputVideoDelay(slot).value("historyLosses").toULongLong() > 0; }, 5000)) {
+        qWarning().noquote() << "Input video delay did not recover from a seek" << studio.inputVideoDelay(slot) << studio.notice();
+        return false;
+    }
+    const auto path = QUrl::fromLocalFile(project);
+    studio.saveProject(path);
+    studio.configureInputVideoDelay(slot, 0);
+    studio.openProject(path);
+    if (studio.inputVideoDelay(slot).value("delayMs").toInt() != 200 || !wait(ready, 6000)) {
+        qWarning().noquote() << "Input video delay did not restore from its project" << studio.inputVideoDelay(slot) << studio.notice();
+        return false;
+    }
+    qInfo("PASS delayed pixels and timestamps, seek and project restoration");
+    return true;
+}
+
 bool verifyBaseProfile(Studio &studio, const QStringList &videos, const QStringList &pages,
                        const QString &recording, const QUrl &receiver, int seconds)
 {
