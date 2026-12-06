@@ -199,6 +199,19 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     const std::array centers{QPoint(80, 45), QPoint(240, 45), QPoint(80, 135), QPoint(240, 135),
                              QPoint(400, 225), QPoint(560, 225), QPoint(400, 315), QPoint(560, 315)};
     const std::array markerOrigins{QPoint(0, 99), QPoint(176, 99), QPoint(320, 279), QPoint(496, 279)};
+    const auto markerPosition = [](const QImage &image, QPoint origin) {
+        if (image.isNull())
+            return -1;
+        for (int x = 0; x < 144; ++x) {
+            for (int y = 2; y <= 8; ++y) {
+                const auto color = image.pixelColor((origin.x() + x) * image.width() / 640,
+                                                   (origin.y() + y) * image.height() / 360);
+                if (std::min({color.red(), color.green(), color.blue()}) > 210)
+                    return x;
+            }
+        }
+        return -1;
+    };
     constexpr int maxStillMs = 12000;
     QElapsedTimer visible, sampled;
     std::array<QElapsedTimer, 4> motion;
@@ -250,17 +263,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
                 return;
             visible.start();
             for (size_t i = 0; i < markerOrigins.size(); ++i) {
-                const auto origin = markerOrigins[i];
-                int left = -1;
-                for (int x = 0; x < 144 && left < 0; ++x) {
-                    for (int y = 2; y <= 8; ++y) {
-                        const auto color = pixel(origin.x() + x, origin.y() + y);
-                        if (std::min({color.red(), color.green(), color.blue()}) > 210) {
-                            left = x;
-                            break;
-                        }
-                    }
-                }
+                const int left = markerPosition(image, markerOrigins[i]);
                 if (left < 0)
                     continue;
                 if (markerPositions[i] < 0)
@@ -300,6 +303,34 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             << "RTMP" << studio.streamState() << studio.rtmpDestinations().value(1).toMap().value("state").toString()
             << "SRT" << studio.srtState() << studio.notice();
     };
+    const auto logCanvasMotion = [&] {
+        // The source thumbnail samples the composed canvas before the Program mixer.
+        std::array<std::array<int, 4>, 2> minimum, maximum;
+        for (auto &positions : minimum) positions.fill(144);
+        for (auto &positions : maximum) positions.fill(-1);
+        QImage canvas;
+        for (int sample = 0; sample < 24; ++sample) {
+            hold(125);
+            canvas = studio.inputThumbnail(productionCanvas);
+            const std::array frames{canvas, lastMonitorFrame};
+            for (size_t stage = 0; stage < frames.size(); ++stage) {
+                for (size_t i = 0; i < markerOrigins.size(); ++i) {
+                    const int position = markerPosition(frames[stage], markerOrigins[i]);
+                    if (position < 0) continue;
+                    minimum[stage][i] = std::min(minimum[stage][i], position);
+                    maximum[stage][i] = std::max(maximum[stage][i], position);
+                }
+            }
+        }
+        for (size_t stage = 0; stage < maximum.size(); ++stage) {
+            QList<int> spans;
+            for (size_t i = 0; i < markerOrigins.size(); ++i)
+                spans.append(maximum[stage][i] < 0 ? -1 : maximum[stage][i] - minimum[stage][i]);
+            const char *stageName = stage == 0 ? "Canvas" : monitorProgram ? "Program" : "Preview";
+            qInfo() << stageName << "marker spans at 640 pixels, blue/yellow/orange/purple" << spans;
+        }
+        canvas.save(QFileInfo(recording).dir().filePath("production-canvas.png"));
+    };
     const bool previewReady = wait([&] { return studio.preview() == productionCanvas && pictureReady(); }, 30000);
     if (previewReady) {
         logStatus("Production sources prewarmed in Preview");
@@ -320,6 +351,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     if (!previewReady || !wait([&] { return studio.program() == productionCanvas && pictureReady(); }, 18000)) {
         logStatus(previewReady ? "Production Program picture did not start" : "Production Preview picture did not start");
         lastMonitorFrame.save(QFileInfo(recording).dir().filePath(previewReady ? "production-program.png" : "production-preview.png"));
+        logCanvasMotion();
         for (const auto &source : studio.mediaInputs()) {
             const auto input = source.toMap();
             qInfo().noquote() << input.value("name").toString() << input.value("state").toString()
@@ -379,8 +411,10 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         run.exec();
     }
     logStatus(completed ? "Production overlap completed" : "Production overlap interrupted");
-    if (!completed)
+    if (!completed) {
         lastMonitorFrame.save(QFileInfo(recording).dir().filePath("production-program.png"));
+        logCanvasMotion();
+    }
     QObject::disconnect(picture);
     studio.stopRtmpDestination(0);
     studio.stopRtmpDestination(1);
