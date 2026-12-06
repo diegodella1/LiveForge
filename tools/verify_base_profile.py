@@ -165,7 +165,15 @@ def summarize(segments, seconds, production=False):
     assert timing["observed_fps"] is not None, timing
     span = timing["last_pts_seconds"] - timing["first_pts_seconds"]
     assert span >= seconds - 1, timing
-    timing["browser_motion"] = {segment.name: browser_motion(segment, production) for segment in sampled_segments}
+    motion = {segment.name: browser_motion(segment, production) for segment in sampled_segments}
+    # A recorder can open a short final segment just before the stop request.
+    # Use the latest segment long enough to measure motion as well as that tail.
+    for segment in reversed(segments):
+        if segment.name not in motion:
+            motion[segment.name] = browser_motion(segment, production)
+        if motion[segment.name]["sampled_frames"] >= 8:
+            break
+    timing["browser_motion"] = motion
     return timing
 
 
