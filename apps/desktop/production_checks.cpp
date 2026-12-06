@@ -187,6 +187,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     constexpr int maxStillMs = 12000;
     QElapsedTimer visible, sampled;
     std::array<QElapsedTimer, 4> motion;
+    std::array<QColor, 8> lastColors;
     std::array<int, 4> markerPositions{-1, -1, -1, -1};
     const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &image) {
@@ -199,6 +200,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             bool allVisible = true;
             for (size_t i = 0; i < colors.size(); ++i) {
                 const auto color = pixel(centers[i].x(), centers[i].y());
+                lastColors[i] = color;
                 const auto &expected = colors[i];
                 allVisible = allVisible && std::max({std::abs(color.red() - expected.red()),
                     std::abs(color.green() - expected.green()), std::abs(color.blue() - expected.blue())}) < 65;
@@ -235,10 +237,13 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             });
     };
     const auto logStatus = [&](const char *stage) {
+        QStringList actual;
+        for (const auto &color : lastColors)
+            actual.append(color.isValid() ? color.name() : QStringLiteral("unavailable"));
         QVariantList motionAge;
         for (const auto &timer : motion)
             motionAge.append(timer.isValid() ? timer.elapsed() : -1);
-        qInfo().noquote() << stage << "color age (ms)" << (visible.isValid() ? visible.elapsed() : -1)
+        qInfo().noquote() << stage << "tile colors" << actual << "color age (ms)" << (visible.isValid() ? visible.elapsed() : -1)
             << "browser motion ages (ms)" << motionAge << "recorders" << studio.recordState() << studio.backupRecordState()
             << "RTMP" << studio.streamState() << studio.rtmpDestinations().value(1).toMap().value("state").toString()
             << "SRT" << studio.srtState() << studio.notice();

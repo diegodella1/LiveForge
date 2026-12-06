@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import socket
 import subprocess
 
@@ -14,6 +15,46 @@ from verify_av import run
 from verify_playlist import media_environment
 from verify_scene import frame, sample
 from verify_sync import video_packet_metrics
+
+
+def profile_environment(directory):
+    def read(path):
+        try:
+            return path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+
+    cpu_info = read(Path("/proc/cpuinfo")) or ""
+    cpu_model = next((line.partition(":")[2].strip() for line in cpu_info.splitlines()
+                      if line.split(":", 1)[0].strip() == "model name"), platform.processor())
+    memory_info = read(Path("/proc/meminfo")) or ""
+    total_kib = next((int(line.split()[1]) for line in memory_info.splitlines() if line.startswith("MemTotal:")), None)
+    gpu_devices = []
+    for card in sorted(Path("/sys/class/drm").glob("card*")):
+        if not card.name[4:].isdigit():
+            continue
+        device = card / "device"
+        driver = device / "driver"
+        gpu_devices.append({"vendor_id": read(device / "vendor"), "device_id": read(device / "device"),
+                            "driver": driver.resolve().name if driver.is_symlink() else None,
+                            "vram_bytes": read(device / "mem_info_vram_total")})
+    disk = shutil.disk_usage(directory)
+    rotational = None
+    if platform.system() == "Linux":
+        device_id = directory.stat().st_dev
+        block = Path(f"/sys/dev/block/{os.major(device_id)}:{os.minor(device_id)}").resolve()
+        rotational = read(block / "queue/rotational") or read(block.parent / "queue/rotational")
+    return {
+        "system": platform.platform(),
+        "available_cpus": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
+        "cpu_model": cpu_model or None,
+        "memory_total_bytes": total_kib * 1024 if total_kib is not None else None,
+        "gpus": gpu_devices,
+        "storage": {"total_bytes": disk.total, "available_bytes_at_start": disk.free,
+                    "rotational": rotational == "1" if rotational in ("0", "1") else None},
+        "transport": "loopback",
+        "ffmpeg": run("ffmpeg", "-version", text=True, stdout=subprocess.PIPE).stdout.splitlines()[0],
+    }
 
 
 def make_sources(directory, seconds, production=False):
@@ -130,6 +171,7 @@ def summarize(segments, seconds, production=False):
 
 def verify(binary, directory, seconds):
     directory.mkdir(parents=True, exist_ok=False)
+    system = profile_environment(directory)
     env = media_environment()
     env["QT_FORCE_STDERR_LOGGING"] = "1"
     runtime = run(str(binary.resolve()), "--system-check", env=env, timeout=15, stdout=subprocess.PIPE).stdout
@@ -166,8 +208,7 @@ def verify(binary, directory, seconds):
     assert manifest["state"] == "closed", manifest
     report = {
         "requested_seconds": seconds,
-        "system": platform.platform(),
-        "available_cpus": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
+        **system,
         "program": summarize([directory / item["file"] for item in manifest["segments"]], seconds),
         "rtmp": summarize(sorted(directory.glob("stream-*.mkv")), seconds),
         "program_video": manifest["video"],
@@ -187,6 +228,7 @@ def verify(binary, directory, seconds):
 
 def verify_production(binary, directory, seconds):
     directory.mkdir(parents=True, exist_ok=False)
+    system = profile_environment(directory)
     env = media_environment()
     env["QT_FORCE_STDERR_LOGGING"] = "1"
     runtime = run(str(binary.resolve()), "--system-check", env=env, timeout=15, stdout=subprocess.PIPE).stdout
@@ -239,9 +281,7 @@ def verify_production(binary, directory, seconds):
             if receiver.wait(timeout=15) != 0:
                 raise RuntimeError(f"{output} receiver did not finalize. See {directory / f'{output}.log'}")
 
-    report = {"requested_seconds": seconds, "system": platform.platform(),
-              "available_cpus": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
-              "outputs": {}}
+    report = {"requested_seconds": seconds, **system, "outputs": {}}
     for name in ("program-a", "program-b"):
         manifest = json.loads((directory / f"{name}.timeline.json").read_text(encoding="utf-8"))
         assert manifest["state"] == "closed" and manifest["video"]["fps"] == 60, manifest
