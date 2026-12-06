@@ -70,7 +70,6 @@ constexpr int auxiliaryBusesProjectVersion = 13;
 constexpr int auxiliaryRoutesProjectVersion = 14;
 constexpr int busChannelMatrixProjectVersion = 15;
 constexpr int lumaKeyMode = 3;
-constexpr qint64 projectSizeLimit = 4 * 1024 * 1024;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
 using LiveForgeMedia::recordingProfiles;

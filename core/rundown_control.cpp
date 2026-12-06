@@ -298,7 +298,7 @@ void Studio::pollRundown()
         return;
     QFile project(projectUrl_.toLocalFile());
     const bool savedProjectCurrent = project.open(QIODevice::ReadOnly)
-        && QCryptographicHash::hash(project.read(1024 * 1024 + 1), QCryptographicHash::Sha256) == rundownSavedProjectDigest_;
+        && QCryptographicHash::hash(project.read(projectSizeLimit + 1), QCryptographicHash::Sha256) == rundownSavedProjectDigest_;
     project.close();
     if (!savedProjectCurrent) {
         rundownOutdated_ = true;

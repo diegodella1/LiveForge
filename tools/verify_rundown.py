@@ -53,6 +53,10 @@ def verify(binary, directory):
 
     env = media_environment()
     env["TZ"] = "Pacific/Honolulu"
+    # Cross the old 1 MiB cutoff without changing the schedule or its saved cursor.
+    with project.open("ab") as saved:
+        saved.write(b" " * (1024 * 1024) + b"\n")
+    assert 1024 * 1024 < project.stat().st_size < 4 * 1024 * 1024
     run(*command, "resume", "--record", str(directory / "resumed.mkv"), env=env, timeout=22)
     frames = classes(directory / "resumed-00000.mkv")
     assert frames.count("blue") >= 15 and "red" not in frames, frames

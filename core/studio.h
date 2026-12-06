@@ -1039,6 +1039,7 @@ private:
     bool monitorFeedsActive_ = false;
     qreal peak_ = 0;
     QString notice_;
+    static constexpr qint64 projectSizeLimit = 4 * 1024 * 1024;
     QUrl projectUrl_;
     QByteArray savedProject_;
     QByteArray lastDraft_;
