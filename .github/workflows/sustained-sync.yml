@@ -305,6 +305,10 @@ jobs:
             mkdir -p build/omt-sdk/settings
             OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
               timeout 25s build/omt-sdk/verify-omt
+            clang++ -std=c++20 -Wall -Wextra -Ilibomt LiveForge/workers/omt/receive.cpp \
+              -Lbuild/omt-sdk -lomt -o build/omt-sdk/liveforge-omt-receive
+            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
+              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/omt-sdk/liveforge-omt-receive
           } 2>&1 | tee build/omt-sdk.log
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
@@ -326,7 +330,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          install: curl unzip mingw-w64-ucrt-x86_64-gcc
+          install: curl unzip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python
       - name: Verify the official SDK and exchange video and audio
         run: |
           set -euo pipefail
@@ -343,6 +347,10 @@ jobs:
               -L"$sdk" -l:libomt.dll -o build/omt-sdk/verify-omt.exe
             PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
               timeout 25s build/omt-sdk/verify-omt.exe
+            g++ -std=c++20 -Wall -Wextra -I"$sdk" workers/omt/receive.cpp \
+              -L"$sdk" -l:libomt.dll -o build/omt-sdk/liveforge-omt-receive.exe
+            PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
+              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/omt-sdk/liveforge-omt-receive.exe
           } 2>&1 | tee build/omt-sdk.log
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}

@@ -6,12 +6,13 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <thread>
 
 namespace {
 
-bool verifyLoopback()
+bool verifyLoopback(bool sendOnly)
 {
     using namespace std::chrono_literals;
     constexpr int width = 320;
@@ -25,9 +26,9 @@ bool verifyLoopback()
     const std::unique_ptr<omt_send_t, decltype(&omt_send_destroy)> send(
         omt_send_create("LiveForge SDK test", OMTQuality_Medium), omt_send_destroy);
     const std::unique_ptr<omt_receive_t, decltype(&omt_receive_destroy)> receive(
-        omt_receive_create("omt://127.0.0.1:16400", frameTypes, OMTPreferredVideoFormat_UYVY, OMTReceiveFlags_None),
+        sendOnly ? nullptr : omt_receive_create("omt://127.0.0.1:16400", frameTypes, OMTPreferredVideoFormat_UYVY, OMTReceiveFlags_None),
         omt_receive_destroy);
-    if (!send || !receive) {
+    if (!send || (!sendOnly && !receive)) {
         std::fprintf(stderr, "Could not create the OMT loopback endpoints\n");
         return false;
     }
@@ -68,6 +69,10 @@ bool verifyLoopback()
         audio.Timestamp = video.Timestamp = tick * 400000;
         omt_send(send.get(), &video);
         omt_send(send.get(), &audio);
+        if (sendOnly) {
+            std::this_thread::sleep_for(40ms);
+            continue;
+        }
         if (const auto *frame = omt_receive(receive.get(), frameTypes, 40); frame && frame->Data) {
             if (frame->Type == OMTFrameType_Video && frame->Codec == OMTCodec_UYVY
                 && frame->Width == width && frame->Height == height && frame->Stride >= width * 2
@@ -88,6 +93,8 @@ bool verifyLoopback()
         }
         std::this_thread::sleep_for(20ms);
     }
+    if (sendOnly)
+        return true;
     std::fprintf(stderr, "OMT loopback timed out, connections=%d, video=%s, audio=%s\n",
                  omt_send_connections(send.get()), videoPassed ? "pass" : "missing", audioPassed ? "pass" : "missing");
     return false;
@@ -95,10 +102,13 @@ bool verifyLoopback()
 
 }
 
-int main()
+int main(int argc, char **argv)
 {
+    const bool sendOnly = argc == 2 && std::strcmp(argv[1], "--send-fixture") == 0;
+    if (argc > 1 && !sendOnly)
+        return 2;
     omt_setloggingfilename(nullptr);
-    const bool passed = verifyLoopback();
+    const bool passed = verifyLoopback(sendOnly);
     omt_shutdown();
     return passed ? 0 : 1;
 }
