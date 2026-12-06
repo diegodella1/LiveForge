@@ -52,13 +52,13 @@ def verify(binary, directory):
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
-    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-    result = subprocess.run([str(binary.resolve()), "--audio-routing-test", str(directory),
-                             "--bank-file", str(red), "--bank-file", str(blue)],
-                            env=env, timeout=routing_timeout, capture_output=True)
-    (directory / "routing.log").write_bytes(result.stdout + result.stderr)
+    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QT_FORCE_STDERR_LOGGING="1")
+    with (directory / "routing.log").open("wb") as output:
+        result = subprocess.run([str(binary.resolve()), "--audio-routing-test", str(directory),
+                                 "--bank-file", str(red), "--bank-file", str(blue)],
+                                env=env, timeout=routing_timeout, stdout=output, stderr=subprocess.STDOUT)
     if result.returncode:
-        raise RuntimeError(result.stderr.decode(errors="replace"))
+        raise RuntimeError((directory / "routing.log").read_text(encoding="utf-8", errors="replace"))
     first, second = levels(directory / "mix-0-00000.mkv", 0.8)
     program_left = levels(directory / "mix-7-00000.mkv", 0.8, channel=0)
     program_right = levels(directory / "mix-7-00000.mkv", 0.8, channel=1)

@@ -531,18 +531,25 @@ void Studio::openMediaInput(MediaInput &input)
     // An RTMP playback endpoint is already a live stream. The URI decoder's
     // automatic network buffering can wait indefinitely on a low-bitrate feed.
     const auto decoder = QString::fromLatin1(rtmp ? LiveForgeMedia::rtmpDecoder : LiveForgeMedia::decoder);
+    // Match the receive period so a late decoder block leaves whole periods of
+    // silence instead of shifting subsequent audio by a fraction of a period.
+    QString audioSplit;
+    if (auto *splitter = gst_element_factory_find("audiobuffersplit")) {
+        audioSplit = QStringLiteral("! audiobuffersplit output-buffer-duration=1/100 ");
+        gst_object_unref(splitter);
+    }
     auto graph = QStringLiteral(
         "%5 name=decoder caps=\"video/x-raw; audio/x-raw\" "
         "decoder. ! queue ! video/x-raw ! videoconvert ! %6videoscale add-borders=true ! videorate "
         "! %1 ! tee name=video_output "
         "video_output. ! queue ! intervideosink name=picture channel=%2 "
         "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false "
-        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %3 ! tee name=audio_output "
+        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %3 %7! tee name=audio_output "
         "audio_output. ! queue ! interaudiosink name=sound channel=%4 async=false "
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'),
           QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'),
-          decoder, QString::fromLatin1(mpegDeinterlacingStage(url)));
+          decoder, QString::fromLatin1(mpegDeinterlacingStage(url)), audioSplit);
 
     if (input.audioOnly) {
         graph = QStringLiteral(
