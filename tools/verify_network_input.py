@@ -155,7 +155,7 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx):
         program = subprocess.Popen([str(binary.resolve()), "--network-input-test", address,
                                     "--record", str(recording)], env=env, stderr=output)
         cleanup.callback(stop, program)
-        wait_for_line(program, log, "Network Program recording", 25)
+        wait_for_line(program, log, "Network Program recording", 32)
         time.sleep(2)
         for process in first:
             stop(process)

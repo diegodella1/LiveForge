@@ -1149,6 +1149,10 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
     }
     studio.select(slot);
     studio.take();
+    if (!waitFor([&] { return studio.program() == slot && studio.peak() > 0.02; }, 4000)) {
+        qWarning("Network audio did not reach Program before recording");
+        return false;
+    }
     studio.recordTo(QUrl::fromLocalFile(recording));
     if (!waitFor([&] { return studio.recordState() == "Recording"; }, 4000))
         return false;
