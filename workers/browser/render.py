@@ -321,7 +321,7 @@ def render(page, executable=None):
                             browser.call("Input.dispatchMouseEvent", params, session)
                     try:
                         result = browser.call("Page.captureScreenshot", {
-                            "format": "png", "fromSurface": True,
+                            "format": "png", "fromSurface": True, "optimizeForSpeed": True,
                         }, session)
                     except RuntimeError:
                         if painted or time.monotonic() >= first_frame_deadline:
