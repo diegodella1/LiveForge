@@ -1356,8 +1356,9 @@ void Studio::relinkMediaInput(int slot, const QUrl &url)
                 applyScene(index);
         }
     }
+    if (!isPdfFile(input->path) || !isPdfFile(file.filePath()))
+        input->documentPage = 0;
     input->path = remote ? QString::fromUtf8(url.toEncoded()) : file.absoluteFilePath();
-    input->documentPage = 0;
     report({});
     if (input->loaded) {
         openMediaInput(*input);

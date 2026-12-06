@@ -317,7 +317,12 @@ bool verifyPdfInput(Studio &studio, const QString &directory)
         qWarning().noquote() << "The saved PDF page did not return" << studio.mediaInputs() << studio.notice();
         return false;
     }
-    qInfo("PASS native PDF page change and project restoration");
+    studio.relinkMediaInput(slot, QUrl::fromLocalFile(file));
+    if (!wait([&] { return pageVisible(1, Qt::blue); }, 6000)) {
+        qWarning().noquote() << "Relinking the PDF did not preserve its page" << studio.mediaInputs() << studio.notice();
+        return false;
+    }
+    qInfo("PASS native PDF page change, project restoration and relinking");
     return true;
 }
 
