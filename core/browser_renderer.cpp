@@ -15,6 +15,8 @@ void BrowserRenderer::input(const QVariantMap &event)
 #include <QFileInfo>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QtConcurrentRun>
+#include <utility>
 
 namespace {
 QString browserExecutable()
@@ -60,6 +62,21 @@ BrowserRenderer::BrowserRenderer(QObject *parent) : QObject(parent)
     watchdog_.setSingleShot(true);
     connect(&watchdog_, &QTimer::timeout, this, [this] {
         fail(tr("The browser stopped returning frames."));
+    });
+    connect(&decoder_, &QFutureWatcher<QImage>::finished, this, [this] {
+        const auto image = decoder_.result();
+        decoding_ = false;
+        if (decodingGeneration_ != generation_) {
+            decodeLatestFrame();
+            return;
+        }
+        if (image.size() != frameSize) {
+            fail(tr("The browser returned an invalid frame."));
+            return;
+        }
+        watchdog_.start(6000);
+        decodeLatestFrame();
+        emit frameReady(image);
     });
 }
 
@@ -112,6 +129,8 @@ void BrowserRenderer::stop(bool wait)
 {
     watchdog_.stop();
     data_.clear();
+    pendingFrame_.clear();
+    ++generation_;
     if (!process_)
         return;
     auto *process = process_;
@@ -173,11 +192,18 @@ void BrowserRenderer::readFrames()
     data_.remove(0, end + 1);
     if (latest.isEmpty())
         return;
-    const auto image = QImage::fromData(QByteArray::fromBase64(latest), "PNG");
-    if (image.size() != frameSize) {
-        fail(tr("The browser returned an invalid frame."));
+    pendingFrame_ = std::move(latest);
+    decodeLatestFrame();
+}
+
+void BrowserRenderer::decodeLatestFrame()
+{
+    // Keep one decode in flight and retain only the newest pending frame.
+    if (decoding_ || pendingFrame_.isEmpty())
         return;
-    }
-    watchdog_.start(6000);
-    emit frameReady(image);
+    decoding_ = true;
+    decodingGeneration_ = generation_;
+    decoder_.setFuture(QtConcurrent::run([encoded = std::exchange(pendingFrame_, {})] {
+        return QImage::fromData(QByteArray::fromBase64(encoded), "PNG").convertToFormat(QImage::Format_ARGB32);
+    }));
 }

@@ -803,14 +803,13 @@ void Studio::openWebInput(MediaInput &input)
         input.browserFrame = image;
         if (!input.decoder)
             return;
-        const auto canvas = image.convertToFormat(QImage::Format_ARGB32);
-        auto *buffer = gst_buffer_new_allocate(nullptr, canvas.sizeInBytes(), nullptr);
-        if (!buffer || canvas.isNull()) {
-            if (buffer)
-                gst_buffer_unref(buffer);
+        auto canvas = std::make_unique<QImage>(image);
+        auto *buffer = gst_buffer_new_wrapped_full(GST_MEMORY_FLAG_READONLY,
+            const_cast<uchar *>(canvas->constBits()), canvas->sizeInBytes(), 0, canvas->sizeInBytes(),
+            canvas.get(), [](gpointer picture) { delete static_cast<QImage *>(picture); });
+        if (!buffer)
             return;
-        }
-        gst_buffer_fill(buffer, 0, canvas.constBits(), canvas.sizeInBytes());
+        canvas.release();
         GST_BUFFER_DURATION(buffer) = GST_SECOND / videoRate_;
         auto *source = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(input.decoder), "web_frame"));
         const auto status = gst_app_src_push_buffer(source, buffer);

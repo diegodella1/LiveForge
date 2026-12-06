@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QFutureWatcher>
 #include <QImage>
 #include <QVariantMap>
 #include <QObject>
@@ -28,9 +29,15 @@ signals:
 
 private:
     void readFrames();
+    void decodeLatestFrame();
     void fail(const QString &reason);
 
     QProcess *process_ = nullptr;
     QByteArray data_;
+    QByteArray pendingFrame_;
+    QFutureWatcher<QImage> decoder_;
+    quint64 generation_ = 0;
+    quint64 decodingGeneration_ = 0;
+    bool decoding_ = false;
     QTimer watchdog_;
 };
