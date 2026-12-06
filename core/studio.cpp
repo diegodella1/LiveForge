@@ -4625,18 +4625,9 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         projectVersion = colorProjectVersion;
     else if (hasFallback)
         projectVersion = fallbackProjectVersion;
-    for (const auto &entry : playlist_) {
-        const auto path = relative(entry.path);
-        if (planned) {
-            playlist.append(QJsonObject{{"id", entry.id}, {"path", path},
-                                       {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}});
-        } else if (entry.range.trimmed()) {
-            projectVersion = trimProjectVersion;
-            playlist.append(QJsonObject{{"path", path}, {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}});
-        } else {
-            playlist.append(path);
-        }
-    }
+    if (projectVersion == legacyProjectVersion && std::any_of(playlist_.begin(), playlist_.end(),
+        [](const auto &entry) { return entry.range.trimmed(); }))
+        projectVersion = trimProjectVersion;
     QJsonArray inputs;
     bool inputDelayUsed = false;
     bool documentsUsed = false;
@@ -4747,6 +4738,18 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (customBusChannelMatrices) projectVersion = busChannelMatrixProjectVersion;
     if (inputDelayUsed) projectVersion = videoDelayProjectVersion;
     if (documentsUsed) projectVersion = documentProjectVersion;
+    const bool storesRundown = projectVersion >= rundownProjectVersion;
+    for (const auto &entry : playlist_) {
+        const auto path = relative(entry.path);
+        if (storesRundown) {
+            playlist.append(QJsonObject{{"id", entry.id}, {"path", path},
+                                       {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}});
+        } else if (entry.range.trimmed()) {
+            playlist.append(QJsonObject{{"path", path}, {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}});
+        } else {
+            playlist.append(path);
+        }
+    }
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
@@ -4804,7 +4807,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         project.insert("playlistRestoreProgram", true);
     if (hasFallback)
         project.insert("playlistFallbackId", playlistFallbackId_);
-    if (planned) {
+    if (storesRundown) {
         QJsonArray starts;
         for (const auto &start : rundownStarts_)
             starts.append(Rundown::toJson(start));
@@ -4959,7 +4962,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= lumaProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= documentProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;

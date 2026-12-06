@@ -218,7 +218,8 @@ bool verifyVideoDelay(Studio &studio, const QString &media, const QString &proje
         return false;
     }
 
-    const int slot = studio.addMediaInput(QUrl::fromLocalFile(media));
+    const auto clip = QUrl::fromLocalFile(QFileInfo(media).absoluteFilePath());
+    const int slot = studio.addMediaInput(clip);
     if (slot < 0)
         return false;
     studio.configureInputVideoDelay(slot, 200);
@@ -233,11 +234,15 @@ bool verifyVideoDelay(Studio &studio, const QString &media, const QString &proje
         qWarning().noquote() << "Input video delay did not recover from a seek" << studio.inputVideoDelay(slot) << studio.notice();
         return false;
     }
-    const auto path = QUrl::fromLocalFile(project);
+    const auto path = QUrl::fromLocalFile(QFileInfo(project).absoluteFilePath());
+    studio.appendPlaylist({clip});
+    const auto playlist = studio.playlistNames();
     studio.saveProject(path);
     studio.configureInputVideoDelay(slot, 0);
+    studio.removePlaylistClip(0);
     studio.openProject(path);
-    if (studio.inputVideoDelay(slot).value("delayMs").toInt() != 200 || !wait(ready, 6000)) {
+    if (playlist.isEmpty() || studio.playlistNames() != playlist
+        || studio.inputVideoDelay(slot).value("delayMs").toInt() != 200 || !wait(ready, 6000)) {
         qWarning().noquote() << "Input video delay did not restore from its project" << studio.inputVideoDelay(slot) << studio.notice();
         return false;
     }
@@ -247,8 +252,14 @@ bool verifyVideoDelay(Studio &studio, const QString &media, const QString &proje
 
 bool verifyPdfInput(Studio &studio, const QString &directory)
 {
-    if (!studio.pdfAvailable() || !QDir().mkpath(directory))
+    if (!studio.pdfAvailable()) {
+        qWarning("This LiveForge build has no Qt PDF support");
         return false;
+    }
+    if (!QDir().mkpath(directory)) {
+        qWarning().noquote() << "Could not create PDF test directory" << directory;
+        return false;
+    }
     const QDir result(directory);
     const auto file = result.absoluteFilePath("slides.pdf");
     {
@@ -256,16 +267,22 @@ bool verifyPdfInput(Studio &studio, const QString &directory)
         writer.setPageSize(QPageSize(QSizeF(160, 90), QPageSize::Millimeter));
         writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout::Millimeter);
         QPainter painter(&writer);
-        if (!painter.isActive())
+        if (!painter.isActive()) {
+            qWarning().noquote() << "Could not write the PDF fixture" << file;
             return false;
+        }
         painter.fillRect(painter.viewport(), Qt::red);
-        if (!writer.newPage())
+        if (!writer.newPage()) {
+            qWarning().noquote() << "Could not write the second page of" << file;
             return false;
+        }
         painter.fillRect(painter.viewport(), Qt::blue);
     }
     const int slot = studio.addMediaInput(QUrl::fromLocalFile(file));
-    if (slot < 0)
+    if (slot < 0) {
+        qWarning().noquote() << "Could not add the PDF fixture:" << studio.notice();
         return false;
+    }
     const auto pageVisible = [&](int index, QColor expected) {
         const auto sources = studio.mediaInputs();
         if (sources.size() != 1)
@@ -291,11 +308,15 @@ bool verifyPdfInput(Studio &studio, const QString &directory)
     const auto project = QUrl::fromLocalFile(result.absoluteFilePath("slides.lfproject"));
     studio.saveProject(project);
     studio.selectDocumentPage(slot, 0);
-    if (!wait([&] { return pageVisible(0, Qt::red); }, 6000))
+    if (!wait([&] { return pageVisible(0, Qt::red); }, 6000)) {
+        qWarning().noquote() << "The first PDF page did not return" << studio.mediaInputs() << studio.notice();
         return false;
+    }
     studio.openProject(project);
-    if (!wait([&] { return pageVisible(1, Qt::blue); }, 6000))
+    if (!wait([&] { return pageVisible(1, Qt::blue); }, 6000)) {
+        qWarning().noquote() << "The saved PDF page did not return" << studio.mediaInputs() << studio.notice();
         return false;
+    }
     qInfo("PASS native PDF page change and project restoration");
     return true;
 }
