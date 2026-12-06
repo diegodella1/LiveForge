@@ -3,7 +3,6 @@
 #include <QSet>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QThread>
 #include <gst/app/gstappsink.h>
 #include <gst/video/video.h>
 #include <algorithm>
@@ -211,13 +210,8 @@ void Studio::applyInputCanvas(int slot) {
             graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2 ! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
                 .arg(source).arg(i).arg(inputCaps, alphaCaps);
         }
-        const int cores = QThread::idealThreadCount();
-        // Leave CPU time for the Program mixer, capture and encoding on small hosts.
-        const int blendThreads = cores > 0 && cores <= 4 && layers.size() > 4 ? std::min(2, cores) : 0;
-        graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true max-threads=%3 "
-                                "! %1 ! videoconvert ! %2 ! identity name=canvas_end")
-            .arg(alphaCaps, mediaInput(slot) && mediaInput(slot)->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_))
-            .arg(blendThreads);
+        graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true ! %1 ! videoconvert ! %2 ! identity name=canvas_end")
+            .arg(alphaCaps, mediaInput(slot) && mediaInput(slot)->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
         GError *error = nullptr;
         canvas = gst_parse_bin_from_description(graph.toUtf8().constData(), TRUE, &error);
         if (error || !canvas) {

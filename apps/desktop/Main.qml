@@ -1498,6 +1498,7 @@ ApplicationWindow {
                 DeskMenu {
                     id: projectMenu
                     InputChoice { text: "Open…"; onTriggered: openProjectDialog.open() }
+                    InputChoice { text: "Open portable copy…"; onTriggered: openPortableProjectDialog.open() }
                     InputChoice { text: "Save"; onTriggered: window.saveProject() }
                     InputChoice { text: "Save as…"; onTriggered: saveProjectDialog.open() }
                     InputChoice {
@@ -2518,6 +2519,14 @@ ApplicationWindow {
                         : portableProjectDialog.selected.filter(path => path !== modelData)
                 }
             }
+        }
+    }
+    FolderDialog {
+        id: openPortableProjectDialog
+        title: "Open a LiveForge portable project folder"
+        onAccepted: {
+            const folder = selectedFolder
+            window.replaceProject(() => studio.openPortableProject(folder))
         }
     }
     FolderDialog {

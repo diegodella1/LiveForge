@@ -1,4 +1,5 @@
 #include "production_checks.h"
+#include "core/portable_project.h"
 #include "core/studio.h"
 #include "keyboard_bindings.h"
 #include "remote_control.h"
@@ -364,7 +365,7 @@ static bool probePortableProject(Studio &studio)
     const auto projectBytes = portableProject.readAll();
     portableProject.close();
     const auto assets = manifest.value("assets").toArray();
-    if (assets.size() != 1 || manifest.value("omittedAssets").toArray().size() != 1
+    if (assets.size() != 1 || manifest.value("omittedAssets").toArray().size() != 2
         || projectBytes.contains("fixture-private") || projectBytes.contains("example.invalid"))
         return false;
     const auto copied = assets.first().toObject();
@@ -372,10 +373,36 @@ static bool probePortableProject(Studio &studio)
     if (!bundledAsset.open(QIODevice::ReadOnly)
         || QCryptographicHash::hash(bundledAsset.readAll(), QCryptographicHash::Sha256).toHex() != copied.value("sha256").toString().toLatin1())
         return false;
-    studio.openProject(local(portableProject.fileName()));
+    studio.openPortableProject(local(relocated.absolutePath()));
+    if (!waitFor([&] { return studio.projectName() == QStringLiteral("project"); }, 5000))
+        return false;
     const auto relocatedAssets = studio.portableProjectAssets();
-    return studio.projectName() == QStringLiteral("project") && studio.mediaInputs().size() == 3
-        && relocatedAssets == QStringList{QFileInfo(bundledAsset).absoluteFilePath()} && !studio.rundownArmed();
+    if (studio.mediaInputs().size() != 3 || relocatedAssets != QStringList{QFileInfo(bundledAsset).absoluteFilePath()}
+        || studio.rundownArmed())
+        return false;
+
+    // An escaping asset path cannot use the hash of a matching file outside the package.
+    manifestFile.close();
+    auto escapingAsset = copied;
+    escapingAsset.insert("path", "../included.png");
+    auto changedManifest = manifest;
+    changedManifest.insert("assets", QJsonArray{escapingAsset});
+    const auto replaceManifest = [&](const QJsonObject &value) {
+        if (!manifestFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return false;
+        const auto bytes = QJsonDocument(value).toJson();
+        const bool written = manifestFile.write(bytes) == bytes.size();
+        manifestFile.close();
+        return written;
+    };
+    if (!replaceManifest(changedManifest) || !PortableProject::validate(local(relocated.absolutePath()), 4 * 1024 * 1024).first.isEmpty()
+        || !replaceManifest(manifest))
+        return false;
+    bundledAsset.close();
+    if (!bundledAsset.open(QIODevice::ReadWrite) || bundledAsset.write("X", 1) != 1)
+        return false;
+    bundledAsset.close();
+    return PortableProject::validate(local(relocated.absolutePath()), 4 * 1024 * 1024).first.isEmpty();
 }
 
 static QQuickItem *findVisualItem(QQuickItem *root, const QString &name)

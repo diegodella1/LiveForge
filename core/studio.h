@@ -16,6 +16,7 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QObject>
+#include <QPair>
 #include <QPointF>
 #include <QStringList>
 #include <QTimer>
@@ -440,6 +441,7 @@ public:
     Q_INVOKABLE void saveProject(const QUrl &url);
     Q_INVOKABLE QStringList portableProjectAssets() const;
     Q_INVOKABLE void exportPortableProject(const QUrl &parent, const QStringList &selectedAssets);
+    Q_INVOKABLE void openPortableProject(const QUrl &directory);
     Q_INVOKABLE void saveCurrentProject();
     Q_INVOKABLE void openPreviousProject();
     Q_INVOKABLE void openProject(const QUrl &url);
@@ -879,7 +881,7 @@ private:
     void tick();
     QByteArray serializeProject(const QDir *projectFolder = nullptr, bool disarmRundown = false,
                                 const std::function<QString(const QString &)> &mapAsset = {}) const;
-    bool readProject(const QUrl &url, bool recover, bool allowRundown = true);
+    bool readProject(const QUrl &url, bool recover, bool allowRundown = true, const QByteArray *verified = nullptr);
     void resetProjectBaseline();
     void updateMix(double amount);
     void updateTransitionPad(GstPad *pad, int source, double amount);
@@ -1098,6 +1100,9 @@ private:
     QVariantMap recordingWriteCheck_;
     QFutureWatcher<QVariantMap> recordingWriteProbe_;
     QFutureWatcher<QString> portableProjectExport_;
+    QFutureWatcher<QPair<QUrl, QByteArray>> portableProjectOpen_;
+    QByteArray portableProjectOpenBaseline_;
+    QUrl portableProjectOpenSource_;
     QString inputDurationPath_;
     QHash<QString, qint64> inputDurations_;
     void probeNextInputDuration();

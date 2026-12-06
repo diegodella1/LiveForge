@@ -1,5 +1,6 @@
 #include "studio.h"
 #include "media_caps.h"
+#include "portable_project.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -416,6 +417,17 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
         const auto result = portableProjectExport_.result();
         report(result.isEmpty() ? tr("Could not export the portable project. Check the selected assets and destination.")
                                 : tr("Portable project saved to %1.").arg(QDir::toNativeSeparators(result)));
+    });
+    connect(&portableProjectOpen_, &QFutureWatcher<QPair<QUrl, QByteArray>>::finished, this, [this] {
+        const auto result = portableProjectOpen_.result();
+        if (result.first.isEmpty()) {
+            report(tr("The portable project or its asset manifest could not be verified."));
+        } else if (portableProjectOpenSource_ != projectUrl_ || portableProjectOpenBaseline_ != serializeProject()) {
+            report(tr("The current project changed while checking the portable copy. Open it again to replace this project."));
+        } else if (readProject(result.first, false, false, &result.second)) {
+            resetProjectBaseline();
+        }
+        portableProjectOpenBaseline_.clear();
     });
     connect(&browser_, &BrowserRenderer::frameReady, this, [this](const QImage &image) {
         if (!pushGraphic(image)) {
@@ -4710,6 +4722,11 @@ void Studio::exportPortableProject(const QUrl &destination, const QStringList &s
             missing.append(relative);
         return relative;
     });
+    for (const auto &value : QJsonDocument::fromJson(project).object().value("inputs").toArray()) {
+        const auto path = value.toObject().value("path").toString();
+        if (path.startsWith(QStringLiteral("missing/remote-")))
+            missing.append(path);
+    }
     if (project.size() > projectSizeLimit) {
         report(tr("The portable project exceeds the supported project size."));
         return;
@@ -4743,6 +4760,19 @@ void Studio::exportPortableProject(const QUrl &destination, const QStringList &s
         const auto leaf = QStringLiteral("LiveForge-Project-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         const auto finalPath = QDir(parent).filePath(leaf);
         return QDir().rename(directory.path(), finalPath) ? finalPath : QString{};
+    }));
+}
+
+void Studio::openPortableProject(const QUrl &directory)
+{
+    if (portableProjectOpen_.isRunning()) {
+        report(tr("A portable project is already being checked."));
+        return;
+    }
+    portableProjectOpenSource_ = projectUrl_;
+    portableProjectOpenBaseline_ = serializeProject();
+    portableProjectOpen_.setFuture(QtConcurrent::run([directory] {
+        return PortableProject::validate(directory, projectSizeLimit);
     }));
 }
 
@@ -4827,7 +4857,7 @@ void Studio::openProject(const QUrl &url)
         resetProjectBaseline();
 }
 
-bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
+bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const QByteArray *verified)
 {
     if (!pipeline_ || !url.isLocalFile())
         return false;
@@ -4836,11 +4866,11 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         return false;
     }
     QFile file(url.toLocalFile());
-    if (!file.open(QIODevice::ReadOnly) || file.size() > projectSizeLimit) {
+    if (!verified && (!file.open(QIODevice::ReadOnly) || file.size() > projectSizeLimit)) {
         report(tr("The project could not be opened."));
         return false;
     }
-    const auto savedData = file.readAll();
+    const auto savedData = verified ? *verified : file.readAll();
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
@@ -4878,7 +4908,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
             identifiers.append(key);
         }
     }
-    const auto projectFolder = QFileInfo(file).dir();
+    const auto projectFolder = QFileInfo(url.toLocalFile()).dir();
     const auto preferredOverlays = project.value("inputOverlayChannels");
     if (!preferredOverlays.isUndefined() && !preferredOverlays.isObject()) return false;
     const auto restoredOverlayPreferences = preferredOverlays.toObject().toVariantMap();
