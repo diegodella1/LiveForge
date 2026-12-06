@@ -334,7 +334,7 @@ static bool probePortableProject(Studio &studio)
     QTemporaryDir workspace;
     if (!workspace.isValid())
         return false;
-    const QDir directory(workspace.path());
+    QDir directory(workspace.path());
     const auto included = directory.filePath(QStringLiteral("included.png"));
     const auto omitted = directory.filePath(QStringLiteral("omitted.png"));
     QImage slate(24, 24, QImage::Format_ARGB32);
