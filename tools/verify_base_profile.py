@@ -10,6 +10,7 @@ import platform
 import shutil
 import socket
 import subprocess
+import time
 
 from verify_av import run
 from verify_playlist import media_environment
@@ -234,6 +235,73 @@ def verify(binary, directory, seconds):
               f"{timing['largest_interval_ms']:.1f} ms maximum frame interval")
 
 
+def read_cpu_time(stat):
+    try:
+        name, _, fields = stat.read_text(encoding="utf-8", errors="replace").rpartition(")")
+        values = fields.split()
+        return (stat.parent.name, int(values[19])), (name.split("(", 1)[1], int(values[11]) + int(values[12]))
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def production_cpu_snapshot(pid):
+    root = Path("/proc")
+    threads = dict(sample for stat in (root / str(pid) / "task").glob("*/stat") if (sample := read_cpu_time(stat)))
+    processes = {}
+    pending = [str(pid)]
+    while pending:
+        process_id = pending.pop()
+        process = root / process_id
+        sample = read_cpu_time(process / "stat")
+        if sample is None:
+            continue
+        key, value = sample
+        processes[key] = value
+        try:
+            pending.extend((process / "task" / process_id / "children").read_text().split())
+        except OSError:
+            continue
+    return {"threads": threads, "processes": processes}
+
+
+def wait_for_production(process, directory, timeout):
+    if platform.system() != "Linux":
+        return process.wait(timeout=timeout)
+
+    interval = 5
+    ticks_per_second = os.sysconf("SC_CLK_TCK")
+    started = previous_time = time.monotonic()
+    deadline = started + timeout
+    previous = production_cpu_snapshot(process.pid)
+    samples = []
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 and process.poll() is None:
+                raise subprocess.TimeoutExpired(process.args, timeout)
+            try:
+                return process.wait(timeout=max(0, min(interval, remaining)))
+            except subprocess.TimeoutExpired:
+                now = time.monotonic()
+                current = production_cpu_snapshot(process.pid)
+                tick_scale = ticks_per_second * (now - previous_time)
+                sample = {"seconds_since_launch": round(now - started, 2)}
+                for kind, entries in current.items():
+                    ranked = []
+                    for key, (name, ticks) in entries.items():
+                        if key in previous[kind]:
+                            used = ticks - previous[kind][key][1]
+                            if used > 0:
+                                ranked.append({"name": name, "id": int(key[0]), "cpu_cores": round(used / tick_scale, 3)})
+                    ranked.sort(key=lambda entry: entry["cpu_cores"], reverse=True)
+                    sample[kind] = ranked[:12]
+                samples.append(sample)
+                previous, previous_time = current, now
+    finally:
+        trace = {"interval_seconds": interval, "samples": samples}
+        (directory / "production-cpu-profile.json").write_text(json.dumps(trace, indent=2) + "\n", encoding="utf-8")
+
+
 def write_partial_production_report(directory, seconds, system, outputs, error):
     report = {"requested_seconds": seconds, **system, "failure": str(error), "outputs": {}}
     for name in outputs:
@@ -273,10 +341,10 @@ def verify_production(binary, directory, seconds):
     for page in pages:
         command += ["--browser-source", str(page)]
 
-    def close_receiver(receiver):
-        if receiver.poll() is None:
-            receiver.kill()
-            receiver.wait()
+    def stop_process(process):
+        if process.poll() is None:
+            process.kill()
+            process.wait()
 
     capture_inputs = {
         "rtmp-1": ["-listen", "1", "-i", rtmp_urls[0]],
@@ -292,11 +360,15 @@ def verify_production(binary, directory, seconds):
                 "ffmpeg", "-hide_banner", "-nostdin", *arguments, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
                 "-f", "segment", "-segment_time", "60", str(directory / f"{output}-%03d.mkv"),
             ], stderr=log))
-            cleanup.callback(close_receiver, receiver)
+            cleanup.callback(stop_process, receiver)
             receivers[output] = receiver
         app_log = cleanup.enter_context((directory / "liveforge.log").open("wb"))
         try:
-            run(*command, env=env, timeout=seconds + 130, stdout=app_log, stderr=app_log)
+            app = cleanup.enter_context(subprocess.Popen(command, env=env, stdout=app_log, stderr=app_log))
+            cleanup.callback(stop_process, app)
+            status = wait_for_production(app, directory, seconds + 130)
+            if status != 0:
+                raise subprocess.CalledProcessError(status, command)
             for output, receiver in receivers.items():
                 if receiver.wait(timeout=15) != 0:
                     raise RuntimeError(f"{output} receiver did not finalize. See {directory / f'{output}.log'}")
