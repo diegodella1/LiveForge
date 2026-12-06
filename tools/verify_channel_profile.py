@@ -91,10 +91,14 @@ def verify(binary, directory, seconds):
                 progress_at = time.monotonic()
                 size = recovered.stat().st_size
                 while sender.poll() is None:
+                    if listener.poll() is not None:
+                        # RTMP closes before LiveForge finishes the local recording manifest.
+                        sender.wait(timeout=20)
+                        break
                     current = recovered.stat().st_size
                     if current > size:
                         size, progress_at = current, time.monotonic()
-                    if listener.poll() is not None or time.monotonic() - progress_at > 15 or time.monotonic() > deadline:
+                    if time.monotonic() - progress_at > 15 or time.monotonic() > deadline:
                         raise RuntimeError("Channel receiver stopped advancing after reconnect")
                     time.sleep(0.5)
                 if sender.returncode:
