@@ -203,6 +203,8 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     std::array<QElapsedTimer, 4> motion;
     std::array<QColor, 8> lastColors;
     std::array<int, 4> markerPositions{-1, -1, -1, -1};
+    std::array<int, 4> pageMarkerMin{960, 960, 960, 960};
+    std::array<int, 4> pageMarkerMax{-1, -1, -1, -1};
     int sampledFrames = 0;
     const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &image) {
@@ -210,6 +212,17 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
                 return;
             sampled.start();
             ++sampledFrames;
+            for (size_t i = 0; i < graphics.size(); ++i) {
+                const auto page = studio.browserFrame(graphics[i]);
+                for (int x = 0; x < page.width(); ++x) {
+                    const auto color = page.pixel(x, page.height() / 24);
+                    if (std::min({qRed(color), qGreen(color), qBlue(color)}) <= 210)
+                        continue;
+                    pageMarkerMin[i] = std::min(pageMarkerMin[i], x);
+                    pageMarkerMax[i] = std::max(pageMarkerMax[i], x);
+                    break;
+                }
+            }
             const auto pixel = [&](int x, int y) {
                 return image.pixelColor(x * image.width() / 640, y * image.height() / 360);
             };
@@ -259,11 +272,15 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         QVariantList motionAge;
         for (const auto &timer : motion)
             motionAge.append(timer.isValid() ? timer.elapsed() : -1);
+        QVariantList pageMotion;
+        for (size_t i = 0; i < graphics.size(); ++i)
+            pageMotion.append(pageMarkerMax[i] < 0 ? -1 : pageMarkerMax[i] - pageMarkerMin[i]);
         qInfo().noquote() << stage << "sampled frames" << sampledFrames << "last frame age (ms)"
             << (sampled.isValid() ? sampled.elapsed() : -1) << "tile colors" << actual
             << "color age (ms)" << (visible.isValid() ? visible.elapsed() : -1)
             << "browser marker positions" << markerPositions[0] << markerPositions[1]
             << markerPositions[2] << markerPositions[3]
+            << "source browser marker spans" << pageMotion
             << "browser motion ages (ms)" << motionAge << "recorders" << studio.recordState() << studio.backupRecordState()
             << "RTMP" << studio.streamState() << studio.rtmpDestinations().value(1).toMap().value("state").toString()
             << "SRT" << studio.srtState() << studio.notice();
