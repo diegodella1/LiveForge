@@ -45,10 +45,18 @@ jobs:
           set -o pipefail
           python3 tools/verify_sync.py build/liveforge build/sustained-sync \
             --seconds "$RECORDING_SECONDS" --period 30 --compare-iso 2>&1 | tee build/sustained-sync.log
-      - name: Check Chromium startup for the Base workload
+      - name: Select the sandboxed browser for the Base workload
         if: ${{ inputs.workload == 'base' }}
         run: |
-          browser=$(command -v chromium || command -v google-chrome || command -v msedge || command -v chrome)
+          # Ubuntu's AppArmor profile covers Chrome's installed path.
+          browser=$(command -v google-chrome-stable)
+          browser_path=$(mktemp -d "${RUNNER_TEMP}/liveforge-browser.XXXXXX")
+          ln -s "$(readlink -f "$browser")" "$browser_path/chromium"
+          echo "$browser_path" >> "$GITHUB_PATH"
+      - name: Check browser startup for the Base workload
+        if: ${{ inputs.workload == 'base' }}
+        run: |
+          browser=$(command -v chromium)
           profile=$(mktemp -d)
           trap 'rm -rf "$profile"' EXIT
           {
