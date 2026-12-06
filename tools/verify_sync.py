@@ -102,6 +102,42 @@ def video_packet_metrics(segments, fps):
     return metrics
 
 
+def ordered_video_packet_metrics(segments, fps):
+    """Measure zero-latency streams without retaining every packet timestamp."""
+    intervals = Counter()
+    first = previous = None
+    packets = backwards = 0
+    for segment in segments:
+        command = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
+                   "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(segment)]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, encoding="utf-8") as probe:
+            try:
+                for line in probe.stdout:
+                    pts = line.partition(",")[0].strip()
+                    if pts in ("", "N/A"):
+                        continue
+                    current = float(pts)
+                    packets += 1
+                    if previous is None:
+                        first = current
+                    else:
+                        interval = round((current - previous) * 1000, 3)
+                        if interval < 0:
+                            backwards += 1
+                        else:
+                            intervals[interval] += 1
+                    previous = current
+            finally:
+                probe.stdout.close()
+            if probe.wait():
+                raise subprocess.CalledProcessError(probe.returncode, command)
+    timing = summarize_video_intervals(packets, first, previous, intervals, fps)
+    timing["non_monotonic_pts_packets"] = backwards
+    if backwards:
+        timing["observed_fps"] = None
+    return timing
+
+
 def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0, fixture=None, fps=30):
     directory.mkdir(parents=True, exist_ok=False)
     clip = fixture.resolve() if fixture else directory / "flash-beep.mp4"

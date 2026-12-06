@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Exercise scheduled Channel playout, restart, fallback and RTMP recovery."""
 import argparse
-from collections import Counter
 import json
 from pathlib import Path
 import socket
@@ -14,48 +13,11 @@ from verify_playlist import fixture, media_environment
 from verify_rtmp_reconnect import receiver, wait_media
 from verify_rundown import wait_for_marker
 from verify_scene import frame, sample
-from verify_sync import summarize_video_intervals
+from verify_sync import ordered_video_packet_metrics as channel_video_timing
 
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def channel_video_timing(captures, fps):
-    # The Channel encoder uses zero-latency H.264 without frame reordering.
-    # A 72-hour capture has millions of packets, so keep an interval histogram.
-    intervals = Counter()
-    first = previous = None
-    packets = backwards = 0
-    for capture in captures:
-        command = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
-                   "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(capture)]
-        with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, encoding="utf-8") as probe:
-            try:
-                for line in probe.stdout:
-                    pts = line.partition(",")[0].strip()
-                    if pts in ("", "N/A"):
-                        continue
-                    current = float(pts)
-                    packets += 1
-                    if previous is None:
-                        first = current
-                    else:
-                        interval = round((current - previous) * 1000, 3)
-                        if interval < 0:
-                            backwards += 1
-                        else:
-                            intervals[interval] += 1
-                    previous = current
-            finally:
-                probe.stdout.close()
-            if probe.wait():
-                raise subprocess.CalledProcessError(probe.returncode, command)
-    timing = summarize_video_intervals(packets, first, previous, intervals, fps)
-    timing["non_monotonic_pts_packets"] = backwards
-    if backwards:
-        timing["observed_fps"] = None
-    return timing
 
 
 def report_channel_cadence(directory, manifest):

@@ -15,7 +15,7 @@ import time
 from verify_av import run
 from verify_playlist import media_environment
 from verify_scene import frame, sample
-from verify_sync import video_packet_metrics
+from verify_sync import ordered_video_packet_metrics, video_packet_metrics
 
 
 def profile_environment(directory):
@@ -149,6 +149,13 @@ def check_browser_motion(timing):
             assert (marker["samples_with_marker"] >= 3 and marker["horizontal_span_pixels"] >= 8), (page, result)
 
 
+def production_packet_metrics(segments):
+    timing = ordered_video_packet_metrics(segments, 60)
+    if timing["non_monotonic_pts_packets"]:
+        timing.update(video_packet_metrics(segments, 60))
+    return timing
+
+
 def summarize(segments, seconds, production=False):
     assert segments, "No finalized video segments"
     sampled_segments = [segments[index] for index in sorted({0, len(segments) // 2, len(segments) - 1})]
@@ -162,7 +169,7 @@ def summarize(segments, seconds, production=False):
     fps = 60 if production else 30
     assert (video["width"], video["height"], video["r_frame_rate"]) == (1920, 1080, f"{fps}/1"), video
     assert video["codec_name"] == "h264" and any(track["codec_name"] == "aac" for track in tracks), tracks
-    timing = video_packet_metrics(segments, fps)
+    timing = production_packet_metrics(segments) if production else video_packet_metrics(segments, fps)
     assert timing["observed_fps"] is not None, timing
     span = timing["last_pts_seconds"] - timing["first_pts_seconds"]
     assert span >= seconds - 1, timing
@@ -309,7 +316,7 @@ def write_partial_production_report(directory, seconds, system, outputs, error):
         timing = {"error": "No video segments were written."}
         if segments:
             try:
-                timing = video_packet_metrics(segments, 60)
+                timing = production_packet_metrics(segments)
             except (OSError, subprocess.SubprocessError, ValueError) as probe_error:
                 timing = {"error": str(probe_error)}
         report["outputs"][name] = timing
