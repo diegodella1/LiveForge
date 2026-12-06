@@ -47,7 +47,7 @@ def flash_times(frames):
     return [current for previous, current in zip([-10.0, *frames], frames) if current - previous > 0.25]
 
 
-def video_packet_metrics(segments, fps):
+def inspect_video_packets(segments, fps):
     timestamps = []
     starts = []
     for segment in segments:
@@ -71,6 +71,11 @@ def video_packet_metrics(segments, fps):
         "intervals_over_1_5_frames": sum(interval > 1500 / fps for interval in intervals),
     }
     return metrics, starts
+
+
+def video_packet_metrics(segments, fps):
+    metrics, _ = inspect_video_packets(segments, fps)
+    return metrics
 
 
 def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0, fixture=None):
@@ -120,7 +125,7 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
             if isinstance(before.get("end_ns"), int) and isinstance(after_start, int):
                 marker_gaps_ms.append((after_start - before["end_ns"]) / 1_000_000)
     program_video = metadata.get("video", {}) if metadata else {}
-    program_packets, starts = video_packet_metrics(segments, program_video.get("fps", 30))
+    program_packets, starts = inspect_video_packets(segments, program_video.get("fps", 30))
     shared_timestamps = all(start is not None for start in starts) and all(
         before < after for before, after in zip(starts, starts[1:])
     )
@@ -168,7 +173,7 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
         result["iso_video_tail_gap_ns"] = iso.get("video_tail_gap_ns")
         delay = (iso["offset_ns"] - metadata["offset_ns"]) / 1e9
         iso_segments = [directory / marker["file"] for marker in iso["segments"]]
-        result["iso_video_packets"], _ = video_packet_metrics(iso_segments, result["iso_video"].get("fps", 30))
+        result["iso_video_packets"] = video_packet_metrics(iso_segments, result["iso_video"].get("fps", 30))
         iso_frames = sorted(delay + frame for segment in iso_segments for frame in
                             white_frames(["-copyts", "-i", str(segment)]))
         iso_flashes = flash_times(iso_frames)
