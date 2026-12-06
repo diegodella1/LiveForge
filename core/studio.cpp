@@ -511,9 +511,10 @@ bool Studio::start()
         "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=mic_processor ! level name=mic_meter interval=100000000 ! tee name=mic_tap mic_tap. ! volume name=mic_volume mute=true ! "
         "queue max-size-time=200000000 leaky=downstream ! volume name=mic_program ! audio_mix. "
         "mic_tap. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_mic mute=true ! aux_mix. "
-        "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! clip_video_lanes.sink_0 "
-        "intervideosrc name=clip_video_input_1 channel=lf-clip-1-v timeout=18446744073709551615 ! clip_video_lanes.sink_1 "
-        "input-selector name=preview sync-streams=false ! tee name=preview_video "
+        // Keep clip lanes and Preview on the studio format across live pad changes.
+        "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! %1 ! clip_video_lanes.sink_0 "
+        "intervideosrc name=clip_video_input_1 channel=lf-clip-1-v timeout=18446744073709551615 ! %1 ! clip_video_lanes.sink_1 "
+        "input-selector name=preview sync-streams=false ! %1 ! tee name=preview_video "
         "preview_video. ! queue max-size-buffers=2 leaky=downstream ! valve name=preview_display_gate drop=true "
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=preview_display_view sync=false async=false max-buffers=1 drop=true "
         "intervideosrc channel=lf-graphic timeout=18446744073709551615 ! %3 "
