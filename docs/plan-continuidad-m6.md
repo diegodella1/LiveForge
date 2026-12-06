@@ -54,6 +54,8 @@ La corrida de Windows con `1204b9e` pasó escena anidada y transiciones. La traz
 
 La falla reapareció en Windows con `230e7f7` y la captura mostró que `interaudiosrc0`, el puente del clip al mezclador, generó 19.360 muestras de silencio entre los segundos 3 y 5 del proceso. La grabación de diagnóstico también mostró silencios de hasta 290 ms. El primer paquete AAC ya se escribe al comienzo y los cortes siguen presentes en la señal. [Registro del puente y grabaciones](https://github.com/diegodella1/LiveForge/actions/runs/47591327484/artifacts/15962966969)
 
+Los dos destinos de audio del clip, Program e ISO, recibieron audio en ráfagas con pausas de 152 y 156 ms casi simultáneas. La siguiente comprobación tiene que medir la entrega antes de ese tee. En Ubuntu, `230e7f7` pasó RTSP, SRT, chroma key, playlist, rundown y stinger. El chequeo de escritorio de Multiview volvió a fallar al negociar video. [Suite de Ubuntu](https://github.com/diegodella1/LiveForge/actions/runs/47591327484/job/145898151507)
+
 En Ubuntu, esa revisión pasó la escena anidada, el stinger y el ISO con pausa controlada. Pasaron también la instalación, la grabación, la actualización y la desinstalación. La suite registró fallas en Multiview, en la recuperación RTSP y en la prueba posterior de chroma key. La próxima corrida con cambios de código conserva los logs de los emisores y de la aplicación durante las pruebas RTSP y SRT. [Resultados de Ubuntu](https://github.com/diegodella1/LiveForge/actions/runs/47590087158/job/145894179744)
 
 El DEB de esa corrida pasó el ensayo RTSP en un contenedor local Ubuntu 24.04. Recuperó audio y video con la grabación de Program en marcha. La falla de CI queda abierta como intermitente. Los logs locales están en `build/local/ubuntu-64-rtsp/`.
@@ -66,7 +68,7 @@ El ensayo local de rundown de `230e7f7` pasó la agenda, la interrupción, el fa
 
 ## Secuencia de trabajo
 
-`COMP-010` ya tiene telestrador local con color, grosor, borrador y limpieza en una capa propia de Program. En Omarchy pasó la verificación de la ventana y de los píxeles en una grabación con otro gráfico al aire. Queda pendiente la confirmación de CI en Ubuntu y Windows. [Pruebas registradas](validation.md)
+`COMP-010` ya tiene telestrador local con color, grosor, borrador y limpieza en una capa propia de Program. En Omarchy pasó la verificación de la ventana y de los píxeles en una grabación con otro gráfico al aire. Windows CI también pasó esa prueba de grabación. [Pruebas registradas](validation.md) [CI de Windows](https://github.com/diegodella1/LiveForge/actions/runs/47592335347/job/145901345439)
 
 `IN-015` pasó la reproducción y grabación de un VOB sintético MPEG-2/AC-3 con el binario local y con el DEB en Ubuntu 24.04. Los selectores admiten las extensiones de MPEG Program Stream y se agregó el demultiplexor al paquete Windows. Quedan la validación del instalador Windows y la calificación de menús, capítulos y unidades ópticas. [Pruebas registradas](validation.md#legacy-file-playback)
 
