@@ -118,7 +118,7 @@ int Studio::addAudioInput(const QUrl &url, bool load)
 {
     if ((!url.isLocalFile() && !isNetworkStream(url)) || isImageFile(url.toLocalFile()) || isHtmlFile(url.toLocalFile()))
         return -1;
-    const int slot = addMediaInput(url, false);
+    const int slot = addMediaInput(url, false, !url.isLocalFile());
     auto *input = mediaInput(slot);
     if (!input)
         return -1;
@@ -224,6 +224,8 @@ bool Studio::isNetworkStream(const QUrl &url)
         return false;
     if (url.scheme() == "rtsp")
         return url.port(554) > 0 && !url.hasQuery();
+    if (url.scheme() == "http" || url.scheme() == "https")
+        return url.port(url.scheme() == "https" ? 443 : 80) > 0;
     if (url.scheme() != "srt" || url.port() < 1 || !url.path().isEmpty())
         return false;
     const auto parameters = QUrlQuery(url).queryItems(QUrl::FullyDecoded);
@@ -249,19 +251,20 @@ bool Studio::isNetworkStream(const QUrl &url)
     return mode != "rendezvous" || keys.contains(QStringLiteral("localport"));
 }
 
-bool Studio::setMediaLocation(MediaInput &input, const QUrl &url)
+bool Studio::setMediaLocation(MediaInput &input, const QUrl &url, bool explicitNetwork)
 {
-    if (url.scheme() == "audio-capture" && !url.path().isEmpty()) {
+    if (!explicitNetwork && url.scheme() == "audio-capture" && !url.path().isEmpty()) {
         input.path = url.toString();
         input.audioDevice = url.path();
         input.audioOnly = true;
         input.audio.follow = false;
         return true;
     }
-    const bool remote = isRemotePage(url);
-    const bool network = isNetworkStream(url);
+    const bool remote = !explicitNetwork && isRemotePage(url);
+    const bool network = !remote && isNetworkStream(url);
     const QFileInfo file(url.toLocalFile());
-    if (!remote && !network && (!url.isLocalFile() || !file.isFile() || !file.isReadable())) {
+    if ((explicitNetwork && !network)
+        || (!remote && !network && (!url.isLocalFile() || !file.isFile() || !file.isReadable()))) {
         report(tr("Choose a readable local file, a public HTTPS page or a valid network stream address."));
         return false;
     }
@@ -1021,6 +1024,16 @@ void Studio::clearMediaInputs()
 
 int Studio::addMediaInput(const QUrl &url, bool load)
 {
+    return addMediaInput(url, load, false);
+}
+
+int Studio::addNetworkInput(const QUrl &url, bool load)
+{
+    return addMediaInput(url, load, true);
+}
+
+int Studio::addMediaInput(const QUrl &url, bool load, bool explicitNetwork)
+{
     if (!pipeline_)
         return -1;
     if (mediaInputs_.size() >= mediaLibraryLimit) {
@@ -1031,7 +1044,7 @@ int Studio::addMediaInput(const QUrl &url, bool load)
     while (!validMediaSlot(slot) || mediaInput(slot))
         ++slot;
     auto input = std::make_unique<MediaInput>();
-    if (!setMediaLocation(*input, url))
+    if (!setMediaLocation(*input, url, explicitNetwork))
         return -1;
     input->slot = slot;
     input->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -1103,7 +1116,7 @@ int Studio::duplicateMediaInput(int slot)
         return -1;
     const auto name = input->name.left(72) + tr(" copy");
     const auto audio = input->audio;
-    const int duplicate = addMediaInput(mediaUrl(*input), false);
+    const int duplicate = addMediaInput(mediaUrl(*input), false, input->network);
     if (duplicate >= 0) {
         auto *copy = mediaInput(duplicate);
         copy->audio = audio;
@@ -1189,7 +1202,7 @@ bool Studio::changeMediaSource(const QString &id, const QUrl &url)
     }
 
     auto next = std::make_unique<MediaInput>();
-    if (!setMediaLocation(*next, url))
+    if (!setMediaLocation(*next, url, input.network && isNetworkStream(url)))
         return false;
     next->slot = input.slot;
     next->id = input.id;

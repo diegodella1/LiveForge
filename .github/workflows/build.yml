@@ -63,6 +63,8 @@ jobs:
           check concurrent-streams python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
           check srt-input python3 tools/verify_network_input.py build/liveforge build/srt-input-check
           check rtsp-input python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
+          check http-input python3 tools/verify_network_input.py build/liveforge build/http-input-check --http
+          check hls-input python3 tools/verify_network_input.py build/liveforge build/hls-input-check --hls
           check scene python3 tools/verify_scene.py build/liveforge build/scene-check
           check dual-scene python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
           check media-library python3 tools/verify_media_library.py build/liveforge build/media-library-check
@@ -100,6 +102,10 @@ jobs:
             build/srt-input-check/*.timeline.json
             build/rtsp-input-check/*.log
             build/rtsp-input-check/*.timeline.json
+            build/http-input-check/*.log
+            build/http-input-check/*.timeline.json
+            build/hls-input-check/*.log
+            build/hls-input-check/*.timeline.json
             build/disk-full/recording.log
             build/disk-full/receiver.log
             build/disk-full/stream.flv
@@ -214,6 +220,9 @@ jobs:
       - name: Verify 1080p60 Program recording and video counters
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_av.py build/liveforge.exe --directory build/program-av-60 --video-rate 60
+      - name: Verify HLS input and reconnection while recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_network_input.py build/liveforge.exe build/hls-input-check --hls
       - name: Verify independent Program recorders and sink failure isolation
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record
@@ -275,6 +284,8 @@ jobs:
             build/scope-*.png
             build/program-av/session.timeline.json
             build/program-av-60/session.timeline.json
+            build/hls-input-check/*.log
+            build/hls-input-check/*.timeline.json
             build/telestrator-check/native.log
             build/legacy-input/*.log
             build/dual-record/*.timeline.json

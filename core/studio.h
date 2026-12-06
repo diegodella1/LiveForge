@@ -291,6 +291,7 @@ public:
     int programAudioDelay() const { return programAudioDelayMs_; }
     void setProgramAudioDelay(int milliseconds);
     Q_INVOKABLE int addMediaInput(const QUrl &url, bool load = true);
+    Q_INVOKABLE int addNetworkInput(const QUrl &url, bool load = true);
     Q_INVOKABLE int addScreenInput(bool cursor = true);
     Q_INVOKABLE void shareScreenInput(int slot);
     Q_INVOKABLE void shareDesktopTarget(const QString &inputId, const QString &targetId);
@@ -800,7 +801,8 @@ private:
     static bool isRemotePage(const QUrl &url);
     static bool isNetworkStream(const QUrl &url);
     const char *mpegDeinterlacingStage(const QUrl &url) const;
-    bool setMediaLocation(MediaInput &input, const QUrl &url);
+    bool setMediaLocation(MediaInput &input, const QUrl &url, bool explicitNetwork);
+    int addMediaInput(const QUrl &url, bool load, bool explicitNetwork);
     static QUrl mediaUrl(const MediaInput &input);
     static bool mediaExists(const MediaInput &input);
     bool sceneReferencesMedia(int slot) const;

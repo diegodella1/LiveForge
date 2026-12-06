@@ -2758,7 +2758,7 @@ ApplicationWindow {
             if (inputId) {
                 studio.changeMediaSource(inputId, address)
             } else {
-                const added = networkAudioOnly.checked ? studio.addAudioInput(address, false) : studio.addMediaInput(address, false)
+                const added = networkAudioOnly.checked ? studio.addAudioInput(address, false) : studio.addNetworkInput(address, false)
                 if (added < 0)
                     return
                 window.showLibrary = true
@@ -2773,12 +2773,12 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: window.dim
-                text: "Use an RTSP address or an SRT caller address without credentials."
+                text: "Use an RTSP, SRT, or HTTP(S) media address without a username or password."
             }
             EditorField {
                 id: networkAddress
                 Layout.fillWidth: true
-                placeholderText: "rtsp://host/path or srt://host:port"
+                placeholderText: "rtsp://host/path, srt://host:port, or https://host/live.m3u8"
                 Accessible.name: "Network stream address"
             }
             CheckBox {

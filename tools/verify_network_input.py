@@ -52,21 +52,24 @@ def stop(process):
         process.wait(timeout=5)
 
 
-def verify(binary, directory, rtsp):
+def verify(binary, directory, protocol):
     directory.mkdir(parents=True, exist_ok=False)
     tones = {"magenta": 750, "cyan": 1200}
     fixture = {}
-    if not rtsp:
+    if protocol != "rtsp":
         for color, frequency in tones.items():
             fixture[color] = directory / f"{color}.ts"
             run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=640x360:rate=30",
                 "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000", "-t", "3",
                 "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-c:a", "aac", str(fixture[color]))
 
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM if rtsp else socket.SOCK_DGRAM) as probe:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if protocol == "srt" else socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    address = f"rtsp://127.0.0.1:{port}/live" if rtsp else f"srt://127.0.0.1:{port}"
+    address = {
+        "rtsp": f"rtsp://127.0.0.1:{port}/live", "srt": f"srt://127.0.0.1:{port}",
+        "http": f"http://127.0.0.1:{port}/live.ts", "hls": f"http://127.0.0.1:{port}/live.m3u8",
+    }[protocol]
     recording = directory / "program.mkv"
     log = directory / "studio.log"
     env = os.environ.copy()
@@ -79,15 +82,36 @@ def verify(binary, directory, rtsp):
             output = cleanup.enter_context(sender_log.open("wb"))
             pattern = {"magenta": "solid-color foreground-color=0xffff00ff",
                        "cyan": "solid-color foreground-color=0xff00ffff"}
-            command = [sys.executable, "-c", RTSP_SERVER, str(port), pattern[color], str(tones[color])] if rtsp else [
-                "ffmpeg", "-v", "warning", "-nostdin", "-stream_loop", "-1", "-re",
-                "-i", str(fixture[color]), "-c", "copy", "-f", "mpegts", f"{address}?mode=listener",
-            ]
+            source = ["ffmpeg", "-v", "warning", "-nostdin", "-stream_loop", "-1", "-re"]
+            if protocol == "rtsp":
+                command = [sys.executable, "-c", RTSP_SERVER, str(port), pattern[color], str(tones[color])]
+            else:
+                source += ["-i", str(fixture[color]), "-c", "copy"]
+                if protocol == "hls":
+                    served = directory / color
+                    served.mkdir()
+                    playlist = served / "live.m3u8"
+                    command = [*source, "-f", "hls", "-hls_time", "1", "-hls_list_size", "6",
+                               "-hls_flags", "delete_segments+omit_endlist+temp_file", str(playlist)]
+                elif protocol == "http":
+                    command = [*source, "-f", "mpegts", "-listen", "1", address]
+                else:
+                    command = [*source, "-f", "mpegts", f"{address}?mode=listener"]
             process = subprocess.Popen(command, stdout=output, stderr=output)
             cleanup.callback(stop, process)
-            if rtsp:
+            if protocol == "rtsp":
                 wait_for_line(process, sender_log, "RTSP server ready", 4)
-            return process
+            if protocol == "hls":
+                deadline = time.monotonic() + 12
+                while not playlist.exists() or playlist.read_text(encoding="utf-8").count("#EXTINF:") < 4:
+                    if process.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError(f"The HLS fixture did not publish four segments. See {sender_log}")
+                    time.sleep(0.1)
+                server = subprocess.Popen([sys.executable, "-m", "http.server", "--bind", "127.0.0.1",
+                                           "--directory", str(served), str(port)], stdout=output, stderr=output)
+                cleanup.callback(stop, server)
+                return server, process
+            return (process,)
 
         first = sender("magenta")
         output = cleanup.enter_context(log.open("wb"))
@@ -96,7 +120,8 @@ def verify(binary, directory, rtsp):
         cleanup.callback(stop, program)
         wait_for_line(program, log, "Network Program recording", 25)
         time.sleep(2)
-        stop(first)
+        for process in first:
+            stop(process)
         wait_for_line(program, log, "Network source reconnecting", 17)
         sender("cyan")
         wait_for_line(program, log, "Network source recovered", 31)
@@ -124,14 +149,17 @@ def verify(binary, directory, rtsp):
     missing = levels(saved, gap / 3, tuple(tones.values()))
     recovered = levels(saved, cyan[-1] / 3 - 0.6, (tones["cyan"],))[0]
     assert min(early, recovered) > 400 and max(missing) < 150, (early, missing, recovered)
-    protocol = "RTSP" if rtsp else "SRT"
-    print(f"PASS {protocol} input recovered video and audio without interrupting the Program recording")
+    print(f"PASS {protocol.upper()} input recovered video and audio without interrupting the Program recording")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--rtsp", action="store_true", help="Use a GStreamer RTSP server instead of the SRT sender")
+    protocols = parser.add_mutually_exclusive_group()
+    protocols.add_argument("--rtsp", dest="protocol", action="store_const", const="rtsp", help="Use a GStreamer RTSP server.")
+    protocols.add_argument("--http", dest="protocol", action="store_const", const="http", help="Use an HTTP transport stream.")
+    protocols.add_argument("--hls", dest="protocol", action="store_const", const="hls", help="Use a live HLS playlist over HTTP.")
+    parser.set_defaults(protocol="srt")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve(), args.rtsp)
+    verify(args.binary, args.directory.resolve(), args.protocol)

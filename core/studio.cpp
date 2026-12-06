@@ -5472,6 +5472,8 @@ QVariantList Studio::runtimeChecks() const
     components("rtmp", tr("RTMP output"), false, {"rtmp2sink", "flvmux"});
     components("srt", tr("SRT input and output"), false, {"srtsrc", "srtsink", "mpegtsmux", "tsdemux"});
     components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
+    components("http", tr("HTTP media input"), false, {"souphttpsrc"});
+    components("hls", tr("HLS input"), false, {"souphttpsrc", "hlsdemux", "tsdemux"});
     components("mpeg-program-stream", tr("MPEG-2 / AC-3 file input"), false,
                {"mpegpsdemux", "mpegvideoparse", "avdec_mpeg2video", "avdec_ac3"});
     components("deinterlace", tr("Interlaced MPEG file input"), false, {"deinterlace"});

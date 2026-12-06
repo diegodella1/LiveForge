@@ -1056,7 +1056,7 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
     if (!studio.acceptsNetworkAddress(address) || address.host() != "127.0.0.1" || recording.isEmpty())
         return false;
     const auto project = QUrl::fromLocalFile(recording + ".liveforge");
-    const int slot = studio.addMediaInput(address, false);
+    const int slot = studio.addNetworkInput(address, false);
     if (slot < 0)
         return false;
     const auto entry = [&] { return studio.mediaInputs().value(0).toMap(); };

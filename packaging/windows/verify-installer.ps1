@@ -73,6 +73,10 @@ $systemCheck = Get-Content "$work/liveforge-out.log" -Raw | ConvertFrom-Json
 if (!$systemCheck.gstreamer -or !$systemCheck.checks) {
     throw 'The installed app did not report its media components.'
 }
+foreach ($inputId in @('http', 'hls')) {
+    $networkInput = $systemCheck.checks | Where-Object { $_.id -eq $inputId }
+    if (!$networkInput.available) { throw "The installer is missing $inputId input components." }
+}
 $legacyInput = $systemCheck.checks | Where-Object { $_.id -eq 'mpeg-program-stream' }
 if (!$legacyInput.available) {
     throw 'The installed MPEG Program Stream playback components are unavailable.'
