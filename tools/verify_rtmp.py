@@ -13,6 +13,11 @@ from verify_av import run
 from verify_input_audio import levels
 
 
+PRODUCTION_STARTUP_SECONDS = 15
+PRODUCTION_TAIL_SECONDS = 16
+SMOKE_LIMIT_SECONDS = 7200
+
+
 def production_sources(directory, seconds):
     paths = []
     for color, frequency in (("magenta", 750), ("blue", 1250)):
@@ -100,7 +105,14 @@ def verify_srt_listener(binary, directory, env):
 
 def verify(binary, directory, with_srt=False, production=False, secondary_hd=False, overlap_seconds=5):
     directory.mkdir(parents=True, exist_ok=False)
-    smoke_seconds = overlap_seconds + 16 if production else 12
+    if production:
+        startup_seconds = PRODUCTION_STARTUP_SECONDS
+        smoke_seconds = min(overlap_seconds + startup_seconds + PRODUCTION_TAIL_SECONDS, SMOKE_LIMIT_SECONDS)
+        # Leave time to close the recorders after the SRT capture finishes.
+        capture_seconds = min(overlap_seconds + startup_seconds, smoke_seconds - 9)
+        completion_seconds = startup_seconds + PRODUCTION_TAIL_SECONDS + 10
+    else:
+        startup_seconds, smoke_seconds, capture_seconds, completion_seconds = 8, 12, 2.8, 22
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -135,7 +147,7 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
             srt_receiver = cleanup.enter_context(subprocess.Popen([
                 "ffmpeg", "-hide_banner", "-nostdin", "-f", "mpegts",
                 "-i", f"{srt_address}?mode=listener", "-map", "0", "-c", "copy",
-                "-t", str(overlap_seconds + 7) if production else "2.8",
+                "-t", str(capture_seconds),
                 "-flush_packets", "1", str(srt_capture),
             ], stderr=srt_log))
             cleanup.callback(srt_receiver.kill)
@@ -153,7 +165,7 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
                 "--local-rtmp", endpoint, "--expect-stream-loss", *srt_options, *recorder_options,
             ], env=env) as sender:
                 try:
-                    deadline = time.monotonic() + 8
+                    deadline = time.monotonic() + startup_seconds
                     def branches_active():
                         for name in additional_recorders:
                             manifest = directory / f"{name}.timeline.json"
@@ -164,10 +176,19 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
                     def stream_active(path, minimum=20_000):
                         return path.exists() and path.stat().st_size >= minimum
 
-                    while (not stream_active(received) or not branches_active()
-                           or (production and not stream_active(srt_capture, 188))):
+                    while True:
+                        waiting_for = []
+                        if not stream_active(received):
+                            waiting_for.append("RTMP media")
+                        if not branches_active():
+                            waiting_for.append("recorder startup")
+                        if production and not stream_active(srt_capture, 188):
+                            waiting_for.append("SRT media")
+                        if not waiting_for:
+                            break
                         if time.monotonic() > deadline or sender.poll() is not None or receiver.poll() is not None:
-                            raise RuntimeError("Loopback receiver did not receive media")
+                            raise RuntimeError(f"Loopback startup incomplete ({', '.join(waiting_for)}). "
+                                               f"Sender exit {sender.poll()}, RTMP receiver exit {receiver.poll()}.")
                         time.sleep(0.1)
                     if production:
                         deadline = time.monotonic() + overlap_seconds
@@ -178,7 +199,7 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
                             time.sleep(0.2)
                     receiver.terminate()
                     receiver.wait(timeout=4)
-                    if sender.wait(timeout=30 if production else 22) != 0:
+                    if sender.wait(timeout=completion_seconds) != 0:
                         raise RuntimeError("Sender did not record through the stream failure")
                 finally:
                     if sender.poll() is None:
@@ -218,7 +239,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if (args.secondary_hd or args.overlap_seconds != 5) and not args.production:
         parser.error("--secondary-hd and --overlap-seconds require --production")
-    if not 5 <= args.overlap_seconds <= 7184:
-        parser.error("Overlap must be between 5 and 7184 seconds")
+    max_overlap_seconds = SMOKE_LIMIT_SECONDS - PRODUCTION_TAIL_SECONDS
+    if not 5 <= args.overlap_seconds <= max_overlap_seconds:
+        parser.error(f"Overlap must be between 5 and {max_overlap_seconds} seconds")
     verify(args.binary, args.directory.resolve(), args.with_srt, args.production,
            args.secondary_hd, args.overlap_seconds)

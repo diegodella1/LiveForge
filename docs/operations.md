@@ -254,7 +254,7 @@ Current API: `GET /v1/state` and `POST /v1/action`, with `Authorization: Bearer 
 
 ## Installation
 
-Download only assets attached to the selected [release](https://github.com/diegodella1/LiveForge/releases). Windows setup bundles Qt, GStreamer and Python; installed Edge/Chrome supplies browser rendering. Development installers are unsigned. SPDX inventories identify dependencies and available third-party notices.
+Download assets from the selected release. Windows setup bundles Qt, GStreamer and Python. The installed Edge or Chrome browser supplies browser rendering. Development installers are unsigned. SPDX inventories identify the installer by SHA-256, record the source revision for CI builds and list dependencies with available third-party notices. [LiveForge releases](https://github.com/diegodella1/LiveForge/releases)
 
 On Ubuntu 24.04:
 
