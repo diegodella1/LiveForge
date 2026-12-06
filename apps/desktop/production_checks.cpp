@@ -780,6 +780,7 @@ bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringLi
     const int first=studio.addMediaInput(QUrl::fromLocalFile(media[0]));
     const int second=studio.addMediaInput(QUrl::fromLocalFile(media[1]));
     if (first<0 || second<0) return false;
+    qInfo() << "Audio routing fixture slots" << first << second;
     studio.setInputLoop(first,true); studio.setInputLoop(second,true);
     studio.configureInputAudio(second,.5,false,false);
     studio.setAuxiliarySend(first,true); studio.setAuxiliarySend(second,true); studio.setAuxiliaryExcludedSource(first);

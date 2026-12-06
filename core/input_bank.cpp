@@ -380,7 +380,7 @@ bool Studio::attachMediaInput(MediaInput &input)
         "intervideosrc channel=%1 timeout=%5 ! %2 ! videocrop name=input_crop ! videoscale ! %2 ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=image allow-not-linked=true "
         "image. ! videocrop name=mix_crop_%6 ! queue name=main_out max-size-buffers=3 leaky=downstream "
         "image. %7! queue name=preview_out max-size-buffers=2 leaky=downstream "
-        "interaudiosrc channel=%3 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
+        "interaudiosrc name=input_audio_%6 channel=%3 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
         "! audioconvert ! %4,format=F32LE ! lfaudioprocessor name=input_processor ! level name=input_meter interval=100000000 ! tee name=audio_tap "
         "audio_tap. ! volume name=input_trim ! volume name=input_gain mute=true ! queue name=audio_out max-size-time=200000000 leaky=downstream "
         "audio_tap. ! volume name=auxiliary_gain mute=true ! queue name=aux_out max-size-time=200000000 leaky=downstream "
