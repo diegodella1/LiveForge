@@ -234,6 +234,20 @@ def verify(binary, directory, seconds):
               f"{timing['largest_interval_ms']:.1f} ms maximum frame interval")
 
 
+def write_partial_production_report(directory, seconds, system, outputs, error):
+    report = {"requested_seconds": seconds, **system, "failure": str(error), "outputs": {}}
+    for name in outputs:
+        segments = sorted(directory.glob(f"{name}-*.mkv"))
+        timing = {"error": "No video segments were written."}
+        if segments:
+            try:
+                timing = video_packet_metrics(segments, 60)
+            except (OSError, subprocess.SubprocessError, ValueError) as probe_error:
+                timing = {"error": str(probe_error)}
+        report["outputs"][name] = timing
+    (directory / "production-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
 def verify_production(binary, directory, seconds):
     directory.mkdir(parents=True, exist_ok=False)
     system = profile_environment(directory)
@@ -269,6 +283,7 @@ def verify_production(binary, directory, seconds):
         "rtmp-2": ["-listen", "1", "-i", rtmp_urls[1]],
         "srt": ["-f", "mpegts", "-i", srt_url + "?mode=listener"],
     }
+    failure = None
     with ExitStack() as cleanup:
         receivers = {}
         for output, arguments in capture_inputs.items():
@@ -282,12 +297,15 @@ def verify_production(binary, directory, seconds):
         app_log = cleanup.enter_context((directory / "liveforge.log").open("wb"))
         try:
             run(*command, env=env, timeout=seconds + 130, stdout=app_log, stderr=app_log)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            print((directory / "liveforge.log").read_text(encoding="utf-8", errors="replace"), end="", flush=True)
-            raise
-        for output, receiver in receivers.items():
-            if receiver.wait(timeout=15) != 0:
-                raise RuntimeError(f"{output} receiver did not finalize. See {directory / f'{output}.log'}")
+            for output, receiver in receivers.items():
+                if receiver.wait(timeout=15) != 0:
+                    raise RuntimeError(f"{output} receiver did not finalize. See {directory / f'{output}.log'}")
+        except (subprocess.SubprocessError, RuntimeError) as error:
+            failure = error
+    if failure is not None:
+        print((directory / "liveforge.log").read_text(encoding="utf-8", errors="replace"), end="", flush=True)
+        write_partial_production_report(directory, seconds, system, ("program-a", "program-b", *capture_inputs), failure)
+        raise failure
 
     report = {"requested_seconds": seconds, **system, "outputs": {}}
     for name in ("program-a", "program-b"):
@@ -304,6 +322,10 @@ def verify_production(binary, directory, seconds):
     for timing in report["outputs"].values():
         check_browser_motion(timing)
     print(f"PASS eight sources, two recorders and three streams for {seconds} seconds at nominal 1080p60")
+    for name, timing in report["outputs"].items():
+        print(f"{name}: {timing['observed_fps']:.2f} fps, "
+              f"{timing['estimated_missing_frames']} estimated missing frames, "
+              f"{timing['largest_interval_ms']:.1f} ms maximum frame interval")
 
 
 if __name__ == "__main__":
