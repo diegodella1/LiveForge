@@ -11,6 +11,7 @@ from verify_av import run
 from verify_playlist import fixture, media_environment
 from verify_rtmp_reconnect import receiver, wait_media
 from verify_rundown import wait_for_marker
+from verify_scene import frame, sample
 
 
 def read_json(path):
@@ -118,13 +119,29 @@ def verify(binary, directory, seconds):
     span = (segments[-1]["end_ns"] - segments[0]["start_ns"]) / 1e9
     assert span >= seconds - 1, span
     assert manifest["video"]["height"] == 1080 and manifest["video"]["fps"] == 30, manifest["video"]
-    for capture in (original, recovered, directory / segments[0]["file"], directory / segments[-1]["file"]):
-        tracks = json.loads(run("ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height",
-                               "-of", "json", str(capture), stdout=subprocess.PIPE).stdout)["streams"]
+    first_segment, last_segment = (directory / segment["file"] for segment in (segments[0], segments[-1]))
+    durations = {}
+    for capture in (original, recovered, first_segment, last_segment):
+        data = json.loads(run("ffprobe", "-v", "error", "-show_entries",
+                              "stream=codec_name,width,height:format=duration", "-of", "json",
+                              str(capture), stdout=subprocess.PIPE).stdout)
+        tracks = data["streams"]
         assert any(track == {"codec_name": "h264", "width": 1920, "height": 1080} for track in tracks), (capture, tracks)
         assert any(track["codec_name"] == "aac" for track in tracks), (capture, tracks)
+        durations[capture] = float(data["format"]["duration"])
+    assert durations[original] + durations[recovered] >= seconds - 20, durations
+    final_segment_seconds = (segments[-1]["end_ns"] - segments[-1]["start_ns"]) / 1e9
+    for capture, seconds_into_file in ((last_segment, final_segment_seconds / 2),
+                                       (recovered, durations[recovered] - 0.5)):
+        picture = frame(capture, max(0, seconds_into_file))
+        r, g, b = sample(picture, 160, 90)
+        assert r < 80 and g > 160 and b < 80, (capture, "fallback slate", (r, g, b))
+        r, g, b = sample(picture, 40, 22)
+        assert r > 160 and g < 80 and b > 160, (capture, "overlay", (r, g, b))
     report = {"requested_seconds": seconds, "recorded_seconds": span, "segments": len(segments),
               "journal_after_restart": after, "video": manifest["video"],
+              "observed_program_fps": round(manifest["video"]["encoded_frames"] / span, 3),
+              "rtmp_seconds": {"initial": durations[original], "reconnected": durations[recovered]},
               "rtmp_initial_bytes": original.stat().st_size, "rtmp_reconnect_bytes": recovered.stat().st_size}
     (directory / "channel-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"PASS Channel playout, overlay, fallback and RTMP reconnect for {span:.2f} seconds")
