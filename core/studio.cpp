@@ -553,6 +553,12 @@ bool Studio::start()
         chromaAvailable_ = true;
         gst_object_unref(filter);
     }
+    QString blackFeed = QStringLiteral("videotestsrc is-live=true pattern=black");
+    if (auto *freeze = gst_element_factory_find("imagefreeze")) {
+        // Black never changes. Repeat the same pixels at the negotiated studio rate.
+        blackFeed = QStringLiteral("videotestsrc pattern=black num-buffers=1 ! imagefreeze is-live=true");
+        gst_object_unref(freeze);
+    }
     deinterlaceAvailable_ = missingFactories({"deinterlace"}).isEmpty();
     const auto video = LiveForgeMedia::videoCaps(videoRate_);
     const auto overlayVideo = LiveForgeMedia::alphaVideoCaps(videoRate_);
@@ -638,7 +644,7 @@ bool Studio::start()
     }
     for (int index = 0; index < sceneSource; ++index) {
         const QString feed[] = {"videotestsrc is-live=true pattern=smpte",
-                                "videotestsrc is-live=true pattern=black",
+                                blackFeed,
                                 "input-selector name=clip_video_lanes sync-streams=false",
                                 "intervideosrc channel=lf-camera-0",
                                 "intervideosrc channel=lf-camera-1"};
