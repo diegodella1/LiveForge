@@ -174,7 +174,7 @@ void BrowserRenderer::readFrames()
     if (latest.isEmpty())
         return;
     const auto image = QImage::fromData(QByteArray::fromBase64(latest), "PNG");
-    if (image.size() != QSize(960, 540)) {
+    if (image.size() != frameSize) {
         fail(tr("The browser returned an invalid frame."));
         return;
     }

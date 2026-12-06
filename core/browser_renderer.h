@@ -16,6 +16,7 @@ public:
     ~BrowserRenderer() override;
 
     static bool available();
+    static constexpr QSize frameSize{960, 540};
     void start(const QUrl &page);
     void stop(bool wait = false);
     void input(const QVariantMap &event);

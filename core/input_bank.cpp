@@ -709,9 +709,10 @@ void Studio::openWebInput(MediaInput &input)
         return;
     }
     const auto graph = QStringLiteral(
-        "appsrc name=web_frame format=time is-live=true do-timestamp=true max-buffers=2 leaky-type=downstream "
-        "! %1 ! intervideosink name=picture channel=%2 sync=false async=false"
-    ).arg(LiveForgeMedia::alphaVideoCaps(videoRate_), channel(input.channelToken, 'v'));
+        "appsrc name=web_frame format=time is-live=true do-timestamp=true max-bytes=0 max-buffers=2 leaky-type=downstream "
+        "! %1 ! videoscale ! %2 ! intervideosink name=picture channel=%3 sync=false async=false"
+    ).arg(LiveForgeMedia::alphaVideoCaps(videoRate_, BrowserRenderer::frameSize.width(), BrowserRenderer::frameSize.height()),
+          LiveForgeMedia::alphaVideoCaps(videoRate_), channel(input.channelToken, 'v'));
     GError *error = nullptr;
     input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);
     if (error || !input.decoder) {
@@ -763,8 +764,7 @@ void Studio::openWebInput(MediaInput &input)
         input.browserFrame = image;
         if (!input.decoder)
             return;
-        const auto canvas = image.scaled(1920, 1080, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-                                 .convertToFormat(QImage::Format_ARGB32);
+        const auto canvas = image.convertToFormat(QImage::Format_ARGB32);
         auto *buffer = gst_buffer_new_allocate(nullptr, canvas.sizeInBytes(), nullptr);
         if (!buffer || canvas.isNull()) {
             if (buffer)
