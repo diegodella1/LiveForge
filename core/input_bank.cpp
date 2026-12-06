@@ -1,4 +1,5 @@
 #include "studio.h"
+#include <gst/base/gstbasesrc.h>
 #include "media_caps.h"
 #include <QSet>
 #include <QUrlQuery>
@@ -586,6 +587,7 @@ void Studio::openMediaInput(MediaInput &input)
     const auto uri = url.toEncoded();
     if (rtmp) {
         auto *source = gst_bin_get_by_name(GST_BIN(input.decoder), "rtmp_input");
+        gst_base_src_set_live(GST_BASE_SRC(source), TRUE);
         g_object_set(source, "location", uri.constData(), nullptr);
         gst_object_unref(source);
     } else if (reader) {
