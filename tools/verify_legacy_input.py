@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify authored progressive and interlaced VOBs through Clip and Program recording."""
 import argparse
+import json
 from pathlib import Path
 import subprocess
 
@@ -31,8 +32,9 @@ def check_interlaced(binary, directory, mode, order):
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", pattern, "-pix_fmt", "yuv420p",
         "-c:v", "mpeg2video", "-flags", "+ilme+ildct", "-field_order", order,
         "-b:v", "5000k", "-f", "vob", str(clip))
-    fixture_order = run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                        "stream=field_order", "-of", "csv=p=0", str(clip), stdout=subprocess.PIPE).stdout.decode().strip()
+    probe = run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                "stream=field_order", "-of", "json", str(clip), stdout=subprocess.PIPE).stdout
+    fixture_order = json.loads(probe)["streams"][0]["field_order"]
     assert fixture_order == order, (mode, fixture_order)
     recording = record(binary, directory, clip, mode)
     picture = run("ffmpeg", "-v", "error", "-ss", "2", "-i", str(recording), "-t", "2",
