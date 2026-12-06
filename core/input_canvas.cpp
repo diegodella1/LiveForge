@@ -180,20 +180,17 @@ void Studio::applyInputCanvas(int slot) {
     auto *canvas = find(owner, name("canvas_mix_", slot));
     if (canvas && canvasStructures_.value(slot) != structure) { gst_object_unref(canvas); disconnectInputCanvas(slot); canvas = nullptr; }
     if (!canvas) {
-        QString graph = "queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! videocrop name=crop_0 ! mixer.sink_0 ";
+        QString graph = "queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0 ! mixer.sink_0 ";
         const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
         for (int i = 1; i < layers.size(); ++i) {
             const int source = layers[i].toMap().value("source").toInt();
             const auto *input = mediaInput(source);
             const auto inputCaps = input && input->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_);
-            graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videocrop name=crop_%2 ! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
-                .arg(source).arg(i).arg(inputCaps);
+            graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2 ! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
+                .arg(source).arg(i).arg(inputCaps, alphaCaps);
         }
-        const auto *base = mediaInput(slot);
-        const bool preserveAlpha = base && base->hasAlpha();
-        graph += QStringLiteral("compositor name=mixer background=%1 force-live=true ignore-inactive-pads=true ! %2 ! identity name=canvas_end")
-            .arg(preserveAlpha ? QStringLiteral("transparent") : QStringLiteral("black"),
-                 preserveAlpha ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
+        graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true ! %1 ! videoconvert ! %2 ! identity name=canvas_end")
+            .arg(alphaCaps, mediaInput(slot) && mediaInput(slot)->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
         GError *error = nullptr;
         canvas = gst_parse_bin_from_description(graph.toUtf8().constData(), TRUE, &error);
         if (error || !canvas) {
