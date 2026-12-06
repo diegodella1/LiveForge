@@ -9,10 +9,10 @@ on:
         default: '30'
         options: ['1', '30', '120']
       workload:
-        description: Program/ISO pulses, Base, Production, Channel, simultaneous outputs, or network inputs
+        description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, or network inputs
         type: choice
         default: sync
-        options: [sync, base, outputs, production, channel, network]
+        options: [sync, audio-delay, base, outputs, production, channel, network]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -59,6 +59,17 @@ jobs:
           set -o pipefail
           python3 tools/verify_sync.py build/liveforge build/sustained-sync \
             --seconds "$RECORDING_SECONDS" --period 30 --video-rate "$VIDEO_RATE" --compare-iso 2>&1 | tee build/sustained-sync.log
+      - name: Measure a configured 120 ms Program audio delay
+        if: ${{ inputs.workload == 'audio-delay' }}
+        run: |
+          set -o pipefail
+          failed=0
+          python3 tools/verify_sync.py build/liveforge build/audio-delay/baseline \
+            --seconds 18 --period 3 2>&1 | tee build/audio-delay-baseline.log || failed=1
+          python3 tools/verify_sync.py build/liveforge build/audio-delay/delayed \
+            --seconds 18 --period 3 --fixture build/audio-delay/baseline/flash-beep.mp4 \
+            --program-audio-delay 120 2>&1 | tee build/audio-delay-delayed.log || failed=1
+          exit "$failed"
       - name: Select the sandboxed browser for HTML workloads
         if: ${{ inputs.workload == 'base' || inputs.workload == 'production' }}
         run: |
@@ -181,6 +192,14 @@ jobs:
             build/base-profile.log
             build/base-profile/*.log
             build/base-profile/*.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'audio-delay' }}
+        with:
+          name: program-audio-delay-report
+          path: |
+            build/audio-delay-*.log
+            build/audio-delay/*/sync-report.json
+            build/audio-delay/*/*.timeline.json
       - uses: actions/upload-artifact@v4
         if: ${{ always() && (inputs.workload == 'sync' || github.event_name == 'push') }}
         with:

@@ -247,7 +247,8 @@ if __name__ == "__main__":
     parser.add_argument("--period", type=int, default=10)
     parser.add_argument("--first-pulse", type=float, default=3.0,
                         help="First flash/beep in the input, to position pulses near a segment boundary.")
-    parser.add_argument("--tolerance-ms", type=float, default=40)
+    parser.add_argument("--tolerance-ms", type=float, default=40,
+                        help="Maximum difference between the measured A/V offset and the configured Program audio delay.")
     parser.add_argument("--program-audio-delay", type=int, default=0, metavar="MS")
     parser.add_argument("--compare-iso", action="store_true",
                         help="Record the input in parallel to locate flashes missing from Program.")
@@ -270,4 +271,4 @@ if __name__ == "__main__":
             parser.error("a LiveForge binary is required to record a session")
         offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse,
                          args.compare_iso, args.program_audio_delay, args.fixture, args.video_rate)
-    raise SystemExit(max(map(abs, offsets)) > args.tolerance_ms)
+    raise SystemExit(max(abs(offset - args.program_audio_delay) for offset in offsets) > args.tolerance_ms)
