@@ -1001,6 +1001,7 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
     if (!programRecovered) {
         qWarning() << "Program recovery detail" << "input" << entry().value("state").toString()
                    << "center pixel" << programCenter << "input peak" << sourcePeak()
+                   << "decoder audio reached bridge" << entry().value("receivedNetworkAudio").toBool()
                    << "Program peak" << studio.peak() << "recorder" << studio.recordState()
                    << "engine notice" << studio.notice();
         return false;

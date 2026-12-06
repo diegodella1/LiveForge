@@ -333,6 +333,7 @@ QVariantList Studio::mediaInputs() const
                                   {"replacing", bool(input->replacement)}, {"path", input->path},
                                   {"image", input->image}, {"web", input->web}, {"screen", input->screen},
                                   {"network", input->network},
+                                  {"receivedNetworkAudio", input->receivedNetworkAudio.load(std::memory_order_acquire)},
                                   {"audioOnly", input->audioOnly}, {"audioCapture", !input->audioDevice.isEmpty()},
                                   {"sequenceKind", input->sequenceKind},
                                   {"loaded", input->loaded},
@@ -477,6 +478,7 @@ void Studio::openMediaInput(MediaInput &input)
     closeDecoder(input.decoder);
     input.receivedPicture.store(false, std::memory_order_relaxed);
     input.lastNetworkPicture.store(0, std::memory_order_relaxed);
+    input.receivedNetworkAudio.store(false, std::memory_order_relaxed);
     input.networkTimer.invalidate();
     input.loadError.clear();
     if (input.screen) {
@@ -503,7 +505,7 @@ void Studio::openMediaInput(MediaInput &input)
         "video_output. ! queue ! intervideosink name=picture channel=%2 "
         "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false "
         "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %3 ! tee name=audio_output "
-        "audio_output. ! queue ! interaudiosink channel=%4 async=false "
+        "audio_output. ! queue ! interaudiosink name=sound channel=%4 async=false "
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'),
           QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'),
@@ -594,8 +596,19 @@ void Studio::openMediaInput(MediaInput &input)
     gst_object_unref(picture);
     watchMediaPicture(input);
     input.state = input.network ? tr("Connecting") : tr("Loading");
-    if (input.network)
+    if (input.network) {
+        if (auto *sound = gst_bin_get_by_name(GST_BIN(input.decoder), "sound")) {
+            auto *soundPad = gst_element_get_static_pad(sound, "sink");
+            gst_pad_add_probe(soundPad, GST_PAD_PROBE_TYPE_BUFFER,
+                +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+                    static_cast<std::atomic_bool *>(data)->store(true, std::memory_order_release);
+                    return GST_PAD_PROBE_REMOVE;
+                }, &input.receivedNetworkAudio, nullptr);
+            gst_object_unref(soundPad);
+            gst_object_unref(sound);
+        }
         input.networkTimer.start();
+    }
     if (gst_element_set_state(input.decoder, input.paused ? GST_STATE_PAUSED : GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
         closeDecoder(input.decoder);
         input.state = tr("Error");

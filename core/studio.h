@@ -725,6 +725,7 @@ private:
         const QString channelToken = QUuid::createUuid().toString(QUuid::WithoutBraces);
         std::atomic_bool receivedPicture{false};
         std::atomic<GstClockTime> lastNetworkPicture{0};
+        std::atomic_bool receivedNetworkAudio{false};
         bool image = false;
         bool audioOnly = false;
         QString audioDevice;
