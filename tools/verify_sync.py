@@ -65,6 +65,12 @@ def inspect_video_packets(segments, fps):
     # Segment timestamps stay on the recorder clock. Sorting also accounts for encoded frame reordering.
     intervals = Counter(round((after - before) * 1000, 3)
                         for before, after in zip(timestamps, timestamps[1:]))
+    first = timestamps[0] if timestamps else None
+    last = timestamps[-1] if timestamps else None
+    return summarize_video_intervals(len(timestamps), first, last, intervals, fps), starts
+
+
+def summarize_video_intervals(packets, first, last, intervals, fps):
     gap_percentiles = {}
     gap_count = sum(intervals.values())
     cumulative_count = 0
@@ -74,13 +80,13 @@ def inspect_video_packets(segments, fps):
         for percentile, rank in percentile_ranks:
             if cumulative_count >= rank:
                 gap_percentiles.setdefault(f"p{percentile}", interval)
-    span = timestamps[-1] - timestamps[0] if timestamps else 0
-    metrics = {
-        "packets_with_pts": len(timestamps),
+    span = last - first if packets else 0
+    return {
+        "packets_with_pts": packets,
         "nominal_fps": fps,
-        "observed_fps": round((len(timestamps) - 1) / span, 3) if span else None,
-        "first_pts_seconds": timestamps[0] if timestamps else None,
-        "last_pts_seconds": timestamps[-1] if timestamps else None,
+        "observed_fps": round((packets - 1) / span, 3) if span > 0 else None,
+        "first_pts_seconds": first,
+        "last_pts_seconds": last,
         "largest_interval_ms": max(intervals) if intervals else None,
         "interval_percentiles_ms": gap_percentiles,
         "intervals_over_1_5_frames": sum(count for interval, count in intervals.items() if interval > 1500 / fps),
@@ -88,7 +94,6 @@ def inspect_video_packets(segments, fps):
                                         for interval, count in intervals.items() if interval >= 1500 / fps),
         "duplicate_pts_packets": intervals[0],
     }
-    return metrics, starts
 
 
 def video_packet_metrics(segments, fps):

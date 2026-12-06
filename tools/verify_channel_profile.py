@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise scheduled Channel playout, restart, fallback and RTMP recovery."""
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import socket
@@ -13,10 +14,59 @@ from verify_playlist import fixture, media_environment
 from verify_rtmp_reconnect import receiver, wait_media
 from verify_rundown import wait_for_marker
 from verify_scene import frame, sample
+from verify_sync import summarize_video_intervals
 
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def channel_video_timing(captures, fps):
+    # The Channel encoder uses zero-latency H.264 without frame reordering.
+    # A 72-hour capture has millions of packets, so keep an interval histogram.
+    intervals = Counter()
+    first = previous = None
+    packets = backwards = 0
+    for capture in captures:
+        command = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
+                   "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(capture)]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, encoding="utf-8") as probe:
+            try:
+                for line in probe.stdout:
+                    pts = line.partition(",")[0].strip()
+                    if pts in ("", "N/A"):
+                        continue
+                    current = float(pts)
+                    packets += 1
+                    if previous is None:
+                        first = current
+                    else:
+                        interval = round((current - previous) * 1000, 3)
+                        if interval < 0:
+                            backwards += 1
+                        else:
+                            intervals[interval] += 1
+                    previous = current
+            finally:
+                probe.stdout.close()
+            if probe.wait():
+                raise subprocess.CalledProcessError(probe.returncode, command)
+    timing = summarize_video_intervals(packets, first, previous, intervals, fps)
+    timing["non_monotonic_pts_packets"] = backwards
+    if backwards:
+        timing["observed_fps"] = None
+    return timing
+
+
+def report_channel_cadence(directory, manifest):
+    if manifest["state"] != "closed" or not manifest["segments"]:
+        raise ValueError("Channel cadence requires a finalized recording with closed segments.")
+    fps = manifest["video"]["fps"]
+    return {
+        "program": channel_video_timing((directory / row["file"] for row in manifest["segments"]), fps),
+        "rtmp_initial": channel_video_timing([directory / "initial" / "channel.mkv"], fps),
+        "rtmp_reconnected": channel_video_timing([directory / "reconnected" / "channel.mkv"], fps),
+    }
 
 
 def channel_clips(directory, seconds):
@@ -143,6 +193,7 @@ def verify(binary, directory, seconds):
     report = {"requested_seconds": seconds, "recorded_seconds": span, "segments": len(segments), **system,
               "journal_after_restart": after, "video": manifest["video"],
               "observed_program_fps": round(manifest["video"]["encoded_frames"] / span, 3),
+              "video_cadence": report_channel_cadence(directory, manifest),
               "rtmp_seconds": {"initial": durations[original], "reconnected": durations[recovered]},
               "rtmp_initial_bytes": original.stat().st_size, "rtmp_reconnect_bytes": recovered.stat().st_size}
     (directory / "channel-report.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -151,10 +202,19 @@ def verify(binary, directory, seconds):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
+    parser.add_argument("binary", type=Path, nargs="?")
     parser.add_argument("directory", type=Path)
     parser.add_argument("--seconds", type=int, default=72 * 3600)
+    parser.add_argument("--cadence-only", action="store_true", help="Read an existing finalized Channel recording.")
     args = parser.parse_args()
-    if not 35 <= args.seconds <= 72 * 3600:
-        parser.error("--seconds must be between 35 and 259200")
-    verify(args.binary.resolve(), args.directory.resolve(), args.seconds)
+    if args.cadence_only:
+        if args.binary is not None:
+            parser.error("--cadence-only requires only the evidence directory")
+        manifest = read_json(args.directory / "channel.timeline.json")
+        print(json.dumps(report_channel_cadence(args.directory, manifest), indent=2))
+    else:
+        if args.binary is None:
+            parser.error("a LiveForge executable is required to record a Channel run")
+        if not 35 <= args.seconds <= 72 * 3600:
+            parser.error("--seconds must be between 35 and 259200")
+        verify(args.binary.resolve(), args.directory.resolve(), args.seconds)

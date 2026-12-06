@@ -375,6 +375,12 @@ For the Channel rehearsal, omit `--seconds` to run the 72-hour profile on the re
 python3 tools/verify_channel_profile.py build/liveforge build/rehearsal-channel --seconds 60
 ```
 
+The Channel report includes packet cadence for the local recording and both RTMP captures. Review the largest interval, the 50th, 95th and 99th percentiles, missing-frame estimates and repeated or backwards timestamps. To add these measurements to evidence from a completed run, pass its evidence directory alone.
+
+```sh
+python3 tools/verify_channel_profile.py --cadence-only build/rehearsal-channel
+```
+
 Windows package checks are documented in the [README](../README.md#verification). `--transport`, `--extended`, `--canvas-only`, `--stream-only` and `--desktop-only` select relevant scenarios. The last option accepts a local `--sample`, public `--web-url` and `--screen`. Browser audio/capture need an appropriate Windows desktop session. Stream fixtures need FFmpeg native RTMP listening; `--receiver-ffmpeg` selects a separate build if the media-analysis FFmpeg uses librtmp.
 
 Consult [validation](validation.md) and the [requirement matrix](requirements.csv) for what was actually run. Short functional checks do not certify long production sessions or untested hardware.
