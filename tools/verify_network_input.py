@@ -61,8 +61,10 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx):
     fixture = {}
     standalone_rtsp = protocol == "rtsp" and not mediamtx
     if not standalone_rtsp:
+        # The RTSP muxer needs the global AAC headers carried by MP4.
+        extension = "mp4" if protocol == "rtsp" else "ts"
         for color, frequency in tones.items():
-            fixture[color] = directory / f"{color}.ts"
+            fixture[color] = directory / f"{color}.{extension}"
             run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=640x360:rate=30",
                 "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000", "-t", "3",
                 "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-c:a", "aac", str(fixture[color]))
@@ -91,7 +93,7 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx):
             config.write_text(json.dumps({
                 "rtsp": protocol == "rtsp", "rtspAddress": f"127.0.0.1:{port}", "rtspTransports": ["tcp"],
                 "rtmp": protocol == "rtmp", "rtmpAddress": f"127.0.0.1:{port}",
-                "hls": False, "webrtc": False, "srt": False,
+                "hls": False, "webrtc": False, "srt": False, "moq": False,
                 "paths": {urlsplit(address).path.lstrip("/"): {"source": "publisher"}},
             }), encoding="utf-8")
             output = cleanup.enter_context((directory / "ingest.log").open("wb"))
