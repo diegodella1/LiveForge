@@ -65,6 +65,7 @@ jobs:
           check rtsp-input python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
           check http-input python3 tools/verify_network_input.py build/liveforge build/http-input-check --http
           check hls-input python3 tools/verify_network_input.py build/liveforge build/hls-input-check --hls
+          check rtmp-input python3 tools/verify_network_input.py build/liveforge build/rtmp-input-check --rtmp
           check scene python3 tools/verify_scene.py build/liveforge build/scene-check
           check dual-scene python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
           check media-library python3 tools/verify_media_library.py build/liveforge build/media-library-check
@@ -106,6 +107,8 @@ jobs:
             build/http-input-check/*.timeline.json
             build/hls-input-check/*.log
             build/hls-input-check/*.timeline.json
+            build/rtmp-input-check/*.log
+            build/rtmp-input-check/*.timeline.json
             build/disk-full/recording.log
             build/disk-full/receiver.log
             build/disk-full/stream.flv

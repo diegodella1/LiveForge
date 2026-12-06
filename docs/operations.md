@@ -130,7 +130,7 @@ The renderer uses a 960×540 viewport at up to eight updates per second. Site lo
 - Linux uses the desktop portal/PipeWire where available.
 - Windows uses DXGI for displays. Individual-window choices appear only with the required WGC runtime backend. The currently tested MSYS2 package provides full-screen capture.
 
-**Network stream…** accepts RTSP over TCP, SRT and HTTP(S) media, including HLS playlists. Enter the playlist URL for an HLS source. Use the browser-source dialog for HTTPS pages you want to render. Wait for **Receiving**, check Preview and the audio meter, then take the input. Source loss produces black and **Reconnecting** while the receiver retries. SRT modes are expressed in the URL as in `srt://host:7001?mode=rendezvous&localport=7002`. The project keeps the media URL.
+**Network stream…** accepts RTSP over TCP, SRT, RTMP(S) playback URLs from an ingest service, and HTTP(S) media. Enter the playlist URL for an HLS source. Use the browser-source dialog for HTTPS pages you want to render. Wait for **Receiving**, check Preview and the audio meter, then take the input. Source loss produces black and **Reconnecting** while the receiver retries. SRT modes are expressed in the URL as in `srt://host:7001?mode=rendezvous&localport=7002`. The project keeps the media URL.
 
 ## Scenes, Multiview and graphics
 
@@ -341,7 +341,7 @@ python3 tools/verify_guest_returns.py build/liveforge build/test-guest-returns
 python3 tools/verify_overlays.py build/liveforge build/test-overlays
 ```
 
-These checks require FFmpeg and fresh output directories. Network tests use local sockets. Pass `--http` to exercise an HTTP transport stream or `--hls` for a live playlist over HTTP. RTSP fixtures use `--rtsp` and require Python GI and the GStreamer RTSP server bindings.
+These checks require FFmpeg and fresh output directories. Network tests use local sockets. Pass `--http` for an HTTP transport stream, `--hls` for a live playlist over HTTP, or `--rtmp` to receive from an RTMP playback listener. RTSP fixtures use `--rtsp` and require Python GI and the GStreamer RTSP server bindings.
 
 For sustained sync, use `--seconds 1800 --period 30`; `--first-pulse` places pulses near segment boundaries and `--compare-iso` adds a source reference. Inspect offsets/unmatched events in `sync-report.json`.
 

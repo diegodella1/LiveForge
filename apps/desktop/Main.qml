@@ -2773,7 +2773,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: window.dim
-                text: "Use an RTSP, SRT, or HTTP(S) media address without a username or password."
+                text: "Use an RTSP, SRT, RTMP(S), or HTTP(S) media address without a username or password."
             }
             EditorField {
                 id: networkAddress

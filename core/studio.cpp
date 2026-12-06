@@ -5470,6 +5470,7 @@ QVariantList Studio::runtimeChecks() const
     components("recording", tr("H.264 / AAC recording"), true,
                {"x264enc", "h264parse", "avenc_aac", "aacparse", "splitmuxsink", "matroskamux"});
     components("rtmp", tr("RTMP output"), false, {"rtmp2sink", "flvmux"});
+    components("rtmp-input", tr("RTMP input from an ingest service"), false, {"rtmp2src", "flvdemux"});
     components("srt", tr("SRT input and output"), false, {"srtsrc", "srtsink", "mpegtsmux", "tsdemux"});
     components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
     components("http", tr("HTTP media input"), false, {"souphttpsrc"});

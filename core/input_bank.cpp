@@ -226,6 +226,9 @@ bool Studio::isNetworkStream(const QUrl &url)
         return url.port(554) > 0 && !url.hasQuery();
     if (url.scheme() == "http" || url.scheme() == "https")
         return url.port(url.scheme() == "https" ? 443 : 80) > 0;
+    if (url.scheme() == "rtmp" || url.scheme() == "rtmps")
+        return url.port(url.scheme() == "rtmps" ? 443 : 1935) > 0
+            && url.path().split('/', Qt::SkipEmptyParts).size() >= 2;
     if (url.scheme() != "srt" || url.port() < 1 || !url.path().isEmpty())
         return false;
     const auto parameters = QUrlQuery(url).queryItems(QUrl::FullyDecoded);

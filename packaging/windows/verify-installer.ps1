@@ -73,7 +73,7 @@ $systemCheck = Get-Content "$work/liveforge-out.log" -Raw | ConvertFrom-Json
 if (!$systemCheck.gstreamer -or !$systemCheck.checks) {
     throw 'The installed app did not report its media components.'
 }
-foreach ($inputId in @('http', 'hls')) {
+foreach ($inputId in @('http', 'hls', 'rtmp-input')) {
     $networkInput = $systemCheck.checks | Where-Object { $_.id -eq $inputId }
     if (!$networkInput.available) { throw "The installer is missing $inputId input components." }
 }

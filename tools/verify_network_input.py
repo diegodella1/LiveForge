@@ -69,6 +69,7 @@ def verify(binary, directory, protocol):
     address = {
         "rtsp": f"rtsp://127.0.0.1:{port}/live", "srt": f"srt://127.0.0.1:{port}",
         "http": f"http://127.0.0.1:{port}/live.ts", "hls": f"http://127.0.0.1:{port}/live.m3u8",
+        "rtmp": f"rtmp://127.0.0.1:{port}/live/source",
     }[protocol]
     recording = directory / "program.mkv"
     log = directory / "studio.log"
@@ -93,8 +94,9 @@ def verify(binary, directory, protocol):
                     playlist = served / "live.m3u8"
                     command = [*source, "-f", "hls", "-hls_time", "1", "-hls_list_size", "6",
                                "-hls_flags", "delete_segments+omit_endlist+temp_file", str(playlist)]
-                elif protocol == "http":
-                    command = [*source, "-f", "mpegts", "-listen", "1", address]
+                elif protocol in ("http", "rtmp"):
+                    container = "flv" if protocol == "rtmp" else "mpegts"
+                    command = [*source, "-f", container, "-listen", "1", address]
                 else:
                     command = [*source, "-f", "mpegts", f"{address}?mode=listener"]
             process = subprocess.Popen(command, stdout=output, stderr=output)
@@ -160,6 +162,7 @@ if __name__ == "__main__":
     protocols.add_argument("--rtsp", dest="protocol", action="store_const", const="rtsp", help="Use a GStreamer RTSP server.")
     protocols.add_argument("--http", dest="protocol", action="store_const", const="http", help="Use an HTTP transport stream.")
     protocols.add_argument("--hls", dest="protocol", action="store_const", const="hls", help="Use a live HLS playlist over HTTP.")
+    protocols.add_argument("--rtmp", dest="protocol", action="store_const", const="rtmp", help="Use an RTMP playback listener.")
     parser.set_defaults(protocol="srt")
     args = parser.parse_args()
     verify(args.binary, args.directory.resolve(), args.protocol)
