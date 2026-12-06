@@ -276,6 +276,8 @@ jobs:
       - name: Verify nested scene recording
         id: nested-scene
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          LIVEFORGE_TRACE_CLIP_AUDIO: '1'
         run: python tools/verify_scene.py build/liveforge.exe build/nested-scene-check --nested-only
       - name: Trace the clip audio bridge after a nested scene failure
         if: ${{ !cancelled() && steps.nested-scene.outcome == 'failure' }}

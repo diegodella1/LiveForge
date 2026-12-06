@@ -3073,6 +3073,7 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
     if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_CLIP_AUDIO")) {
         struct ClipAudioTrace {
             const char *branch;
+            bool decodedQueue;
             GstClockTime lastArrival = GST_CLOCK_TIME_NONE;
         };
         for (const auto *branch : {"clip_audio_decoded", "clip_audio_output", "clip_audio_program", "clip_audio_iso"}) {
@@ -3080,17 +3081,27 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
             if (!audioElement)
                 continue;
             auto *audioPad = gst_element_get_static_pad(audioElement, "sink");
-            gst_pad_add_probe(audioPad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *, GstPadProbeInfo *info, gpointer data) {
+            gst_pad_add_probe(audioPad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *pad, GstPadProbeInfo *info, gpointer data) {
                 auto &trace = *static_cast<ClipAudioTrace *>(data);
                 const auto now = gst_util_get_timestamp();
                 const auto previous = std::exchange(trace.lastArrival, now);
                 if (GST_CLOCK_TIME_IS_VALID(previous) && now - previous > 50 * GST_MSECOND) {
                     const auto pts = GST_BUFFER_PTS(GST_PAD_PROBE_INFO_BUFFER(info));
-                    qInfo() << "Clip audio delivery gap" << trace.branch << "ms" << (now - previous) / GST_MSECOND
-                            << "PTS ms" << (GST_CLOCK_TIME_IS_VALID(pts) ? qint64(pts / GST_MSECOND) : -1);
+                    auto log = qInfo();
+                    log << "Clip audio delivery gap" << trace.branch << "ms" << (now - previous) / GST_MSECOND
+                        << "PTS ms" << (GST_CLOCK_TIME_IS_VALID(pts) ? qint64(pts / GST_MSECOND) : -1);
+                    if (trace.decodedQueue) {
+                        if (auto *queue = gst_pad_get_parent_element(pad)) {
+                            guint64 queued = 0;
+                            g_object_get(queue, "current-level-time", &queued, nullptr);
+                            gst_object_unref(queue);
+                            log << "queued ms" << queued / GST_MSECOND;
+                        }
+                    }
                 }
                 return GST_PAD_PROBE_OK;
-            }, new ClipAudioTrace{branch}, +[](gpointer data) { delete static_cast<ClipAudioTrace *>(data); });
+            }, new ClipAudioTrace{branch, qstrcmp(branch, "clip_audio_decoded") == 0},
+                +[](gpointer data) { delete static_cast<ClipAudioTrace *>(data); });
             gst_object_unref(audioPad);
             gst_object_unref(audioElement);
         }
