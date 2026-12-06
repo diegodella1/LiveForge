@@ -140,12 +140,17 @@ jobs:
       - name: Verify HTTP, HLS and RTMP reception through sender restart
         if: ${{ inputs.workload == 'network' }}
         run: |
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y libnginx-mod-rtmp
           failed=0
-          for protocol in http hls rtmp; do
+          for protocol in http hls; do
             if ! python3 tools/verify_network_input.py build/liveforge "build/$protocol-input-check" "--$protocol"; then
               failed=1
             fi
           done
+          if ! python3 tools/verify_network_input.py build/liveforge build/rtmp-input-check --rtmp \
+              --rtmp-server-module /usr/lib/nginx/modules/ngx_rtmp_module.so; then
+            failed=1
+          fi
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.workload == 'network' }}

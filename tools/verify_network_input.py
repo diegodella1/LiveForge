@@ -11,6 +11,7 @@ import time
 
 from verify_av import run
 from verify_input_audio import levels
+from verify_rtmp_reconnect import receiver
 
 
 RTSP_SERVER = """
@@ -52,7 +53,7 @@ def stop(process):
         process.wait(timeout=5)
 
 
-def verify(binary, directory, protocol):
+def verify(binary, directory, protocol, rtmp_server_module):
     directory.mkdir(parents=True, exist_ok=False)
     tones = {"magenta": 750, "cyan": 1200}
     fixture = {}
@@ -80,6 +81,10 @@ def verify(binary, directory, protocol):
     if protocol == "rtmp":
         env.setdefault("GST_DEBUG", "2")
     with ExitStack() as cleanup:
+        if rtmp_server_module:
+            cleanup.enter_context(receiver(port, directory / "ingest.flv", rtmp_server_module))
+            time.sleep(0.5)
+
         def sender(color):
             sender_log = directory / f"{color}.log"
             output = cleanup.enter_context(sender_log.open("wb"))
@@ -98,7 +103,8 @@ def verify(binary, directory, protocol):
                                "-hls_flags", "delete_segments+omit_endlist+temp_file", str(playlist)]
                 elif protocol in ("http", "rtmp"):
                     container = "flv" if protocol == "rtmp" else "mpegts"
-                    command = [*source, "-f", container, "-listen", "1", address]
+                    listen = [] if rtmp_server_module else ["-listen", "1"]
+                    command = [*source, "-f", container, *listen, address]
                 else:
                     command = [*source, "-f", "mpegts", f"{address}?mode=listener"]
             process = subprocess.Popen(command, stdout=output, stderr=output)
@@ -165,6 +171,9 @@ if __name__ == "__main__":
     protocols.add_argument("--http", dest="protocol", action="store_const", const="http", help="Use an HTTP transport stream.")
     protocols.add_argument("--hls", dest="protocol", action="store_const", const="hls", help="Use a live HLS playlist over HTTP.")
     protocols.add_argument("--rtmp", dest="protocol", action="store_const", const="rtmp", help="Use an RTMP playback listener.")
+    parser.add_argument("--rtmp-server-module", type=Path, help="Publish to a local nginx ingest service with this RTMP module.")
     parser.set_defaults(protocol="srt")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve(), args.protocol)
+    if args.rtmp_server_module and (args.protocol != "rtmp" or not args.rtmp_server_module.is_file()):
+        parser.error("--rtmp-server-module requires --rtmp and an existing nginx RTMP module")
+    verify(args.binary, args.directory.resolve(), args.protocol, args.rtmp_server_module)

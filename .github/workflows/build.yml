@@ -21,7 +21,7 @@ jobs:
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libebur128-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg \
-            python3-gi gir1.2-gst-rtsp-server-1.0
+            python3-gi gir1.2-gst-rtsp-server-1.0 libnginx-mod-rtmp
       - id: compile
         run: cmake --preset release && cmake --build --preset release
       - name: Open the switcher with a missing GStreamer runtime
@@ -65,7 +65,8 @@ jobs:
           check rtsp-input python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
           check http-input python3 tools/verify_network_input.py build/liveforge build/http-input-check --http
           check hls-input python3 tools/verify_network_input.py build/liveforge build/hls-input-check --hls
-          check rtmp-input python3 tools/verify_network_input.py build/liveforge build/rtmp-input-check --rtmp
+          check rtmp-input python3 tools/verify_network_input.py build/liveforge build/rtmp-input-check --rtmp \
+            --rtmp-server-module /usr/lib/nginx/modules/ngx_rtmp_module.so
           check scene python3 tools/verify_scene.py build/liveforge build/scene-check
           check dual-scene python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
           check media-library python3 tools/verify_media_library.py build/liveforge build/media-library-check
