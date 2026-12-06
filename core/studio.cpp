@@ -11,15 +11,18 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QLocale>
+#include <QMap>
 #include <QMetaMethod>
 #include <QPainter>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTemporaryFile>
+#include <QTemporaryDir>
 #include <QUuid>
 #include <QUrlQuery>
 #include <QDebug>
@@ -408,6 +411,11 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
         recordingWriteCheck_ = recordingWriteProbe_.result();
         recordingWriteCheck_.insert("folder", folder);
         emit recordingWriteCheckChanged();
+    });
+    connect(&portableProjectExport_, &QFutureWatcher<QString>::finished, this, [this] {
+        const auto result = portableProjectExport_.result();
+        report(result.isEmpty() ? tr("Could not export the portable project. Check the selected assets and destination.")
+                                : tr("Portable project saved to %1.").arg(QDir::toNativeSeparators(result)));
     });
     connect(&browser_, &BrowserRenderer::frameReady, this, [this](const QImage &image) {
         if (!pushGraphic(image)) {
@@ -4409,10 +4417,13 @@ void Studio::discardProjectDraft()
     emit recoveryChanged();
 }
 
-QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundown) const
+QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundown,
+                                    const std::function<QString(const QString &)> &mapAsset) const
 {
-    const auto relative = [projectFolder](const QString &path) {
-        return !projectFolder || path.isEmpty() ? path : projectFolder->relativeFilePath(path);
+    const auto relative = [projectFolder, &mapAsset](const QString &path) {
+        if (path.isEmpty())
+            return path;
+        return mapAsset ? mapAsset(path) : projectFolder ? projectFolder->relativeFilePath(path) : path;
     };
     QJsonArray playlist;
     const bool hasFallback = !playlistFallbackId_.isEmpty();
@@ -4491,6 +4502,11 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
                           {"audio", QJsonObject::fromVariantMap(audioValues(input->audio))},
                           {"kind", !input->audioDevice.isEmpty() ? "audio-capture" : input->screen ? "screen" : input->network ? "network" :
                                    input->web ? "web" : input->image ? "image" : "video"}};
+        if (mapAsset && (input->network || (input->web && !address.isLocalFile()))) {
+            entry.insert("kind", "video");
+            entry.insert("path", QStringLiteral("missing/remote-%1.mp4").arg(input->slot));
+            entry.insert("name", tr("Remote source %1").arg(input->slot));
+        }
         if (input->screen)
             entry.insert("showCursor", input->screenCursor);
         if (!input->files.isEmpty()) {
@@ -4649,6 +4665,85 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (previewScene >= 0)
         project.insert("previewSceneId", scenes_[previewScene].id);
     return QJsonDocument(project).toJson();
+}
+
+QStringList Studio::portableProjectAssets() const
+{
+    QSet<QString> assets;
+    serializeProject(nullptr, true, [&](const QString &path) {
+        const QFileInfo file(path);
+        if (file.isFile())
+            assets.insert(file.absoluteFilePath());
+        return path;
+    });
+    auto paths = assets.values();
+    paths.sort(Qt::CaseInsensitive);
+    return paths;
+}
+
+void Studio::exportPortableProject(const QUrl &destination, const QStringList &selectedAssets)
+{
+    if (portableProjectExport_.isRunning()) {
+        report(tr("A portable project is already being exported."));
+        return;
+    }
+    if (!destination.isLocalFile() || !QFileInfo(destination.toLocalFile()).isDir()) {
+        report(tr("Choose an existing destination folder."));
+        return;
+    }
+    const QSet<QString> selected(selectedAssets.cbegin(), selectedAssets.cend());
+    QMap<QString, QString> paths, copied;
+    QStringList missing;
+    const auto project = serializeProject(nullptr, true, [&](const QString &path) {
+        const QFileInfo asset(path);
+        const auto original = asset.absoluteFilePath();
+        if (paths.contains(original))
+            return paths.value(original);
+        const auto leaf = asset.fileName().replace(QRegularExpression(QStringLiteral("[^a-zA-Z0-9._-]")), QStringLiteral("_"));
+        const bool include = selected.contains(original);
+        const auto relative = QStringLiteral("%1/%2-%3").arg(include ? QStringLiteral("assets") : QStringLiteral("missing"))
+            .arg(paths.size() + 1).arg(leaf);
+        paths.insert(original, relative);
+        if (include)
+            copied.insert(relative, original);
+        else
+            missing.append(relative);
+        return relative;
+    });
+    if (project.size() > projectSizeLimit) {
+        report(tr("The portable project exceeds the supported project size."));
+        return;
+    }
+    const auto parent = destination.toLocalFile();
+    portableProjectExport_.setFuture(QtConcurrent::run([parent, project, copied, missing]() -> QString {
+        QTemporaryDir staging(QDir(parent).filePath(QStringLiteral(".liveforge-portable-XXXXXX")));
+        if (!staging.isValid())
+            return {};
+        const QDir directory(staging.path());
+        if (!directory.mkpath(QStringLiteral("assets")))
+            return {};
+        QJsonArray included;
+        for (auto it = copied.cbegin(); it != copied.cend(); ++it) {
+            const auto output = directory.filePath(it.key());
+            if (!QFileInfo(it.value()).isFile() || !QFile::copy(it.value(), output))
+                return {};
+            QFile file(output);
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file))
+                return {};
+            included.append(QJsonObject{{"path", it.key()}, {"bytes", file.size()},
+                                        {"sha256", QString::fromLatin1(hash.result().toHex())}});
+        }
+        const auto projectName = QStringLiteral("project.lfproject");
+        const QJsonObject manifest{{"format", "liveforge-portable-project"}, {"version", 1}, {"project", projectName},
+                                   {"assets", included}, {"omittedAssets", QJsonArray::fromStringList(missing)}};
+        if (!writeProjectFile(directory.filePath(projectName), project) || !writeProjectFile(
+                directory.filePath(QStringLiteral("manifest.json")), QJsonDocument(manifest).toJson()))
+            return {};
+        const auto leaf = QStringLiteral("LiveForge-Project-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto finalPath = QDir(parent).filePath(leaf);
+        return QDir().rename(directory.path(), finalPath) ? finalPath : QString{};
+    }));
 }
 
 void Studio::saveProject(const QUrl &url)

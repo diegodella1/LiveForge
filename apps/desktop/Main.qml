@@ -1501,6 +1501,14 @@ ApplicationWindow {
                     InputChoice { text: "Save"; onTriggered: window.saveProject() }
                     InputChoice { text: "Save as…"; onTriggered: saveProjectDialog.open() }
                     InputChoice {
+                        text: "Export portable copy…"
+                        onTriggered: {
+                            portableProjectDialog.assets = studio.portableProjectAssets()
+                            portableProjectDialog.selected = portableProjectDialog.assets.slice()
+                            portableProjectDialog.open()
+                        }
+                    }
+                    InputChoice {
                         text: "Open previous revision"
                         enabled: studio.hasProject
                         onTriggered: window.replaceProject(() => studio.openPreviousProject())
@@ -2467,6 +2475,56 @@ ApplicationWindow {
         defaultSuffix: "lfproject"
         nameFilters: ["LiveForge project (*.lfproject)"]
         onAccepted: studio.saveProject(selectedFile)
+    }
+    Dialog {
+        id: portableProjectDialog
+        anchors.centerIn: parent
+        title: "Export portable project"
+        width: Math.min(620, window.width - 48)
+        modal: true
+        property var assets: []
+        property var selected: []
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        Component.onCompleted: standardButton(Dialog.Ok).text = "Choose destination…"
+        onAccepted: {
+            portableProjectFolder.assets = selected.slice()
+            portableProjectFolder.open()
+        }
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: portableProjectDialog.assets.length
+                    ? "Choose the local files to include. Remote sources are left unconfigured."
+                    : "The project has no local files to copy. Remote sources are left unconfigured."
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(280, portableProjectDialog.assets.length * 34)
+                clip: true
+                model: portableProjectDialog.assets
+                ScrollBar.vertical: ScrollBar {}
+                delegate: CheckBox {
+                    id: portableAsset
+                    required property string modelData
+                    width: ListView.view.width
+                    height: 34
+                    text: modelData.split("/").pop()
+                    checked: portableProjectDialog.selected.includes(modelData)
+                    ToolTip.text: modelData
+                    ToolTip.visible: hovered
+                    onToggled: portableProjectDialog.selected = checked
+                        ? portableProjectDialog.selected.concat([modelData])
+                        : portableProjectDialog.selected.filter(path => path !== modelData)
+                }
+            }
+        }
+    }
+    FolderDialog {
+        id: portableProjectFolder
+        title: "Choose the parent folder for the portable project"
+        property var assets: []
+        onAccepted: studio.exportPortableProject(selectedFolder, assets)
     }
     FileDialog {
         id: clipDialog

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -437,6 +438,8 @@ public:
     Q_INVOKABLE void stopBackupRecording();
     Q_INVOKABLE void stopStreaming();
     Q_INVOKABLE void saveProject(const QUrl &url);
+    Q_INVOKABLE QStringList portableProjectAssets() const;
+    Q_INVOKABLE void exportPortableProject(const QUrl &parent, const QStringList &selectedAssets);
     Q_INVOKABLE void saveCurrentProject();
     Q_INVOKABLE void openPreviousProject();
     Q_INVOKABLE void openProject(const QUrl &url);
@@ -874,7 +877,8 @@ private:
     };
 
     void tick();
-    QByteArray serializeProject(const QDir *projectFolder = nullptr, bool disarmRundown = false) const;
+    QByteArray serializeProject(const QDir *projectFolder = nullptr, bool disarmRundown = false,
+                                const std::function<QString(const QString &)> &mapAsset = {}) const;
     bool readProject(const QUrl &url, bool recover, bool allowRundown = true);
     void resetProjectBaseline();
     void updateMix(double amount);
@@ -1093,6 +1097,7 @@ private:
     QFutureWatcher<qint64> inputDurationProbe_;
     QVariantMap recordingWriteCheck_;
     QFutureWatcher<QVariantMap> recordingWriteProbe_;
+    QFutureWatcher<QString> portableProjectExport_;
     QString inputDurationPath_;
     QHash<QString, qint64> inputDurations_;
     void probeNextInputDuration();

@@ -308,6 +308,9 @@ jobs:
       - name: Verify input canvas composition and persistence
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --input-canvas-test build/input-canvas
+      - name: Verify project history and portable copies
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --project-history build/history.liveforge
       - name: Verify the video scope windows
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         env:

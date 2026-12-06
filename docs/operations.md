@@ -263,6 +263,8 @@ The `.rundown` file beside the project records consumed starts and the next clip
 
 Projects save the library, loaded sources, ordered scenes, clip/graphic references, overlay settings, Preview selection, input transforms/layers, lists and audio settings. **Ctrl+S** saves in place. **Open previous revision** opens the preceding changed save; use Save As to preserve it separately. Loading starts Program on black, prepares overlays off air and leaves outputs stopped, subject to explicitly armed schedule behavior above.
 
+Choose **Project → Export portable copy…**, select the local files to include, and choose a parent folder. LiveForge creates a new folder with `project.lfproject`, the selected files under `assets`, and a manifest listing copied and omitted files. The original project stays open. The copy opens with the schedule disarmed. Remote source addresses are removed and shown as missing inputs so they can be configured on the receiving system. Use self-contained HTML or copy its dependent resources beside the exported page. Open `project.lfproject` from the copied folder and relink any omitted assets as needed.
+
 Unsaved changes are copied locally every five seconds. On startup, restore a recovery copy as a separate project, discard it or leave it pending under **Project → Recover unsaved project…**. Recovery leaves Program black and outputs stopped. Save As preserves the recovered project. The first application instance owns recovery until it closes.
 
 **Tools → Keyboard shortcuts…** assigns Cut, Fade, Fade to black, Next playlist clip and Hold/Resume starts. Assign a combination; conflicts are reported and preferences persist locally. Shortcuts apply with the production window focused. Global shortcuts remain roadmap work.

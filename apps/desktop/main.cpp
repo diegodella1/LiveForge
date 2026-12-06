@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QBackingStore>
 #include <QScreen>
+#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
@@ -325,6 +326,56 @@ static bool waitFor(const auto &condition, int timeout)
         loop.exec();
     }
     return condition();
+}
+
+static bool probePortableProject(Studio &studio)
+{
+    QTemporaryDir workspace;
+    if (!workspace.isValid())
+        return false;
+    const QDir directory(workspace.path());
+    const auto included = directory.filePath(QStringLiteral("included.png"));
+    const auto omitted = directory.filePath(QStringLiteral("omitted.png"));
+    QImage slate(24, 24, QImage::Format_ARGB32);
+    slate.fill(Qt::blue);
+    const auto local = [](const QString &path) { return QUrl::fromLocalFile(path); };
+    if (!slate.save(included) || !slate.save(omitted)
+        || studio.addMediaInput(local(included), false) < 0 || studio.addMediaInput(local(omitted), false) < 0
+        || studio.addNetworkInput(QUrl(QStringLiteral("https://example.invalid/live.m3u8?token=fixture-private")), false) < 0)
+        return false;
+    const auto originalProject = studio.projectName();
+    if (studio.portableProjectAssets().size() != 2)
+        return false;
+    studio.exportPortableProject(local(directory.absolutePath()), {included});
+    QStringList packages;
+    if (!waitFor([&] {
+            packages = directory.entryList({QStringLiteral("LiveForge-Project-*")}, QDir::Dirs | QDir::NoDotAndDotDot);
+            return packages.size() == 1;
+        }, 5000) || studio.projectName() != originalProject
+        || !directory.rename(packages.first(), QStringLiteral("relocated")))
+        return false;
+
+    const QDir relocated(directory.filePath(QStringLiteral("relocated")));
+    QFile manifestFile(relocated.filePath(QStringLiteral("manifest.json")));
+    QFile portableProject(relocated.filePath(QStringLiteral("project.lfproject")));
+    if (!manifestFile.open(QIODevice::ReadOnly) || !portableProject.open(QIODevice::ReadOnly))
+        return false;
+    const auto manifest = QJsonDocument::fromJson(manifestFile.readAll()).object();
+    const auto projectBytes = portableProject.readAll();
+    portableProject.close();
+    const auto assets = manifest.value("assets").toArray();
+    if (assets.size() != 1 || manifest.value("omittedAssets").toArray().size() != 1
+        || projectBytes.contains("fixture-private") || projectBytes.contains("example.invalid"))
+        return false;
+    const auto copied = assets.first().toObject();
+    QFile bundledAsset(relocated.filePath(copied.value("path").toString()));
+    if (!bundledAsset.open(QIODevice::ReadOnly)
+        || QCryptographicHash::hash(bundledAsset.readAll(), QCryptographicHash::Sha256).toHex() != copied.value("sha256").toString().toLatin1())
+        return false;
+    studio.openProject(local(portableProject.fileName()));
+    const auto relocatedAssets = studio.portableProjectAssets();
+    return studio.projectName() == QStringLiteral("project") && studio.mediaInputs().size() == 3
+        && relocatedAssets == QStringList{QFileInfo(bundledAsset).absoluteFilePath()} && !studio.rundownArmed();
 }
 
 static QQuickItem *findVisualItem(QQuickItem *root, const QString &name)
@@ -2302,6 +2353,11 @@ int main(int argc, char **argv)
         if (studio.layerTransforms() != transformed || studio.sceneCanUndo() || studio.sceneCanRedo())
             return 22;
         std::fprintf(stderr, "Save, unchanged save, previous revision and current project: PASS\n");
+        if (!probePortableProject(studio)) {
+            std::fprintf(stderr, "Portable project export and relocation: FAIL (%s)\n", qPrintable(studio.notice()));
+            return 22;
+        }
+        std::fprintf(stderr, "Portable project export, selection, redaction and relocation: PASS\n");
         return 0;
     }
     if (parser.isSet(missingCameraProject)) {
