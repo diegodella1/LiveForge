@@ -198,7 +198,7 @@ Stinger paths are relative to the project where possible. Loading a project prep
 
 **Isolated recordings…** supports up to four sources at once. Choose a supported source, filename and whether to include its direct audio. Stopping one ISO leaves other ISOs and Program recording active.
 
-Choose 1080p30 or 720p30 per recorder. Matching Program profiles share video encoding; ISOs encode their own sources. **Check storage…** estimates available time for the selected profile and recorder count; calculate mixed profiles separately. **Tools → Prepare production…** combines missing-media checks, runtime availability and storage estimates.
+Choose 1080p or 720p per recorder. LiveForge starts at 30 fps by default. Launch with `liveforge --video-rate 60` (or `LiveForge.exe --video-rate 60` on Windows) to run the session at 60 fps. The setting is selected at launch for the entire session. Matching Program profiles share video encoding, and ISOs encode their own sources. **Check storage…** estimates available time for the selected profile and recorder count. Calculate mixed profiles separately. **Tools → Prepare production…** combines missing-media checks, runtime availability and storage estimates.
 
 Select **Measure write speed** in either storage panel to compare the destination with the estimated recording rate. LiveForge writes and flushes a temporary 16 MiB sample in the selected folder, then removes it. The result describes that short sample. Rehearse the intended output load to check sustained throughput.
 
