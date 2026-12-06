@@ -313,7 +313,8 @@ jobs:
             cmake -S LiveForge -B build/studio -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIVEFORGE_OMT_SDK_DIR="$PWD/build/omt-sdk"
             cmake --build build/studio
             mkdir -p build/omt-receiver
-            cp build/studio/liveforge-omt-receive build/omt-sdk/libomt.so build/omt-sdk/libvmx.so build/omt-receiver/
+            mv build/studio/liveforge-omt-receive build/omt-receiver/
+            cp build/omt-sdk/libomt.so build/omt-sdk/libvmx.so build/omt-receiver/
             cp libomt/LICENSE.txt build/omt-receiver/LICENSE-libomt.txt
             cp libomtnet/LICENSE.txt build/omt-receiver/LICENSE-libomtnet.txt
             cp libvmx/LICENSE.txt build/omt-receiver/LICENSE-libvmx.txt
@@ -378,7 +379,8 @@ jobs:
               timeout 25s build/omt-sdk/verify-omt.exe
             cmake --preset release "-DLIVEFORGE_OMT_SDK_DIR=$(cygpath -m "$sdk")" && cmake --build --preset release
             mkdir -p build/omt-receiver
-            cp build/liveforge-omt-receive.exe "$sdk/libomt.dll" "$sdk/libvmx.dll" build/omt-receiver/
+            mv build/liveforge-omt-receive.exe build/omt-receiver/
+            cp "$sdk/libomt.dll" "$sdk/libvmx.dll" build/omt-receiver/
             unzip -p "$archive" LICENSE.txt > build/omt-receiver/LICENSE-libomtnet.txt
             curl --fail --silent --show-error --location --retry 2 --max-time 20 \
               https://raw.githubusercontent.com/openmediatransport/libomt/bb4b67be8e5964f1017592b9fc5406495e704e5d/LICENSE.txt \
