@@ -223,8 +223,13 @@ bool verifyVideoDelay(Studio &studio, const QString &media, const QString &proje
         return false;
     studio.configureInputVideoDelay(slot, 200);
     const auto ready = [&] { return studio.inputVideoDelay(slot).value("ready").toBool(); };
-    if (!wait(ready, 6000) || !studio.seekInput(slot, 250)
-        || !wait([&] { return ready() && studio.inputVideoDelay(slot).value("historyLosses").toULongLong() > 0; }, 5000)) {
+    const auto losses = [&] { return studio.inputVideoDelay(slot).value("historyLosses").toULongLong(); };
+    if (!wait(ready, 6000)) {
+        qWarning().noquote() << "Input video delay did not buffer the source" << studio.inputVideoDelay(slot) << studio.notice();
+        return false;
+    }
+    const auto beforeSeek = losses();
+    if (!studio.seekInput(slot, 250) || !wait([&] { return ready() && losses() > beforeSeek; }, 5000)) {
         qWarning().noquote() << "Input video delay did not recover from a seek" << studio.inputVideoDelay(slot) << studio.notice();
         return false;
     }

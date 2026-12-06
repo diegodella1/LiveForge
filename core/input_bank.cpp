@@ -409,7 +409,8 @@ QVariantMap Studio::inputVideoDelay(int slot) const
         gst_object_unref(delay);
     }
     return {{"supported", true}, {"delayMs", input->videoDelayMs}, {"limitMs", VideoDelay::maximumMilliseconds(input->hasAlpha())},
-            {"ready", bool(ready)}, {"memoryLimited", bool(memoryLimited)}, {"historyLosses", qulonglong(losses)}};
+            {"ready", ready && input->receivedPicture.load(std::memory_order_acquire)},
+            {"memoryLimited", bool(memoryLimited)}, {"historyLosses", qulonglong(losses)}};
 }
 
 void Studio::configureInputVideoDelay(int slot, int milliseconds)

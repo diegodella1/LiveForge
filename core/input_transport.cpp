@@ -77,7 +77,15 @@ bool Studio::seekInput(int slot, qint64 milliseconds)
     const auto duration = durationMs(decoder);
     if (duration <= 0) return false;
     const auto position = std::clamp<qint64>(milliseconds, 0, std::max<qint64>(0, duration - 1));
-    if (!gst_element_seek_simple(decoder, GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), position * GST_MSECOND)) {
+    // The primary sink forwards the seek to the demuxer. The decoder bin
+    // may also contain an unlinked audio branch for a video-only file.
+    auto *target = input ? gst_bin_get_by_name(GST_BIN(decoder), "picture")
+                         : GST_ELEMENT(gst_object_ref(decoder));
+    const bool sought = target && gst_element_seek_simple(target, GST_FORMAT_TIME,
+        GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), position * GST_MSECOND);
+    if (target)
+        gst_object_unref(target);
+    if (!sought) {
         report(tr("This source does not support seeking."));
         return false;
     }
