@@ -22,7 +22,9 @@ En los primeros ocho segundos del ensayo Base local de 15 s, los dos marcadores 
 
 El modo de arranque `--video-rate 60` configura el reloj de las escenas, Program, los codificadores compartidos y la grabación ISO a 60 fps. El modo predeterminado es 30 fps. El banco sintético de CI puede seleccionar 60 fps para medir la cadencia observada, pérdidas y desfase A/V en Program e ISO. La aceptación de Production requiere además ocho entradas activas, cuatro fuentes HTML, dos grabadores y tres destinos durante ocho horas.
 
-El ensayo de salidas existente admite hasta ocho horas de superposición. Verifica el avance de dos grabaciones de Program, dos ISO, RTMP y SRT, y desconecta RTMP antes de cerrar los archivos. Usa clips de prueba remultiplexados para preparar la entrada prolongada y registra la cadencia por grabador. El workflow puede ejecutar este ensayo con `workload=outputs` y `video_rate=60`. Sigue pendiente calificar la carga completa de Production.
+En Ubuntu CI, `b481708` pasó el ensayo sintético de un minuto a 1080p60. Program promedió 59,915 fps con cinco cuadros faltantes estimados. ISO promedió 59,982 fps con dos. Los dos pulsos quedaron emparejados y el desfase A/V de Program estuvo entre +2,67 y +3,30 ms. FFprobe confirmó H.264 a 1920 × 1080 con tasa nominal 60/1 en los dos archivos descargados. [Informe de 60 fps](https://github.com/diegodella1/LiveForge/actions/runs/47664947772/artifacts/15994551094) [Grabaciones](https://github.com/diegodella1/LiveForge/actions/runs/47664947772/artifacts/15994486984)
+
+El ensayo de salidas existente admite hasta ocho horas de superposición. Verifica el avance de dos grabaciones de Program, dos ISO, RTMP y SRT, y desconecta RTMP antes de cerrar los archivos. Usa clips de prueba remultiplexados para preparar la entrada prolongada y registra la cadencia por grabador. CI está ejecutando un minuto con `workload=outputs` y `video_rate=60`. Sigue pendiente calificar la carga completa de Production. [Ensayo de salidas simultáneas](https://github.com/diegodella1/LiveForge/actions/runs/47665239249)
 
 ## Registro de validación
 
