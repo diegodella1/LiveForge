@@ -6789,6 +6789,16 @@ void Studio::updateRecordingSegment(Output &output, const GstStructure *message,
         ++index;
     auto segment = index < segments.size() ? segments.at(index).toObject() : QJsonObject{{"file", filename}};
     segment.insert(opened ? "start_ns" : "end_ns", qint64(runningTime));
+    const auto startNs = segment.value("start_ns").toInteger(-1);
+    if (startNs >= 0 && segment.value("end_ns").toInteger(-1) == startNs) {
+        // A one-frame fragment has the same opening and closing PTS. Its
+        // presentation interval still lasts for the duration of that frame.
+        guint64 duration = GST_CLOCK_TIME_NONE;
+        if (!gst_structure_get_uint64(message, "fragment-duration", &duration)
+            || !GST_CLOCK_TIME_IS_VALID(duration) || duration == 0)
+            duration = gst_util_uint64_scale_round(1, GST_SECOND, videoRate_);
+        segment.insert("end_ns", startNs + qint64(duration));
+    }
     if (opened && GST_CLOCK_TIME_IS_VALID(output.timelineOrigin)) {
         const auto epoch = QDateTime::fromString(recordingClockUtc_, Qt::ISODateWithMs);
         const auto start = epoch.addMSecs(qint64(output.timelineOrigin / GST_MSECOND + runningTime / GST_MSECOND));
