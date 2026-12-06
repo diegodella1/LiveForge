@@ -50,6 +50,10 @@ El audio de la escena anidada se reprodujo con dos fallas. Al reiniciar el clip,
 
 En Windows, esa revisión grabó el primer cuadro a 23 ms y el primer paquete de audio a 27 ms. El tono se recuperó por completo cerca del segundo 1,7. Los silencios breves en el primer segundo mantuvieron el nivel del tono por debajo del umbral de aceptación. [Grabación de la escena anidada en Windows](https://github.com/diegodella1/LiveForge/actions/runs/47590087158/artifacts/15962805524)
 
+En Ubuntu, esa revisión pasó la escena anidada, el stinger y el ISO con pausa controlada. Pasaron también la instalación, la grabación, la actualización y la desinstalación. La suite registró fallas en Multiview, en la recuperación RTSP y en la prueba posterior de chroma key. La próxima corrida con cambios de código conserva los logs de los emisores y de la aplicación durante las pruebas RTSP y SRT. [Resultados de Ubuntu](https://github.com/diegodella1/LiveForge/actions/runs/47590087158/job/145894179744)
+
+El DEB de esa corrida pasó el ensayo RTSP en un contenedor local Ubuntu 24.04. Recuperó audio y video con la grabación de Program en marcha. La falla de CI queda abierta como intermitente. Los logs locales están en `build/local/ubuntu-64-rtsp/`.
+
 El ensayo local con `7cebfb6` mantuvo dos grabaciones de Program, dos ISO, RTMP y SRT durante un minuto simultáneo, con Program A a 1080p30 y las tres grabaciones secundarias a 720p30. Se desconectó RTMP y se cerraron las cuatro grabaciones. El informe estimó cuatro cuadros faltantes en el ISO del clip y cero en las otras grabaciones. Está en `build/local/m6-production-60s-retry/recorder-report.json`. El perfil Production de ocho horas a 1080p60 sigue pendiente.
 
 ## Secuencia de trabajo

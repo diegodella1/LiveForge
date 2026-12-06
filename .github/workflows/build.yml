@@ -86,6 +86,10 @@ jobs:
           name: ubuntu-check-logs
           path: |
             build/check-logs/*.log
+            build/srt-input-check/*.log
+            build/srt-input-check/*.timeline.json
+            build/rtsp-input-check/*.log
+            build/rtsp-input-check/*.timeline.json
             build/disk-full/recording.log
             build/disk-full/receiver.log
             build/disk-full/stream.flv
