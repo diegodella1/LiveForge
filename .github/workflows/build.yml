@@ -144,6 +144,9 @@ jobs:
         if: ${{ !cancelled() && steps.deb.outcome == 'success' }}
         run: |
           sudo apt-get install -y ./dist/*.deb
+          for graphic in lower-third ticker clock scoreboard; do
+            cmp "assets/$graphic.html" "/usr/share/liveforge/graphics/$graphic.html"
+          done
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --system-check > build/system-check.json
           mkdir -p build/installed-write-check
           QT_QPA_PLATFORM=offscreen /usr/bin/liveforge --check-recording-write build/installed-write-check
@@ -159,6 +162,7 @@ jobs:
           sudo apt-get purge -y liveforge
           test ! -e /usr/bin/liveforge
           test ! -e /usr/share/applications/liveforge.desktop
+          test ! -e /usr/share/liveforge/graphics/scoreboard.html
           sha256sum -c build/installed-project.sha256
       - name: Upgrade the Ubuntu package with an existing project
         id: upgrade

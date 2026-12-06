@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>LiveForge scoreboard</title>
+<style>
+  body { margin: 0; font: 18px system-ui, sans-serif; color: white; }
+  aside {
+    position: absolute; top: 7%; left: 5%; display: flex; align-items: stretch;
+    background: #17191f; border-radius: 6px; overflow: hidden;
+  }
+  section { display: flex; align-items: center; gap: 12px; padding: 8px 14px; }
+  section + section { border-left: 1px solid #4a525a; }
+  strong { color: #a6e8ca; font-size: 26px; font-variant-numeric: tabular-nums; }
+  .period { display: grid; place-items: center; padding: 0 14px; background: #a6e8ca; color: #12261d; }
+</style>
+<aside aria-label="Match scoreboard">
+  <section aria-label="Home"><span>North</span><strong>2</strong></section>
+  <section aria-label="Away"><span>South</span><strong>1</strong></section>
+  <span class="period">Second half</span>
+</aside>
+</html>

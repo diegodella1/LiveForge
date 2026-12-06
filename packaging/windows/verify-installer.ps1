@@ -90,6 +90,13 @@ Invoke-LiveForge '--check-recording-write write-check'
 if (Get-ChildItem $writeCheck.FullName -Force) {
     throw 'The recording write check left a temporary file behind.'
 }
+foreach ($graphic in @('lower-third', 'ticker', 'clock', 'scoreboard')) {
+    $source = Join-Path $PSScriptRoot "../../assets/$graphic.html"
+    $installed = Join-Path (Split-Path -Parent $binary) "graphics/$graphic.html"
+    if (!(Test-Path $installed) -or (Get-FileHash $installed).Hash -ne (Get-FileHash $source).Hash) {
+        throw "The installed $graphic template differs from the source template."
+    }
+}
 Copy-Item (Join-Path $PSScriptRoot '../../examples/first-show') -Destination $work.FullName -Recurse
 Invoke-LiveForge '--project first-show/First-show.lfproject --ui-snapshot workspace.png'
 if ((Get-Item "$work/workspace.png").Length -lt 1024) {

@@ -16,6 +16,8 @@ stage=$(mktemp -d "$root/build/windows-package.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 
 cp "${LIVEFORGE_BUILD_DIR:-build}/liveforge.exe" "$stage/"
+mkdir -p "$stage/graphics"
+cp assets/{lower-third,ticker,clock,scoreboard}.html "$stage/graphics/"
 echo "Deploying Qt runtime and QML modules"
 windeployqt --release --no-translations --qmldir apps/desktop "$stage/liveforge.exe"
 test -f "$stage/qml/QtQuick/Controls/qtquickcontrols2plugin.dll"

@@ -121,6 +121,19 @@ Windows browser audio captures the browser process tree and has its own volume, 
 
 The renderer uses a 960×540 viewport at up to eight updates per second. Site load times vary. Authentication, DRM and arbitrary private-network pages are not established capabilities of this build. See the [browser ADR](adr/0002-local-html.md) for the current implementation and restrictions.
 
+## HTML graphics templates
+
+Copy a template into the folder for your show before editing it. On Ubuntu, the installer puts the templates in `/usr/share/liveforge/graphics`. On Windows, open the `graphics` folder next to `liveforge.exe`.
+
+| Template | Customize it |
+| --- | --- |
+| [Lower third](../assets/lower-third.html) | Replace the name. The line below it displays the computer's local time. |
+| [Ticker](../assets/ticker.html) | Edit the text in `notice`. The ticker repeats it continuously. |
+| [Clock](../assets/clock.html) | The clock follows the computer's local time in 24-hour format. Set a `timeZone` in `Intl.DateTimeFormat` to use another zone. |
+| [Scoreboard](../assets/scoreboard.html) | Edit the two team names, scores and period in the markup. |
+
+Use **Add input… → Local HTML…** to open a template or an existing widget. Keep a local widget's CSS, scripts and images in its own folder, preserving relative paths. For a hosted widget, use **Web page…** with its public HTTPS URL. Check the graphic in Preview, then take it on an overlay channel. To change a live template, prepare a separate copy in Preview and take the replacement when ready.
+
 ## Cameras, screen capture and network inputs
 
 **Add input… → Camera…**, a camera card's menu or **Tools → Camera assignments…** opens assignment settings. Stable device identifiers persist where the backend supports them; reconnection retries the same identity. Select the associated audio device before taking it live and check its mixer channel.

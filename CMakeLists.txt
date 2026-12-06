@@ -32,6 +32,8 @@ install(TARGETS liveforge RUNTIME DESTINATION bin)
 if(UNIX AND NOT APPLE)
     install(FILES packaging/linux/liveforge.desktop DESTINATION share/applications)
     install(FILES packaging/linux/liveforge.svg DESTINATION share/icons/hicolor/scalable/apps)
+    install(FILES assets/lower-third.html assets/ticker.html assets/clock.html assets/scoreboard.html
+        DESTINATION share/liveforge/graphics)
     set(CPACK_GENERATOR "DEB")
     set(CPACK_PACKAGE_CONTACT "LiveForge")
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)

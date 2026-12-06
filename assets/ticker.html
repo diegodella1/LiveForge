@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>LiveForge ticker</title>
+<style>
+  body { margin: 0; font: 20px system-ui, sans-serif; color: white; }
+  aside {
+    position: absolute; inset: auto 5% 7%; height: 50px;
+    display: flex; align-items: center; overflow: hidden;
+    background: #17191f; border-radius: 6px;
+  }
+  strong { align-self: stretch; display: grid; place-items: center; padding: 0 16px;
+           background: #a6e8ca; color: #12261d; z-index: 1; }
+  .window { flex: 1; min-width: 0; overflow: hidden; container-type: inline-size; }
+  .track { display: flex; width: max-content; animation: crawl 20s linear infinite; }
+  .track span { min-width: 100cqw; box-sizing: border-box; padding: 0 2rem; white-space: pre; }
+  @keyframes crawl { to { transform: translateX(-50%); } }
+  @media (prefers-reduced-motion: reduce) { .track { animation: none; } }
+</style>
+<aside aria-label="Event ticker">
+  <strong>Updates</strong>
+  <div class="window"><div class="track"><span id="notice">Doors open at 18:00   ·   The main session starts at 19:00</span></div></div>
+</aside>
+<script>
+  const message = document.querySelector('#notice');
+  const repeat = document.createElement('span');
+  repeat.textContent = message.textContent;
+  repeat.setAttribute('aria-hidden', 'true');
+  message.after(repeat);
+</script>
+</html>

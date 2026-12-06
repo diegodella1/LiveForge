@@ -216,6 +216,8 @@ El primer preflight local con `1d2c846` grabó los tres clips esperados, reconec
 
 ## Secuencia de trabajo
 
+`DATA-005` dispone de plantillas originales para zócalo, ticker, reloj y marcador. El renderizador de LiveForge produjo 16 cuadros de cada plantilla en Omarchy y conservó la transparencia fuera de los gráficos. El zócalo, el ticker y el reloj se animaron. Los dos instaladores incorporan las cuatro plantillas y CI compara los archivos instalados con los originales. Las capturas y el informe local están en `build/local/m6-html-templates/`. [Guía de plantillas e integración](operations.md#html-graphics-templates)
+
 `COMP-010` ya tiene telestrador local con color, grosor, borrador y limpieza en una capa propia de Program. En Omarchy pasó la verificación de la ventana y de los píxeles en una grabación con otro gráfico al aire. Windows y Ubuntu CI también pasaron esa prueba de grabación. [Pruebas registradas](validation.md) [CI de `1309259`](https://github.com/diegodella1/LiveForge/actions/runs/47592750388)
 
 `IN-015` pasó la reproducción y grabación de un VOB sintético MPEG-2/AC-3 con el binario local, en Windows CI y con el DEB instalado en Ubuntu 24.04. El instalador Windows pasó la detección de los componentes de reproducción y su ensayo de instalación, grabación, actualización y desinstalación. Queda la calificación de menús, capítulos y unidades ópticas. [Pruebas registradas](validation.md#legacy-file-playback) [Instalador Windows](https://github.com/diegodella1/LiveForge/actions/runs/47592750388/job/145905142024)
