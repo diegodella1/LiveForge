@@ -6,6 +6,8 @@ jobs:
   ubuntu:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      portable-project: ${{ steps.portable-project-artifact.outcome }}
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and media runtimes
@@ -89,9 +91,21 @@ jobs:
           check overlay python3 tools/verify_overlays.py build/liveforge build/overlay-check
           check telestrator python3 tools/verify_overlays.py build/liveforge build/telestrator-check --telestrator-only
           check project-history env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
-          check project-portability env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-            GST_DEBUG_DUMP_DOT_DIR="$PWD/build/gst-diagnostics" build/liveforge --project-portability-test
           exit "$failed"
+      - name: Verify and export the Ubuntu portable project fixture
+        id: portable-project
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          mkdir -p build/gst-diagnostics
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG_DUMP_DOT_DIR="$PWD/build/gst-diagnostics" \
+            build/liveforge --write-portable-fixture build/portable-fixture
+      - uses: actions/upload-artifact@v4
+        id: portable-project-artifact
+        if: ${{ !cancelled() && steps.portable-project.outcome == 'success' }}
+        with:
+          name: portable-project-fixture
+          path: build/portable-fixture/
+          if-no-files-found: error
       - name: Verify recording isolation when a volume fills
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
@@ -389,7 +403,7 @@ jobs:
             dist/windows-x64.spdx.json
           if-no-files-found: error
   verify-windows-installer:
-    needs: windows
+    needs: [windows, ubuntu]
     if: ${{ !cancelled() && needs.windows.outputs.installer == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 12
@@ -399,9 +413,19 @@ jobs:
         with:
           name: windows-installer
           path: dist
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.ubuntu.outputs.portable-project == 'success' }}
+        with:
+          name: portable-project-fixture
+          path: dist/portable-fixture
       - name: Verify clean install, recording, upgrade and uninstall
         shell: pwsh
-        run: ./packaging/windows/verify-installer.ps1
+        run: |
+          if (Test-Path 'dist/portable-fixture') {
+            ./packaging/windows/verify-installer.ps1 -PortableFixture (Resolve-Path 'dist/portable-fixture').Path
+          } else {
+            ./packaging/windows/verify-installer.ps1
+          }
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [ubuntu, windows, verify-windows-installer]

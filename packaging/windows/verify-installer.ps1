@@ -1,3 +1,5 @@
+param([string] $PortableFixture)
+
 $ErrorActionPreference = 'Stop'
 
 function Wait-ForProcess($Process, [string] $Description, [int] $Timeout) {
@@ -104,6 +106,10 @@ if ((Get-Item "$work/workspace.png").Length -lt 1024) {
 }
 Invoke-LiveForge '--project-history history.liveforge'
 Invoke-LiveForge '--project-portability-test'
+if ($PortableFixture) {
+    Invoke-LiveForge "--read-portable-fixture `"$PortableFixture`""
+    Write-Host 'Opened the Ubuntu portable project fixture in the Windows installation.'
+}
 $project = Join-Path $work.FullName 'history.liveforge'
 $projectHash = (Get-FileHash $project -Algorithm SHA256).Hash
 Invoke-LiveForge '--smoke 6 --record program.mkv'

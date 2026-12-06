@@ -384,7 +384,22 @@ static bool probeStudioProfile(Studio &studio)
         && restored[2].toMap().value("sequence").toString().isEmpty();
 }
 
-static bool probePortableProject(Studio &studio)
+static bool openPortableFixture(Studio &studio, const QDir &folder)
+{
+    studio.openPortableProject(QUrl::fromLocalFile(folder.absolutePath()));
+    if (!waitFor([&] { return studio.projectName() == QStringLiteral("project"); }, 5000))
+        return false;
+    const auto assets = studio.portableProjectAssets();
+    const auto media = studio.mediaInputs();
+    const auto missing = std::count_if(media.cbegin(), media.cend(), [](const QVariant &entry) {
+        return entry.toMap().value("state").toString() == QStringLiteral("Missing");
+    });
+    return media.size() == 3 && missing == 2 && assets.size() == 1 && !studio.rundownArmed()
+        && QFileInfo(assets.first()).fileName().endsWith(QStringLiteral("-included.png"))
+        && QFileInfo(assets.first()).canonicalPath() == QFileInfo(folder.filePath(QStringLiteral("assets"))).canonicalFilePath();
+}
+
+static bool probePortableProject(Studio &studio, const QString &fixtureDirectory)
 {
     const auto fail = [](const char *check) {
         std::fprintf(stderr, "Portable project check failed: %s\n", check);
@@ -439,14 +454,18 @@ static bool probePortableProject(Studio &studio)
         || QCryptographicHash::hash(bundledAsset.readAll(), QCryptographicHash::Sha256).toHex() != copied.value("sha256").toString().toLatin1())
         return fail("check the selected asset hash");
     bundledAsset.close();
-    studio.openPortableProject(local(relocated.absolutePath()));
-    if (!waitFor([&] { return studio.projectName() == QStringLiteral("project"); }, 5000))
-        return fail("open the relocated project");
-    const auto relocatedAssets = studio.portableProjectAssets();
-    if (studio.mediaInputs().size() != 3 || relocatedAssets.size() != 1
-        || QFileInfo(relocatedAssets.first()).canonicalFilePath() != QFileInfo(bundledAsset).canonicalFilePath()
-        || studio.rundownArmed())
+    if (!openPortableFixture(studio, relocated))
         return fail("restore the moved media, placeholders and disarmed schedule");
+
+    if (!fixtureDirectory.isEmpty()) {
+        const QDir fixture(fixtureDirectory);
+        if (!fixture.mkpath(QStringLiteral("assets")))
+            return fail("create the cross-platform fixture directory");
+        for (const auto &name : {QStringLiteral("manifest.json"), QStringLiteral("project.lfproject"), copied.value("path").toString()}) {
+            if (!QFile::copy(relocated.filePath(name), fixture.filePath(name)))
+                return fail("save the cross-platform fixture");
+        }
+    }
 
     // An escaping asset path cannot use the hash of a matching file outside the package.
     manifestFile.close();
@@ -1676,7 +1695,9 @@ int main(int argc, char **argv)
     const QCommandLineOption multiviewSnapshot("multiview-snapshot", "Capture the Multiview window.", "path");
     const QCommandLineOption projectHistory("project-history", "Verify in-place save and recovery of the preceding revision.", "new project path");
     const QCommandLineOption projectPortability("project-portability-test", "Verify portable copies and studio profiles.");
-    parser.addOption(projectPortability);
+    const QCommandLineOption writePortableFixture("write-portable-fixture", "Save the project portability test fixture.", "folder");
+    const QCommandLineOption readPortableFixture("read-portable-fixture", "Verify the same portability fixture on another system.", "folder");
+    parser.addOptions({projectPortability, writePortableFixture, readPortableFixture});
     const QCommandLineOption cameraProbe("camera-probe", "Count camera frames without storing them.", "device name");
     const QCommandLineOption cameraAudioProbe("camera-audio-probe",
         "Count samples from a named camera audio device without storing them.", "device name");
@@ -1790,7 +1811,8 @@ int main(int argc, char **argv)
     }
 
     std::optional<QTemporaryDir> fixtureSettings;
-    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || parser.isSet(projectPortability)) {
+    const bool portabilityTest = parser.isSet(projectPortability) || parser.isSet(writePortableFixture);
+    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -2451,8 +2473,8 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "Save, unchanged save, previous revision and current project: PASS\n");
         return 0;
     }
-    if (parser.isSet(projectPortability)) {
-        if (!probePortableProject(studio)) {
+    if (portabilityTest) {
+        if (!probePortableProject(studio, parser.value(writePortableFixture))) {
             std::fprintf(stderr, "Portable project export and relocation: FAIL (%s)\n", qPrintable(studio.notice()));
             return 22;
         }
@@ -2463,6 +2485,11 @@ int main(int argc, char **argv)
         }
         std::fprintf(stderr, "Studio profile round trip, migration and missing devices: PASS\n");
         return 0;
+    }
+    if (parser.isSet(readPortableFixture)) {
+        const bool passed = openPortableFixture(studio, QDir(parser.value(readPortableFixture)));
+        std::fprintf(stderr, "Portable project from another system: %s (%s)\n", passed ? "PASS" : "FAIL", qPrintable(studio.notice()));
+        return passed ? 0 : 22;
     }
     if (parser.isSet(missingCameraProject)) {
         studio.openProject(QUrl::fromLocalFile(parser.value(missingCameraProject)));
