@@ -1834,8 +1834,6 @@ int main(int argc, char **argv)
     }
     if (splash) splash->stage(QStringLiteral("Preparing video and audio…"));
     Studio studio(nullptr, requestedRate == "60" ? LiveForgeMedia::FrameRate::Fps60 : LiveForgeMedia::FrameRate::Fps30);
-    if (parser.isSet(remoteControlTest))
-        return verifyRemoteControls(studio) ? 0 : 1;
     if (parser.isSet(segmentSeconds) || parser.isSet(segmentMebibytes)) {
         bool durationValid = false;
         bool sizeValid = false;
@@ -1871,8 +1869,11 @@ int main(int argc, char **argv)
         std::fputs(json.constData(), stdout);
         return missing ? 31 : 0;
     }
-    if (!studio.start())
+    const bool started = studio.start();
+    if (!started)
         qWarning().noquote() << studio.notice();
+    if (parser.isSet(remoteControlTest))
+        return started && verifyRemoteControls(studio) ? 0 : 1;
     if (parser.isSet(catalogTest)) {
         const auto images = parser.values(libraryImage);
         if (images.size() != 1)
