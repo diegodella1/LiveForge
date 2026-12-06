@@ -348,19 +348,13 @@ void Studio::restartInput(int slot)
     auto *input = mediaInput(slot);
     if (!input || !input->hasTransport() || !input->loaded)
         return;
-    auto *decoder = input->decoder;
-    const bool runningFile = decoder && !input->paused && input->state == tr("Playing");
     input->paused = false;
     input->stopped = false;
     input->slideRemainingMs = 0;
     if (input->image) {
         playInput(slot, true);
     } else {
-        // Keep already prepared decoders attached when several clips cue on one Take.
-        if (!runningFile || gst_element_set_state(decoder, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE
-            || !gst_element_seek_simple(decoder, GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), 0)
-            || gst_element_set_state(decoder, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
-            openMediaInput(*input);
+        openMediaInput(*input);
         updateMediaMix(mixAmount_);
         emit mediaInputsChanged();
     }
