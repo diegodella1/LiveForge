@@ -8,6 +8,8 @@ El plan partió de `f74b71b` y se trabaja en `codex/liveforge-m6-validation`. El
 
 El reanálisis del banco sintético de dos horas anterior al ajuste de ISO emparejó los 240 pulsos en ambos archivos. Siguen en marcha la corrida comparativa y la de `62a8149`, con los ajustes de Program e ISO y el analizador corregido. El perfil Base completo requiere además cuatro entradas activas, dos fuentes HTML y una emisión simultánea. La trazabilidad de los cortes de audio en Windows y la negociación de Multiview quedan abiertas hasta repetir sus pruebas con estabilidad. [Banco anterior](https://github.com/diegodella1/LiveForge/actions/runs/47583957247) [Banco con ajuste de ISO](https://github.com/diegodella1/LiveForge/actions/runs/47589631763) [Banco con ambos ajustes](https://github.com/diegodella1/LiveForge/actions/runs/47597456367)
 
+`tools/verify_base_profile.py` reúne dos videos, dos fuentes HTML, una grabación de Program y un receptor RTMP. El ensayo de 15 s en Omarchy con cuatro CPU disponibles verificó las cuatro fuentes en ambos archivos y midió 16,09 fps en Program y 16,03 fps en RTMP sobre el perfil nominal 1080p30. Program estimó 217 cuadros faltantes. El informe local está en `build/local/m6-base-profile-preflight-report/base-report.json`. La corrida prolongada y la cadencia del perfil Base siguen abiertas.
+
 ## Registro de validación
 
 En la base `f74b71b`, la prueba aislada de escenas anidadas dio resultados intermitentes en Omarchy. Aparecieron ambos recuadros tras reabrir el proyecto, pero algunas tomas perdieron varios segundos de video al cierre y el audio entró tarde. El chequeo ahora mide el tono en el mismo instante de la grabación que los píxeles. El comando sigue siendo `python tools/verify_scene.py <binario> <directorio-nuevo> --nested-only`.
@@ -93,6 +95,8 @@ El emisor RTSP de reemplazo arrancó y la aplicación volvió a informar que rec
 La repetición aislada de ISO pasó con el ajuste de entrelazado. La biblioteca grabó el patrón entrelazado sin líneas mezcladas. El ensayo de biblioteca progresiva volvió a capturar negro en la primera toma con el binario anterior y el nuevo. Los logs de la comparación están en `build/local/m6-interlaced-field-fixture/`.
 
 El filtro quedó acotado a MPEG Program Stream tras medir más tiempo de arranque al aplicarlo a todos los archivos. La revisión acotada pasó los tres ensayos VOB y el ensayo de ISO con 95,5 ms de diferencia en el destello. La primera toma de biblioteca progresiva sigue abierta. La prueba de pausa controlada recuperó el formato de métricas que usa su verificador y midió huecos de 1033 ms en Program y 893 ms en ISO. Los informes locales están en `build/local/m6-mpeg-field-filter/` y `build/local/m6-packet-metrics-compatibility/`.
+
+En `316dedd`, la prueba del paquete Ubuntu se detuvo al leer el orden de campo. El FFprobe del runner escribió `tt,` como texto CSV. El verificador ahora lee `field_order` desde la salida JSON y conserva la comprobación visual de los dos órdenes. En Windows reapareció la falla de LUT en Preview. [CI de `316dedd`](https://github.com/diegodella1/LiveForge/actions/runs/47599915896)
 
 La reapertura del proyecto en Ubuntu reprodujo la negociación de video intermitente. En una de tres repeticiones falló el fundido después de perder la negociación del carril de Clip inactivo. El código de encuadre ahora omite escrituras de recorte con los mismos valores. La calificación de Multiview sigue abierta. Los logs de la reproducción están en `build/local/m6-multiview-ubuntu-baseline/`.
 

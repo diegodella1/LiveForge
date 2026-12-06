@@ -2,6 +2,7 @@
 #include "core/studio.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -10,6 +11,7 @@
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <vector>
@@ -66,6 +68,72 @@ double peak(const std::vector<float> &v, int channel) {
     for (size_t i = 48000; i < v.size(); i += 2) p = std::max(p, double(std::abs(v[i + channel])));
     return p;
 }
+}
+
+bool verifyBaseProfile(Studio &studio, const QStringList &videos, const QStringList &pages,
+                       const QString &recording, const QUrl &receiver, int seconds)
+{
+    if (videos.size() != 2 || pages.size() != 2 || recording.isEmpty() || seconds < 10 || seconds > 7200
+        || !receiver.isValid() || receiver.scheme() != "rtmp" || receiver.host() != "127.0.0.1"
+        || !receiver.userInfo().isEmpty() || !studio.htmlAvailable()) {
+        qWarning("Base profile requires two videos, two local HTML sources, a loopback RTMP receiver and Chromium");
+        return false;
+    }
+    const int background = studio.addMediaInput(QUrl::fromLocalFile(videos[0]));
+    const int inset = studio.addMediaInput(QUrl::fromLocalFile(videos[1]));
+    const int leftPage = studio.addMediaInput(QUrl::fromLocalFile(pages[0]));
+    const int rightPage = studio.addMediaInput(QUrl::fromLocalFile(pages[1]));
+    if (std::min({background, inset, leftPage, rightPage}) < 0) {
+        qWarning().noquote() << "Base profile could not load the four sources:" << studio.notice();
+        return false;
+    }
+
+    QElapsedTimer visible;
+    const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
+        [&visible](bool program, const QImage &image) {
+            if (!program || image.isNull()) return;
+            const auto sample = [&image](int x, int y) { return image.pixelColor(x * image.width() / 4, y * image.height() / 4); };
+            const auto red = sample(1, 1), green = sample(3, 1), blue = sample(1, 3), yellow = sample(3, 3);
+            if (red.red() > 160 && red.green() < 80 && red.blue() < 80
+                && green.green() > 160 && green.red() < 80 && green.blue() < 80
+                && blue.blue() > 160 && blue.red() < 80 && blue.green() < 80
+                && yellow.red() > 160 && yellow.green() > 160 && yellow.blue() < 80)
+                visible.start();
+        });
+    studio.editScene(0);
+    studio.configureScene(background, inset, 45, 100, 0, 100);
+    studio.configureLayer(0, leftPage, 45, 0, 100, 100, true);
+    studio.configureLayer(1, rightPage, 45, 100, 100, 100, true);
+    studio.take();
+    if (!wait([&] { return visible.isValid(); }, 20000)) {
+        QObject::disconnect(picture);
+        qWarning().noquote() << "Base profile did not see all four sources in Program:" << studio.notice();
+        return false;
+    }
+    studio.recordTo(QUrl::fromLocalFile(recording));
+    studio.streamTo(receiver.toString(), false);
+    const auto healthy = [&] {
+        return studio.recordState() == "Recording" && studio.streamState() == "Sending"
+            && !visible.hasExpired(2500);
+    };
+    const bool started = wait(healthy, 15000);
+    bool completed = false;
+    if (started) {
+        QEventLoop run;
+        QTimer monitor;
+        monitor.setInterval(250);
+        QObject::connect(&monitor, &QTimer::timeout, &run, [&] { if (!healthy()) run.quit(); });
+        QTimer::singleShot(seconds * 1000, Qt::PreciseTimer, &run, [&] { completed = healthy(); run.quit(); });
+        monitor.start();
+        run.exec();
+    }
+    if (!completed)
+        qWarning().noquote() << "Base profile interrupted:" << studio.recordState() << studio.streamState() << studio.notice();
+    QObject::disconnect(picture);
+    studio.stopStreaming();
+    studio.stopRecording();
+    return wait([&] { return studio.recordState() == "Idle" && studio.streamState() == "Idle"; }, 15000)
+        && completed;
 }
 
 bool verifyProductionAudio(Studio &studio, const QString &directory, const QString &media) {

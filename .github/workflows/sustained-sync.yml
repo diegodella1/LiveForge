@@ -8,6 +8,11 @@ on:
         type: choice
         default: '30'
         options: ['30', '120']
+      workload:
+        description: Program/ISO pulse comparison or four-source Base workload
+        type: choice
+        default: sync
+        options: [sync, base]
   push:
     branches: [main]
     paths: [.github/workflows/sustained-sync.yml, CMakeLists.txt]
@@ -33,14 +38,33 @@ jobs:
       - name: Compile release binary
         run: cmake --preset release && cmake --build --preset release
       - name: Compare synthetic pulses
+        if: ${{ inputs.workload != 'base' }}
         env:
           RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || '1800' }}
         run: |
           set -o pipefail
           python3 tools/verify_sync.py build/liveforge build/sustained-sync \
             --seconds "$RECORDING_SECONDS" --period 30 --compare-iso 2>&1 | tee build/sustained-sync.log
+      - name: Record and stream the Base workload
+        if: ${{ inputs.workload == 'base' }}
+        env:
+          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || '1800' }}
+        run: |
+          set -o pipefail
+          lscpu > build/base-cpu.txt
+          python3 -u tools/verify_base_profile.py build/liveforge build/base-profile \
+            --seconds "$RECORDING_SECONDS" 2>&1 | tee build/base-profile.log
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && inputs.workload == 'base' }}
+        with:
+          name: base-profile-report
+          path: |
+            build/base-cpu.txt
+            build/base-profile.log
+            build/base-profile/*.log
+            build/base-profile/*.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload != 'base' }}
         with:
           name: synthetic-program-iso-report
           path: |
@@ -48,7 +72,7 @@ jobs:
             build/sustained-sync/sync-report.json
             build/sustained-sync/*.timeline.json
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && inputs.workload != 'base' }}
         with:
           name: synthetic-program-iso-sync
           path: |

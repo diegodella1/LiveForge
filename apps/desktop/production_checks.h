@@ -1,7 +1,10 @@
 #pragma once
 #include <QString>
 #include <QStringList>
+class QUrl;
 class Studio;
+bool verifyBaseProfile(Studio &studio, const QStringList &videos, const QStringList &pages,
+                       const QString &recording, const QUrl &receiver, int seconds);
 bool verifyInputOverlays(Studio &studio, const QString &directory, const QString &media);
 bool verifyStinger(Studio &studio, const QString &directory, const QString &media);
 bool verifyMotionTransitions(Studio &studio, const QString &directory);
