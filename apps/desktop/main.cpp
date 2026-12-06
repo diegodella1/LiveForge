@@ -1684,6 +1684,7 @@ int main(int argc, char **argv)
     const QCommandLineOption programHd("program-hd", "Use the 720p profile for Recorder A in the smoke test.");
     const QCommandLineOption secondaryHd("secondary-hd", "Use the 720p profile for Recorder B and ISO in the smoke test.");
     const QCommandLineOption programProfile("program-profile", "Select the Recorder A profile in the smoke test.", "index");
+    const QCommandLineOption secondaryRecordingProfile("secondary-profile", "Select the Recorder B and ISO profile in the smoke test.", "index");
     const QCommandLineOption overlappingOutputs("overlapping-outputs", "Keep the production probe outputs running together.");
     const QCommandLineOption stream("local-rtmp", "Optional loopback RTMP receiver for the smoke test.", "url");
     const QCommandLineOption extraRtmp("extra-local-rtmp", "Additional loopback RTMP receivers for the smoke test.", "url");
@@ -1790,7 +1791,7 @@ int main(int argc, char **argv)
     parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, sceneColorTest, sceneChromaTest, micProbe, screenProbe, iso, smoke, recording, stream, rtmpAuxTone, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
                        manual, audioDelay, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
-                       monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, programProfile, playlistLiveEdit,
+                       monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, programProfile, secondaryRecordingProfile, playlistLiveEdit,
                        overlappingOutputs, systemCheck, playlistNext, playlistTrim, playlistPreload, playlistTimingTest,
                        playlistReturn, rundownTest, startupProject,
                        showGuestReturns, guestReturnsTest, inputTilesTest, showSceneLayouts, showLumaScope, showVideoScope, videoTallyTest,
@@ -2604,14 +2605,18 @@ int main(int argc, char **argv)
         return app.exec();
     }
     if (parser.isSet(smoke)) {
-        bool validProfile = true;
-        int primaryProfile = parser.isSet(programHd) ? 1 : 0;
-        if (parser.isSet(programProfile))
-            primaryProfile = parser.value(programProfile).toInt(&validProfile);
-        if (!validProfile || primaryProfile < 0 || primaryProfile >= studio.recordingProfiles().size()
-            || (parser.isSet(programHd) && parser.isSet(programProfile)))
+        const auto profileCount = studio.recordingProfiles().size();
+        const auto readProfile = [&](const QCommandLineOption &index, const QCommandLineOption &hd) {
+            if (!parser.isSet(index))
+                return parser.isSet(hd) ? 1 : 0;
+            bool valid = false;
+            const int profile = parser.value(index).toInt(&valid);
+            return valid && profile >= 0 && profile < profileCount && !parser.isSet(hd) ? profile : -1;
+        };
+        const int primaryProfile = readProfile(programProfile, programHd);
+        const int secondaryProfile = readProfile(secondaryRecordingProfile, secondaryHd);
+        if (primaryProfile < 0 || secondaryProfile < 0)
             return 2;
-        const int secondaryProfile = parser.isSet(secondaryHd) ? 1 : 0;
         const bool overlapping = parser.isSet(overlappingOutputs);
         bool valid = false;
         const int seconds = parser.value(smoke).toInt(&valid);

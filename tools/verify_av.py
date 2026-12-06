@@ -113,26 +113,38 @@ def verify_segments(binary, directory):
 
 def verify_mezzanine(binary, directory):
     directory.mkdir(parents=True, exist_ok=True)
+    clip = directory / "source.mp4"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30", "-f", "lavfi", "-i",
+        "sine=frequency=600:sample_rate=48000", "-t", "8", "-c:v", "libx264", "-c:a", "aac", str(clip))
     for profile, width, height in ((2, 1920, 1080), (3, 1280, 720)):
         name = f"mezzanine-{height}p"
-        run(str(binary), "--smoke", "5", "--program-profile", str(profile), "--segment-seconds", "2",
-            "--segment-mib", "0", "--record", str(directory / f"{name}.mkv"), env=offscreen_environment(), timeout=25)
-        timeline = json.loads((directory / f"{name}.timeline.json").read_text(encoding="utf-8"))
-        assert timeline["state"] == "closed" and len(timeline["segments"]) >= 2, timeline
-        assert timeline["video"]["intra_only"] is True, timeline
-        for segment in timeline["segments"]:
-            recording = directory / segment["file"]
-            tracks = json.loads(run("ffprobe", "-v", "error", "-show_streams", "-of", "json", str(recording),
-                                    stdout=subprocess.PIPE).stdout)["streams"]
-            video = next(track for track in tracks if track["codec_type"] == "video")
-            audio = next(track for track in tracks if track["codec_type"] == "audio")
-            assert (video["codec_name"], video["width"], video["height"]) == ("h264", width, height), video
-            assert (audio["codec_name"], audio["sample_rate"], audio["channels"]) == ("pcm_s24le", "48000", 2), audio
-            packets = json.loads(run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
-                                    "-show_entries", "packet=flags", "-of", "json", str(recording),
-                                    stdout=subprocess.PIPE).stdout)["packets"]
-            assert packets and all("K" in packet["flags"] for packet in packets), recording
-        print(f"PASS {height}p mezzanine with all-intra H.264 and stereo 24-bit PCM across {len(timeline['segments'])} segments")
+        run(str(binary), "--smoke", "6", "--program-profile", str(profile), "--secondary-profile", str(profile),
+            "--segment-seconds", "2", "--segment-mib", "0", "--clip", str(clip), "--iso-audio",
+            "--record", str(directory / f"{name}-program.mkv"), "--iso", str(directory / f"{name}-iso.mkv"),
+            env=offscreen_environment(), timeout=28)
+        program = check_mezzanine_recording(directory / f"{name}-program.timeline.json", width, height, "program")
+        iso = check_mezzanine_recording(directory / f"{name}-iso.timeline.json", width, height, "source")
+        assert program["clock_id"] == iso["clock_id"], (program, iso)
+
+
+def check_mezzanine_recording(manifest, width, height, expected_audio):
+    timeline = json.loads(manifest.read_text(encoding="utf-8"))
+    assert timeline["state"] == "closed" and len(timeline["segments"]) >= 2, timeline
+    assert timeline["video"]["intra_only"] is True and timeline["audio"] == expected_audio, timeline
+    for segment in timeline["segments"]:
+        recording = manifest.parent / segment["file"]
+        tracks = json.loads(run("ffprobe", "-v", "error", "-show_streams", "-of", "json", str(recording),
+                                stdout=subprocess.PIPE).stdout)["streams"]
+        video = next(track for track in tracks if track["codec_type"] == "video")
+        audio = next(track for track in tracks if track["codec_type"] == "audio")
+        assert (video["codec_name"], video["width"], video["height"]) == ("h264", width, height), video
+        assert (audio["codec_name"], audio["sample_rate"], audio["channels"]) == ("pcm_s24le", "48000", 2), audio
+        packets = json.loads(run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
+                                 "-show_entries", "packet=flags", "-of", "json", str(recording),
+                                 stdout=subprocess.PIPE).stdout)["packets"]
+        assert packets and all("K" in packet["flags"] for packet in packets), recording
+    print(f"PASS {manifest.stem} with all-intra H.264 and stereo 24-bit PCM across {len(timeline['segments'])} segments")
+    return timeline
 
 
 if __name__ == "__main__":
