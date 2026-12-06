@@ -154,8 +154,10 @@ jobs:
             build/scene-check/chroma-program.timeline.json
             build/recording-segments/*.timeline.json
             build/input-audio-check/routing.log
-            build/input-audio-check/mix-[01]-*.mkv
-            build/input-audio-check/mix-[01].timeline.json
+            build/input-audio-check/device-*.pcm
+            build/input-audio-check/mix-*.mkv
+            build/input-audio-check/aux-*.mkv
+            build/input-audio-check/*.timeline.json
             build/transition-check/*.log
           if-no-files-found: ignore
       - id: deb
@@ -382,7 +384,9 @@ jobs:
             build/dual-record/*.timeline.json
             build/input-audio-check/routing.log
             build/input-audio-check/device-*.pcm
-            build/input-audio-check/aux-6*.mkv
+            build/input-audio-check/mix-*.mkv
+            build/input-audio-check/aux-*.mkv
+            build/input-audio-check/*.timeline.json
             build/iso-check/*.timeline.json
             build/iso-check/isolated-*.mkv
             build/nested-scene-check/nested*.timeline.json
