@@ -111,17 +111,45 @@ def verify_segments(binary, directory):
         print(f"PASS {name}-limited rollover, continuity, UTC and file sizes across {len(manifest['segments'])} segments")
 
 
+def verify_mezzanine(binary, directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    for profile, width, height in ((2, 1920, 1080), (3, 1280, 720)):
+        name = f"mezzanine-{height}p"
+        run(str(binary), "--smoke", "5", "--program-profile", str(profile), "--segment-seconds", "2",
+            "--segment-mib", "0", "--record", str(directory / f"{name}.mkv"), env=offscreen_environment(), timeout=25)
+        timeline = json.loads((directory / f"{name}.timeline.json").read_text(encoding="utf-8"))
+        assert timeline["state"] == "closed" and len(timeline["segments"]) >= 2, timeline
+        assert timeline["video"]["intra_only"] is True, timeline
+        for segment in timeline["segments"]:
+            recording = directory / segment["file"]
+            tracks = json.loads(run("ffprobe", "-v", "error", "-show_streams", "-of", "json", str(recording),
+                                    stdout=subprocess.PIPE).stdout)["streams"]
+            video = next(track for track in tracks if track["codec_type"] == "video")
+            audio = next(track for track in tracks if track["codec_type"] == "audio")
+            assert (video["codec_name"], video["width"], video["height"]) == ("h264", width, height), video
+            assert (audio["codec_name"], audio["sample_rate"], audio["channels"]) == ("pcm_s24le", "48000", 2), audio
+            packets = json.loads(run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
+                                    "-show_entries", "packet=flags", "-of", "json", str(recording),
+                                    stdout=subprocess.PIPE).stdout)["packets"]
+            assert packets and all("K" in packet["flags"] for packet in packets), recording
+        print(f"PASS {height}p mezzanine with all-intra H.264 and stereo 24-bit PCM across {len(timeline['segments'])} segments")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--seconds", type=int, default=6)
     parser.add_argument("--video-rate", type=int, choices=(30, 60), default=30)
-    parser.add_argument("--segments", action="store_true", help="Verify time- and size-limited recording segments.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--segments", action="store_true", help="Verify time- and size-limited recording segments.")
+    mode.add_argument("--mezzanine", action="store_true", help="Verify both mezzanine recording profiles.")
     args = parser.parse_args()
     def verify_output(directory):
         if args.segments:
             verify_segments(args.binary.resolve(), directory)
+        elif args.mezzanine:
+            verify_mezzanine(args.binary.resolve(), directory)
         else:
             verify(args.binary.resolve(), directory, args.seconds, args.video_rate)
     if args.directory:

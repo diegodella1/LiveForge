@@ -32,20 +32,23 @@ inline QString alphaVideoCaps(int fps, int width = 1920, int height = 1080)
 inline constexpr auto audio = "audio/x-raw,rate=48000,channels=2,layout=interleaved";
 inline constexpr auto h264Caps = "video/x-h264,stream-format=byte-stream,alignment=au";
 
-inline QString h264Encoder(int fps, int videoKbps)
-{
-    return QStringLiteral("x264enc name=video_encoder tune=zerolatency speed-preset=ultrafast key-int-max=%1 bitrate=%2")
-        .arg(fps * 2).arg(videoKbps);
-}
-
 struct RecordingProfile {
     int width;
     int height;
     int videoKbps;
+    bool mezzanine = false;
 };
 
 inline constexpr std::array recordingProfiles{
     RecordingProfile{1920, 1080, 4500},
     RecordingProfile{1280, 720, 2500},
+    RecordingProfile{1920, 1080, 80000, true},
+    RecordingProfile{1280, 720, 45000, true},
 };
+
+inline QString h264Encoder(int fps, const RecordingProfile &profile)
+{
+    return QStringLiteral("x264enc name=video_encoder tune=zerolatency speed-preset=ultrafast key-int-max=%1 bitrate=%2")
+        .arg(profile.mezzanine ? 1 : fps * 2).arg(profile.videoKbps);
+}
 }

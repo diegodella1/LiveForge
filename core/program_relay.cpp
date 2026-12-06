@@ -72,11 +72,12 @@ bool ProgramRelay::prepareEncoder(int profile)
     const auto &format = LiveForgeMedia::recordingProfiles[profile];
     QString graph = QStringLiteral("appsrc name=raw format=time is-live=true block=false emit-signals=false "
                                    "max-bytes=0 max-buffers=8 leaky-type=downstream ");
-    if (profile != 0)
+    if (format.width != LiveForgeMedia::recordingProfiles.front().width
+        || format.height != LiveForgeMedia::recordingProfiles.front().height)
         graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ").arg(format.width).arg(format.height);
     graph += QStringLiteral("! %1 ! h264parse config-interval=-1 ! %2 "
                             "! appsink name=encoded sync=false async=false")
-                 .arg(LiveForgeMedia::h264Encoder(fps_, format.videoKbps), QString::fromLatin1(LiveForgeMedia::h264Caps));
+                 .arg(LiveForgeMedia::h264Encoder(fps_, format), QString::fromLatin1(LiveForgeMedia::h264Caps));
     GError *error = nullptr;
     auto *pipeline = gst_parse_launch(graph.toUtf8().constData(), &error);
     if (error || !pipeline) {

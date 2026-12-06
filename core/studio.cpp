@@ -77,6 +77,7 @@ constexpr int busChannelMatrixProjectVersion = 15;
 constexpr int lumaKeyMode = 3;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
+constexpr int mezzaninePcmBps = 48000 * 2 * 24;
 using LiveForgeMedia::recordingProfiles;
 
 #if defined(Q_OS_WIN)
@@ -5829,9 +5830,10 @@ QStringList Studio::recordingProfiles() const
 {
     QStringList labels;
     for (const auto &profile : ::recordingProfiles) {
-        labels.append(tr("%1 × %2 · %3 fps · %4 Mb/s")
-                          .arg(profile.width).arg(profile.height).arg(videoRate_)
-                          .arg(QLocale().toString(profile.videoKbps / 1000.0, 'f', 1)));
+        const auto resolution = tr("%1 × %2 · %3 fps").arg(profile.width).arg(profile.height).arg(videoRate_);
+        const auto bitrate = QLocale().toString(profile.videoKbps / 1000.0, 'f', 1);
+        labels.append(profile.mezzanine ? tr("Mezzanine %1p · %2 fps · %3 Mb/s").arg(profile.height).arg(videoRate_).arg(bitrate)
+                                         : tr("%1 · %2 Mb/s").arg(resolution, bitrate));
     }
     return labels;
 }
@@ -5904,7 +5906,9 @@ QVariantMap Studio::recordingStorage(const QUrl &folder, int recordings, int pro
         return {{"error", tr("The recording folder is read-only or unavailable for writing.")}};
     if (!validRecordingProfile(profile))
         return {{"error", tr("Choose a recording profile.")}};
-    const qint64 bytesPerHour = qint64(::recordingProfiles[profile].videoKbps * 1000 + outputAudioBps) * 3600 / 8
+    const auto &format = ::recordingProfiles[profile];
+    const int audioBps = format.mezzanine ? mezzaninePcmBps : outputAudioBps;
+    const qint64 bytesPerHour = (qint64(format.videoKbps) * 1000 + audioBps) * 3600 / 8
                                * std::clamp(recordings, 1, recorderLimit());
     const auto available = storage.bytesAvailable();
     const auto minutes = qint64(available / (bytesPerHour / 60.0));
@@ -6232,18 +6236,19 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     const int streamIndex = rtmpIndex(output);
     auto *stream = streamIndex >= 0 ? &streams_[streamIndex] : nullptr;
     const int route = programRoute(output);
+    const auto &profile = ::recordingProfiles[output.recordingProfile];
+    const bool pcm = recording && profile.mezzanine;
     QString graph;
     if (route >= 0) {
         graph = QStringLiteral("appsrc name=program_video_in format=time is-live=true block=false emit-signals=false "
                                "max-bytes=0 ");
     } else {
-        const auto &profile = ::recordingProfiles[output.recordingProfile];
         graph = QStringLiteral("intervideosrc name=iso_video_in channel=%1 ! %2 ").arg(isoChannel, LiveForgeMedia::videoCaps(videoRate_));
         if (profile.width != frameWidth || profile.height != frameHeight) {
             graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ")
                          .arg(profile.width).arg(profile.height);
         }
-        graph += QStringLiteral("! %1 ").arg(LiveForgeMedia::h264Encoder(videoRate_, profile.videoKbps));
+        graph += QStringLiteral("! %1 ").arg(LiveForgeMedia::h264Encoder(videoRate_, profile));
     }
     graph += QStringLiteral("! h264parse name=output_video config-interval=-1 "
                             "! queue max-size-time=1000000000 ! %1 ")
@@ -6263,11 +6268,16 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             ).arg(isoAudioChannel);
         }
         graph += QStringLiteral("! %1,format=F32LE ").arg(audio);
-        graph += QStringLiteral(
-            "! audioconvert ! avenc_aac bitrate=%1 ! aacparse "
-            "! queue max-size-time=1000000000 ! %2 "
-        ).arg(QString::number(outputAudioBps),
-              srt ? QStringLiteral("mux.") : recording ? QStringLiteral("mux.audio_0") : QStringLiteral("mux.audio"));
+        if (pcm) {
+            graph += QStringLiteral("! audioconvert ! audio/x-raw,format=S24LE "
+                                    "! queue max-size-time=1000000000 ! mux.audio_0 ");
+        } else {
+            graph += QStringLiteral(
+                "! audioconvert ! avenc_aac bitrate=%1 ! aacparse "
+                "! queue max-size-time=1000000000 ! %2 "
+            ).arg(QString::number(outputAudioBps),
+                  srt ? QStringLiteral("mux.") : recording ? QStringLiteral("mux.audio_0") : QStringLiteral("mux.audio"));
+        }
     }
     if (recording) {
         graph += QStringLiteral("splitmuxsink name=mux muxer-factory=matroskamux "
@@ -6809,6 +6819,8 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
         {"encoded_frames", qint64(output.videoStats->encodedFrames.load(std::memory_order_relaxed))},
         {"estimated_missing_frames", qint64(output.videoStats->estimatedMissingFrames.load(std::memory_order_relaxed))},
     };
+    if (profile.mezzanine)
+        videoInfo.insert("intra_only", true);
     if (const auto &counts = output.programVideoCounts) {
         videoInfo.insert("program_raw_at_tap", qint64(counts->rawAtTap.load(std::memory_order_relaxed)));
         videoInfo.insert("program_encoder_input_accepted", qint64(counts->acceptedByEncoderInput.load(std::memory_order_relaxed)));

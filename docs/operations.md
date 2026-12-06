@@ -215,6 +215,8 @@ Under **Record → Segment limits…**, set a duration in seconds, a size in MiB
 
 Choose 1080p or 720p per recorder. LiveForge starts at 30 fps by default. Launch with `liveforge --video-rate 60` (or `LiveForge.exe --video-rate 60` on Windows) to run the session at 60 fps. The setting is selected at launch for the entire session. Matching Program profiles share video encoding, and ISOs encode their own sources. **Check storage…** estimates available time for the selected profile and recorder count. Calculate mixed profiles separately. **Tools → Prepare production…** combines missing-media checks, runtime availability and storage estimates.
 
+Choose **Mezzanine 1080p** or **Mezzanine 720p** to record H.264 with an independently decodable frame at every position and 24-bit stereo PCM at 48 kHz. The video targets are 80 Mb/s and 45 Mb/s respectively. Both profiles use segmented MKV and appear in Recorder A, Recorder B and ISO. Estimates include PCM. Actual size varies with picture content. Check that your editing application can import the MKV files before a session.
+
 Select **Measure write speed** in either storage panel to compare the destination with the estimated recording rate. LiveForge writes and flushes a temporary 16 MiB sample in the selected folder, then removes it. The result describes that short sample. Rehearse the intended output load to check sustained throughput.
 
 ### Aligning Program and ISO recordings
