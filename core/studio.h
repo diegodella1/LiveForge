@@ -783,6 +783,7 @@ private:
         QString loadError;
         const QString channelToken = QUuid::createUuid().toString(QUuid::WithoutBraces);
         QString nativeBrowserCanvasChannel() const { return QStringLiteral("lf-web-canvas-%1").arg(channelToken); }
+        QString compactBrowserCanvasChannel() const { return QStringLiteral("lf-web-tile-%1").arg(channelToken); }
         QString compactFileCanvasChannel() const { return QStringLiteral("lf-file-canvas-%1").arg(channelToken); }
         std::atomic_bool receivedPicture{false};
         std::atomic<GstClockTime> lastNetworkPicture{0};
@@ -871,11 +872,13 @@ private:
     GstElement *inputViewer_ = nullptr;
     int inputViewerSlot_ = -1;
     GstElement *canvasOwner(int slot) const;
-    enum class CanvasFeed { Standard, Browser, File };
+    enum class CanvasFeed { Standard, Browser, CompactBrowser, File };
+    static constexpr QSize compactBrowserCanvasSize{480, 270};
     static constexpr QSize compactFileCanvasSize{640, 360};
     bool omitFullFileTransportForProductionTest_ = false;
     bool omitFullBrowserTransportForProductionTest_ = false;
     static bool useNativeBrowserCanvas();
+    static bool useCompactBrowserCanvas();
     CanvasFeed canvasFeed(int slot) const;
     bool ensureInputTap(int slot);
     void refreshInputCanvases();

@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -241,16 +241,19 @@ jobs:
             build/${{ inputs.workload }}/**/*.json
             build/${{ inputs.workload }}/**/*.log
       - name: Compare source sizes in the Production canvas
-        if: ${{ contains(fromJSON('["production-browser-canvas","production-file-canvas","production-file-upscale","production-browser-upscale"]'), inputs.workload) }}
+        if: ${{ contains(fromJSON('["production-browser-canvas","production-file-canvas","production-file-upscale","production-browser-upscale","production-browser-tiles"]'), inputs.workload) }}
         env:
           WORKLOAD: ${{ inputs.workload }}
           LIVEFORGE_CANVAS_BLEND_THREADS: '2'
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
         run: |
           set -o pipefail
           lscpu > build/production-cpu.txt
           results="build/$WORKLOAD"
           mkdir -p "$results"
           toggle=LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS
+          values=(0 1 1 0)
+          extra=()
           case "$WORKLOAD" in
             production-file-canvas)
               toggle=LIVEFORGE_TEST_COMPACT_FILE_CANVAS
@@ -264,19 +267,31 @@ jobs:
               toggle=LIVEFORGE_TEST_NATIVE_BROWSER_ONLY
               export LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_ONLY=1
               ;;
+            production-browser-tiles)
+              toggle=LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS
+              export LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1 LIVEFORGE_TEST_NATIVE_BROWSER_ONLY=1
+              export LIVEFORGE_TEST_COMPACT_FILE_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_ONLY=1 LIVEFORGE_TEST_SHARED_AAC=1
+              values=(0 1)
+              extra+=(--measure-av)
+              ;;
           esac
           failed=0
-          for native in 0 1 1 0; do
+          for native in "${values[@]}"; do
             attempt="native-$native"
             if [[ -e "$results/$attempt.log" ]]; then
               attempt="$attempt-repeat"
             fi
             env "$toggle=$native" python3 -u tools/verify_base_profile.py build/liveforge "$results/$attempt" \
-              --production --seconds 60 2>&1 | tee "$results/$attempt.log" || failed=1
+              --production --seconds 60 "${extra[@]}" 2>&1 | tee "$results/$attempt.log" || failed=1
+            if [[ "$WORKLOAD" == production-browser-tiles ]]; then
+              expected='Canvas browser layers at capture resolution: 4'
+              if [[ "$native" == 1 ]]; then expected='Canvas browser layers at 480x270: 4'; fi
+              grep -Fx "$expected" "$results/$attempt/liveforge.log" || failed=1
+            fi
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && contains(fromJSON('["production-browser-canvas","production-file-canvas","production-file-upscale","production-browser-upscale"]'), inputs.workload) }}
+        if: ${{ always() && contains(fromJSON('["production-browser-canvas","production-file-canvas","production-file-upscale","production-browser-upscale","production-browser-tiles"]'), inputs.workload) }}
         with:
           name: ${{ inputs.workload }}
           path: |

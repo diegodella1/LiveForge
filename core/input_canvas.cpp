@@ -246,6 +246,11 @@ bool Studio::useNativeBrowserCanvas()
     return qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS") == 1;
 }
 
+bool Studio::useCompactBrowserCanvas()
+{
+    return useNativeBrowserCanvas() && qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS") == 1;
+}
+
 Studio::CanvasFeed Studio::canvasFeed(int slot) const
 {
     const auto *input = mediaInput(slot);
@@ -279,11 +284,13 @@ void Studio::applyInputCanvas(int slot) {
     const auto layers = inputCanvases_.value(QString::number(slot)).toList();
     if (layers.isEmpty()) return;
     const bool prescale = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_PRESCALE") == 1;
+    const bool compactBrowserFeed = useCompactBrowserCanvas();
     const auto camera = inputCameraMoves_.value(slot);
     const double maxCameraZoom = std::max({100.0, camera.pose.zoom, camera.to.zoom,
         layers.first().toMap().value("cameraZoom", 100).toDouble()});
     QString structure;
     QList<CanvasFeed> feeds;
+    QStringList feedChannels;
     QList<QSize> feedSizes;
     QList<CanvasFinish> finishes;
     QList<bool> scaleLayers;
@@ -296,19 +303,48 @@ void Studio::applyInputCanvas(int slot) {
             || layer.value("top").toDouble() || layer.value("bottom").toDouble();
         auto feed = overlay ? canvasFeed(source) : CanvasFeed::Standard;
         // Crop and finishing effects use the same pixel grid as the full-resolution canvas.
-        if (feed == CanvasFeed::Browser && (finish.enabled() || crop))
-            feed = CanvasFeed::Standard;
+        if (feed == CanvasFeed::Browser) {
+            if (finish.enabled() || crop) {
+                feed = CanvasFeed::Standard;
+            } else if (compactBrowserFeed) {
+                const double parallax = 0.5 + layer.value("depth").toDouble() / 100;
+                const double scale = layer.value("scale", 100).toDouble() / 100;
+                const double zoomedScale = scale * (1 + (maxCameraZoom / 100 - 1) * parallax);
+                if (1920 * zoomedScale <= compactBrowserCanvasSize.width()
+                    && 1080 * zoomedScale <= compactBrowserCanvasSize.height()) {
+                    feed = CanvasFeed::CompactBrowser;
+                }
+            }
+        }
         if (overlay && feed == CanvasFeed::Standard)
             ensureInputTap(source);
+        const auto *input = mediaInput(source);
+        QSize size(1920, 1080);
+        QString channel;
+        switch (feed) {
+        case CanvasFeed::Standard:
+            channel = QStringLiteral("lf-canvas-%1").arg(source);
+            break;
+        case CanvasFeed::Browser:
+            channel = input->nativeBrowserCanvasChannel();
+            size = BrowserRenderer::frameSize;
+            break;
+        case CanvasFeed::CompactBrowser:
+            channel = input->compactBrowserCanvasChannel();
+            size = compactBrowserCanvasSize;
+            break;
+        case CanvasFeed::File:
+            channel = input->compactFileCanvasChannel();
+            size = compactFileCanvasSize;
+            break;
+        }
         feeds.append(feed);
-        feedSizes.append(feed == CanvasFeed::Browser ? BrowserRenderer::frameSize
-            : feed == CanvasFeed::File ? compactFileCanvasSize : QSize(1920, 1080));
+        feedSizes.append(size);
+        feedChannels.append(channel);
         finishes.append(finish);
         // Crop and finishing effects use the original pixel grid.
         scaleLayers.append(prescale && overlay && !crop && !finish.enabled());
-        structure += QString::number(source) + (feed == CanvasFeed::Browser ? mediaInput(source)->nativeBrowserCanvasChannel()
-            : feed == CanvasFeed::File ? mediaInput(source)->compactFileCanvasChannel() : QString{})
-            + (finish.shadowOpacity > 0 ? "s" : "") + (scaleLayers.back() ? "p," : ",");
+        structure += channel + (finish.shadowOpacity > 0 ? "s" : "") + (scaleLayers.back() ? "p," : ",");
     }
     auto *canvas = find(owner, name("canvas_mix_", slot));
     if (canvas && canvasStructures_.value(slot) != structure) { gst_object_unref(canvas); disconnectInputCanvas(slot); canvas = nullptr; }
@@ -317,6 +353,9 @@ void Studio::applyInputCanvas(int slot) {
         const auto browserCount = feeds.count(CanvasFeed::Browser);
         if (browserCount)
             qInfo() << "Canvas browser layers at capture resolution:" << browserCount;
+        const auto compactBrowserCount = feeds.count(CanvasFeed::CompactBrowser);
+        if (compactBrowserCount)
+            qInfo() << "Canvas browser layers at 480x270:" << compactBrowserCount;
         const auto fileCount = feeds.count(CanvasFeed::File);
         if (fileCount)
             qInfo() << "Canvas file layers at 640x360:" << fileCount;
@@ -331,8 +370,6 @@ void Studio::applyInputCanvas(int slot) {
         for (int i = 1; i < layers.size(); ++i) {
             const int source = layers[i].toMap().value("source").toInt();
             const auto *input = mediaInput(source);
-            const auto feed = feeds[i] == CanvasFeed::Browser ? input->nativeBrowserCanvasChannel()
-                : feeds[i] == CanvasFeed::File ? input->compactFileCanvasChannel() : QStringLiteral("lf-canvas-%1").arg(source);
             const auto size = feedSizes[i];
             const auto layerCaps = LiveForgeMedia::alphaVideoCaps(videoRate_, size.width(), size.height());
             const auto inputCaps = input && input->hasAlpha() ? layerCaps
@@ -344,7 +381,7 @@ void Studio::applyInputCanvas(int slot) {
                 : QString{};
             graph += QStringLiteral("intervideosrc channel=%1 timeout=1000000000 ! %2%3 ! videoconvert ! %4 "
                                     "! videocrop name=crop_%5%6%7 ! mixer.sink_%5 ")
-                .arg(feed, inputCaps, (queueBeforeConversion ? queue : QString{}) + scaleStage,
+                .arg(feedChannels[i], inputCaps, (queueBeforeConversion ? queue : QString{}) + scaleStage,
                      scaleLayers[i] ? QStringLiteral("video/x-raw,format=BGRA") : layerCaps)
                 .arg(i).arg(shadowBox(i), queueBeforeConversion ? QString{} : queue);
         }

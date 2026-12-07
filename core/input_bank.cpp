@@ -932,17 +932,28 @@ void Studio::openWebInput(MediaInput &input)
         "appsrc name=web_frame format=time is-live=true do-timestamp=true max-bytes=0 max-buffers=2 leaky-type=downstream "
         "! %1").arg(LiveForgeMedia::alphaVideoCaps(videoRate_, BrowserRenderer::frameSize.width(), BrowserRenderer::frameSize.height()));
     const bool nativeFeed = useNativeBrowserCanvas();
+    const bool compactFeed = useCompactBrowserCanvas();
+    if (nativeFeed && (compactFeed || !omitFullBrowserTransportForProductionTest_)) {
+        const auto branch = QStringLiteral(
+            "browser_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream");
+        graph += QStringLiteral(" ! tee name=browser_pixels ");
+        if (!omitFullBrowserTransportForProductionTest_) {
+            graph += branch + QStringLiteral(" ! intervideosink channel=%1 sync=false async=false ")
+                .arg(input.nativeBrowserCanvasChannel());
+        }
+        if (compactFeed) {
+            // Resize each captured browser frame before intervideosrc repeats it at the engine rate.
+            const auto caps = LiveForgeMedia::alphaVideoCaps(videoRate_, compactBrowserCanvasSize.width(),
+                                                            compactBrowserCanvasSize.height());
+            graph += branch + QStringLiteral(" ! videoscale ! %1 ! intervideosink channel=%2 sync=false async=false ")
+                .arg(caps, input.compactBrowserCanvasChannel());
+        }
+        graph += branch;
+    }
     if (nativeFeed && omitFullBrowserTransportForProductionTest_) {
         graph += QStringLiteral(" ! intervideosink name=picture channel=%1 sync=false async=false")
             .arg(input.nativeBrowserCanvasChannel());
     } else {
-        if (nativeFeed) {
-            graph += QStringLiteral(" ! tee name=browser_pixels "
-                "browser_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
-                "! intervideosink channel=%1 sync=false async=false "
-                "browser_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream")
-                .arg(input.nativeBrowserCanvasChannel());
-        }
         graph += QStringLiteral(" ! videoscale ! %1 ! intervideosink name=picture channel=%2 sync=false async=false")
             .arg(LiveForgeMedia::alphaVideoCaps(videoRate_), channel(input.channelToken, 'v'));
     }
