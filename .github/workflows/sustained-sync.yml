@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -51,6 +51,7 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.workload != 'omt'
       && inputs.workload != 'rtmp-reconnect'
+      && inputs.workload != 'production-windows'
       && (inputs.workload != 'audio-delay' || !inputs.direct_clip_iso))
       || contains(github.event.head_commit.message, '[sync-check]')
     runs-on: ubuntu-24.04
@@ -431,8 +432,8 @@ jobs:
             build/sustained-sync/clip-iso-*.mkv
 
   windows-audio-delay:
-    name: ${{ inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || 'windows-audio-delay' }}
-    if: github.event_name == 'workflow_dispatch' && (inputs.workload == 'audio-delay' || inputs.workload == 'rtmp-reconnect')
+    name: ${{ inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || 'windows-audio-delay' }}
+    if: github.event_name == 'workflow_dispatch' && (inputs.workload == 'audio-delay' || inputs.workload == 'rtmp-reconnect' || inputs.workload == 'production-windows')
     runs-on: windows-2025
     timeout-minutes: 15
     defaults:
@@ -454,6 +455,28 @@ jobs:
       - name: Compile release binary
         id: compile
         run: cmake --preset release && cmake --build --preset release
+      - name: Check the Windows Production workload and A/V sync for one minute
+        if: ${{ inputs.workload == 'production-windows' }}
+        env:
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
+          LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
+          LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '0' }}
+          LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
+          LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
+        run: |
+          set -o pipefail
+          python -u tools/verify_base_profile.py build/liveforge.exe build/production-profile \
+            --production --seconds 60 --measure-av 2>&1 | tee build/production-profile.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'production-windows' }}
+        with:
+          name: windows-production-profile-report
+          path: |
+            build/production-profile.log
+            build/production-profile/*.json
+            build/production-profile/*.log
+            build/production-profile/*.dot
+            build/production-profile/*.png
       - name: Measure Program and ISO audio and video
         if: ${{ inputs.workload == 'audio-delay' }}
         env:

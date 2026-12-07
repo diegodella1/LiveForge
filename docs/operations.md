@@ -415,18 +415,17 @@ Use the same header with `GET /v1/state` to look up `inputs[].id` for project so
 
 ## Installation
 
-Download assets from the selected release. Windows setup bundles Qt, GStreamer and Python. The installed Edge or Chrome browser supplies browser rendering. Development installers are unsigned. SPDX inventories identify the installer by SHA-256, record the source revision for CI builds and list dependencies with available third-party notices. [LiveForge releases](https://github.com/diegodella1/LiveForge/releases)
+Download the package for your operating system. M6.2 provides matching Windows x64 and Ubuntu 24.04 x64 installers built from `d93ef91`. Both passed installation, recording, upgrade and uninstall checks in CI. [M6.2 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.2)
 
 The `release-manifest` CI artifact is generated after both platform suites and installer checks pass. It contains `release-manifest.json` with the source revision and workflow run, plus `SHA256SUMS` for both installers and their SPDX inventories. To verify all four downloads, place them beside `SHA256SUMS` and run `sha256sum --check SHA256SUMS`. On Windows, use `Get-FileHash -Algorithm SHA256` and compare each installed package download with the matching entry.
 
-On Ubuntu 24.04:
+On Windows x64, run `LiveForge-0.36.0-windows-x64-setup.exe`, then open LiveForge from Start. The development installer is unsigned. Setup bundles Qt, GStreamer and Python. Use an installed Edge or Chrome browser for browser sources. On Ubuntu 24.04 x64, open a terminal in the download folder and install the DEB. Install Chromium and Python for browser sources.
 
 ```sh
-cpack --config build/CPackConfig.cmake -B dist
-sudo apt install ./dist/liveforge_0.36.0_amd64.deb
+sudo apt install ./liveforge_0.36.0_amd64.deb
 ```
 
-These commands build/install your local source version; they do not assert that a public 0.36.0 DEB exists. APT resolves Qt/GStreamer dependencies. Install Chromium and Python for browser inputs.
+When building a DEB from source, run `cpack --config build/CPackConfig.cmake -B dist` after compiling and install the generated file from `dist/`.
 
 On Arch/Omarchy, build the native package locally:
 

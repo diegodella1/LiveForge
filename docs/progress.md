@@ -38,6 +38,8 @@ The compositor now skips pixel conversion when its base layer is fully transpare
 
 The A420 Program comparison at `55d0740` used an AMD EPYC 9V45 runner with four logical CPUs. The five outputs reached 59.231–59.236 fps, with 46 estimated missing frames each and p95 frame intervals of 17 ms. Every output matched four pulses, with a maximum absolute offset of 18.94 ms. The frame-rate target remains 59.5 fps. The default comparison used a different CPU model. [A420 Production rehearsal](https://github.com/diegodella1/LiveForge/actions/runs/47937499701)
 
+On the same four-CPU EPYC 7763 runner at `d08492e`, BGRA measured 33.18–33.20 fps and A420 measured 54.65–54.67 fps. Neither recording configuration matched an A/V pulse. In a separate EPYC 9V74 run, A420 with RTMP pacing reached 58.05–58.06 fps with a maximum measured offset of 4.27 ms and one incomplete A/V sample per output. Both options remain experimental. [Same-runner format comparison](https://github.com/diegodella1/LiveForge/actions/runs/47938758299) [A420 with RTMP pacing](https://github.com/diegodella1/LiveForge/actions/runs/47938420704)
+
 ## Earlier increments
 
 These entries describe their original revisions. Use the current checkpoint above for present status.
