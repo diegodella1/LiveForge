@@ -370,6 +370,7 @@ void Studio::applyInputCanvas(int slot) {
                 ? QStringLiteral(" ! videobox name=shadow_%1 border-alpha=0 ! video/x-raw,format=BGRA").arg(index) : QString{};
         };
         QString graph = QStringLiteral("queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+            "! valve name=base_gate drop-mode=transform-to-gap "
             "! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0%1 ! mixer.sink_0 ").arg(shadowBox(0));
         const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
         const bool queueBeforeConversion = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_EARLY_QUEUE") == 1;
@@ -474,8 +475,14 @@ void Studio::applyInputCanvas(int slot) {
         const auto *input = mediaInput(v.value("source").toInt());
         const bool visible = v.value("visible", true).toBool()
             && (!input || !input->web || (input->decoder && !input->browserFrame.isNull()));
-        g_object_set(pad, "alpha", visible ? v.value("opacity", 100).toDouble() / 100 : 0.0,
-            "zorder", guint(i), nullptr);
+        const double opacity = visible ? v.value("opacity", 100).toDouble() / 100 : 0.0;
+        g_object_set(pad, "alpha", opacity, "zorder", guint(i), nullptr);
+        if (i == 0) {
+            // A transparent base still clocks the canvas, but its pixels are unused.
+            auto *gate = find(canvas, "base_gate");
+            g_object_set(gate, "drop", opacity == 0.0, nullptr);
+            gst_object_unref(gate);
+        }
         gst_object_unref(pad);
     }
     gst_object_unref(mixer);
