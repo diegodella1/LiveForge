@@ -846,6 +846,7 @@ private:
     static bool isRemotePage(const QUrl &url);
     static bool isNetworkStream(const QUrl &url);
     const char *mpegDeinterlacingStage(const QUrl &url) const;
+    static QString sourceAudioPeriodStage();
     bool setMediaLocation(MediaInput &input, const QUrl &url, bool explicitNetwork);
     int addMediaInput(const QUrl &url, bool load, bool explicitNetwork);
     static QUrl mediaUrl(const MediaInput &input);

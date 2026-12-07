@@ -611,13 +611,6 @@ void Studio::openMediaInput(MediaInput &input)
     // automatic network buffering can wait indefinitely on a low-bitrate feed.
     const auto decoder = QString::fromLatin1(rtmp ? LiveForgeMedia::rtmpDecoder : LiveForgeMedia::decoder);
     const auto audioSink = QByteArray("bank_audio_out_") + QByteArray::number(input.slot);
-    // Match the receive period so a late decoder block leaves whole periods of
-    // silence instead of shifting subsequent audio by a fraction of a period.
-    QString audioSplit;
-    if (auto *splitter = gst_element_factory_find("audiobuffersplit")) {
-        audioSplit = QStringLiteral("! audiobuffersplit output-buffer-duration=1/100 ");
-        gst_object_unref(splitter);
-    }
     auto graph = QStringLiteral(
         "%5 name=decoder caps=\"video/x-raw; audio/x-raw\" "
         "decoder. ! queue ! video/x-raw ! videoconvert ! %6videoscale add-borders=true ! videorate "
@@ -629,7 +622,7 @@ void Studio::openMediaInput(MediaInput &input)
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'),
           QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'),
-          decoder, QString::fromLatin1(mpegDeinterlacingStage(url)), audioSplit, QString::fromLatin1(audioSink));
+          decoder, QString::fromLatin1(mpegDeinterlacingStage(url)), sourceAudioPeriodStage(), QString::fromLatin1(audioSink));
 
     if (input.audioOnly) {
         graph = QStringLiteral(

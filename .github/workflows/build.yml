@@ -376,6 +376,11 @@ jobs:
         run: python tools/verify_scene.py build/liveforge.exe build/nested-audio-trace --nested-only
       - name: Verify isolated source recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          LIVEFORGE_TRACE_CLIP_AUDIO: '1'
+          GST_DEBUG: interaudiosrc:5,interaudiosink:5
+          GST_DEBUG_NO_COLOR: '1'
+          GST_DEBUG_FILE: build/iso-audio-gst.log
         run: python tools/verify_iso.py build/liveforge.exe build/iso-check
       - name: Verify MPEG-2 and AC-3 from an authored VOB
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -456,8 +461,11 @@ jobs:
             build/input-audio-check/mix-*.mkv
             build/input-audio-check/aux-*.mkv
             build/input-audio-check/*.timeline.json
+            build/iso-audio-gst.log
             build/iso-check/*.timeline.json
-            build/iso-check/isolated-*.mkv
+            build/iso-check/*-audio-*.mkv
+            build/iso-check/isolated-video-*.mkv
+            build/iso-check/library-*.mkv
             build/nested-scene-check/nested*.timeline.json
             build/nested-scene-check/nested-*.mkv
             build/nested-scene-check/nested.log

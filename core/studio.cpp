@@ -3223,6 +3223,17 @@ const char *Studio::mpegDeinterlacingStage(const QUrl &url) const
         ? "deinterlace mode=auto tff=auto ! " : "";
 }
 
+QString Studio::sourceAudioPeriodStage()
+{
+    // Keep decoded blocks aligned to the 10 ms receive period so a late
+    // delivery does not shift the following audio by part of a period.
+    if (auto *splitter = gst_element_factory_find("audiobuffersplit")) {
+        gst_object_unref(splitter);
+        return QStringLiteral("! audiobuffersplit output-buffer-duration=1/100 ");
+    }
+    return {};
+}
+
 GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool standby,
                             std::atomic<guint32> &sequence)
 {
@@ -3231,11 +3242,11 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
         "decoder. ! queue ! video/x-raw ! videoconvert ! %5videoscale add-borders=true ! videorate "
         "! %1 ! tee name=clip_video_output "
         "clip_video_output. ! queue ! intervideosink name=clip_sink channel=lf-clip-%3-v "
-        "decoder. ! queue name=clip_audio_decoded ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
+        "decoder. ! queue name=clip_audio_decoded ! audio/x-raw ! audioconvert ! audioresample ! %2 %6! tee name=clip_audio_output "
         "clip_audio_output. ! queue name=clip_audio_program_delivery "
         "! interaudiosink name=clip_audio_program channel=lf-clip-%3-a async=false "
     ).arg(LiveForgeMedia::videoCaps(videoRate_), audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder),
-          QString::fromLatin1(mpegDeinterlacingStage(url)));
+          QString::fromLatin1(mpegDeinterlacingStage(url)), sourceAudioPeriodStage());
     if (lane == 0 && !standby) {
         graph += QStringLiteral(
             "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-clip-iso-v async=false "
