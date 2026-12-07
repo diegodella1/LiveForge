@@ -15,10 +15,7 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
-            sudo sed -Ei 's@https?://(azure|([a-z0-9-]+\.)?ec2)\.archive\.ubuntu\.com/ubuntu@https://archive.ubuntu.com/ubuntu@g' \
-              /etc/apt/sources.list.d/ubuntu.sources
-          fi
+          sudo bash .github/scripts/use-ubuntu-archive.sh
           apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
           sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install -y file gdb ninja-build qt6-base-dev qt6-declarative-dev qt6-pdf-dev \
