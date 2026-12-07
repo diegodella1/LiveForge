@@ -40,13 +40,27 @@ def verify(args):
     app('audio', '--production-audio-test', output / 'audio', '--bank-file', tone)
     recording = output / 'audio/processed-program-00000.mkv'
 
-    def peak(second):
+    def measure(second):
         pcm = media('-ss', second, '-i', recording, '-t', '0.35', '-vn', '-ar', 48000, '-ac', 2, '-f', 'f32le', '-')
         values = array.array('f', pcm)
         assert values and all(math.isfinite(x) for x in values)
-        return max(abs(v) for v in values)
+        # Keep the original peak check and retain the shape of the measurement window.
+        block_samples = 4800  # 50 ms, 48 kHz stereo.
+        peaks = [max(map(abs, values[index:index + block_samples]))
+                 for index in range(0, len(values), block_samples)]
+        return {'start_seconds': second, 'peak': max(peaks), 'block_peaks': peaks}
 
-    dry, eq, limited, restored = [peak(second) for second in (1.3, 3.3, 5.3, 7.3)]
+    windows = {name: measure(second) for name, second in (
+        ('dry', 1.3), ('source_eq', 3.3), ('master_limit', 5.3), ('bypass', 7.3)
+    )}
+    dry, eq, limited, restored = (window['peak'] for window in windows.values())
+    report = {'program_peaks': {name: window['peak'] for name, window in windows.items()},
+              'program_measurement_windows': windows}
+    if dry and eq:
+        report['eq_change_db'] = 20 * math.log10(eq / dry)
+    measurements = output / 'measurements.json'
+    measurements.write_text(json.dumps(report, indent=2), encoding='utf-8')
+    assert dry > 0, windows['dry']
     assert .20 < eq/dry < .31, (dry, eq)
     # AAC may overshoot the sample ceiling slightly; raw-buffer tests check it exactly.
     assert .058 < limited < .072, limited
@@ -68,9 +82,8 @@ def verify(args):
                             if merge[offset + pixel] > 200 and merge[offset + pixel + 2] < 30), None)
         assert first_match is not None, f"Recorded Merge layer did not reach column {column}"
         next_frame = first_match + frame_bytes
-    report = {'program_peaks': {'dry': dry, 'source_eq': eq, 'master_limit': limited, 'bypass': restored},
-              'eq_change_db': 20*math.log10(eq/dry), 'graded_program_rgb': [r,g,b]}
-    (output / 'measurements.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+    report['graded_program_rgb'] = [r,g,b]
+    measurements.write_text(json.dumps(report, indent=2), encoding='utf-8')
     print('PASS recorded LUT output, alpha, on-air lock and project restore', flush=True)
     red = output / 'overlay-video.mp4'
     media('-f', 'lavfi', '-i', 'color=red:size=640x360:rate=30', '-i', tone, '-t', 20,
@@ -85,7 +98,7 @@ def verify(args):
     assert .9 < overlay_peaks['shared'] / overlay_peaks['single'] < 1.1, overlay_peaks
     assert overlay_peaks['hidden'] < .001, overlay_peaks
     report['overlay_audio_peaks'] = overlay_peaks
-    (output / 'measurements.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+    measurements.write_text(json.dumps(report, indent=2), encoding='utf-8')
     print('PASS input overlays: numbered routes, alpha, persistence and nonduplicated Follow audio', flush=True)
 
 

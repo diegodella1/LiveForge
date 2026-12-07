@@ -1156,6 +1156,7 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
 {
     if (!studio.chromaAvailable() || clip.isEmpty() || image.isEmpty() || project.isEmpty() || recording.isEmpty())
         return false;
+    qInfo("Chroma probe: loading clip and backdrop");
     const auto local = [](const QString &path) { return QUrl::fromLocalFile(path); };
     const int background = studio.addMediaInput(local(image));
     if (background < 0)
@@ -1170,11 +1171,13 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     const auto chroma = studio.layerChroma();
     studio.saveProject(local(project));
     studio.adjustLayerChroma(2, 0, 20);
+    qInfo("Chroma probe: reopening project");
     studio.openProject(local(project));
     if (studio.preview() != sceneSlot || studio.layerChroma() != chroma
         || chroma[2].toMap().value("mode").toInt() != 1
         || !waitFor([&] { return studio.sourceState() == "Clip playing"; }, 4000))
         return false;
+    qInfo("Chroma probe: recording the green key");
     studio.recordTo(local(recording));
     if (!waitFor([&] { return studio.recordState() == "Recording"; }, 4500))
         return false;
@@ -1182,6 +1185,7 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     studio.adjustLayerChroma(2, 0, 28);
     const bool locked = studio.program() == sceneSlot && studio.layerChroma() == chroma;
     waitFor([] { return false; }, 2400);
+    qInfo("Chroma probe: switching to the blue key");
     studio.select(1);
     studio.take();
     studio.editScene(0);
@@ -1191,6 +1195,7 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     waitFor([] { return false; }, 250);
     studio.take();
     waitFor([] { return false; }, 1800);
+    qInfo("Chroma probe: disabling the key");
     studio.select(1);
     studio.take();
     studio.editScene(0);
@@ -1198,6 +1203,7 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     waitFor([] { return false; }, 250);
     studio.take();
     waitFor([] { return false; }, 1800);
+    qInfo("Chroma probe: finalizing the recording");
     studio.stopRecording();
     return waitFor([&] { return studio.recordState() == "Idle"; }, 7500) && locked && blueSelected;
 }
@@ -1876,6 +1882,8 @@ int main(int argc, char **argv)
         std::fputs(json.constData(), stdout);
         return missing ? 31 : 0;
     }
+    if (parser.isSet(sceneChromaTest))
+        qInfo("Chroma probe: starting the media engine");
     const bool started = studio.start();
     if (!started)
         qWarning().noquote() << studio.notice();

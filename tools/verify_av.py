@@ -19,7 +19,8 @@ def trace_hang(process, log):
     try:
         with log.open('wb') as output:
             subprocess.run(["sudo", "-n", "gdb", "--batch", "--nx", "-p", str(process.pid),
-                            "-ex", "set debuginfod enabled off", "-ex", "thread apply all bt 20"],
+                            "-ex", "set debuginfod enabled off", "-ex", "thread 1", "-ex", "bt 60",
+                            "-ex", "thread apply all bt 20"],
                            stdout=output, stderr=subprocess.STDOUT, timeout=20, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         print(f"Could not collect the backtrace: {error}", file=sys.stderr)

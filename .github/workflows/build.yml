@@ -447,6 +447,9 @@ jobs:
         with:
           name: windows-check-evidence
           path: |
+            build/production-processing-check/*.log
+            build/production-processing-check/measurements.json
+            build/production-processing-check/**/*.mkv
             build/scene-guides.png
             build/input-canvas/layer-finish-failure.png
             build/input-camera/camera-*-failure.png

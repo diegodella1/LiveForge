@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inspect the recorded composition and verify the on-air editing lock."""
 import argparse
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,37 @@ def sample(image, x, y):
     pixel = tuple(image[start:start + 3])
     assert len(pixel) == 3
     return pixel
+
+
+def verify_chroma_phases(recording):
+    raw = run("ffmpeg", "-v", "error", "-i", str(recording), "-an",
+              "-vf", "scale=320:180", "-fps_mode", "passthrough", "-pix_fmt", "rgb24",
+              "-f", "rawvideo", "-", stdout=subprocess.PIPE).stdout
+    frame_bytes = 320 * 180 * 3
+    assert raw and len(raw) % frame_bytes == 0, "Missing or incomplete chroma probe frames"
+    red, blue, green, yellow = ((True, False, False), (False, False, True),
+                                (False, True, False), (True, True, False))
+    expected = [("green key", (yellow, red, blue)), ("blue key", (green, red, yellow)),
+                ("key disabled", (green, red, blue))]
+
+    def classify(image):
+        pixels = [sample(image, x, 80) for x in (60, 160, 260)]
+        for name, pattern in expected:
+            if all(all(value > 180 if bright else value < 32 for value, bright in zip(rgb, color))
+                   for rgb, color in zip(pixels, pattern)):
+                return name
+        return None
+
+    views = memoryview(raw)
+    frames = (classify(views[start:start + frame_bytes]) for start in range(0, len(raw), frame_bytes))
+    sequence = [(phase, sum(1 for _ in group)) for phase, group in groupby(frames)]
+    # Cue processing and recording can start on different wall-clock frames.
+    # Count actual encoded frames in each phase without duplicating dropped frames.
+    groups = iter(sequence)
+    for name, _ in expected:
+        count = next((count for phase, count in groups if phase == name and count >= 3), None)
+        assert count is not None, f"Missing sustained {name} in {recording}: {sequence}"
+        print(f"PASS recorded {name}: {count} consecutive frames", flush=True)
 
 
 def verify(binary, directory, nested_only=False, collect_hang=False):
@@ -140,23 +172,7 @@ def verify_scene_effects(binary, directory, env, collect_hang):
             if status:
                 raise subprocess.CalledProcessError(status, command)
     recording = directory / "chroma-program-00000.mkv"
-    green_key = frame(recording, 1.4)
-    yellow = sample(green_key, 60, 80)
-    blue = sample(green_key, 260, 80)
-    red = sample(green_key, 160, 80)
-    assert min(yellow[:2]) > 180 and yellow[2] < 32, yellow
-    assert blue[2] > 180 and max(blue[:2]) < 32, blue
-    assert red[0] > 180 and max(red[1:]) < 32, red
-    blue_key = frame(recording, 3.7)
-    green = sample(blue_key, 60, 80)
-    yellow = sample(blue_key, 260, 80)
-    assert green[1] > 180 and max(green[0], green[2]) < 32, green
-    assert min(yellow[:2]) > 180 and yellow[2] < 32, yellow
-    disabled = frame(recording, 5.7)
-    green = sample(disabled, 60, 80)
-    blue = sample(disabled, 260, 80)
-    assert green[1] > 180 and max(green[0], green[2]) < 32, green
-    assert blue[2] > 180 and max(blue[:2]) < 32, blue
+    verify_chroma_phases(recording)
     saved = json.loads(chroma_project.read_text())
     assert saved["schemaVersion"] == 6 and saved["scenes"][0]["chroma"][2] == {
         "mode": 1, "angle": 28, "noiseRadius": 4, "darkSensitivity": 96, "lightSensitivity": 104
