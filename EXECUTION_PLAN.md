@@ -30,10 +30,12 @@ The source library can hold 1,000 entries with up to 16 loaded. The source count
 | **M2 — Composition and audio** | M1 | Overlays, nested scenes, effects, transitions, buses, DSP and mix-minus | AT-003/004 and two-hour Base profile; shared-source audio without duplication and identifiable return exclusions |
 | **M3 — Transport and recording** | M2 and G3 | NDI/SRT/RTSP, multiple destinations, auxiliary/fullscreen outputs, second recorder and ISO | AT-005/006/009; eight-hour Production profile, route isolation, frame/tail losses, recovery and synchronization |
 | **M4 — Guests** | M2, NDI reception from M3, Zoom G4 | Documented Zoom/Teams/Meet ingest and returns | AT-007 with four real guests, reconnect, permissions, mute, screen sharing and mix-minus |
-| **M5 — Channel and control** | M1–M3; can advance while M4 is qualified | Rundown, schedules, fallback, macros, data, API, remote control, MIDI, PTZ and tally | AT-012/013/014 and 72-hour Channel profile, including restart, missing media, late events and recovery without replaying confirmed actions |
+| **M5 — Channel and control** | M1–M3; can advance while M4 is qualified | Rundown, schedules, fallback, macros, data, API, remote control, MIDI, PTZ and tally | AT-012/013/014 and analysis of the recorded eight-hour Channel rehearsal, including restart, missing media, late events and recovery without replaying confirmed actions |
 | **M6 — Installable product** | M1–M5 and release dependencies resolved | Advanced features, installers, operations documentation, migrations, licenses/SBOM and certification | AT-010/015, applicable profiles, UX §9.4, clean install/update/uninstall and product-owner approval |
 
 G3 transport faults, G4 Zoom, licensing and hardware availability can be investigated from M0. Record backend decisions in ADRs. Estimate milestones after dependencies and performance are measured, then reassess at each gate. Do not treat an external blocker as completion of committed scope.
+
+For the current release, the product owner replaced the 72-hour Channel gate with analysis of the operator-stopped rehearsal that ran for over eight hours. The eight-hour Production gate still applies. Record any finding that remains unverified in the release evidence.
 
 ## Delivery sequence
 
@@ -42,7 +44,7 @@ G3 transport faults, G4 Zoom, licensing and hardware availability can be investi
 3. **Composition and production audio.** Nested-scene cycle detection, transitions/stingers, key/color/scopes, overlay order/duration/transitions, clocks/tickers and JSON/CSV data; buses, source/channel matrix, PFL, A/V delay and processing. Verify shared-source audio, final frames, identifiable routes and sustained Base-profile synchronization.
 4. **Professional outputs and ISO.** Independent sessions/destinations, NDI/SRT input/output, RTSP input, Multiview/fullscreen/auxiliary outputs, simultaneous source-audio ISOs, common timeline and disk/encoder preflight. Test destination loss and storage failure while unaffected outputs continue; qualify Production load and begin GPU investigation alongside capture work.
 5. **Remote interviews.** Build on the audio matrix for mix-minus, participant identity and recovery. Investigate Zoom permissions on both OSes early. Integrate Teams through authorized NDI and Meet through capture/audio per the PRD. Rehearse four guests, shared screens, mute, loss/reconnect and participant-specific returns.
-6. **Channel and control.** Extend playlists into editable rundown events with preload, trims, schedules, priorities, fallback and persistent execution. Add dry-run, macros, authenticated API/panel, MIDI, PTZ and tally. Test a 72-hour channel with missing media, late events, restart and reconnect without duplicate confirmed actions.
+6. **Channel and control.** Extend playlists into editable rundown events with preload, trims, schedules, priorities, fallback and persistent execution. Add dry-run, macros, authenticated API/panel, MIDI, PTZ and tally. Analyze the recorded Channel rehearsal and verify missing media, late events, restart and reconnect without duplicate confirmed actions.
 7. **Advanced coverage and release.** Finish remaining in-scope adapters, virtual outputs, SDI/key-fill, plugins, legacy formats and operator tools. Audit all requirements and run final acceptance against the exact binaries to be distributed.
 
 ## Historical development increments
@@ -119,6 +121,6 @@ Test the same candidate binaries intended for distribution on clean systems with
 | Multicamera show | Prepare, cut/fade, mix audio/graphics, stream and record; camera/destination loss preserves healthy branches |
 | Remote interview | Assign sources, return audio without echo, show screen sharing and recover reconnecting guests through documented platform routes |
 | ISO-recorded event | Playable synchronized Program/ISOs, required outputs, and isolated recorder/destination failure |
-| Linear channel | Complete 72 hours with scheduling, overlays, missing-media fallback and resume without replaying confirmed actions |
+| Linear channel | Analyze the recorded eight-hour rehearsal. Verify scheduling, overlays, missing-media fallback and resume without replaying confirmed actions |
 
 General-release approval requires versioned installers; clean install/first launch/update with preserved projects/uninstall; documented devices/drivers/optional dependencies; audited P0/P1/P2 evidence on both platforms; applicable performance/recovery rehearsals; installation/operations/diagnostic guides; original examples; migration notes; changelog, manifest, SBOM, licenses and platform limits; and product-owner sign-off. Failures preventing broadcast, recovery, synchronization or playback of committed recordings require correction and another rehearsal.

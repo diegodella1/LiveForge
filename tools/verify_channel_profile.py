@@ -20,9 +20,9 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def report_channel_cadence(directory, manifest):
-    if manifest["state"] != "closed" or not manifest["segments"]:
-        raise ValueError("Channel cadence requires a finalized recording with closed segments.")
+def report_channel_cadence(directory, manifest, *, interrupted=False):
+    if not manifest["segments"] or (manifest["state"] != "closed" and not interrupted):
+        raise ValueError("Analyze an unfinished recording only after its capture has stopped.")
     fps = manifest["video"]["fps"]
     return {
         "program": channel_video_timing((directory / row["file"] for row in manifest["segments"]), fps),
@@ -166,14 +166,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, nargs="?")
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--seconds", type=int, default=72 * 3600)
+    parser.add_argument("--seconds", type=int, default=8 * 3600, help="Rehearsal duration in seconds (default: eight hours).")
     parser.add_argument("--cadence-only", action="store_true", help="Read an existing finalized Channel recording.")
+    parser.add_argument("--interrupted", action="store_true",
+                        help="Include readable packets from an interrupted recording after its capture has stopped.")
     args = parser.parse_args()
+    if args.interrupted and not args.cadence_only:
+        parser.error("--interrupted requires --cadence-only")
     if args.cadence_only:
         if args.binary is not None:
             parser.error("--cadence-only requires only the evidence directory")
         manifest = read_json(args.directory / "channel.timeline.json")
-        print(json.dumps(report_channel_cadence(args.directory, manifest), indent=2))
+        print(json.dumps(report_channel_cadence(args.directory, manifest, interrupted=args.interrupted), indent=2))
     else:
         if args.binary is None:
             parser.error("a LiveForge executable is required to record a Channel run")

@@ -441,7 +441,7 @@ python3 tools/verify_base_profile.py build/liveforge build/rehearsal-production 
 
 Both profiles require a working sandboxed browser and a loopback RTMP listener in FFmpeg. Production also requires SRT. Review the profile JSON for measured frame cadence, estimated missing frames and HTML motion. The report retains timestamps for up to ten of the largest frame gaps per output. The output folder holds segmented recordings, receiver captures, application logs and timeline manifests.
 
-For the Channel rehearsal, omit `--seconds` to run the 72-hour profile on the reference host. A one-minute preflight uses the same player, recorder and loopback receiver. The script interrupts its test instance after confirming a scheduled cue, checks the saved cursor on restart, and restarts the receiver while the recorder continues. The output directory holds the two received streams, recording segments, the rundown journal and `channel-report.json`.
+For a fresh Channel rehearsal, `--seconds` sets its duration and defaults to eight hours. A one-minute preflight uses the same player, recorder and loopback receiver. The script interrupts its test instance after confirming a scheduled cue, checks the saved cursor on restart, and restarts the receiver while the recorder continues. The output directory holds the two received streams, recording segments, the rundown journal and `channel-report.json`.
 
 ```sh
 python3 tools/verify_channel_profile.py build/liveforge build/rehearsal-channel --seconds 60
@@ -452,6 +452,8 @@ The Channel report includes packet cadence for the local recording and both RTMP
 ```sh
 python3 tools/verify_channel_profile.py --cadence-only build/rehearsal-channel
 ```
+
+If the operator stopped the rehearsal before the final segment was closed, wait for the recorder and receivers to exit, then add `--interrupted`. The cadence report includes the readable packets in the last segment and leaves the original files untouched.
 
 Windows package checks are documented in the [README](../README.md#verification). `--transport`, `--extended`, `--canvas-only`, `--stream-only` and `--desktop-only` select relevant scenarios. The last option accepts a local `--sample`, public `--web-url` and `--screen`. Browser audio/capture need an appropriate Windows desktop session. Stream fixtures need FFmpeg native RTMP listening; `--receiver-ffmpeg` selects a separate build if the media-analysis FFmpeg uses librtmp.
 
