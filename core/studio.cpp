@@ -1109,7 +1109,8 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
                     qInfo() << "Production flash format" << marker.stage << gst_video_format_to_string(format)
                             << GST_VIDEO_INFO_WIDTH(&marker.video) << GST_VIDEO_INFO_HEIGHT(&marker.video);
                 }
-                if (format != GST_VIDEO_FORMAT_I420 && format != GST_VIDEO_FORMAT_BGRA)
+                const bool planarLuma = format == GST_VIDEO_FORMAT_I420 || format == GST_VIDEO_FORMAT_A420;
+                if (!planarLuma && format != GST_VIDEO_FORMAT_BGRA)
                     return GST_PAD_PROBE_OK;
                 auto *buffer = GST_PAD_PROBE_INFO_BUFFER(probe);
                 GstVideoFrame frame;
@@ -1119,7 +1120,7 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
                 const int y = int(GST_VIDEO_FRAME_HEIGHT(&frame) * marker.position.y());
                 const auto *row = static_cast<const uchar *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0))
                     + y * GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
-                const int level = format == GST_VIDEO_FORMAT_I420 ? row[x]
+                const int level = planarLuma ? row[x]
                     : std::min({row[4 * x], row[4 * x + 1], row[4 * x + 2]});
                 gst_video_frame_unmap(&frame);
                 const int bright = level > 220;

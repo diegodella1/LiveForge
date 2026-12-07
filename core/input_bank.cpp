@@ -1,6 +1,7 @@
 #include "studio.h"
 #include <gst/base/gstaggregator.h>
 #include <gst/base/gstbasesrc.h>
+#include <gst/video/video.h>
 #include "media_caps.h"
 #include "video_delay.h"
 #include <QSet>
@@ -39,6 +40,41 @@ void closeDecoder(GstElement *&decoder)
     gst_element_set_state(decoder, GST_STATE_NULL);
     gst_object_unref(decoder);
     decoder = nullptr;
+}
+
+GstPadProbeReturn flattenPreviewAlpha(GstPad *pad, GstPadProbeInfo *probe, gpointer)
+{
+    auto *caps = gst_pad_get_current_caps(pad);
+    if (!caps)
+        return GST_PAD_PROBE_OK;
+    GstVideoInfo video;
+    const bool supported = gst_video_info_from_caps(&video, caps) && GST_VIDEO_INFO_FORMAT(&video) == GST_VIDEO_FORMAT_BGRA;
+    gst_caps_unref(caps);
+    if (!supported)
+        return GST_PAD_PROBE_OK;
+
+    auto *buffer = gst_buffer_make_writable(GST_PAD_PROBE_INFO_BUFFER(probe));
+    GST_PAD_PROBE_INFO_DATA(probe) = buffer;
+    GstVideoFrame frame;
+    if (!buffer || !gst_video_frame_map(&frame, &video, buffer, GST_MAP_READWRITE))
+        return GST_PAD_PROBE_DROP;
+
+    // Preview's I420 conversion removes alpha. Blend against black first, as Program does.
+    auto *row = static_cast<uchar *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
+    const int width = GST_VIDEO_FRAME_WIDTH(&frame);
+    const int stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
+    for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(&frame); ++y, row += stride) {
+        auto *pixel = row;
+        for (int x = 0; x < width; ++x, pixel += 4) {
+            const int alpha = pixel[3];
+            if (alpha == 255)
+                continue;
+            for (int channel = 0; channel < 3; ++channel)
+                pixel[channel] = uchar((pixel[channel] * alpha + 127) / 255);
+        }
+    }
+    gst_video_frame_unmap(&frame);
+    return GST_PAD_PROBE_OK;
 }
 
 #if defined(Q_OS_WIN)
@@ -541,6 +577,13 @@ bool Studio::attachMediaInput(MediaInput &input)
         return false;
     }
     input.bin = bin;
+    if (input.hasAlpha()) {
+        auto *gate = gst_bin_get_by_name(GST_BIN(bin), "preview_convert_gate");
+        auto *out = gst_element_get_static_pad(gate, "src");
+        gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_BUFFER, flattenPreviewAlpha, nullptr, nullptr);
+        gst_object_unref(out);
+        gst_object_unref(gate);
+    }
     auto *delay = gst_bin_get_by_name(GST_BIN(bin), "input_video_delay");
     g_object_set(delay, "delay-ms", input.videoDelayMs, nullptr);
     gst_object_unref(delay);

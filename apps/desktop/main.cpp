@@ -2388,22 +2388,36 @@ int main(int argc, char **argv)
             && waitFor([&] { return pixel(1640,800,QColor(127,0,0)); }, 5000), "resize a finished layer live")) return 40;
         if (!check(studio.editInputLayer(base, 0, {{"x",10},{"y",10},{"scale",50},{"left",20}})
             && waitFor(finishedLayer, 5000), "restore backdrop beneath finished overlay")) return 40;
-        QImage program;
-        QObject::connect(&studio,&Studio::monitorFrame,&studio,[&](bool pgm,const QImage &image) { if(pgm) program=image; });
-        studio.select(base); studio.take(false);
-        if (!check(waitFor([&] {
-            if (program.isNull())
+        QImage preview, program;
+        QObject::connect(&studio, &Studio::monitorFrame, &studio, [&](bool onAir, const QImage &image) {
+            (onAir ? program : preview) = image;
+        });
+        const auto monitorShowsFinish = [](const QImage &image) {
+            if (image.isNull())
                 return false;
-            const auto sampleProgram = [&](int x, int y) {
-                return program.pixelColor(x * program.width() / 1920, y * program.height() / 1080);
+            const auto sample = [&](int x, int y) {
+                return image.pixelColor(x * image.width() / 1920, y * image.height() / 1080);
             };
-            const auto corner = sampleProgram(1160, 656);
-            const auto edge = sampleProgram(1300, 660);
-            const auto interior = sampleProgram(1300, 800);
+            const auto corner = sample(1160, 656);
+            const auto edge = sample(1300, 660);
+            const auto interior = sample(1300, 800);
             return std::max({corner.red(), corner.green(), corner.blue()}) < 35
                 && edge.green() > 180 && edge.red() < 45 && edge.blue() < 45
                 && interior.blue() > 180 && interior.red() < 45;
-        }, 5000), "Program composite with mask and border")) return 40;
+        };
+        studio.select(base);
+        if (!check(waitFor([&] { return monitorShowsFinish(preview); }, 5000), "Preview composite with mask and border")) {
+            preview.save(dir.filePath("layer-finish-failure.png"));
+            return 40;
+        }
+        program = {};
+        studio.take(0);
+        if (!check(waitFor([&] { return studio.program() == base && monitorShowsFinish(program); }, 5000),
+                   "Program composite with mask and border")) {
+            program.save(dir.filePath("layer-finish-failure.png"));
+            qWarning() << "Program canvas capture" << program.size() << studio.program() << studio.notice();
+            return 40;
+        }
         if (!check(!studio.editInputLayer(child,-1,{{"source",base}}), "reject input cycle")) return 40;
         for (int i=2;i<=10;++i) if(!studio.editInputLayer(base,-1,{{"source",child},{"scale",10},{"x",i*5},{"y",0}})) return 40;
         if (!check(!studio.editInputLayer(base,-1,{{"source",child}}) && studio.inputCanvases().value(QString::number(base)).toList().size()==11, "ten layer limit")) return 40;
