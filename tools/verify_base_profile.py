@@ -17,7 +17,7 @@ import time
 from verify_av import run
 from verify_playlist import media_environment
 from verify_scene import frame, sample
-from verify_sync import flash_times, match_events, ordered_video_packet_metrics, video_packet_metrics
+from verify_sync import match_events, ordered_video_packet_metrics, video_packet_metrics
 
 
 PRODUCTION_SECONDS = 8 * 3600
@@ -187,7 +187,9 @@ def production_av_alignment(segments):
                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         luma = [(float(timestamp), float(level)) for timestamp, level in re.findall(
             r"pts_time:([\d.]+)\s*\n\s*lavfi\.signalstats\.YAVG=([\d.]+)", scan.stdout)]
-        flashes = flash_times([timestamp for timestamp, level in luma if level > 220])
+        # Count only a visible rising edge. A stalled white frame can persist across many packet timestamps.
+        flashes = [timestamp for (_, previous), (timestamp, current) in zip(luma, luma[1:])
+                   if previous <= 220 < current]
         beeps = [float(value) for value in re.findall(r"silence_end: ([\d.]+)", scan.stderr)]
         offsets, video_only, audio_only = match_events([time for time in flashes if 0.1 < time < duration - 0.1],
                                                        [time for time in beeps if 0.1 < time < duration - 0.1], 0.5)

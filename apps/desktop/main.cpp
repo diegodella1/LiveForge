@@ -1680,6 +1680,8 @@ int main(int argc, char **argv)
     parser.addOption(loadingSnapshot);
     const QCommandLineOption systemCheck("system-check", "Report installed media components without opening an output.");
     const QCommandLineOption smoke("smoke", "Record a test output for the given number of seconds.", "seconds");
+    const QCommandLineOption bankSyncRoute("bank-sync-route", "Record a media-bank sync probe through a direct input or a canvas.", "direct|canvas");
+    parser.addOption(bankSyncRoute);
     const QCommandLineOption baseProfile("base-profile", "Record and stream two videos and two HTML sources concurrently.", "seconds");
     parser.addOption(baseProfile);
     const QCommandLineOption productionProfile("production-profile", "Record and stream four videos and four HTML sources at 1080p60.", "seconds");
@@ -1919,6 +1921,17 @@ int main(int argc, char **argv)
         if (!valid || milliseconds < 0 || milliseconds > 500)
             return 2;
         studio.setProgramAudioDelay(milliseconds);
+    }
+    if (parser.isSet(bankSyncRoute)) {
+        const auto route = parser.value(bankSyncRoute);
+        const auto files = parser.values(bankFile);
+        bool valid = false;
+        const int seconds = parser.value(smoke).toInt(&valid);
+        if (!started || !valid || seconds < 9 || seconds > 7200 || files.size() != 1
+            || parser.value(recording).isEmpty() || (route != "direct" && route != "canvas"))
+            return 2;
+        return verifyBankSync(studio, files.first(), parser.value(recording), parser.value(iso), seconds,
+                              route == "canvas") ? 0 : 57;
     }
     if (parser.isSet(srtListenerTest))
         return probeSrtListener(studio, parser.value(srtListenerTest).toInt(), parser.value(recording), parser.value(bankFile)) ? 0 : 11;

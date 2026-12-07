@@ -52,6 +52,14 @@ def flash_times(frames):
     return [current for previous, current in zip([-10.0, *frames], frames) if current - previous > 0.25]
 
 
+def beep_times(source):
+    audio = log(source, "-vn", "-af", "silencedetect=n=-25dB:d=0.3")
+    events = re.findall(r"silence_(start|end): ([\d.]+)", audio)
+    # silencedetect also closes its final silent interval at EOF.
+    return [float(value) for (event, value), (next_event, _) in pairwise(events)
+            if event == "end" and next_event == "start"]
+
+
 def record_video_interval(intervals, discontinuities, before, after, gap_threshold_ms):
     duration = round((after - before) * 1000, 3)
     if duration < 0:
@@ -161,7 +169,8 @@ def ordered_video_packet_metrics(segments, fps):
     return timing
 
 
-def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0, fixture=None, fps=30):
+def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0,
+           fixture=None, fps=30, bank_route=None):
     directory.mkdir(parents=True, exist_ok=False)
     clip = fixture.resolve() if fixture else directory / "flash-beep.mp4"
     if fixture is None:
@@ -179,8 +188,9 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
     iso_options = ["--iso", str(directory / "clip-iso.mkv"), "--iso-throughout"] if compare_iso else []
     delay_options = ["--program-audio-delay", str(audio_delay_ms)] if audio_delay_ms else []
     rate_options = ["--video-rate", str(fps)] if fps != 30 else []
+    source_options = ["--bank-file", str(clip), "--bank-sync-route", bank_route] if bank_route else ["--clip", str(clip)]
     run(str(binary.resolve()), *rate_options, "--smoke", str(seconds), "--record", str(directory / "sync.mkv"),
-        "--clip", str(clip), *iso_options, *delay_options, env=env, timeout=seconds + 25)
+        *source_options, *iso_options, *delay_options, env=env, timeout=seconds + 35)
     if rate_options:
         for stem in ("sync", "clip-iso") if compare_iso else ("sync",):
             manifest = json.loads((directory / f"{stem}.timeline.json").read_text(encoding="utf-8"))
@@ -228,11 +238,7 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
                 concat.write(f"duration {starts[index + 1] - starts[index]:.6f}\n")
     source = ["-f", "concat", "-i", str(listing)]
     flashes = [event_origin + flash for flash in flash_times(white_frames(source))]
-    audio = log(source, "-vn", "-af", "silencedetect=n=-25dB:d=0.3")
-    audio_events = re.findall(r"silence_(start|end): ([\d.]+)", audio)
-    # silencedetect also closes its final silent interval at EOF.
-    beeps = [event_origin + float(value) for (event, value), (next_event, _) in zip(audio_events, audio_events[1:])
-             if event == "end" and next_event == "start"]
+    beeps = [event_origin + time for time in beep_times(source)]
     expected_delay = audio_delay_ms / 1000
     offsets, unmatched_flashes, unmatched_beeps = match_events(flashes, beeps, min(period / 2, 0.5), expected_delay)
     expected = 1 + int((seconds - first_pulse - 3) // period)
@@ -274,6 +280,12 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
         result["audio_pulses_visible_only_in_iso_seconds"] = [
             beep for beep in unmatched_beeps if any(abs(beep - flash - expected_delay) <= 0.5 for flash in iso_flashes)
         ]
+        if iso.get("audio") == "source":
+            iso_beeps = sorted(delay + time for segment in iso_segments for time in
+                               beep_times(["-copyts", "-i", str(segment)]))
+            offsets_iso, iso_flashes_only, iso_beeps_only = match_events(iso_flashes, iso_beeps, 0.5)
+            result.update(iso_beeps_on_program_clock_seconds=iso_beeps, iso_audio_minus_video_ms=offsets_iso,
+                          iso_unmatched_video_seconds=iso_flashes_only, iso_unmatched_audio_seconds=iso_beeps_only)
     report = directory / "sync-report.json"
     report.write_text(json.dumps(result, indent=2) + "\n")
 
@@ -315,6 +327,7 @@ if __name__ == "__main__":
     parser.add_argument("--compare-iso", action="store_true",
                         help="Record the input in parallel to locate flashes missing from Program.")
     parser.add_argument("--fixture", type=Path, help="Reuse a generated clip with the same duration and pulse settings.")
+    parser.add_argument("--bank-route", choices=("direct", "canvas"), help="Measure a media-bank input with or without an input canvas.")
     parser.add_argument("--analyze-only", action="store_true", help="Analyze recordings already saved in the directory.")
     args = parser.parse_args()
     if not 9 <= args.seconds <= 7200 or args.period < 2:
@@ -332,5 +345,5 @@ if __name__ == "__main__":
         if args.binary is None:
             parser.error("a LiveForge binary is required to record a session")
         offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse,
-                         args.compare_iso, args.program_audio_delay, args.fixture, args.video_rate)
+                         args.compare_iso, args.program_audio_delay, args.fixture, args.video_rate, args.bank_route)
     raise SystemExit(max(abs(offset - args.program_audio_delay) for offset in offsets) > args.tolerance_ms)

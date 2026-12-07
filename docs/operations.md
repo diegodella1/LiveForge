@@ -451,6 +451,8 @@ These checks require FFmpeg and fresh output directories. Network tests use loca
 
 For sustained sync, use `--seconds 1800 --period 30`; `--first-pulse` places pulses near segment boundaries and `--compare-iso` adds a source reference. Inspect offsets/unmatched events in `sync-report.json`.
 
+To compare a media-bank file routed directly to Program with the same file routed through an input canvas, run `verify_sync.py` once with `--bank-route direct` and once with `--bank-route canvas`. Use `--compare-iso` to record the file's isolated audio and video and compare their alignment with Program.
+
 Use separate output directories for each sustained profile. The second command uses a one-minute Production startup check. To run its full eight-hour workload on a reference host, omit `--seconds`.
 
 ```sh

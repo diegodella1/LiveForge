@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, audio-delay, base, outputs, production, production-av, production-threads, production-program-workers, production-aac, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, base, outputs, production, production-av, production-threads, production-program-workers, production-aac, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -72,6 +72,24 @@ jobs:
             --seconds 22 --period 7 --first-pulse 4 --fixture build/audio-delay/baseline/flash-beep.mp4 \
             --program-audio-delay 120 --video-rate "$VIDEO_RATE" 2>&1 | tee build/audio-delay-delayed.log || failed=1
           exit "$failed"
+      - name: Compare media-bank input with and without canvas composition
+        if: ${{ inputs.workload == 'bank-sync' }}
+        run: |
+          set -o pipefail
+          failed=0
+          for route in direct canvas; do
+            python3 -u tools/verify_sync.py build/liveforge "build/bank-sync-$route" \
+              --seconds 17 --period 5 --video-rate 60 --compare-iso --bank-route "$route" \
+              2>&1 | tee "build/bank-sync-$route.log" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'bank-sync' }}
+        with:
+          name: media-bank-sync
+          path: |
+            build/bank-sync-*.log
+            build/bank-sync-*/*.json
       - name: Select the sandboxed browser for HTML workloads
         if: ${{ inputs.workload == 'base' || startsWith(inputs.workload, 'production') }}
         run: |

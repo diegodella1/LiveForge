@@ -402,6 +402,50 @@ bool verifyPdfInput(Studio &studio, const QString &directory)
     return true;
 }
 
+bool verifyBankSync(Studio &studio, const QString &file, const QString &recording, const QString &iso,
+                    int seconds, bool useCanvas)
+{
+    const auto local = [](const QString &path) { return QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath()); };
+    const int media = studio.addMediaInput(local(file));
+    if (media < 0)
+        return false;
+    int target = media;
+    if (useCanvas) {
+        target = 0;
+        const QVariantList layers{QVariantMap{{"source", target}, {"opacity", 0.0}},
+                                  QVariantMap{{"source", media}}};
+        if (!studio.setInputCanvasLayers(target, layers))
+            return false;
+    }
+    studio.select(target);
+    if (studio.preview() != target)
+        return false;
+    studio.recordTo(local(recording));
+    if (!wait([&] { return studio.recordState() == "Recording"; }, 8500))
+        return false;
+    studio.take(0);
+    if (studio.program() != target)
+        return false;
+    if (!iso.isEmpty()) {
+        const auto isoFile = local(iso);
+        if (!wait([&] {
+                // Taking a media input can restart its decoder. ISO needs its first decoded picture.
+                studio.recordIsoTo(isoFile, media, true);
+                return studio.isoState() == "Starting" || studio.isoState() == "Recording";
+            }, 2500)) {
+            qWarning().noquote() << "Bank sync ISO did not start:" << studio.notice();
+            return false;
+        }
+    }
+    hold(seconds * 1000);
+    const bool complete = studio.recordState() == "Recording" && (iso.isEmpty() || studio.isoState() == "Recording");
+    studio.stopRecording();
+    if (!iso.isEmpty())
+        studio.stopIso(media);
+    return wait([&] { return studio.recordState() == "Idle" && (iso.isEmpty() || studio.isoState() == "Idle"); }, 15000)
+        && complete;
+}
+
 bool verifyBaseProfile(Studio &studio, const QStringList &videos, const QStringList &pages,
                        const QString &recording, const QUrl &receiver, int seconds)
 {
