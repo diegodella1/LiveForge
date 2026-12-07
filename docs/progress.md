@@ -10,7 +10,7 @@ Conditional automation scripts passed in Ubuntu and Windows installations built 
 
 The validation source exposes Program as a 720p30 PipeWire camera on Linux and routes stereo Program audio to a PipeWire loopback microphone. An isolated session verified the Program image, audio on both channels and camera removal. The package built from the microphone fix in `2ce2845` passed clean installation, recording, guest routing, upgrade and uninstall in a local Ubuntu 24.04 container. Windows installer and meeting-app acceptance for that revision remain open. [Virtual device controls](operations.md#scenes-multiview-and-graphics)
 
-The remote panel can send Program and Preview tally to a selected MIDI output and import or export controller profiles. The software test covers held controls, reconnect feedback and profile validation. Physical controller acceptance remains open. [MIDI controls](operations.md#remote-control)
+The remote panel can send Program and Preview tally to a selected MIDI output and import or export controller profiles. The software test covers held controls, reconnect feedback and profile validation. The package from `e564ce2` also passed the local Ubuntu 24.04 install, recording, upgrade and uninstall checks. Physical controller acceptance and Windows package validation remain open. [MIDI controls](operations.md#remote-control)
 
 The M6 plan uses the analyzed 8 h 40 min Channel recording and a one-minute Production rehearsal with eight sources and five simultaneous outputs. Production still needs to meet the minimum measured rate of 59.5 fps and the A/V limit of ±40 ms. Windows 11 desktop, physical devices, real-provider calls and the LiveForge license decision remain open. [Continuation plan](plan-continuidad-m6.md)
 
