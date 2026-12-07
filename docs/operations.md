@@ -77,9 +77,10 @@ Click **⛶** on a visual card to open its independent full-resolution viewer. *
 - Choose another loaded visual source and click **Add layer** to overlay it. Each input supports up to ten overlay layers in addition to its base.
 - Select a layer, drag its outline to move it, or drag the bottom-right corner to scale it. Numeric controls set X/Y position, scale, opacity and cropping on each edge.
 - Cropping removes edges while preserving content scale/position; it does not stretch the cropped image back to the original frame.
-- Larger layer numbers appear above smaller ones. **Layer visible**, **Remove layer** and **Reset selected transform** control the selected layer.
+- **Corner radius** masks the corners. **Border width** draws a border inside the layer, using **Border color**. Both dimensions are percentages of the shorter cropped edge.
+- Larger layer numbers appear above smaller ones. **Layer visible**, **Remove layer** and **Reset layer** control the selected layer.
 
-Input-level changes apply live to Preview, Program and outputs using that input. They are saved in the project. Cycles between inputs and scenes are rejected. Referenced sources cannot be deleted until references are removed. Audio from visible sources follows mixer and **Follow video** rules.
+Input-level changes apply live to Preview, Program and outputs using that input. They are saved in the project. Input layers with a mask or border save as schema 18. Cycles between inputs and scenes are rejected. Referenced sources cannot be deleted until references are removed. Audio from visible sources follows mixer and **Follow video** rules.
 
 **Zoom and framing…** in a visual source's menu provides the separate 100–400% zoom and horizontal/vertical framing controls. These apply throughout that source's uses and persist in the project; **Reset** restores the original framing.
 

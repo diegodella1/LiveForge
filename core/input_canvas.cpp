@@ -1,4 +1,5 @@
 #include "studio.h"
+#include "canvas_finish.h"
 #include "media_caps.h"
 #include <QSet>
 #include <QJsonDocument>
@@ -12,7 +13,8 @@ namespace {
 QByteArray name(const char *prefix, int slot) { return QByteArray(prefix) + QByteArray::number(slot); }
 QVariantMap defaults(int source) {
     return {{"source", source}, {"x", 0.0}, {"y", 0.0}, {"scale", 100.0}, {"opacity", 100.0},
-            {"left", 0.0}, {"right", 0.0}, {"top", 0.0}, {"bottom", 0.0}, {"visible", true}};
+            {"left", 0.0}, {"right", 0.0}, {"top", 0.0}, {"bottom", 0.0}, {"visible", true},
+            {"cornerRadius", 0.0}, {"borderWidth", 0.0}, {"borderColor", "#ffffff"}};
 }
 GstElement *find(GstElement *owner, const QByteArray &key) {
     return owner ? gst_bin_get_by_name(GST_BIN(owner), key.constData()) : nullptr;
@@ -67,7 +69,8 @@ bool Studio::validInputGraph(const SceneEntries &scenes, const QVariantMap &canv
             }
             if (layer.value("scale", 100).toDouble() < 1 || layer.value("opacity", 100).toDouble() > 100
                 || layer.value("left").toDouble() + layer.value("right").toDouble() > 95
-                || layer.value("top").toDouble() + layer.value("bottom").toDouble() > 95) return false;
+                || layer.value("top").toDouble() + layer.value("bottom").toDouble() > 95
+                || !CanvasFinish::fromLayer(layer).valid()) return false;
         }
     }
     return true;
@@ -92,8 +95,9 @@ bool Studio::editInputLayer(int slot, int index, const QVariantMap &changes) {
     }
     if (index < 0 || index >= layers.size()) return false;
     auto layer = layers[index].toMap();
+    const auto supported = defaults(slot);
     for (auto it = changes.cbegin(); it != changes.cend(); ++it)
-        if (layer.contains(it.key())) layer.insert(it.key(), it.value());
+        if (supported.contains(it.key())) layer.insert(it.key(), it.value());
     const int source = index == 0 ? slot : layer.value("source", -1).toInt();
     if (!sceneSourceAvailable(source) || (mediaInput(source) && mediaInput(source)->audioOnly)) {
         report(tr("Choose a loaded visual input for this layer.")); return false;
@@ -263,6 +267,7 @@ void Studio::applyInputCanvas(int slot) {
         auto *crop = find(canvas, name("crop_", i));
         g_object_set(crop, "left", int(std::lround(l * cropX)), "right", int(std::lround(r * cropX)),
             "top", int(std::lround(t * cropY)), "bottom", int(std::lround(b * cropY)), nullptr);
+        CanvasFinish::fromLayer(v).apply(crop);
         gst_object_unref(crop);
         auto *pad = gst_element_get_static_pad(mixer, name("sink_", i).constData());
         g_object_set(pad, "xpos", int(std::lround(v.value("x").toDouble() * 19.2 + l * scale)),

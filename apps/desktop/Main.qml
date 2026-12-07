@@ -4746,7 +4746,7 @@ ApplicationWindow {
             Rectangle {
                 id: canvasStage
                 Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: Math.min(inputCanvasPanel.width - 24, Math.max(300, inputCanvasPanel.height - (inputCanvasPanel.editing ? 310 : 90)) * 16 / 9)
+                Layout.preferredWidth: Math.min(inputCanvasPanel.width - 24, Math.max(300, inputCanvasPanel.height - (inputCanvasPanel.editing ? 380 : 90)) * 16 / 9)
                 Layout.preferredHeight: width * 9 / 16
                 color: "#080b0a"; clip: true
                 VideoMonitor { id: canvasPicture; thumbnail: true; anchors.fill: parent }
@@ -4797,7 +4797,7 @@ ApplicationWindow {
             GridLayout {
                 visible: inputCanvasPanel.editing; columns: inputCanvasPanel.width < 1020 ? 2 : 4; columnSpacing: 12
                 Repeater {
-                    model: [{key:"x",label:"X (%)",min:-2000,max:4000}, {key:"y",label:"Y (%)",min:-2000,max:4000}, {key:"scale",label:"Scale (%)",min:10,max:4000}, {key:"opacity",label:"Opacity (%)",min:0,max:1000}, {key:"left",label:"Crop left (%)",min:0,max:950}, {key:"right",label:"Crop right (%)",min:0,max:950}, {key:"top",label:"Crop top (%)",min:0,max:950}, {key:"bottom",label:"Crop bottom (%)",min:0,max:950}]
+                    model: [{key:"x",label:"X (%)",min:-2000,max:4000}, {key:"y",label:"Y (%)",min:-2000,max:4000}, {key:"scale",label:"Scale (%)",min:10,max:4000}, {key:"opacity",label:"Opacity (%)",min:0,max:1000}, {key:"left",label:"Crop left (%)",min:0,max:950}, {key:"right",label:"Crop right (%)",min:0,max:950}, {key:"top",label:"Crop top (%)",min:0,max:950}, {key:"bottom",label:"Crop bottom (%)",min:0,max:950}, {key:"cornerRadius",label:"Corner radius (%)",min:0,max:500}, {key:"borderWidth",label:"Border width (%)",min:0,max:200}]
                     delegate: RowLayout {
                         required property var modelData
                         Label { text: modelData.label; Layout.preferredWidth: 112; color: window.dim }
@@ -4815,8 +4815,16 @@ ApplicationWindow {
             }
             RowLayout {
                 visible: inputCanvasPanel.editing
+                Label { text: "Border color"; color: window.dim }
+                EditorField {
+                    Layout.preferredWidth: 104
+                    text: inputCanvasPanel.selected.borderColor || "#ffffff"
+                    validator: RegularExpressionValidator { regularExpression: /^#[0-9a-fA-F]{6}$/ }
+                    Accessible.name: "Border color in hex"
+                    onEditingFinished: if (acceptableInput) inputCanvasPanel.change("borderColor", text)
+                }
                 CheckBox { text: "Layer visible"; checked: inputCanvasPanel.selected.visible !== false; onToggled: inputCanvasPanel.change("visible", checked) }
-                ActionButton { text: "Reset selected transform"; onClicked: studio.editInputLayer(inputCanvasPanel.slot, inputCanvasPanel.selectedLayer, {x:0,y:0,scale:100,opacity:100,left:0,right:0,top:0,bottom:0,visible:true}) }
+                ActionButton { text: "Reset layer"; onClicked: studio.editInputLayer(inputCanvasPanel.slot, inputCanvasPanel.selectedLayer, {x:0,y:0,scale:100,opacity:100,left:0,right:0,top:0,bottom:0,visible:true,cornerRadius:0,borderWidth:0,borderColor:"#ffffff"}) }
                 Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Drag the outlined layer to move it; drag its corner to scale. Larger layer numbers appear on top. Changes apply live."; color: window.dim; font.pixelSize: 11 }
             }
         }

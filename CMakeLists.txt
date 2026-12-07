@@ -12,7 +12,7 @@ pkg_check_modules(EBUR128 REQUIRED IMPORTED_TARGET libebur128>=1.2.6)
 
 qt_add_executable(liveforge apps/desktop/main.cpp core/studio.cpp core/studio.h core/input_bank.cpp core/input_transport.cpp core/input_canvas.cpp core/browser_renderer.cpp core/browser_renderer.h core/program_relay.cpp core/program_relay.h)
 target_sources(liveforge PRIVATE apps/desktop/keyboard_bindings.cpp apps/desktop/keyboard_bindings.h
-    core/portable_project.cpp core/video_delay.cpp core/omt_receiver.cpp core/omt_receiver.h
+    core/portable_project.cpp core/video_delay.cpp core/omt_receiver.cpp core/omt_receiver.h core/canvas_finish.cpp
     apps/desktop/production_checks.cpp core/loudness_meter.cpp core/stinger.cpp core/stinger_control.cpp core/cube_lut.cpp core/scene_lut.cpp core/audio_processor.cpp core/audio_processing.cpp core/overlays.cpp core/guest_return.cpp core/rundown.cpp core/rundown_control.cpp
     apps/desktop/remote_control.cpp apps/desktop/remote_control.h)
 qt_add_resources(liveforge interface PREFIX "/" FILES apps/desktop/Main.qml workers/browser/render.py

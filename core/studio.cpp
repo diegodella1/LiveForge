@@ -1,4 +1,5 @@
 #include "studio.h"
+#include "canvas_finish.h"
 #include "media_caps.h"
 #include "portable_project.h"
 #include "video_delay.h"
@@ -77,6 +78,7 @@ constexpr int auxiliaryRoutesProjectVersion = 14;
 constexpr int busChannelMatrixProjectVersion = 15;
 constexpr int videoDelayProjectVersion = 16;
 constexpr int documentProjectVersion = 17;
+constexpr int canvasFinishProjectVersion = 18;
 constexpr int lumaKeyMode = 3;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
@@ -4738,6 +4740,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (customBusChannelMatrices) projectVersion = busChannelMatrixProjectVersion;
     if (inputDelayUsed) projectVersion = videoDelayProjectVersion;
     if (documentsUsed) projectVersion = documentProjectVersion;
+    if (CanvasFinish::anyEnabled(inputCanvases_)) projectVersion = canvasFinishProjectVersion;
     const bool storesRundown = projectVersion >= rundownProjectVersion;
     for (const auto &entry : playlist_) {
         const auto path = relative(entry.path);
@@ -4962,7 +4965,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= documentProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= canvasFinishProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -5023,7 +5026,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > documentProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > canvasFinishProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -5512,6 +5515,10 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         }
     }
     const auto restoredCanvases = project.value("inputCanvases").toObject().toVariantMap();
+    if (projectVersion < canvasFinishProjectVersion && CanvasFinish::anyEnabled(restoredCanvases)) {
+        report(tr("Input layer masks and borders require a newer project format."));
+        return false;
+    }
     const auto canvasSourceValid = [&](int slot) {
         if (slot >= 0 && slot < sceneSource) return true;
         const int scene = sceneIndex(slot);

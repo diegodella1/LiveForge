@@ -2077,10 +2077,27 @@ int main(int argc, char **argv)
         if (!check(studio.editInputLayer(base, 0, {{"opacity",100}})
             && waitFor([&] { return pixel(500,300,Qt::red) && pixel(1300,800,Qt::blue); }, 5000),
             "restore base and retain live overlay")) return 40;
+        const auto finishedLayer = [&] {
+            return pixel(1160,656,Qt::black) && pixel(1300,660,Qt::green) && pixel(1300,800,Qt::blue);
+        };
+        if (!check(studio.editInputLayer(base, 1, {{"cornerRadius",25},{"borderWidth",8},{"borderColor","#00ff00"}})
+            && waitFor(finishedLayer, 5000), "round mask and green border")) return 40;
         QImage program;
         QObject::connect(&studio,&Studio::monitorFrame,&studio,[&](bool pgm,const QImage &image) { if(pgm) program=image; });
         studio.select(base); studio.take(false);
-        if (!check(waitFor([&] { if(program.isNull()) return false; const auto c=program.pixelColor(program.width()*13/19,program.height()*8/10); return c.blue()>180 && c.red()<40; },5000), "Program composite")) return 40;
+        if (!check(waitFor([&] {
+            if (program.isNull())
+                return false;
+            const auto sampleProgram = [&](int x, int y) {
+                return program.pixelColor(x * program.width() / 1920, y * program.height() / 1080);
+            };
+            const auto corner = sampleProgram(1160, 656);
+            const auto edge = sampleProgram(1300, 660);
+            const auto interior = sampleProgram(1300, 800);
+            return std::max({corner.red(), corner.green(), corner.blue()}) < 35
+                && edge.green() > 180 && edge.red() < 45 && edge.blue() < 45
+                && interior.blue() > 180 && interior.red() < 45;
+        }, 5000), "Program composite with mask and border")) return 40;
         if (!check(!studio.editInputLayer(child,-1,{{"source",base}}), "reject input cycle")) return 40;
         for (int i=2;i<=10;++i) if(!studio.editInputLayer(base,-1,{{"source",child},{"scale",10},{"x",i*5},{"y",0}})) return 40;
         if (!check(!studio.editInputLayer(base,-1,{{"source",child}}) && studio.inputCanvases().value(QString::number(base)).toList().size()==11, "ten layer limit")) return 40;
@@ -2091,7 +2108,7 @@ int main(int argc, char **argv)
         studio.select(1); studio.take(false); studio.openProject(QUrl::fromLocalFile(dir.filePath("canvas.lfproject")));
         if (!check(studio.inputCanvases()==saved, "project round trip")) return 40;
         studio.watchInput(base);
-        if (!check(waitFor([&] { return pixel(1300,800,Qt::blue); },5000), "restored rendering")) return 40;
+        if (!check(waitFor(finishedLayer,5000), "restored mask and border rendering")) return 40;
         frame.save(dir.filePath("ten-layers.png"));
         studio.editInputLayer(base,1,{{"visible",false}});
         if (!check(waitFor([&] { return pixel(1300,800,Qt::black); },5000), "hide overlay")) return 40;
