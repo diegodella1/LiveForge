@@ -288,6 +288,7 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_av.py build/liveforge.exe --directory build/mezzanine-check --mezzanine
       - name: Measure the configured Program audio delay
+        id: program-audio-delay
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           failed=0
@@ -297,6 +298,20 @@ jobs:
             --seconds 22 --period 7 --first-pulse 4 --fixture build/audio-delay/baseline/flash-beep.mp4 \
             --program-audio-delay 120 || failed=1
           exit "$failed"
+      - name: Trace Clip and Program after an audio alignment failure
+        if: ${{ !cancelled() && steps.program-audio-delay.outcome == 'failure' }}
+        continue-on-error: true
+        env:
+          LIVEFORGE_TRACE_CLIP_AUDIO: '1'
+          QT_FORCE_STDERR_LOGGING: '1'
+          GST_DEBUG: interaudiosrc:5,interaudiosink:5,intervideosrc:5
+          GST_DEBUG_NO_COLOR: '1'
+          GST_DEBUG_FILE: build/audio-delay-trace-gst.log
+        run: |
+          set -o pipefail
+          python tools/verify_sync.py build/liveforge.exe build/audio-delay/trace \
+            --seconds 22 --period 7 --first-pulse 4 --fixture build/audio-delay/baseline/flash-beep.mp4 \
+            --compare-iso 2>&1 | tee build/audio-delay-trace.log
       - name: Verify 1080p60 Program recording and video counters
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_av.py build/liveforge.exe --directory build/program-av-60 --video-rate 60
@@ -441,6 +456,10 @@ jobs:
             build/program-av-60/session.timeline.json
             build/recording-segments/*.timeline.json
             build/audio-delay/*/sync-report.json
+            build/audio-delay/baseline/flash-beep.mp4
+            build/audio-delay/*/sync-*.mkv
+            build/audio-delay/trace/clip-iso-*.mkv
+            build/audio-delay-trace*.log
             build/mezzanine-check/*.timeline.json
             build/audio-delay/*/*.timeline.json
             build/hls-input-check/*.log
