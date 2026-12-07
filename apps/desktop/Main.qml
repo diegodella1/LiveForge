@@ -1957,6 +1957,10 @@ ApplicationWindow {
                     y: -height - 6
                     InputChoice { text: "Overlay channels…"; onTriggered: overlayDesk.open() }
                     InputChoice {
+                        text: "Moderate public comments…"
+                        onTriggered: { commentDesk.show(); commentDesk.requestActivate() }
+                    }
+                    InputChoice {
                         objectName: "liveforgeTelestratorAction"
                         text: "Telestrator…"
                         onTriggered: { telestratorDesk.show(); telestratorDesk.requestActivate() }
@@ -4714,6 +4718,84 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim
                 text: "Audio plays independently of Preview / Program. Use its mixer channel to adjust or mute it."
+            }
+        }
+    }
+
+    ToolPanel {
+        id: commentDesk
+        objectName: "liveforgePublicComments"
+        title: "Public comments"
+        width: 600; height: 390
+        minimumWidth: 440; minimumHeight: 290
+        readonly property var selected: studio.publicComments[commentList.currentIndex] || null
+
+        panelContent: ColumnLayout {
+            spacing: 8
+            Label {
+                visible: commentList.count === 0
+                text: "No comments are waiting for review."
+                color: window.dim
+            }
+            ListView {
+                id: commentList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: studio.publicComments
+                delegate: ItemDelegate {
+                    id: entry
+                    required property int index
+                    required property var modelData
+                    width: ListView.view.width
+                    highlighted: ListView.isCurrentItem
+                    Accessible.name: modelData.author + ": " + modelData.text
+                    onClicked: commentList.currentIndex = index
+                    contentItem: Column {
+                        spacing: 3
+                        Label {
+                            width: parent.width
+                            text: entry.modelData.author + " · " + entry.modelData.provider
+                            textFormat: Text.PlainText
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            width: parent.width
+                            text: entry.modelData.text
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Label { text: "Overlay channel" }
+                SpinBox {
+                    id: commentOverlay
+                    from: 1; to: studio.overlayChannels.length
+                    Accessible.name: "Overlay channel"
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: "Remove"
+                    enabled: !!commentDesk.selected
+                    onClicked: studio.removePublicComment(commentDesk.selected.key)
+                }
+                ActionButton {
+                    text: "Approve for preview"
+                    accent: true
+                    enabled: !!commentDesk.selected
+                    onClicked: {
+                        const slot = commentOverlay.value - 1
+                        if (studio.approvePublicComment(commentDesk.selected.key, slot)) {
+                            commentDesk.close()
+                            overlayDesk.slot = slot
+                            overlayDesk.open()
+                            studio.previewOverlay(slot)
+                        }
+                    }
+                }
             }
         }
     }

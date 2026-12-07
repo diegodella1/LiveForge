@@ -102,8 +102,8 @@ bool verifyRemoteControls(Studio &studio)
     client.setProxy(QNetworkProxy::NoProxy);
     const QUrl base(service.addresses().front());
     const auto request = [&](const QByteArray &body, bool authorized, int expected,
-                             const char *field = nullptr, const QJsonValue &value = {}) {
-        QNetworkRequest message(base.resolved(QUrl(body.isEmpty() ? "v1/state" : "v1/action")));
+                             const char *field = nullptr, const QJsonValue &value = {}, const char *path = nullptr) {
+        QNetworkRequest message(base.resolved(QUrl(path ? path : body.isEmpty() ? "v1/state" : "v1/action")));
         message.setTransferTimeout(3000);
         message.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
         if (authorized)
@@ -173,6 +173,44 @@ bool verifyRemoteControls(Studio &studio)
         return false;
     studio.setTelestratorLive(false);
     qInfo("PASS authenticated controls and operator lock, including remote drawing, erasing and clearing in Program");
+    const auto comment = [&](const QByteArray &body, bool authorized, int expected) {
+        return request(body, authorized, expected, nullptr, {}, "v1/comments");
+    };
+    const QByteArray incoming = R"({"provider":"Test feed","id":"1","author":"Viewer","text":"Hello from the show."})";
+    if (!comment(incoming, false, 401) || !comment(incoming, true, 202) || !comment(incoming, true, 202)
+        || studio.publicComments().size() != 1 || !comment(R"({"provider":"Test feed","id":"invalid"})", true, 409))
+        return false;
+    const QByteArray discarded = R"({"provider":"Test feed","id":"2","author":"Another viewer","text":"Second message."})";
+    service.setProperty("locked", true);
+    if (!comment(discarded, true, 409))
+        return false;
+    service.setProperty("locked", false);
+    if (!comment(discarded, true, 202) || studio.publicComments().size() != 2)
+        return false;
+    const auto key = studio.publicComments().first().toMap().value("key").toString();
+    studio.removePublicComment(studio.publicComments().last().toMap().value("key").toString());
+    if (studio.publicComments().size() != 1 || studio.approvePublicComment(key, -1)
+        || !studio.approvePublicComment(key, 0) || !studio.publicComments().isEmpty())
+        return false;
+    const auto title = studio.overlayChannels().first().toMap();
+    if (title.value("headline").toString() != "Viewer" || title.value("detail").toString() != "Hello from the show."
+        || title.value("live").toBool() || title.value("pending").toBool())
+        return false;
+    const auto hasCommentOnProgram = [&] {
+        if (picture.isNull())
+            return false;
+        const auto accent = picture.pixelColor(105 * picture.width() / 1920, 900 * picture.height() / 1080);
+        return accent.green() > 100 && accent.blue() > 80;
+    };
+    if (hasCommentOnProgram())
+        return false;
+    studio.takeOverlayChannel(0);
+    if (!wait(hasCommentOnProgram, 5000))
+        return false;
+    studio.hideOverlayChannel(0);
+    if (!wait([&] { return !hasCommentOnProgram(); }, 5000))
+        return false;
+    qInfo("PASS authenticated public comments, deduplication, operator approval and overlay take");
     return true;
 }
 

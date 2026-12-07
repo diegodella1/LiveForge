@@ -313,6 +313,62 @@ bool Studio::prepareTitle(int slot, int layout, const QString &headline, const Q
     return true;
 }
 
+bool Studio::queuePublicComment(const QJsonObject &comment)
+{
+    const auto provider = comment.value("provider").toString().simplified();
+    const auto id = comment.value("id").toString().trimmed();
+    const auto author = comment.value("author").toString().simplified();
+    const auto text = comment.value("text").toString().simplified();
+    const auto hasControl = [](const QString &value) {
+        return std::any_of(value.cbegin(), value.cend(), [](QChar c) {
+            const auto type = c.category();
+            return type == QChar::Other_Control || (c.unicode() >= 0x202a && c.unicode() <= 0x202e)
+                || (c.unicode() >= 0x2066 && c.unicode() <= 0x2069);
+        });
+    };
+    if (provider.isEmpty() || provider.size() > 40 || hasControl(provider) || id.isEmpty() || id.size() > 128
+        || hasControl(id) || author.isEmpty() || author.size() > 80 || hasControl(author)
+        || text.isEmpty() || text.size() > 130 || hasControl(text))
+        return false;
+    const auto key = provider + QLatin1Char('\n') + id;
+    if (recentPublicCommentKeys_.contains(key) || std::any_of(publicComments_.cbegin(), publicComments_.cend(),
+        [&](const auto &entry) { return entry.toMap().value("key").toString() == key; }))
+        return true;
+    if (publicComments_.size() >= 64)
+        return false;
+    recentPublicCommentKeys_.append(key);
+    if (recentPublicCommentKeys_.size() > 256)
+        recentPublicCommentKeys_.removeFirst();
+    publicComments_.append(QVariantMap{{"key", key}, {"provider", provider}, {"author", author}, {"text", text}});
+    emit publicCommentsChanged();
+    return true;
+}
+
+bool Studio::approvePublicComment(const QString &key, int overlay)
+{
+    for (const auto &entry : std::as_const(publicComments_)) {
+        const auto comment = entry.toMap();
+        if (comment.value("key").toString() != key)
+            continue;
+        if (!prepareTitle(overlay, 0, comment.value("author").toString(), comment.value("text").toString()))
+            return false;
+        removePublicComment(key);
+        return true;
+    }
+    return false;
+}
+
+void Studio::removePublicComment(const QString &key)
+{
+    const auto comment = std::find_if(publicComments_.cbegin(), publicComments_.cend(), [&](const auto &entry) {
+        return entry.toMap().value("key").toString() == key;
+    });
+    if (comment == publicComments_.cend())
+        return;
+    publicComments_.removeAt(comment - publicComments_.cbegin());
+    emit publicCommentsChanged();
+}
+
 bool Studio::prepareOverlayInput(int slot, int source, int layout)
 {
     if (!overlaySlot(slot) || layout < 0 || layout > 2 || overlayInputChannel(source).isEmpty()) {

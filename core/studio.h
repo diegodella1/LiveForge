@@ -126,6 +126,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QString sourceState READ sourceState NOTIFY statusChanged)
     Q_PROPERTY(QString overlayState READ overlayState NOTIFY statusChanged)
     Q_PROPERTY(QVariantList overlayChannels READ overlayChannels NOTIFY overlayChannelsChanged)
+    Q_PROPERTY(QVariantList publicComments READ publicComments NOTIFY publicCommentsChanged)
     Q_PROPERTY(QVariantMap inputOverlayChannels READ inputOverlayChannels NOTIFY overlayChannelsChanged)
     Q_PROPERTY(bool telestratorLive READ telestratorLive NOTIFY telestratorLiveChanged)
     Q_PROPERTY(bool auxiliaryClip READ auxiliaryClip WRITE setAuxiliaryClip NOTIFY statusChanged)
@@ -367,6 +368,10 @@ public:
     Q_INVOKABLE void drawTelestratorStroke(QPointF from, QPointF to, qreal thickness, const QColor &color, bool erase);
     Q_INVOKABLE void clearTelestrator();
     Q_INVOKABLE bool prepareTitle(int slot, int layout, const QString &headline, const QString &detail);
+    QVariantList publicComments() const { return publicComments_; }
+    bool queuePublicComment(const QJsonObject &comment);
+    Q_INVOKABLE bool approvePublicComment(const QString &key, int overlay);
+    Q_INVOKABLE void removePublicComment(const QString &key);
     Q_INVOKABLE bool linkOverlayData(int slot, int layout, const QUrl &file);
     Q_INVOKABLE void unlinkOverlayData(int slot);
     Q_INVOKABLE void followOverlayDataOnAir(int slot, bool follow);
@@ -521,6 +526,7 @@ signals:
     void telestratorLiveChanged();
     void channelOverlayPreview(const QImage &frame);
     void overlayChannelsChanged();
+    void publicCommentsChanged();
     void programDisplayFrame(const QImage &frame);
     void previewDisplayFrame(const QImage &frame);
     void fatalError();
@@ -664,6 +670,8 @@ private:
     bool overlaySlot(int slot) const;
     QString overlayPreferenceKey(int source) const;
     QVariantMap overlayPreferences_;
+    QVariantList publicComments_;
+    QStringList recentPublicCommentKeys_;
     QString overlayInputChannel(int slot) const;
     bool overlayInputReady(int slot) const;
     bool overlayInputLive(int slot, bool includePreparing) const;

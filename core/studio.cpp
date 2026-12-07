@@ -5596,6 +5596,9 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     }
     setTelestratorLive(false);
     clearTelestrator();
+    publicComments_.clear();
+    recentPublicCommentKeys_.clear();
+    emit publicCommentsChanged();
     resetOverlayChannels({});
     if (stingerPlaying_) finishTake();
     clearStinger();

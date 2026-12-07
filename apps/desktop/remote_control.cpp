@@ -221,12 +221,20 @@ void RemoteControl::readRequest(QTcpSocket &socket, QByteArray &request)
     }
     if (first[0] == "GET" && path == "/v1/state") {
         respond("200 OK", "application/json", state());
-    } else if (first[0] == "POST" && path == "/v1/action") {
+    } else if (first[0] == "POST" && (path == "/v1/action" || path == "/v1/comments")) {
         if (headers.value("content-type").split(';').value(0).trimmed() != "application/json") {
             respond("415 Unsupported Media Type");
             return;
         }
-        if (!performAction(request.mid(end + 4, length))) {
+        const auto body = request.mid(end + 4, length);
+        if (path == "/v1/comments") {
+            if (!locked_ && studio_.queuePublicComment(QJsonDocument::fromJson(body).object()))
+                respond("202 Accepted");
+            else
+                respond("409 Conflict");
+            return;
+        }
+        if (!performAction(body)) {
             respond("409 Conflict", "application/json", state());
             return;
         }

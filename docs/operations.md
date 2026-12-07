@@ -206,6 +206,21 @@ Overlay takes do not change Preview or the underlying Program selection. On-air 
 
 **Data…** binds local JSON with `headline`/`detail`, or CSV with those columns and one data row. Incomplete rewrites/read failures retain the last valid value. **Update title on air** enables automatic changes to an already-live title. Bindings persist in projects.
 
+### Public comments
+
+Use an integration you control to receive public comments through the provider’s authorized API. The integration submits each comment to LiveForge’s existing authenticated remote service. Keep the access code with your integration. LiveForge uses the same code for other remote controls.
+
+```sh
+curl --fail-with-body --request POST "$LIVEFORGE_REMOTE_URL/v1/comments" \
+  --header "Authorization: Bearer $LIVEFORGE_REMOTE_CODE" \
+  --header 'Content-Type: application/json' \
+  --data '{"provider":"Event chat","id":"message-123","author":"Viewer","text":"Great show!"}'
+```
+
+Send one object per request and supply a stable message ID for that provider. The provider, ID, author and comment are limited to 40, 128, 80 and 130 characters respectively. The queue holds up to 64 comments. A successful submission or a duplicate recently received returns HTTP 202. Invalid entries, a full queue or locked remote controls return HTTP 409. Pending comments clear when another project opens.
+
+Open **Graphics → Moderate public comments…** to review the queue. Choose an overlay channel and **Approve for preview**, or use **Remove** to discard the selected entry. Check the preview in **Overlay channels** and select **Take** when it is ready to go on air. Use **Remove from air** on the overlay channel to clear the on-air comment.
+
 ### Telestrator
 
 Open **Graphics → Telestrator…** and select **Take drawing** to draw live over Program. Choose a stroke color and width, then click or drag in the picture. **Eraser** removes part of the drawing and **Clear drawing** removes all strokes. Hide the drawing or close the window to take it off air. Taking it again restores the strokes until they are cleared or a project is opened.
