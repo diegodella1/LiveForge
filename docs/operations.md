@@ -453,11 +453,11 @@ For sustained sync, use `--seconds 1800 --period 30`; `--first-pulse` places pul
 
 To compare a media-bank file routed directly to Program with the same file routed through an input canvas, run `verify_sync.py` once with `--bank-route direct` and once with `--bank-route canvas`. Use `--compare-iso` to record the file's isolated audio and video and compare their alignment with Program.
 
-Use separate output directories for each sustained profile. The Production command defaults to a one-minute check of the full workload. This release uses short Production rehearsals.
+Use separate output directories for each profile. Select `production` in the CI workflow for the one-minute release check of the full workload, including A/V synchronization.
 
 ```sh
 python3 tools/verify_base_profile.py build/liveforge build/rehearsal-base --seconds 7200
-python3 tools/verify_base_profile.py build/liveforge build/rehearsal-production --production --seconds 60
+python3 tools/verify_base_profile.py build/liveforge build/rehearsal-production --production --seconds 60 --measure-av
 ```
 
 Both profiles require a working sandboxed browser and a loopback RTMP listener in FFmpeg. Production also requires SRT. Review the profile JSON for measured frame cadence, estimated missing frames and HTML motion. The report retains timestamps for up to ten of the largest frame gaps per output. The output folder holds segmented recordings, receiver captures, application logs and timeline manifests.

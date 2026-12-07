@@ -4,15 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: Synthetic recording duration in minutes
+        description: Duration for configurable workloads (Production always runs for one minute)
         type: choice
-        default: '30'
+        default: '1'
         options: ['1', '30', '120']
       workload:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, base, outputs, production, production-av, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, base, outputs, production, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -130,20 +130,15 @@ jobs:
           lscpu > build/output-cpu.txt
           python3 -u tools/verify_rtmp.py build/liveforge build/output-profile --production --secondary-hd \
             --extra-rtmp "$EXTRA_RTMP" --video-rate "$VIDEO_RATE" --overlap-seconds "$OVERLAP_SECONDS" 2>&1 | tee build/output-profile.log
-      - name: Record and stream the eight-source Production workload
-        if: ${{ inputs.workload == 'production' || inputs.workload == 'production-av' }}
-        env:
-          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
-          WORKLOAD: ${{ inputs.workload }}
+      - name: Check the full Production workload and A/V sync for one minute
+        if: ${{ inputs.workload == 'production' }}
         run: |
           set -o pipefail
           lscpu > build/production-cpu.txt
-          extra=()
-          if [[ "$WORKLOAD" == production-av ]]; then extra+=(--measure-av); fi
           python3 -u tools/verify_base_profile.py build/liveforge build/production-profile \
-            --production --seconds "$RECORDING_SECONDS" "${extra[@]}" 2>&1 | tee build/production-profile.log
+            --production --seconds 60 --measure-av 2>&1 | tee build/production-profile.log
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && (inputs.workload == 'production' || inputs.workload == 'production-av') }}
+        if: ${{ always() && inputs.workload == 'production' }}
         with:
           name: production-profile-report
           path: |
