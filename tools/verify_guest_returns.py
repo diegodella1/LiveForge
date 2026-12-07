@@ -5,6 +5,7 @@ from array import array
 import json
 import os
 from pathlib import Path
+from statistics import median
 import subprocess
 
 from verify_av import run
@@ -18,7 +19,14 @@ def capture_levels(file, second):
     output = run("ffmpeg", "-v", "error", "-f", "s16le", "-ar", "48000", "-ac", "2",
                  "-ss", str(second), "-i", str(file), "-t", "0.2", "-ac", "1", "-f", "s16le", "-",
                  stdout=subprocess.PIPE).stdout
-    return tone_levels(output, FREQUENCIES)
+    assert len(output) == 9600 * 2, (file, second, len(output))
+    samples = array("h", output)
+    # Each tone has an integer number of cycles in 20 ms. A timing slip can
+    # invert the phase halfway through the capture and cancel the full-window
+    # measurement even though the tone is present on both sides of the slip.
+    slices = [tuple(amplitude for amplitude, _ in tone_spectrum(samples[start:start + 960], FREQUENCIES))
+              for start in range(0, len(samples), 960)]
+    return [max(whole, median(levels)) for whole, levels in zip(tone_levels(output, FREQUENCIES), zip(*slices))]
 
 
 def check_levels(values, audible):
