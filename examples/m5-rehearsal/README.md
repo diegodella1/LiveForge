@@ -1,6 +1,6 @@
 # LiveForge M5 test kit
 
-Use the `v0.36.0-m6.2` prerelease on Windows 11 or Ubuntu 24.04 (x64). Choose `LiveForge-0.36.0-windows-x64-setup.exe` for Windows or `liveforge_0.36.0_amd64.deb` for Ubuntu. The release includes `SHA256SUMS` for both installers. [Verified installers](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.2)
+Use the `v0.36.0-m6.3` prerelease on Windows 11 or Ubuntu 24.04 (x64). Choose `LiveForge-0.36.0-windows-x64-setup.exe` for Windows or `liveforge_0.36.0_amd64.deb` for Ubuntu. The release includes `SHA256SUMS` for both installers. [Verified installers](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.3)
 
 Extract the entire kit into a writable folder. Open `Channel-rehearsal.lfproject` from LiveForge’s **Project** menu. The schedule opens disarmed. The project includes two short clips, a green fallback slate and sample title data. The middle clip is intentionally missing. Keep the supplied files together and use a fresh extracted copy for each platform.
 

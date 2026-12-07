@@ -39,6 +39,10 @@ on:
         description: Measure the default Production workload with an A420 Program compositor
         type: boolean
         default: false
+      compare_windows_program_formats:
+        description: Compare BGRA and A420 in two one-minute Windows runs on the same runner
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: [.github/workflows/sustained-sync.yml, CMakeLists.txt]
@@ -471,23 +475,34 @@ jobs:
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
           LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
           LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '0' }}
+          LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS: ${{ inputs.compare_windows_program_formats && '1' || '0' }}
           LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
           LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
         run: |
           set -o pipefail
-          python -u tools/verify_base_profile.py build/liveforge.exe build/production-profile \
-            --production --seconds 60 --measure-av --mediamtx build/ingest-service/mediamtx.exe \
-            2>&1 | tee build/production-profile.log
+          formats=("$LIVEFORGE_TEST_PROGRAM_A420")
+          if [[ "$LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS" == '1' ]]; then
+            formats=(0 1)
+          fi
+          failed=0
+          for format in "${formats[@]}"; do
+            directory="build/production-profile-$format"
+            LIVEFORGE_TEST_PROGRAM_A420="$format" \
+              python -u tools/verify_base_profile.py build/liveforge.exe "$directory" \
+              --production --seconds 60 --measure-av --mediamtx build/ingest-service/mediamtx.exe \
+              2>&1 | tee "$directory.log" || failed=1
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.workload == 'production-windows' }}
         with:
           name: windows-production-profile-report
           path: |
-            build/production-profile.log
-            build/production-profile/*.json
-            build/production-profile/*.log
-            build/production-profile/*.dot
-            build/production-profile/*.png
+            build/production-profile-*.log
+            build/production-profile-*/*.json
+            build/production-profile-*/*.log
+            build/production-profile-*/*.dot
+            build/production-profile-*/*.png
       - name: Measure Program and ISO audio and video
         if: ${{ inputs.workload == 'audio-delay' }}
         env:
