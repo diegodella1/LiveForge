@@ -1128,6 +1128,14 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
     }
     const auto programPad = QByteArray("sink_") + QByteArray::number(canvasSlot);
     observedProgramCrop_ = QByteArray("mix_crop_") + QByteArray::number(canvasSlot);
+    if (auto *crop = element(pipeline_, observedProgramCrop_.constData())) {
+        if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF") == 1)
+            g_object_set(crop, "qos", FALSE, nullptr);
+        gboolean qos = FALSE;
+        g_object_get(crop, "qos", &qos, nullptr);
+        qInfo() << "Production crop QoS enabled" << (qos != FALSE);
+        gst_object_unref(crop);
+    }
     watch(pipeline_, observedProgramCrop_.constData(), "sink", "program-queue-output", composedMarker);
     watch(pipeline_, observedProgramCrop_.constData(), "src", "program-crop-output", composedMarker);
     watch(pipeline_, "mix", programPad.constData(), "program-input", composedMarker);
