@@ -32,7 +32,7 @@ plugins=(
     coreelements alpha app aiff audiobuffersplit audioconvert audiomixer audioparsers audioresample audiotestsrc
     autodetect avi compositor d3d11 deinterlace flv flac hls imagefreeze inter isomp4 jpeg level libav
     matroska mediafoundation mpg123 mpegpsdemux mpegtsdemux mpegtsmux multifile ogg opus opusparse playback png rawparse rtmp2 rtp
-    rtpmanager rtsp soup srt typefindfunctions udp videoconvertscale videocrop videofilter
+    rtpmanager rtsp soup srt typefindfunctions udp videobox videoconvertscale videocrop videofilter
     videoparsersbad videorate videotestsrc volume vorbis wasapi2 wavparse x264
 )
 mkdir -p "$stage/gstreamer-1.0" "$stage/gio-modules"

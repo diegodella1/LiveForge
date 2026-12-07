@@ -2082,6 +2082,12 @@ int main(int argc, char **argv)
         };
         if (!check(studio.editInputLayer(base, 1, {{"cornerRadius",25},{"borderWidth",8},{"borderColor","#00ff00"}})
             && waitFor(finishedLayer, 5000), "round mask and green border")) return 40;
+        if (!check(studio.editInputLayer(base, 0, {{"x",0},{"y",0},{"scale",100},{"left",0}})
+            && studio.editInputLayer(base, 1, {{"shadowOpacity",50},{"shadowX",8},{"shadowY",0}})
+            && waitFor([&] { return pixel(1640,800,QColor(127,0,0)) && pixel(1690,800,Qt::red)
+                                  && pixel(1300,800,Qt::blue); }, 5000), "shadow outside the unchanged source bounds")) return 40;
+        if (!check(studio.editInputLayer(base, 0, {{"x",10},{"y",10},{"scale",50},{"left",20}})
+            && waitFor(finishedLayer, 5000), "restore backdrop beneath finished overlay")) return 40;
         QImage program;
         QObject::connect(&studio,&Studio::monitorFrame,&studio,[&](bool pgm,const QImage &image) { if(pgm) program=image; });
         studio.select(base); studio.take(false);
