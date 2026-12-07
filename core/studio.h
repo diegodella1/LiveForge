@@ -795,6 +795,7 @@ private:
         bool audioOnly = false;
         QString audioDevice;
         QImage browserFrame;
+        bool browserFullVideoEnabled = true;
         bool web = false;
         bool network = false;
         QElapsedTimer networkTimer;
@@ -848,6 +849,7 @@ private:
     QVariantMap inputFraming_;
     QVariantMap inputCanvases_;
     QHash<int, QString> canvasStructures_;
+    QHash<int, QList<int>> canvasFullVideoSources_;
     struct InputCameraPose {
         double x = 0;
         double y = 0;
@@ -879,6 +881,8 @@ private:
     bool omitFullBrowserTransportForProductionTest_ = false;
     static bool useNativeBrowserCanvas();
     static bool useCompactBrowserCanvas();
+    bool browserNeedsFullVideo(const MediaInput &input) const;
+    void setBrowserFullVideo(MediaInput &input, bool enabled);
     CanvasFeed canvasFeed(int slot) const;
     bool ensureInputTap(int slot);
     void refreshInputCanvases();

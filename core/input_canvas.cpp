@@ -205,6 +205,8 @@ void Studio::resetInputCanvas(int slot) {
 bool Studio::ensureInputTap(int slot) {
     auto *owner = canvasOwner(slot);
     if (!owner) return false;
+    if (auto *input = mediaInput(slot); input && input->web)
+        setBrowserFullVideo(*input, true);
     if (auto *existing = find(owner, name("canvas_tap_", slot))) { gst_object_unref(existing); return true; }
     const auto teeName = mediaInput(slot) ? QByteArray("image") : sceneIndex(slot) >= 0
         ? name("scene_video_", sceneIndex(slot)) : name("s", slot);
@@ -226,6 +228,7 @@ bool Studio::ensureInputTap(int slot) {
 
 void Studio::disconnectInputCanvas(int slot) {
     canvasGeometry_.remove(slot);
+    canvasFullVideoSources_.remove(slot);
     auto *owner = canvasOwner(slot);
     auto *canvas = find(owner, name("canvas_mix_", slot));
     if (!canvas) return;
@@ -293,6 +296,7 @@ void Studio::applyInputCanvas(int slot) {
         layers.first().toMap().value("cameraZoom", 100).toDouble()});
     QString structure;
     QList<CanvasFeed> feeds;
+    QList<int> fullVideoSources;
     QStringList feedChannels;
     QList<QSize> feedSizes;
     QList<CanvasFinish> finishes;
@@ -316,8 +320,10 @@ void Studio::applyInputCanvas(int slot) {
             feed = CanvasFeed::Standard;
         else if (feed == CanvasFeed::Browser && compactBrowserFeed && fits(compactBrowserCanvasSize))
             feed = CanvasFeed::CompactBrowser;
-        if (overlay && feed == CanvasFeed::Standard)
+        if (overlay && feed == CanvasFeed::Standard) {
             ensureInputTap(source);
+            fullVideoSources.append(source);
+        }
         const auto *input = mediaInput(source);
         QSize size(1920, 1080);
         QString channel;
@@ -503,8 +509,10 @@ void Studio::applyInputCanvas(int slot) {
             report(tr("Could not connect the input compositor."));
         }
     }
-    if (!newCanvas || canvasStructures_.contains(slot))
+    if (!newCanvas || canvasStructures_.contains(slot)) {
         canvasGeometry_.insert(slot, geometry);
+        canvasFullVideoSources_.insert(slot, fullVideoSources);
+    }
     gst_object_unref(canvas);
 }
 

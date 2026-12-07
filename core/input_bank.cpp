@@ -921,10 +921,41 @@ void Studio::configureProductionTestTransports(bool omitFullFileTransport, bool 
     omitFullBrowserTransportForProductionTest_ = omitFullBrowserTransport;
 }
 
+bool Studio::browserNeedsFullVideo(const MediaInput &input) const
+{
+    const int slot = input.slot;
+    if (!input.receivedPicture.load(std::memory_order_acquire) || !canvasReferences(slot)
+        || slot == preview_ || slot == program_ || (transitioning() && slot == fadeTarget_)
+        || slot == inputViewerSlot_ || input.videoDelayMs || inputCanvases_.contains(QString::number(slot))
+        || thumbnailRequests_.contains(slot) || overlayReferences(slot) || overlayInputLive(slot, true))
+        return true;
+    if (std::any_of(scenes_.cbegin(), scenes_.cend(), [slot](const auto &scene) {
+        return !scene.id.isEmpty() && scene.references(slot);
+    }))
+        return true;
+    return std::any_of(canvasFullVideoSources_.cbegin(), canvasFullVideoSources_.cend(), [slot](const auto &sources) {
+        return sources.contains(slot);
+    });
+}
+
+void Studio::setBrowserFullVideo(MediaInput &input, bool enabled)
+{
+    if (!input.decoder || input.browserFullVideoEnabled == enabled)
+        return;
+    if (auto *gate = gst_bin_get_by_name(GST_BIN(input.decoder), "browser_full_video")) {
+        g_object_set(gate, "drop", !enabled, nullptr);
+        gst_object_unref(gate);
+        input.browserFullVideoEnabled = enabled;
+        if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_BROWSER_FULL_VIDEO"))
+            qInfo().noquote() << "Browser full-size video" << (enabled ? "enabled" : "idle") << "for input" << input.slot;
+    }
+}
+
 void Studio::openWebInput(MediaInput &input)
 {
     input.state = tr("Error");
     input.browserFrame = {};
+    input.browserFullVideoEnabled = true;
     if (!htmlAvailable()) {
         input.loadError = tr("Browser sources require Edge or Chrome/Chromium and the Python browser runtime.");
         if (input.bin)
@@ -936,6 +967,8 @@ void Studio::openWebInput(MediaInput &input)
         "! %1").arg(LiveForgeMedia::alphaVideoCaps(videoRate_, BrowserRenderer::frameSize.width(), BrowserRenderer::frameSize.height()));
     const bool nativeFeed = useNativeBrowserCanvas();
     const bool compactFeed = useCompactBrowserCanvas();
+    const bool fullVideoOnDemand = nativeFeed && !omitFullBrowserTransportForProductionTest_
+        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_ALWAYS_FULL_BROWSER_VIDEO") != 1;
     if (nativeFeed && (compactFeed || !omitFullBrowserTransportForProductionTest_)) {
         const auto branch = QStringLiteral(
             "browser_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream");
@@ -957,6 +990,8 @@ void Studio::openWebInput(MediaInput &input)
         graph += QStringLiteral(" ! intervideosink name=picture channel=%1 sync=false async=false")
             .arg(input.nativeBrowserCanvasChannel());
     } else {
+        if (fullVideoOnDemand)
+            graph += QStringLiteral(" ! valve name=browser_full_video drop-mode=forward-sticky-events");
         graph += QStringLiteral(" ! videoscale ! %1 ! intervideosink name=picture channel=%2 sync=false async=false")
             .arg(LiveForgeMedia::alphaVideoCaps(videoRate_), channel(input.channelToken, 'v'));
     }
@@ -1012,10 +1047,12 @@ void Studio::openWebInput(MediaInput &input)
             emit mediaInputsChanged();
         }
     });
-    connect(input.browser.get(), &BrowserRenderer::frameReady, this, [this, &input](const QImage &image) {
+    connect(input.browser.get(), &BrowserRenderer::frameReady, this, [this, &input, fullVideoOnDemand](const QImage &image) {
         input.browserFrame = image;
         if (!input.decoder)
             return;
+        if (fullVideoOnDemand)
+            setBrowserFullVideo(input, browserNeedsFullVideo(input));
         auto canvas = std::make_unique<QImage>(image);
         auto *buffer = gst_buffer_new_wrapped_full(GST_MEMORY_FLAG_READONLY,
             const_cast<uchar *>(canvas->constBits()), canvas->sizeInBytes(), 0, canvas->sizeInBytes(),
@@ -1616,6 +1653,7 @@ void Studio::removeMediaInput(int slot)
     mediaInputs_.erase(found);
     inputCanvases_.remove(QString::number(slot));
     canvasStructures_.remove(slot);
+    canvasFullVideoSources_.remove(slot);
     canvasGeometry_.remove(slot);
     inputCameraMoves_.remove(slot);
     emit inputCanvasesChanged();

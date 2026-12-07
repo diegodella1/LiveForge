@@ -2215,9 +2215,12 @@ int main(int argc, char **argv)
             if (!check(base >= 0 && browser >= 0
                 && waitFor([&] { return !studio.browserFrame(browser).isNull(); }, 12000), "browser inputs")) return 40;
             QImage program;
+            QImage preview;
             QObject::connect(&studio, &Studio::monitorFrame, &studio, [&](bool onAir, const QImage &image) {
                 if (onAir)
                     program = image;
+                else
+                    preview = image;
             });
             const auto hasPixels = [&](QColor expected, int sampleX = 96, int sampleY = 270) {
                 if (program.isNull())
@@ -2245,6 +2248,19 @@ int main(int argc, char **argv)
             if (!check(waitFor([&] { return hasPixels(Qt::blue); }, 6000), "browser source framing resets live")) return 40;
             if (!check(studio.editInputLayer(base, 1, {{"scale", 25}})
                 && waitFor([&] { return hasPixels(Qt::blue, 60, 135); }, 6000), "browser small layer and alpha")) return 40;
+            preview = {};
+            studio.select(browser);
+            bool redPulse = false;
+            bool greenPulse = false;
+            if (!check(waitFor([&] {
+                if (preview.isNull())
+                    return false;
+                const auto pixel = preview.pixelColor(preview.width() * 3 / 5, preview.height() / 2);
+                redPulse |= pixel.red() > 180 && pixel.green() < 45 && pixel.blue() < 45;
+                greenPulse |= pixel.green() > 180 && pixel.red() < 45 && pixel.blue() < 45;
+                return redPulse && greenPulse && hasPixels(Qt::blue, 60, 135);
+            }, 6000), "direct browser Preview updates alongside the small Program layer")) return 40;
+            studio.select(base);
             if (!check(studio.editInputLayer(base, 1, {{"scale", 50}})
                 && waitFor([&] { return hasPixels(Qt::blue); }, 6000), "browser layer restores its larger framing")) return 40;
             return 0;

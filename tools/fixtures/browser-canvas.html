@@ -9,5 +9,15 @@
         right: 80%;
         background: #00f;
     }
+    span {
+        position: absolute;
+        inset: 45% 33% 45% 55%;
+        animation: signal 1s step-end infinite;
+    }
+    @keyframes signal {
+        from { background: #f00; }
+        50% { background: #0f0; }
+    }
 </style>
 <div></div>
+<span></span>

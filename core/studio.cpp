@@ -1224,9 +1224,11 @@ void Studio::select(int index)
     if (index != preview_)
         endSceneEdit();
     if (index >= sourceCount && scene < 0) {
-        const auto *input = mediaInput(index);
+        auto *input = mediaInput(index);
         if (!input || !input->bin || input->audioOnly)
             return;
+        if (input->web)
+            setBrowserFullVideo(*input, true);
         const auto &link = input->links[1];
         g_object_set(link.target, "active-pad", link.pad, nullptr);
     } else {
