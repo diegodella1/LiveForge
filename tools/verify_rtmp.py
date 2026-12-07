@@ -293,7 +293,7 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
         verify_srt_listener(binary, directory, env, fps)
     if production:
         report_recorders(directory, secondary_hd, overlap_seconds, fps)
-        if env.get("LIVEFORGE_TEST_SHARED_AAC") == "1":
+        if env.get("LIVEFORGE_TEST_SHARED_AAC", "") in ("", "1"):
             backup_segment = min(directory.glob("backup-*.mkv"))
             verify_shared_aac(directory, [program_segments[0], backup_segment, *captures, srt_capture])
         streams = {f"rtmp-{index + 1}": video_packet_metrics([path], fps)

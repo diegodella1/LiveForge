@@ -140,13 +140,21 @@ jobs:
           lscpu > build/base-cpu.txt
           python3 -u tools/verify_base_profile.py build/liveforge build/base-profile \
             --seconds "$RECORDING_SECONDS" 2>&1 | tee build/base-profile.log
+      - name: Check browser canvas resizing, transparency and source framing
+        if: ${{ inputs.workload == 'production' }}
+        run: |
+          set -o pipefail
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            timeout 60s build/liveforge --input-canvas-test build/browser-canvas \
+            --browser-source "$PWD/tools/fixtures/browser-canvas.html" 2>&1 | tee build/browser-canvas.log
+          grep -Fx 'Canvas browser layers at 480x270: 1' build/browser-canvas.log
       - name: Run simultaneous Program and ISO recording with RTMP and SRT
         if: ${{ inputs.workload == 'outputs' || inputs.workload == 'outputs-shared-aac' }}
         env:
           OVERLAP_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
           VIDEO_RATE: ${{ inputs.video_rate || '30' }}
           EXTRA_RTMP: ${{ inputs.extra_rtmp || '1' }}
-          LIVEFORGE_TEST_SHARED_AAC: ${{ inputs.workload == 'outputs-shared-aac' && '1' || '0' }}
+          LIVEFORGE_TEST_SHARED_AAC: ${{ inputs.workload == 'outputs-shared-aac' && '1' || '' }}
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
         run: |
           set -o pipefail
@@ -170,6 +178,7 @@ jobs:
           path: |
             build/production-cpu.txt
             build/base-browser.log
+            build/browser-canvas.log
             build/production-profile.log
             build/production-profile/*.log
             build/production-profile/*.json
@@ -182,6 +191,7 @@ jobs:
         env:
           WORKLOAD: ${{ inputs.workload }}
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
+          LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS: '0'
         run: |
           set -o pipefail
           lscpu > build/production-cpu.txt
@@ -251,6 +261,7 @@ jobs:
           WORKLOAD: ${{ inputs.workload }}
           LIVEFORGE_CANVAS_BLEND_THREADS: '2'
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
+          LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS: '0'
         run: |
           set -o pipefail
           lscpu > build/production-cpu.txt

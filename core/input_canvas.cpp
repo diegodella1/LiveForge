@@ -243,12 +243,16 @@ void Studio::disconnectInputCanvas(int slot) {
 
 bool Studio::useNativeBrowserCanvas()
 {
-    return qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS") == 1;
+    bool overridden = false;
+    const int setting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS", &overridden);
+    return !overridden || setting == 1;
 }
 
 bool Studio::useCompactBrowserCanvas()
 {
-    return useNativeBrowserCanvas() && qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS") == 1;
+    bool overridden = false;
+    const int setting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS", &overridden);
+    return useNativeBrowserCanvas() && (!overridden || setting == 1);
 }
 
 Studio::CanvasFeed Studio::canvasFeed(int slot) const

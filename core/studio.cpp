@@ -6624,8 +6624,9 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     const auto &profile = ::recordingProfiles[output.recordingProfile];
     const bool pcm = recording && profile.mezzanine;
     const bool paceRtmpAudio = stream && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO") == 1;
-    const bool sharedAac = route >= 0 && !pcm
-        && (paceRtmpAudio || qEnvironmentVariableIntValue("LIVEFORGE_TEST_SHARED_AAC") == 1);
+    bool compareAac = false;
+    const int sharedAacSetting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_SHARED_AAC", &compareAac);
+    const bool sharedAac = route >= 0 && !pcm && (paceRtmpAudio || !compareAac || sharedAacSetting == 1);
     bool directClipIso = false;
     if (recording && route < 0 && output.source == clipSource && clip_ && !isoAudioChannel.isEmpty()
         && qEnvironmentVariableIntValue("LIVEFORGE_TEST_DIRECT_CLIP_ISO") == 1

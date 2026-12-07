@@ -2219,16 +2219,16 @@ int main(int argc, char **argv)
                 if (onAir)
                     program = image;
             });
-            const auto hasPixels = [&](QColor expected) {
+            const auto hasPixels = [&](QColor expected, int sampleX = 96, int sampleY = 270) {
                 if (program.isNull())
                     return false;
                 const auto similar = [&](int x, QColor target) {
-                    const auto pixel = program.pixelColor(x * program.width() / 1920, program.height() / 4);
+                    const auto pixel = program.pixelColor(x * program.width() / 1920, sampleY * program.height() / 1080);
                     return std::abs(pixel.red() - target.red()) < 30
                         && std::abs(pixel.green() - target.green()) < 30
                         && std::abs(pixel.blue() - target.blue()) < 30;
                 };
-                return similar(96, expected) && similar(400, Qt::red);
+                return similar(sampleX, expected) && similar(400, Qt::red);
             };
             studio.select(base);
             studio.take();
@@ -2243,6 +2243,10 @@ int main(int argc, char **argv)
             if (!check(waitFor([&] { return hasPixels(Qt::red); }, 6000), "browser source framing is applied live")) return 40;
             studio.configureInputFraming(browser, 1.0, 0.0, 0.0);
             if (!check(waitFor([&] { return hasPixels(Qt::blue); }, 6000), "browser source framing resets live")) return 40;
+            if (!check(studio.editInputLayer(base, 1, {{"scale", 25}})
+                && waitFor([&] { return hasPixels(Qt::blue, 60, 135); }, 6000), "browser small layer and alpha")) return 40;
+            if (!check(studio.editInputLayer(base, 1, {{"scale", 50}})
+                && waitFor([&] { return hasPixels(Qt::blue); }, 6000), "browser layer restores its larger framing")) return 40;
             return 0;
         }
         const int child = studio.addMediaInput(QUrl::fromLocalFile(dir.filePath("blue.png")));
