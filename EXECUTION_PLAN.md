@@ -4,7 +4,7 @@ Updated for the 0.36.0 development source. The final product is an installable r
 
 ## Current checkpoint
 
-The latest verified 0.36.0 installers are from `83ba94b`. Both platform suites and packaging checks passed. The short Production rehearsal still needs to meet the cadence and A/V alignment targets with eight sources and five simultaneous outputs. Channel evidence comes from the analyzed 8 h 40 min rehearsal. Acceptance on the reference desktops, physical devices and authorized guest accounts remains open, and the product owner deferred the LiveForge license decision. [Development checkpoint](docs/progress.md) [M6 evidence](docs/plan-continuidad-m6.md)
+The latest verified 0.36.0 installers are from `0ba569d`. Both platform suites and packaging checks passed. The short Production rehearsal still needs to meet the cadence and A/V alignment targets with eight sources and five simultaneous outputs. Channel evidence comes from the analyzed 8 h 40 min rehearsal. Acceptance on the reference desktops, physical devices and authorized guest accounts remains open, and the product owner deferred the LiveForge license decision. [Development checkpoint](docs/progress.md) [M6 evidence](docs/plan-continuidad-m6.md)
 
 | Area | Available for testing | Remaining work |
 | --- | --- | --- |
