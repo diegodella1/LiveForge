@@ -5130,9 +5130,16 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     QJsonObject overlayData;
     for (int slot = 0; slot < overlayCount; ++slot) {
         const auto &data = overlays_[slot].data;
+        QJsonObject binding;
         if (!data.path.isEmpty()) {
-            overlayData.insert(QString::number(slot),
-                               QJsonObject{{"file", relative(data.path)}, {"followOnAir", data.followOnAir}});
+            binding.insert("file", relative(data.path));
+        } else if (!mapAsset && !data.url.isEmpty()) {
+            binding.insert("url", data.url.toString(QUrl::FullyEncoded));
+            binding.insert("format", data.csv ? "csv" : "json");
+        }
+        if (!binding.isEmpty()) {
+            binding.insert("followOnAir", data.followOnAir);
+            overlayData.insert(QString::number(slot), binding);
         }
     }
     if (!overlayData.isEmpty())
@@ -5908,12 +5915,23 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto dataLinks = project.value("overlayData").toObject();
     for (int slot = 0; slot < overlayCount; ++slot) {
         const auto link = dataLinks.value(QString::number(slot)).toObject();
-        const auto path = link.value("file").toString();
-        if ((!path.endsWith(".csv", Qt::CaseInsensitive) && !path.endsWith(".json", Qt::CaseInsensitive))
-            || restoredOverlays[slot].source >= 0)
+        if (restoredOverlays[slot].source >= 0)
             continue;
-        restoredData[slot].path = projectFolder.absoluteFilePath(path);
-        restoredData[slot].followOnAir = link.value("followOnAir").toBool();
+        auto &data = restoredData[slot];
+        const auto path = link.value("file").toString();
+        if (path.endsWith(".csv", Qt::CaseInsensitive) || path.endsWith(".json", Qt::CaseInsensitive)) {
+            data.path = projectFolder.absoluteFilePath(path);
+            data.csv = path.endsWith(".csv", Qt::CaseInsensitive);
+        } else if (path.isEmpty() && !verified) {
+            const auto format = link.value("format").toString();
+            if (format == "json" || format == "csv") {
+                data.url = overlayDataAddress(link.value("url").toString());
+                data.csv = format == "csv";
+                if (!data.url.isEmpty())
+                    data.status = tr("Feed paused. Start it to fetch new titles.");
+            }
+        }
+        data.followOnAir = data.linked() && link.value("followOnAir").toBool();
     }
     setTelestratorLive(false);
     clearTelestrator();

@@ -109,6 +109,7 @@ jobs:
           check guest-returns env GST_DEBUG_NO_COLOR=1 GST_DEBUG=interaudiosrc:5,interaudiosink:5,splitmuxsink:5 \
             GST_DEBUG_FILE="$PWD/build/guest-returns-gst.log" python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
           check overlay python3 tools/verify_overlays.py build/liveforge build/overlay-check
+          check title-data-feed env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --title-data-feed-test
           check telestrator python3 tools/verify_overlays.py build/liveforge build/telestrator-check --telestrator-only
           check project-history env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
           exit "$failed"
@@ -375,6 +376,9 @@ jobs:
       - name: Verify rundown scheduling and restart recovery
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_rundown.py build/liveforge.exe build/rundown-check
+      - name: Verify HTTP title data and paused project restore
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --title-data-feed-test
       - name: Verify independent Program recorders and sink failure isolation
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record

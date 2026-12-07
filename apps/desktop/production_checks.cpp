@@ -15,6 +15,8 @@
 #include <QPainter>
 #include <QPdfWriter>
 #include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QThread>
 #include <QWebSocket>
 #include <gst/app/gstappsink.h>
@@ -142,6 +144,116 @@ bool verifyClipIsoTransport(Studio &studio, const QString &media, const QString 
     hold(300);
     studio.stopIso(clip);
     return step(wait([&] { return studio.isoState() == "Idle"; }, 6000), "paused ISO finalizes");
+}
+
+bool verifyTitleDataFeed(Studio &studio)
+{
+    QByteArray body = R"({"headline":"<b>Scores</b>","detail":"Stand by"})";
+    QByteArray response = "200 OK";
+    bool stall = false;
+    int requests = 0;
+    QTcpServer server;
+    if (!server.listen(QHostAddress::LocalHost))
+        return false;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        while (auto *socket = server.nextPendingConnection()) {
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket, request = QByteArray{}]() mutable {
+                request += socket->readAll();
+                if (!request.contains("\r\n\r\n"))
+                    return;
+                ++requests;
+                if (stall)
+                    return;
+                socket->write("HTTP/1.1 " + response + "\r\nConnection: close\r\nLocation: /unexpected\r\nContent-Length: "
+                              + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    const auto channel = [&] { return studio.overlayChannels().first().toMap(); };
+    const auto address = QStringLiteral("http://127.0.0.1:%1/title").arg(server.serverPort());
+    const auto waitForTitle = [&](const QString &title) {
+        return wait([&] { return channel().value("headline") == title && channel().value("dataStatus") == "Data ready"; }, 4500);
+    };
+    if (studio.linkOverlayDataFeed(0, 0, "file:///etc/passwd", false)
+        || studio.linkOverlayDataFeed(0, 0, "http://reader:password@localhost/title", false)
+        || !studio.linkOverlayDataFeed(0, 0, address, false) || !waitForTitle("<b>Scores</b>"))
+        return false;
+    studio.takeOverlayChannel(0);
+    if (!wait([&] { return channel().value("liveName") == "<b>Scores</b>"; }, 3500))
+        return false;
+    studio.followOverlayDataOnAir(0, true);
+    body = R"({"headline":"Live score","detail":"2–1"})";
+    if (!waitForTitle("Live score") || !wait([&] { return channel().value("liveName") == "Live score"; }, 3500))
+        return false;
+    const auto failurePreservesTitle = [&] {
+        return wait([&] { return channel().value("dataStatus") == "Data unavailable or invalid"; }, 6500)
+            && channel().value("liveName") == "Live score" && channel().value("headline") == "Live score";
+    };
+    body = R"({"headline":5})";
+    if (!failurePreservesTitle())
+        return false;
+    body = R"({"headline":"Reconnected"})";
+    if (!waitForTitle("Reconnected"))
+        return false;
+    studio.followOverlayDataOnAir(0, false);
+    body = QByteArray(65537, 'x');
+    if (!wait([&] { return channel().value("dataStatus") == "Data unavailable or invalid"; }, 4500)
+        || channel().value("headline") != "Reconnected")
+        return false;
+    body = R"({"headline":"Before timeout"})";
+    if (!waitForTitle("Before timeout"))
+        return false;
+    stall = true;
+    if (!wait([&] { return channel().value("dataStatus") == "Data unavailable or invalid"; }, 6500)
+        || channel().value("headline") != "Before timeout")
+        return false;
+    stall = false;
+    response = "302 Found";
+    body = R"({"headline":"Unapproved destination"})";
+    const int beforeRedirect = requests;
+    if (!wait([&] { return requests > beforeRedirect; }, 4500))
+        return false;
+    hold(300);
+    if (requests != beforeRedirect + 1 || channel().value("headline") != "Before timeout")
+        return false;
+
+    response = "200 OK";
+    body = "headline,detail\n\"Final, confirmed\",Guest\n";
+    if (!studio.linkOverlayDataFeed(0, 0, address, true) || !waitForTitle("Final, confirmed"))
+        return false;
+    const QTemporaryDir directory;
+    if (!directory.isValid())
+        return false;
+    const auto file = QUrl::fromLocalFile(directory.filePath("test.lfproject"));
+    studio.saveProject(file);
+    studio.openProject(file);
+    const int beforeResume = requests;
+    hold(2500);
+    if (!studio.hasProject() || requests != beforeResume || channel().value("dataFetching").toBool()
+        || channel().value("dataUrl") != address || channel().value("headline") != "Final, confirmed")
+        return false;
+    body = "headline,detail\nUpdated,Guest\n";
+    studio.startOverlayDataFeed(0);
+    if (!waitForTitle("Updated"))
+        return false;
+    const QDir parent(directory.path());
+    studio.exportPortableProject(QUrl::fromLocalFile(parent.absolutePath()), {});
+    if (!wait([&] { return !parent.entryList({"LiveForge-Project-*"}, QDir::Dirs).isEmpty(); }, 5000))
+        return false;
+    const auto exported = parent.entryList({"LiveForge-Project-*"}, QDir::Dirs).first();
+    QFile portable(parent.filePath(exported + "/project.lfproject"));
+    if (!portable.open(QIODevice::ReadOnly) || portable.readAll().contains(address.toUtf8()))
+        return false;
+    studio.unlinkOverlayData(0);
+    const int afterUnlink = requests;
+    hold(2500);
+    if (requests != afterUnlink || !channel().value("dataUrl").toString().isEmpty()
+        || channel().value("headline") != "Updated")
+        return false;
+    qInfo("PASS HTTP title feed literal JSON and CSV, live update, last valid data, response limit, timeout, redirect, reconnect, paused project restore and portable export");
+    return true;
 }
 
 bool verifyRemoteControls(Studio &studio)

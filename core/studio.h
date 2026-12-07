@@ -41,6 +41,8 @@
 class QJsonValue;
 class QDir;
 class QLockFile;
+class QNetworkAccessManager;
+class QNetworkReply;
 class ClipIsoTrack;
 
 class Studio final : public QObject {
@@ -378,6 +380,8 @@ public:
     Q_INVOKABLE bool approvePublicComment(const QString &key, int overlay);
     Q_INVOKABLE void removePublicComment(const QString &key);
     Q_INVOKABLE bool linkOverlayData(int slot, int layout, const QUrl &file);
+    Q_INVOKABLE bool linkOverlayDataFeed(int slot, int layout, const QString &address, bool csv);
+    Q_INVOKABLE void startOverlayDataFeed(int slot);
     Q_INVOKABLE void unlinkOverlayData(int slot);
     Q_INVOKABLE void followOverlayDataOnAir(int slot, bool follow);
     Q_INVOKABLE bool prepareOverlayInput(int slot, int source, int layout);
@@ -673,8 +677,14 @@ private:
         struct Data {
             QString path;
             QString status;
-            QByteArray snapshot;
+            std::optional<QByteArray> snapshot;
             bool followOnAir = false;
+            QUrl url;
+            bool csv = false;
+            bool fetching = false;
+            QNetworkReply *reply = nullptr;
+            QElapsedTimer lastRequest;
+            bool linked() const { return !path.isEmpty() || !url.isEmpty(); }
         } data;
     };
     static constexpr int overlayCount = 8;
@@ -694,6 +704,11 @@ private:
     bool stageOverlayChannel(int slot);
     void pollOverlayChannels();
     void pollOverlayData();
+    void clearOverlayData(int slot);
+    void requestOverlayData(int slot);
+    void updateOverlayData(int slot, const QByteArray &bytes);
+    static QUrl overlayDataAddress(const QString &address);
+    QNetworkAccessManager *overlayDataNetwork_ = nullptr;
     QElapsedTimer overlayDataPoll_;
     void resetOverlayChannels(const OverlayCues &cues);
     bool handleOverlayError(GstMessage *message);

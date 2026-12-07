@@ -1776,6 +1776,8 @@ int main(int argc, char **argv)
     const QCommandLineOption inputCameraTest("input-camera-test", "Verify virtual camera parallax and project restoration.", "directory");
     const QCommandLineOption streamStatusTest("stream-status-test", "Verify invalid and unreachable stream diagnostics.");
     const QCommandLineOption remoteControlTest("remote-control-test", "Verify authenticated loopback controller requests.");
+    const QCommandLineOption titleDataFeedTest("title-data-feed-test", "Verify HTTP title data and project restoration.");
+    parser.addOption(titleDataFeedTest);
     const QCommandLineOption deckLinkTest("decklink-output-test", "Verify DeckLink output transport with software receivers.");
     const QCommandLineOption virtualCameraProbe("virtual-camera-probe",
         "Expose Program color bars on the virtual camera for a software receiver.", "seconds");
@@ -1869,7 +1871,8 @@ int main(int argc, char **argv)
     std::optional<QTemporaryDir> fixtureSettings;
     const bool portabilityTest = parser.isSet(projectPortability) || parser.isSet(writePortableFixture);
     if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest
-        || parser.isSet(remoteControlTest) || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
+        || parser.isSet(remoteControlTest) || parser.isSet(titleDataFeedTest)
+        || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
         || parser.isSet(clipIsoTransportTest) || parser.isSet(deckLinkTest) || parser.isSet(virtualCameraProbe)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
@@ -1923,6 +1926,8 @@ int main(int argc, char **argv)
         qWarning().noquote() << studio.notice();
     if (parser.isSet(remoteControlTest))
         return started && verifyRemoteControls(studio) ? 0 : 1;
+    if (parser.isSet(titleDataFeedTest))
+        return started && verifyTitleDataFeed(studio) ? 0 : 1;
     if (parser.isSet(deckLinkTest))
         return started && verifyDeckLinkOutput(studio) ? 0 : 1;
     if (parser.isSet(virtualCameraProbe)) {

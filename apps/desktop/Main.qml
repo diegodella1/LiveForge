@@ -569,6 +569,7 @@ ApplicationWindow {
         property int slot: 0
         property bool showData: false
         readonly property var channel: studio.overlayChannels[slot]
+        readonly property bool dataLinked: !!channel.dataFile || !!channel.dataUrl
         readonly property var inputs: [2, 3, 4].map(slot => ({ name: window.inputLabel(slot), slot }))
             .concat(studio.mediaInputs)
 
@@ -590,7 +591,7 @@ ApplicationWindow {
         }
 
         function prepare(): bool {
-            if (channel.dataFile)
+            if (dataLinked)
                 return channel.ready
             return overlayKind.currentIndex === 0
                 ? studio.prepareTitle(slot, overlayLayout.currentIndex, overlayName.text, overlayDetail.text)
@@ -598,7 +599,7 @@ ApplicationWindow {
         }
 
         onChannelChanged: {
-            if (channel.dataFile) {
+            if (dataLinked) {
                 overlayName.text = channel.headline
                 overlayDetail.text = channel.detail
             }
@@ -649,7 +650,7 @@ ApplicationWindow {
                 }
                 ActionButton {
                     compact: true
-                    text: overlayDesk.channel.dataFile ? "Data linked" : "Data…"
+                    text: overlayDesk.dataLinked ? "Data linked" : "Data…"
                     accent: overlayDesk.showData
                     visible: overlayKind.currentIndex === 0
                     onClicked: overlayDesk.showData = !overlayDesk.showData
@@ -668,7 +669,7 @@ ApplicationWindow {
                 ComboBox {
                     id: overlayKind
                     Layout.preferredWidth: 95
-                    enabled: !overlayDesk.channel.dataFile
+                    enabled: !overlayDesk.dataLinked
                     Accessible.name: "Overlay type"
                     model: ["Title", "Input"]
                     onActivated: {
@@ -679,7 +680,7 @@ ApplicationWindow {
                 ComboBox {
                     id: overlayLayout
                     Layout.preferredWidth: 134
-                    enabled: !overlayDesk.channel.dataFile
+                    enabled: !overlayDesk.dataLinked
                     Accessible.name: "Overlay layout"
                     model: overlayKind.currentIndex === 0
                         ? ["Lower third", "Scoreboard", "Corner label"]
@@ -691,7 +692,7 @@ ApplicationWindow {
                     placeholderText: "Title text"
                     Accessible.name: placeholderText
                     maximumLength: 80
-                    readOnly: !!overlayDesk.channel.dataFile
+                    readOnly: overlayDesk.dataLinked
                     visible: overlayKind.currentIndex === 0
                 }
                 EditorField {
@@ -700,7 +701,7 @@ ApplicationWindow {
                     placeholderText: "Second line"
                     Accessible.name: placeholderText
                     maximumLength: 130
-                    readOnly: !!overlayDesk.channel.dataFile
+                    readOnly: overlayDesk.dataLinked
                     visible: overlayKind.currentIndex === 0
                 }
                 ComboBox {
@@ -759,12 +760,30 @@ ApplicationWindow {
                 }
                 ActionButton {
                     compact: true
-                    visible: !!overlayDesk.channel.dataFile
+                    text: overlayDesk.channel.dataUrl ? "Edit feed…" : "Link feed…"
+                    onClicked: {
+                        overlayFeedDialog.slot = overlayDesk.slot
+                        overlayFeedDialog.layoutIndex = overlayLayout.currentIndex
+                        overlayFeedAddress.text = overlayDesk.channel.dataUrl || ""
+                        overlayFeedFormat.currentIndex = overlayDesk.channel.dataCsv ? 1 : 0
+                        overlayFeedDialog.invalidAddress = false
+                        overlayFeedDialog.open()
+                    }
+                }
+                ActionButton {
+                    compact: true
+                    visible: !!overlayDesk.channel.dataUrl && !overlayDesk.channel.dataFetching
+                    text: "Start feed"
+                    onClicked: studio.startOverlayDataFeed(overlayDesk.slot)
+                }
+                ActionButton {
+                    compact: true
+                    visible: overlayDesk.dataLinked
                     text: "Unlink"
                     onClicked: studio.unlinkOverlayData(overlayDesk.slot)
                 }
                 CheckBox {
-                    visible: !!overlayDesk.channel.dataFile
+                    visible: overlayDesk.dataLinked
                     text: "Update title on air"
                     checked: overlayDesk.channel.followData
                     onToggled: studio.followOverlayDataOnAir(overlayDesk.slot, checked)
@@ -774,9 +793,64 @@ ApplicationWindow {
                     text: overlayDesk.channel.dataStatus || ""
                     color: window.dim
                     elide: Text.ElideRight
-                    ToolTip.visible: dataPathHover.hovered && !!overlayDesk.channel.dataFile
-                    ToolTip.text: overlayDesk.channel.dataFile || ""
+                    ToolTip.visible: dataPathHover.hovered && overlayDesk.dataLinked
+                    ToolTip.text: overlayDesk.channel.dataUrl || overlayDesk.channel.dataFile || ""
                     HoverHandler { id: dataPathHover }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: overlayFeedDialog
+        parent: overlayDesk.contentItem
+        anchors.centerIn: parent
+        width: Math.min(540, parent.width - 24)
+        title: "Link a title data feed"
+        modal: true
+        property int slot: -1
+        property int layoutIndex: 0
+        property bool invalidAddress: false
+
+        contentItem: ColumnLayout {
+            TextField {
+                id: overlayFeedAddress
+                Layout.fillWidth: true
+                placeholderText: "https://example.com/title.json"
+                Accessible.name: "Title data feed address"
+                maximumLength: 2048
+                selectByMouse: true
+                onTextEdited: overlayFeedDialog.invalidAddress = false
+            }
+            ComboBox {
+                id: overlayFeedFormat
+                Accessible.name: "Title data format"
+                model: ["JSON", "CSV"]
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: overlayFeedDialog.invalidAddress
+                    ? "Enter a valid HTTP or HTTPS address without credentials or a fragment."
+                    : "The project saves the feed address. Use a URL without credentials."
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Button {
+                    text: "Cancel"
+                    onClicked: overlayFeedDialog.close()
+                }
+                Button {
+                    text: "Connect"
+                    enabled: overlayFeedAddress.text.trim().length > 0
+                    onClicked: {
+                        if (studio.linkOverlayDataFeed(overlayFeedDialog.slot, overlayFeedDialog.layoutIndex,
+                                                       overlayFeedAddress.text, overlayFeedFormat.currentIndex === 1)) {
+                            overlayFeedDialog.close()
+                        } else {
+                            overlayFeedDialog.invalidAddress = true
+                        }
+                    }
                 }
             }
         }

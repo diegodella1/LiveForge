@@ -6,6 +6,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QPainter>
 #include <algorithm>
 #include <gst/app/gstappsink.h>
@@ -18,6 +21,8 @@ constexpr int pictureHeight = 1080;
 constexpr int channelOrder = 110;
 constexpr int builtInSourceCount = 5;
 constexpr qint64 overlayDataLimit = 64 * 1024;
+constexpr int overlayFeedRefreshMs = 2000;
+constexpr int overlayFeedTimeoutMs = 3000;
 
 QByteArray readDataFile(const QString &path)
 {
@@ -64,13 +69,13 @@ QStringList csvFields(const QString &line)
     return values;
 }
 
-std::optional<std::pair<QString, QString>> titleData(const QString &path, const QByteArray &bytes)
+std::optional<std::pair<QString, QString>> titleData(bool csv, const QByteArray &bytes)
 {
     if (bytes.isEmpty())
         return {};
     QString headline;
     QString detail;
-    if (path.endsWith(".csv", Qt::CaseInsensitive)) {
+    if (csv) {
         auto text = QString::fromUtf8(bytes);
         if (text.startsWith(QChar::ByteOrderMark))
             text.remove(0, 1);
@@ -211,6 +216,8 @@ QVariantList Studio::overlayChannels() const
             {"previewing", overlayPreviewSlot_ == slot},
             {"name", cue.source >= 0 ? inputName(cue.source) : cue.headline},
             {"dataFile", channel.data.path}, {"dataStatus", channel.data.status}, {"followData", channel.data.followOnAir},
+            {"dataUrl", channel.data.url.toString(QUrl::FullyEncoded)}, {"dataCsv", channel.data.csv},
+            {"dataFetching", channel.data.fetching},
             {"liveName", !channel.live ? QString{} : channel.live->cue.source >= 0
                 ? inputName(channel.live->cue.source) : channel.live->cue.headline},
         });
@@ -293,7 +300,7 @@ bool Studio::toggleInputOverlay(int source, int slot)
     const auto previous = channel.cue;
     channel.cue = {source, 0, {}, {}};
     if (!stageOverlayChannel(slot)) { channel.cue = previous; return false; }
-    channel.data = {};
+    clearOverlayData(slot);
     assignInputOverlay(source, slot);
     report({});
     return true;
@@ -308,7 +315,7 @@ bool Studio::prepareTitle(int slot, int layout, const QString &headline, const Q
         return false;
     }
     overlays_[slot].cue = {-1, layout, first, second};
-    overlays_[slot].data = {};
+    clearOverlayData(slot);
     emit overlayChannelsChanged();
     return true;
 }
@@ -376,7 +383,7 @@ bool Studio::prepareOverlayInput(int slot, int source, int layout)
         return false;
     }
     overlays_[slot].cue = {source, layout, {}, {}};
-    overlays_[slot].data = {};
+    clearOverlayData(slot);
     emit overlayChannelsChanged();
     return true;
 }
@@ -388,31 +395,146 @@ bool Studio::linkOverlayData(int slot, int layout, const QUrl &file)
         || (!path.endsWith(".csv", Qt::CaseInsensitive) && !path.endsWith(".json", Qt::CaseInsensitive)))
         return false;
     const auto bytes = readDataFile(path);
-    const auto data = titleData(path, bytes);
+    const bool csv = path.endsWith(".csv", Qt::CaseInsensitive);
+    const auto data = titleData(csv, bytes);
     if (!data) {
         report(tr("Choose a readable JSON or CSV file with valid headline and detail fields."));
         return false;
     }
+    clearOverlayData(slot);
     auto &channel = overlays_[slot];
-    channel.data = {path, tr("Data ready"), bytes, false};
+    channel.data.path = path;
+    channel.data.status = tr("Data ready");
+    channel.data.snapshot = bytes;
+    channel.data.csv = csv;
     channel.cue = {-1, layout, data->first, data->second};
     emit overlayChannelsChanged();
     return true;
+}
+
+QUrl Studio::overlayDataAddress(const QString &address)
+{
+    if (address.size() > 2048)
+        return {};
+    const QUrl url(address.trimmed(), QUrl::StrictMode);
+    if (!url.isValid() || (url.scheme() != "https" && url.scheme() != "http") || url.host().isEmpty()
+        || url.authority().contains('@') || url.hasFragment())
+        return {};
+    return url;
+}
+
+bool Studio::linkOverlayDataFeed(int slot, int layout, const QString &address, bool csv)
+{
+    const auto url = overlayDataAddress(address);
+    if (!overlaySlot(slot) || layout < 0 || layout > 2 || url.isEmpty())
+        return false;
+    clearOverlayData(slot);
+    auto &channel = overlays_[slot];
+    channel.cue.source = -1;
+    channel.cue.layout = layout;
+    channel.data.url = url;
+    channel.data.csv = csv;
+    startOverlayDataFeed(slot);
+    return true;
+}
+
+void Studio::startOverlayDataFeed(int slot)
+{
+    if (!overlaySlot(slot) || overlays_[slot].data.url.isEmpty() || overlays_[slot].data.fetching)
+        return;
+    auto &data = overlays_[slot].data;
+    data.fetching = true;
+    data.status = tr("Waiting for title data");
+    requestOverlayData(slot);
+    emit overlayChannelsChanged();
+}
+
+void Studio::clearOverlayData(int slot)
+{
+    auto &data = overlays_[slot].data;
+    auto *reply = data.reply;
+    data = {};
+    if (reply)
+        reply->abort();
 }
 
 void Studio::unlinkOverlayData(int slot)
 {
     if (!overlaySlot(slot))
         return;
-    overlays_[slot].data = {};
+    clearOverlayData(slot);
     emit overlayChannelsChanged();
 }
 
 void Studio::followOverlayDataOnAir(int slot, bool follow)
 {
-    if (!overlaySlot(slot) || overlays_[slot].data.path.isEmpty())
+    if (!overlaySlot(slot) || !overlays_[slot].data.linked())
         return;
     overlays_[slot].data.followOnAir = follow;
+    emit overlayChannelsChanged();
+}
+
+void Studio::requestOverlayData(int slot)
+{
+    auto &data = overlays_[slot].data;
+    if (!overlayDataNetwork_)
+        overlayDataNetwork_ = new QNetworkAccessManager(this);
+    QNetworkRequest request(data.url);
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+    request.setRawHeader("Accept", data.csv ? "text/csv" : "application/json");
+    auto *reply = overlayDataNetwork_->get(request);
+    reply->setReadBufferSize(overlayDataLimit + 1);
+    data.reply = reply;
+    data.lastRequest.start();
+    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        if (reply->bytesAvailable() > overlayDataLimit)
+            reply->abort();
+    });
+    QTimer::singleShot(overlayFeedTimeoutMs, reply, [reply] {
+        if (!reply->isFinished())
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, slot] {
+        reply->deleteLater();
+        auto &current = overlays_[slot].data;
+        if (current.reply != reply)
+            return;
+        current.reply = nullptr;
+        const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool received = status == 200 && reply->error() == QNetworkReply::NoError
+            && reply->bytesAvailable() <= overlayDataLimit;
+        updateOverlayData(slot, received ? reply->readAll() : QByteArray{});
+    });
+}
+
+void Studio::updateOverlayData(int slot, const QByteArray &bytes)
+{
+    auto &channel = overlays_[slot];
+    auto &data = channel.data;
+    if (data.snapshot && bytes == *data.snapshot)
+        return;
+    data.snapshot = bytes;
+    const auto title = titleData(data.csv, bytes);
+    const auto status = title ? tr("Data ready") : tr("Data unavailable or invalid");
+    if (!title || (channel.cue.headline == title->first && channel.cue.detail == title->second)) {
+        if (data.status != status) {
+            data.status = status;
+            emit overlayChannelsChanged();
+        }
+        return;
+    }
+    data.status = status;
+    channel.cue.headline = title->first;
+    channel.cue.detail = title->second;
+    const bool previewing = overlayPreviewSlot_ == slot;
+    if (channel.live && data.followOnAir && !stageOverlayChannel(slot))
+        data.status = tr("Data prepared. Could not update the live title.");
+    if (previewing)
+        previewOverlay(slot);
     emit overlayChannelsChanged();
 }
 
@@ -422,29 +544,11 @@ void Studio::pollOverlayData()
         return;
     overlayDataPoll_.start();
     for (int slot = 0; slot < overlayCount; ++slot) {
-        auto &channel = overlays_[slot];
-        auto &data = channel.data;
-        if (data.path.isEmpty())
-            continue;
-        const auto bytes = readDataFile(data.path);
-        if (bytes == data.snapshot && !data.status.isEmpty())
-            continue;
-        data.snapshot = bytes;
-        const auto title = titleData(data.path, bytes);
-        const auto status = title ? tr("Data ready") : tr("Data unavailable or invalid");
-        if (!title || (channel.cue.headline == title->first && channel.cue.detail == title->second)) {
-            if (data.status != status) {
-                data.status = status;
-                emit overlayChannelsChanged();
-            }
-            continue;
-        }
-        data.status = status;
-        channel.cue.headline = title->first;
-        channel.cue.detail = title->second;
-        if (channel.live && data.followOnAir && !stageOverlayChannel(slot))
-            data.status = tr("Data prepared. Could not update the live title.");
-        emit overlayChannelsChanged();
+        const auto &data = overlays_[slot].data;
+        if (!data.path.isEmpty())
+            updateOverlayData(slot, readDataFile(data.path));
+        else if (data.fetching && !data.reply && data.lastRequest.hasExpired(overlayFeedRefreshMs))
+            requestOverlayData(slot);
     }
 }
 
@@ -600,7 +704,7 @@ void Studio::clearOverlayChannel(int slot)
     if (overlayPreviewSlot_ == slot)
         clearOverlayPreview();
     overlays_[slot].cue = {};
-    overlays_[slot].data = {};
+    clearOverlayData(slot);
     emit overlayChannelsChanged();
 }
 
@@ -719,7 +823,7 @@ void Studio::resetOverlayChannels(const OverlayCues &cues)
         closeOverlayFeed(channel.pending);
         closeOverlayFeed(channel.live);
         channel.cue = cues[slot];
-        channel.data = {};
+        clearOverlayData(slot);
     }
     emit overlayChannelsChanged();
 }
