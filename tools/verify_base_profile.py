@@ -171,36 +171,47 @@ def production_packet_metrics(segments):
     return timing
 
 
+def production_av_sample(segment, start, duration):
+    # The red tile's flash box occupies this area of the 1080p output.
+    scan = run("ffmpeg", "-hide_banner", "-nostats", "-ss", str(start), "-t", str(duration), "-i", str(segment),
+               "-vf", "crop=32:16:24:24,scale=1:1,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+               "-af", "bandpass=f=3000:width_type=h:w=300,bandpass=f=3000:width_type=h:w=300,"
+                      "silencedetect=n=-27dB:d=0.3", "-f", "null", "-",
+               text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    luma = [(float(timestamp), float(level)) for timestamp, level in re.findall(
+        r"pts_time:([\d.]+)\s*\n\s*lavfi\.signalstats\.YAVG=([\d.]+)", scan.stdout)]
+    # Count only a visible rising edge. A stalled white frame can persist across many packet timestamps.
+    flashes = [timestamp for (_, previous), (timestamp, current) in zip(luma, luma[1:]) if previous <= 220 < current]
+    beeps = [float(value) for value in re.findall(r"silence_end: ([\d.]+)", scan.stderr)]
+    offsets, video_only, audio_only = match_events([time for time in flashes if 0.1 < time < duration - 0.1],
+                                                   [time for time in beeps if 0.1 < time < duration - 0.1], 0.5)
+    return {
+        "sample_start_seconds": start, "sample_seconds": duration, "audio_minus_video_ms": offsets,
+        "video_frames_sampled": len(luma),
+        "minimum_flash_region_luma": min((level for _, level in luma), default=None),
+        "maximum_flash_region_luma": max((level for _, level in luma), default=None),
+        "unmatched_video_seconds": [time for time in video_only if 0.4 < time < duration - 0.4],
+        "unmatched_audio_seconds": [time for time in audio_only if 0.4 < time < duration - 0.4],
+    }
+
+
 def production_av_alignment(segments):
     samples = {}
+    last_sample = None
     for segment in segments:
         probe = run("ffprobe", "-v", "error", "-show_entries", "format=duration",
                     "-of", "csv=p=0", str(segment), text=True, stdout=subprocess.PIPE).stdout
-        duration = min(float(probe), AV_SAMPLE_SECONDS)
+        total = float(probe)
+        duration = min(total, AV_SAMPLE_SECONDS)
         if duration < AV_PULSE_PERIOD + 1:
             continue
-        # The red tile's flash box occupies this area of the 1080p output.
-        scan = run("ffmpeg", "-hide_banner", "-nostats", "-t", str(duration), "-i", str(segment),
-                   "-vf", "crop=32:16:24:24,scale=1:1,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
-                   "-af", "bandpass=f=3000:width_type=h:w=300,bandpass=f=3000:width_type=h:w=300,"
-                          "silencedetect=n=-27dB:d=0.3", "-f", "null", "-",
-                   text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        luma = [(float(timestamp), float(level)) for timestamp, level in re.findall(
-            r"pts_time:([\d.]+)\s*\n\s*lavfi\.signalstats\.YAVG=([\d.]+)", scan.stdout)]
-        # Count only a visible rising edge. A stalled white frame can persist across many packet timestamps.
-        flashes = [timestamp for (_, previous), (timestamp, current) in zip(luma, luma[1:])
-                   if previous <= 220 < current]
-        beeps = [float(value) for value in re.findall(r"silence_end: ([\d.]+)", scan.stderr)]
-        offsets, video_only, audio_only = match_events([time for time in flashes if 0.1 < time < duration - 0.1],
-                                                       [time for time in beeps if 0.1 < time < duration - 0.1], 0.5)
-        samples[segment.name] = {
-            "sample_seconds": duration, "audio_minus_video_ms": offsets,
-            "video_frames_sampled": len(luma),
-            "minimum_flash_region_luma": min((level for _, level in luma), default=None),
-            "maximum_flash_region_luma": max((level for _, level in luma), default=None),
-            "unmatched_video_seconds": [time for time in video_only if 0.4 < time < duration - 0.4],
-            "unmatched_audio_seconds": [time for time in audio_only if 0.4 < time < duration - 0.4],
-        }
+        samples[segment.name] = production_av_sample(segment, 0, duration)
+        last_sample = segment, total
+    if last_sample:
+        segment, total = last_sample
+        if total >= 2 * AV_SAMPLE_SECONDS:
+            start = total - AV_SAMPLE_SECONDS
+            samples[f"{segment.name} late window"] = production_av_sample(segment, start, AV_SAMPLE_SECONDS)
     offsets = sorted(abs(offset) for sample in samples.values() for offset in sample["audio_minus_video_ms"])
     return {"samples": samples, "matched_pulses": len(offsets), "limit_ms": AV_LIMIT_MS,
             "absolute_offset_p95_ms": offsets[math.ceil(len(offsets) * 0.95) - 1] if offsets else None,

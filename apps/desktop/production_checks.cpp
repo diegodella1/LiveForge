@@ -793,28 +793,47 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     studio.startRtmpDestination(0, primaryRtmp.toString(), {}, false);
     studio.startRtmpDestination(1, secondaryRtmp.toString(), {}, false);
     studio.sendSrt(srt.toString());
-    const auto healthy = [&] {
-        return pictureReady() && studio.recordState() == "Recording" && studio.backupRecordState() == "Recording"
+    const auto outputsActive = [&] {
+        return studio.recordState() == "Recording" && studio.backupRecordState() == "Recording"
             && studio.streamState() == "Sending" && studio.rtmpDestinations().value(1).toMap().value("state").toString() == "Sending"
             && studio.srtState() == "Sending";
     };
     bool completed = false;
-    if (wait(healthy, 20000)) {
+    bool pictureFailed = false;
+    QImage failedPicture;
+    if (wait(outputsActive, 20000)) {
         logStatus("Production overlap started");
         QEventLoop run;
         QTimer watchdog, checkpoint;
         watchdog.setInterval(250);
         checkpoint.setInterval(60000);
-        QObject::connect(&watchdog, &QTimer::timeout, &run, [&] { if (!healthy()) run.quit(); });
+        const auto checkPicture = [&] {
+            if (!pictureFailed && !pictureReady()) {
+                pictureFailed = true;
+                logStatus("Production picture check failed");
+                failedPicture = lastMonitorFrame;
+            }
+        };
+        QObject::connect(&watchdog, &QTimer::timeout, &run, [&] {
+            checkPicture();
+            // Preserve the rest of a short capture for cadence and A/V analysis.
+            if (!outputsActive() || (pictureFailed && seconds > 60))
+                run.quit();
+        });
         QObject::connect(&checkpoint, &QTimer::timeout, &run, [&] { logStatus("Production overlap checkpoint"); });
-        QTimer::singleShot(seconds * 1000, Qt::PreciseTimer, &run, [&] { completed = healthy(); run.quit(); });
+        QTimer::singleShot(seconds * 1000, Qt::PreciseTimer, &run, [&] {
+            checkPicture();
+            completed = outputsActive();
+            run.quit();
+        });
         watchdog.start();
         checkpoint.start();
         run.exec();
     }
     logStatus(completed ? "Production overlap completed" : "Production overlap interrupted");
-    if (!completed) {
-        lastMonitorFrame.save(QFileInfo(recording).dir().filePath("production-program.png"));
+    if (!completed || pictureFailed) {
+        const auto &image = pictureFailed ? failedPicture : lastMonitorFrame;
+        image.save(QFileInfo(recording).dir().filePath("production-program.png"));
         logCanvasMotion();
     }
     QObject::disconnect(picture);
@@ -826,7 +845,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     const bool recordersClosed = wait([&] { return studio.recordState() == "Idle" && studio.backupRecordState() == "Idle"; }, 15000);
     // DOT serialization blocks the event loop that delivers new Chromium frames.
     studio.dumpProductionGraphs();
-    return recordersClosed && completed;
+    return recordersClosed && completed && !pictureFailed;
 }
 
 bool verifyProductionAudio(Studio &studio, const QString &directory, const QString &media) {

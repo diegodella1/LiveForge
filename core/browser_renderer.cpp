@@ -169,27 +169,41 @@ void BrowserRenderer::readFrames()
 {
     data_ += process_->readAllStandardOutput();
     constexpr auto limit = 8 * 1024 * 1024;
-    const auto end = data_.lastIndexOf('\n');
-    if (end < 0) {
-        if (data_.size() > limit)
+    qsizetype consumed = 0;
+    qsizetype latestStart = 0;
+    qsizetype latestLength = 0;
+    QList<qint64> startedProcesses;
+    // A delayed read may contain several complete frames. Only the newest frame needs a copy.
+    for (auto end = data_.indexOf('\n'); end >= 0; end = data_.indexOf('\n', consumed)) {
+        const auto length = end - consumed;
+        if (length > limit) {
             fail(tr("The browser exceeded the frame size limit."));
-        return;
+            return;
+        }
+        if (length && data_.at(consumed) == '{') {
+            const auto event = QJsonDocument::fromJson(QByteArray::fromRawData(data_.constData() + consumed, length)).object();
+            if (event.value("event") == "browser-started")
+                startedProcesses.append(event.value("pid").toInteger());
+        } else if (length) {
+            latestStart = consumed;
+            latestLength = length;
+        }
+        consumed = end + 1;
     }
-    if (data_.size() > limit) {
+    if (data_.size() - consumed > limit) {
         fail(tr("The browser exceeded the frame size limit."));
         return;
     }
-    QByteArray latest;
-    for (const auto &line : data_.first(end).split('\n')) {
-        if (line.startsWith('{')) {
-            const auto event = QJsonDocument::fromJson(line).object();
-            if (event.value("event") == "browser-started")
-                emit started(event.value("pid").toInteger());
-        } else if (!line.isEmpty()) {
-            latest = line;
-        }
+    if (!consumed)
+        return;
+    auto latest = data_.mid(latestStart, latestLength);
+    data_.remove(0, consumed);
+    const auto generation = generation_;
+    for (const auto pid : startedProcesses) {
+        emit started(pid);
+        if (generation_ != generation)
+            return;
     }
-    data_.remove(0, end + 1);
     if (latest.isEmpty())
         return;
     pendingFrame_ = std::move(latest);

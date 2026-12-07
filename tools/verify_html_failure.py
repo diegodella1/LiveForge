@@ -11,6 +11,29 @@ from verify_av import run
 from verify_html import PAGE, SCRIPT
 
 
+def stop_worker_during_recording(app, page, timeline):
+    deadline = time.monotonic() + 15
+    while not timeline.is_file():
+        assert app.poll() is None, f"LiveForge exited before recording: {app.returncode}"
+        assert time.monotonic() < deadline, "Program recording did not start"
+        time.sleep(0.05)
+    # Allow the HTML take and the pre-failure sample to reach the recording.
+    time.sleep(6)
+    assert app.poll() is None, f"LiveForge exited before renderer interruption: {app.returncode}"
+    children = Path(f"/proc/{app.pid}/task/{app.pid}/children").read_text().split()
+    workers = []
+    for child in children:
+        try:
+            command = Path(f"/proc/{child}/cmdline").read_bytes()
+        except FileNotFoundError:
+            continue
+        arguments = command.removesuffix(b"\0").split(b"\0")
+        if arguments[-2:-1] == [os.fsencode(page)]:
+            workers.append(int(child))
+    assert len(workers) == 1, f"Could not identify the HTML renderer: {workers}"
+    os.kill(workers[0], signal.SIGTERM)
+
+
 def verify(binary, directory):
     directory.mkdir(parents=True, exist_ok=False)
     page = directory / "graphic.html"
@@ -25,18 +48,7 @@ def verify(binary, directory):
         "--overlay", str(page),
     ], env=env) as sender:
         try:
-            time.sleep(6)
-            children = Path(f"/proc/{sender.pid}/task/{sender.pid}/children").read_text().split()
-            workers = []
-            for child in children:
-                try:
-                    arguments = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")
-                except FileNotFoundError:
-                    continue
-                if arguments[-2:-1] == [os.fsencode(page)]:
-                    workers.append(int(child))
-            assert len(workers) == 1, "Could not identify the HTML renderer"
-            os.kill(workers[0], signal.SIGTERM)
+            stop_worker_during_recording(sender, page, directory / "failure.timeline.json")
             assert sender.wait(timeout=20) == 0, "Program recording failed after renderer exit"
         finally:
             if sender.poll() is None:

@@ -981,9 +981,14 @@ void Studio::openWebInput(MediaInput &input)
     connect(input.browser.get(), &BrowserRenderer::failed, this, [this, &input](const QString &reason) {
         closeDecoder(input.browserAudio);
         closeDecoder(input.decoder);
+        input.browserFrame = {};
         input.state = tr("Error");
         input.loadError = reason;
         if (input.bin) {
+            for (int index = 0; index < int(scenes_.size()); ++index) {
+                if (scenes_[index].references(input.slot))
+                    applyScene(index, true);
+            }
             updateSceneActivity(true);
             report(tr("Browser input %1 failed. %2").arg(input.name, reason));
             emit mediaInputsChanged();
@@ -1006,8 +1011,13 @@ void Studio::openWebInput(MediaInput &input)
         gst_object_unref(source);
         if (status == GST_FLOW_OK && input.state != tr("Ready")) {
             input.state = tr("Ready");
-            if (input.bin)
+            if (input.bin) {
+                for (int index = 0; index < int(scenes_.size()); ++index) {
+                    if (scenes_[index].references(input.slot))
+                        applyScene(index, true);
+                }
                 emit mediaInputsChanged();
+            }
         }
     });
     input.browser->start(mediaUrl(input));

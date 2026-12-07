@@ -2165,7 +2165,7 @@ bool Studio::applyScene(int index, bool geometryOnly)
         for (const auto &input : mediaInputs_) {
             const auto &link = input->links[2 + index * sceneBranchCount + branch];
             if (link.gate)
-                place(link.pad, layer, branch, visible && input.get() == selected, transform);
+                place(link.pad, layer, branch, visible && input.get() == selected && (!input->web || input->decoder), transform);
         }
         if (still && !geometryOnly) {
             configureTransform(selected->bin, name + "_out", transform);
