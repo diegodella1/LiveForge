@@ -851,7 +851,7 @@ void Studio::observeProgramFrames()
     gst_object_unref(tee);
 }
 
-void Studio::observeProductionFlash(int sourceSlot, int canvasSlot)
+void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileScale)
 {
     const auto *input = mediaInput(sourceSlot);
     if (!input || !input->decoder || !input->bin)
@@ -917,9 +917,9 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot)
             }, new Marker{stage, position}, +[](gpointer data) { delete static_cast<Marker *>(data); });
         gst_object_unref(pad);
     };
-    // The synthetic white box lies inside the first tile of the Production canvas.
+    // Both sync fixtures put the white marker inside the first canvas tile.
     const QPointF sourceMarker(.0875, .12);
-    const QPointF composedMarker = sourceMarker * .225;
+    const QPointF composedMarker = sourceMarker * tileScale;
     watch(input->decoder, "picture", "sink", "decoder", sourceMarker);
     watch(input->bin, "image", "sink", "input", sourceMarker);
     const auto canvasName = QByteArray("canvas_mix_") + QByteArray::number(canvasSlot);
@@ -928,6 +928,8 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot)
         watch(canvas, "canvas_end", "src", "canvas", composedMarker);
         gst_object_unref(canvas);
     }
+    const auto programPad = QByteArray("sink_") + QByteArray::number(canvasSlot);
+    watch(pipeline_, "mix", programPad.constData(), "program-input", composedMarker);
     watch(pipeline_, "program", "sink", "program", composedMarker);
 }
 

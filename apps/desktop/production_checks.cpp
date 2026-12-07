@@ -426,6 +426,8 @@ bool verifyBankSync(Studio &studio, const QString &file, const QString &recordin
     studio.take(0);
     if (studio.program() != target)
         return false;
+    if (useCanvas && qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_FLASH"))
+        studio.observeProductionFlash(media, target, 1.0);
     if (!iso.isEmpty()) {
         const auto isoFile = local(iso);
         if (!wait([&] {
@@ -553,6 +555,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         return false;
     }
     constexpr int productionCanvas = 0;
+    constexpr double tileScale = 22.5;
     studio.select(1);
     studio.take();
     QVariantList layers{QVariantMap{{"source", productionCanvas}, {"opacity", 0.0}}};
@@ -562,7 +565,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         const double quadrant = i >= 4 ? 50.0 : 0.0;
         const double x = quadrant + (i % 2 == 1 ? 27.5 : 0.0);
         const double y = quadrant + (i % 4 >= 2 ? 27.5 : 0.0);
-        layers.append(QVariantMap{{"source", tileSources[i]}, {"scale", 22.5}, {"x", x}, {"y", y}});
+        layers.append(QVariantMap{{"source", tileSources[i]}, {"scale", tileScale}, {"x", x}, {"y", y}});
     }
     if (!studio.setInputCanvasLayers(productionCanvas, layers)) {
         qWarning() << "Production could not assemble the eight-source canvas" << studio.notice();
@@ -570,8 +573,6 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     }
     studio.select(productionCanvas);
     studio.observeProgramFrames();
-    if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_FLASH"))
-        studio.observeProductionFlash(clips.front(), productionCanvas);
 
     // Four tiles occupy each diagonal quadrant of the 640 × 360 monitor.
     const std::array colors{QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue), QColor(Qt::yellow),
@@ -750,6 +751,8 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         takeTime.start();
         studio.take();
         qInfo() << "Production Take returned in ms" << takeTime.elapsed();
+        if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_FLASH"))
+            studio.observeProductionFlash(clips.front(), productionCanvas, tileScale / 100);
     }
     if (!previewReady || !wait([&] { return studio.program() == productionCanvas && pictureReady(); }, 18000)) {
         logStatus(previewReady ? "Production Program picture did not start" : "Production Preview picture did not start");
