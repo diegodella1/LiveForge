@@ -78,6 +78,23 @@ bool ProgramRelay::prepareEncoder(int profile)
     graph += QStringLiteral("! %1 ! h264parse config-interval=-1 ! %2 "
                             "! appsink name=encoded sync=false async=false")
                  .arg(LiveForgeMedia::h264Encoder(fps_, format), QString::fromLatin1(LiveForgeMedia::h264Caps));
+    return openEncoder(encoder, graph, LiveForgeMedia::videoCaps(fps_), profile, Track::EncodedVideo);
+}
+
+bool ProgramRelay::prepareAudioEncoder(int bus)
+{
+    auto &encoder = audioEncoders_[bus];
+    if (encoder.pipeline)
+        return true;
+    const auto graph = QStringLiteral(
+        "appsrc name=raw format=time is-live=true block=false emit-signals=false max-bytes=0 max-buffers=32 leaky-type=downstream "
+        "! audioconvert ! avenc_aac bitrate=%1 ! aacparse ! audio/mpeg,mpegversion=4,stream-format=raw "
+        "! appsink name=encoded sync=false async=false").arg(LiveForgeMedia::aacBitsPerSecond);
+    return openEncoder(encoder, graph, QString::fromLatin1(LiveForgeMedia::audio) + ",format=F32LE", bus, Track::EncodedAudio);
+}
+
+bool ProgramRelay::openEncoder(Encoder &encoder, const QString &graph, const QString &format, int index, Track track)
+{
     GError *error = nullptr;
     auto *pipeline = gst_parse_launch(graph.toUtf8().constData(), &error);
     if (error || !pipeline) {
@@ -88,16 +105,17 @@ bool ProgramRelay::prepareEncoder(int profile)
     }
 
     auto *input = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline), "raw"));
-    auto *caps = gst_caps_from_string(LiveForgeMedia::videoCaps(fps_).toLatin1().constData());
+    auto *caps = gst_caps_from_string(format.toLatin1().constData());
     gst_app_src_set_caps(input, caps);
     gst_caps_unref(caps);
     auto *sink = GST_APP_SINK(gst_bin_get_by_name(GST_BIN(pipeline), "encoded"));
     encoder.relay = this;
-    encoder.profile = profile;
+    encoder.profile = index;
+    encoder.track = track;
     GstAppSinkCallbacks callbacks{};
     callbacks.new_sample = +[](GstAppSink *sink, gpointer data) {
         auto &encoder = *static_cast<Encoder *>(data);
-        return encoder.relay->forward(sink, Track::EncodedVideo, encoder.profile);
+        return encoder.relay->forward(sink, encoder.track, encoder.profile);
     };
     gst_app_sink_set_callbacks(sink, &callbacks, &encoder, nullptr);
     gst_object_unref(sink);
@@ -114,10 +132,22 @@ bool ProgramRelay::prepareEncoder(int profile)
 }
 
 bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin, int audioBus, int profile,
-                         bool receiverReady, GstClockTime audioDelay, std::shared_ptr<VideoCounts> counts)
+                         bool receiverReady, GstClockTime audioDelay, bool sharedAac, std::shared_ptr<VideoCounts> counts)
 {
+    const bool videoWasOpen = encoders_[profile].pipeline;
     if (!prepareEncoder(profile))
         return false;
+    if (sharedAac && !prepareAudioEncoder(audioBus)) {
+        if (!videoWasOpen) {
+            Encoder unused;
+            {
+                std::lock_guard lock(mutex_);
+                unused = detachEncoder(encoders_[profile]);
+            }
+            closeEncoder(unused);
+        }
+        return false;
+    }
 
     auto *video = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(destination), "program_video_in"));
     auto *audio = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(destination), "program_audio_in"));
@@ -127,6 +157,7 @@ bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin,
         routes_[slot] = {video, audio, origin, GST_CLOCK_TIME_NONE, profile, audioBus, receiverReady, audioDelay};
         routes_[slot].audioQueueLimit = gst_app_src_get_max_buffers(audio);
         routes_[slot].videoCounts = std::move(counts);
+        routes_[slot].sharedAac = sharedAac;
         auto &encoder = encoders_[profile];
         if (!GST_CLOCK_TIME_IS_VALID(encoder.startPts))
             encoder.startPts = origin;
@@ -156,21 +187,19 @@ void ProgramRelay::setReceiverReady(int slot, bool ready)
 void ProgramRelay::stop(int slot, bool drain)
 {
     Route route;
-    GstElement *pipeline = nullptr;
-    GstAppSrc *input = nullptr;
+    Encoder videoEncoder, audioEncoder;
     {
         std::lock_guard lock(mutex_);
         route = std::exchange(routes_[slot], {});
         if (route.profile < 0)
             return;
         const auto stillUsing = [&route](const Route &other) { return other.profile == route.profile; };
-        if (std::none_of(routes_.begin(), routes_.end(), stillUsing)) {
-            auto &encoder = encoders_[route.profile];
-            pipeline = std::exchange(encoder.pipeline, nullptr);
-            input = std::exchange(encoder.input, nullptr);
-            encoder.startPts = GST_CLOCK_TIME_NONE;
-            encoder.requestKeyframe = false;
-        }
+        if (std::none_of(routes_.begin(), routes_.end(), stillUsing))
+            videoEncoder = detachEncoder(encoders_[route.profile]);
+        if (route.sharedAac && std::none_of(routes_.begin(), routes_.end(), [&route](const Route &other) {
+                return other.sharedAac && other.audioBus == route.audioBus;
+            }))
+            audioEncoder = detachEncoder(audioEncoders_[route.audioBus]);
     }
     for (auto *source : {route.video, route.audio}) {
         if (drain)
@@ -179,11 +208,27 @@ void ProgramRelay::stop(int slot, bool drain)
     }
     for (auto *buffer : route.audioBeforeVideo)
         gst_buffer_unref(buffer);
-    if (pipeline) {
-        gst_element_set_state(pipeline, GST_STATE_NULL);
-        gst_object_unref(input);
-        gst_object_unref(pipeline);
-    }
+    closeEncoder(videoEncoder);
+    closeEncoder(audioEncoder);
+}
+
+ProgramRelay::Encoder ProgramRelay::detachEncoder(Encoder &encoder)
+{
+    const auto detached = encoder;
+    encoder.pipeline = nullptr;
+    encoder.input = nullptr;
+    encoder.startPts = GST_CLOCK_TIME_NONE;
+    encoder.requestKeyframe = false;
+    return detached;
+}
+
+void ProgramRelay::closeEncoder(Encoder encoder)
+{
+    if (!encoder.pipeline)
+        return;
+    gst_element_set_state(encoder.pipeline, GST_STATE_NULL);
+    gst_object_unref(encoder.input);
+    gst_object_unref(encoder.pipeline);
 }
 
 void ProgramRelay::poll()
@@ -203,26 +248,35 @@ void ProgramRelay::poll()
             gst_object_unref(pad);
             gst_object_unref(videoEncoder);
         }
-        auto *bus = gst_element_get_bus(encoder.pipeline);
-        auto *failure = gst_bus_pop_filtered(bus, GstMessageType(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
-        gst_object_unref(bus);
-        if (!failure)
-            continue;
-
-        GError *error = nullptr;
-        if (GST_MESSAGE_TYPE(failure) == GST_MESSAGE_ERROR)
-            gst_message_parse_error(failure, &error, nullptr);
-        if (!error)
-            error = g_error_new_literal(GST_STREAM_ERROR, GST_STREAM_ERROR_FAILED, "Program video encoder stopped.");
-        for (const auto &route : routes_) {
-            if (route.profile == encoder.profile) {
-                auto *source = GST_ELEMENT(route.video);
-                gst_element_post_message(source, gst_message_new_error(GST_OBJECT(source), error, nullptr));
-            }
-        }
-        g_error_free(error);
-        gst_message_unref(failure);
+        pollEncoderFailure(encoder);
     }
+    for (const auto &encoder : audioEncoders_)
+        if (encoder.pipeline)
+            pollEncoderFailure(encoder);
+}
+
+void ProgramRelay::pollEncoderFailure(const Encoder &encoder)
+{
+    auto *bus = gst_element_get_bus(encoder.pipeline);
+    auto *failure = gst_bus_pop_filtered(bus, GstMessageType(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
+    gst_object_unref(bus);
+    if (!failure)
+        return;
+    const bool audio = encoder.track == Track::EncodedAudio;
+    GError *error = nullptr;
+    if (GST_MESSAGE_TYPE(failure) == GST_MESSAGE_ERROR)
+        gst_message_parse_error(failure, &error, nullptr);
+    if (!error)
+        error = g_error_new_literal(GST_STREAM_ERROR, GST_STREAM_ERROR_FAILED,
+                                    audio ? "Program audio encoder stopped." : "Program video encoder stopped.");
+    for (const auto &route : routes_) {
+        if (route.video && (audio ? route.sharedAac && route.audioBus == encoder.profile : route.profile == encoder.profile)) {
+            auto *source = GST_ELEMENT(route.video);
+            gst_element_post_message(source, gst_message_new_error(GST_OBJECT(source), error, nullptr));
+        }
+    }
+    g_error_free(error);
+    gst_message_unref(failure);
 }
 
 void ProgramRelay::forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts)
@@ -311,13 +365,22 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
                         route.videoCounts->acceptedByEncoderInput.fetch_add(1, std::memory_order_relaxed);
                 }
             } else {
+                if (track == Track::Audio && audioEncoders_[profile].input)
+                    gst_app_src_push_buffer(audioEncoders_[profile].input, withRunningTime(buffer, pts, dts, 0));
                 for (auto &route : routes_) {
                     if (!route.video || !route.receiverReady || pts < route.origin)
                         continue;
                     if (track == Track::EncodedVideo) {
                         if (route.profile == profile)
                             forwardEncoded(route, buffer, pts, dts);
-                    } else if (route.audioBus == profile) {
+                    } else if (route.audioBus == profile && route.sharedAac == (track == Track::EncodedAudio)) {
+                        if (route.sharedAac && !route.audioCapsSet) {
+                            auto *caps = gst_sample_get_caps(sample);
+                            if (!caps)
+                                continue;
+                            gst_app_src_set_caps(route.audio, caps);
+                            route.audioCapsSet = true;
+                        }
                         forwardAudio(route, buffer, pts, dts);
                     }
                 }

@@ -28,7 +28,7 @@ public:
 
     void attach(GstElement *program);
     bool start(int slot, GstElement *destination, GstClockTime origin, int audioBus, int profile,
-               bool receiverReady, GstClockTime audioDelay, std::shared_ptr<VideoCounts> counts = {});
+               bool receiverReady, GstClockTime audioDelay, bool sharedAac, std::shared_ptr<VideoCounts> counts = {});
     void setReceiverReady(int slot, bool ready);
     void stop(int slot, bool drain);
     void poll();
@@ -50,8 +50,11 @@ private:
         std::deque<GstBuffer *> audioBeforeVideo;
         guint64 audioQueueLimit = 0;
         std::shared_ptr<VideoCounts> videoCounts;
+        bool sharedAac = false;
+        bool audioCapsSet = false;
     };
 
+    enum class Track { RawVideo, EncodedVideo, Audio, EncodedAudio };
     struct Encoder {
         GstElement *pipeline = nullptr;
         GstAppSrc *input = nullptr;
@@ -59,10 +62,15 @@ private:
         GstClockTime startPts = GST_CLOCK_TIME_NONE;
         int profile = -1;
         bool requestKeyframe = false;
+        Track track = Track::EncodedVideo;
     };
 
-    enum class Track { RawVideo, EncodedVideo, Audio };
     bool prepareEncoder(int profile);
+    bool prepareAudioEncoder(int bus);
+    bool openEncoder(Encoder &encoder, const QString &graph, const QString &caps, int index, Track track);
+    Encoder detachEncoder(Encoder &encoder);
+    static void closeEncoder(Encoder encoder);
+    void pollEncoderFailure(const Encoder &encoder);
     GstFlowReturn forward(GstAppSink *sink, Track track, int profile = -1);
     void forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts);
     void forwardAudio(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts);
@@ -72,4 +80,5 @@ private:
     std::mutex mutex_;
     std::array<Route, 3 + LiveForgeMedia::rtmpDestinationCount> routes_{};
     std::array<Encoder, LiveForgeMedia::recordingProfiles.size()> encoders_{};
+    std::array<Encoder, 1 + LiveForgeMedia::auxiliaryBusCount> audioEncoders_{};
 };

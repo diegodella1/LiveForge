@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, audio-delay, base, outputs, production, production-av, production-threads, production-program-workers, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
+        options: [sync, audio-delay, base, outputs, production, production-av, production-threads, production-program-workers, production-aac, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -138,8 +138,8 @@ jobs:
             build/production-profile/production-program.png
             build/production-profile/production-preview.png
             build/production-profile/production-canvas.png
-      - name: Compare compositor workers on the same runner
-        if: ${{ inputs.workload == 'production-threads' || inputs.workload == 'production-program-workers' }}
+      - name: Compare compositor workers or AAC sharing on the same runner
+        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-aac"]'), inputs.workload) }}
         env:
           WORKLOAD: ${{ inputs.workload }}
         run: |
@@ -148,28 +148,35 @@ jobs:
           results="build/$WORKLOAD"
           mkdir -p "$results"
           toggle=LIVEFORGE_CANVAS_BLEND_THREADS
-          workers_to_try=(0 1 2 0)
-          if [[ "$WORKLOAD" == production-program-workers ]]; then
-            toggle=LIVEFORGE_TEST_PROGRAM_BLEND_THREADS
-            workers_to_try=(0 1 2 4 0)
+          values=(0 1 2 0)
+          extra=()
+          if [[ "$WORKLOAD" != production-threads ]]; then
             export LIVEFORGE_CANVAS_BLEND_THREADS=2 LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1 LIVEFORGE_TEST_NATIVE_BROWSER_ONLY=1
             export LIVEFORGE_TEST_COMPACT_FILE_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_ONLY=1
           fi
+          if [[ "$WORKLOAD" == production-program-workers ]]; then
+            toggle=LIVEFORGE_TEST_PROGRAM_BLEND_THREADS
+            values=(0 1 2 4 0)
+          elif [[ "$WORKLOAD" == production-aac ]]; then
+            toggle=LIVEFORGE_TEST_SHARED_AAC
+            values=(0 1 0)
+            extra+=(--measure-av)
+          fi
           failed=0
-          for workers in "${workers_to_try[@]}"; do
-            attempt="workers-$workers"
+          for value in "${values[@]}"; do
+            attempt="$value"
             if [[ -e "$results/$attempt.log" ]]; then
               attempt="$attempt-repeat"
             fi
-            env "$toggle=$workers" python3 -u tools/verify_base_profile.py \
-              build/liveforge "$results/$attempt" --production --seconds 60 \
+            env "$toggle=$value" python3 -u tools/verify_base_profile.py \
+              build/liveforge "$results/$attempt" --production --seconds 60 "${extra[@]}" \
               2>&1 | tee "$results/$attempt.log" || failed=1
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && (inputs.workload == 'production-threads' || inputs.workload == 'production-program-workers') }}
+        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-aac"]'), inputs.workload) }}
         with:
-          name: ${{ inputs.workload == 'production-threads' && 'production-canvas-workers' || 'production-program-workers' }}
+          name: ${{ inputs.workload == 'production-threads' && 'production-canvas-workers' || inputs.workload }}
           path: |
             build/production-cpu.txt
             build/base-browser.log

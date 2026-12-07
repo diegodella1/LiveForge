@@ -82,7 +82,7 @@ constexpr int canvasFinishProjectVersion = 18;
 constexpr int inputCameraProjectVersion = 19;
 constexpr int lumaKeyMode = 3;
 constexpr int maxStreamRetries = 5;
-constexpr int outputAudioBps = 128000;
+constexpr int outputAudioBps = LiveForgeMedia::aacBitsPerSecond;
 constexpr int mezzaninePcmBps = 48000 * 2 * 24;
 using LiveForgeMedia::recordingProfiles;
 
@@ -6312,6 +6312,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     const int route = programRoute(output);
     const auto &profile = ::recordingProfiles[output.recordingProfile];
     const bool pcm = recording && profile.mezzanine;
+    const bool sharedAac = route >= 0 && !pcm && qEnvironmentVariableIntValue("LIVEFORGE_TEST_SHARED_AAC") == 1;
     QString graph;
     if (route >= 0) {
         graph = QStringLiteral("appsrc name=program_video_in format=time is-live=true block=false emit-signals=false "
@@ -6334,23 +6335,26 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             graph += QStringLiteral(
                 "appsrc name=program_audio_in format=time is-live=true block=false emit-signals=false "
                 "max-bytes=0 max-buffers=%1 leaky-type=downstream "
-            ).arg(recording ? 800 : 32);
+            ).arg(sharedAac ? (recording ? 400 : 16) : (recording ? 800 : 32));
         } else {
             graph += QStringLiteral(
                 "interaudiosrc channel=%1 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
                 "! audioconvert "
             ).arg(isoAudioChannel);
         }
-        graph += QStringLiteral("! %1,format=F32LE ").arg(audio);
-        if (pcm) {
+        if (!sharedAac)
+            graph += QStringLiteral("! %1,format=F32LE ").arg(audio);
+        const auto aacMuxPad = srt ? QStringLiteral("mux.") : recording ? QStringLiteral("mux.audio_0") : QStringLiteral("mux.audio");
+        if (sharedAac) {
+            graph += QStringLiteral("! queue max-size-time=1000000000 ! %1 ").arg(aacMuxPad);
+        } else if (pcm) {
             graph += QStringLiteral("! audioconvert ! audio/x-raw,format=S24LE "
                                     "! queue max-size-time=1000000000 ! mux.audio_0 ");
         } else {
             graph += QStringLiteral(
                 "! audioconvert ! avenc_aac bitrate=%1 ! aacparse "
                 "! queue max-size-time=1000000000 ! %2 "
-            ).arg(QString::number(outputAudioBps),
-                  srt ? QStringLiteral("mux.") : recording ? QStringLiteral("mux.audio_0") : QStringLiteral("mux.audio"));
+            ).arg(QString::number(outputAudioBps), aacMuxPad);
         }
     }
     if (recording) {
@@ -6496,16 +6500,16 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             output.programVideoCounts = std::make_shared<ProgramRelay::VideoCounts>();
         const auto audioDelay = GstClockTime(programAudioDelayMs_) * GST_MSECOND;
         if (!relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
-                          output.audioBus, output.recordingProfile, !srt || !srtListener_, audioDelay,
+                          output.audioBus, output.recordingProfile, !srt || !srtListener_, audioDelay, sharedAac,
                           output.programVideoCounts)) {
             releaseOutput(output);
             if (stream) {
                 stream->url.clear();
                 stream->key.clear();
-                stream->error = tr("The Program video encoder could not start.");
+                stream->error = tr("The Program encoder could not start.");
             }
             output.state = tr("Error");
-            report(tr("The Program video encoder could not start."));
+            report(tr("The Program encoder could not start."));
             emit outputError();
             return;
         }
