@@ -933,6 +933,7 @@ private:
         QElapsedTimer opening;
         int source = -1;
         bool sourceAudio = false;
+        bool decoderTimestamps = false;
         int audioBus = 0;
         int recordingProfile = 0;
         std::unique_ptr<RecordingVideoStats> videoStats;

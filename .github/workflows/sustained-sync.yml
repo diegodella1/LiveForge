@@ -361,14 +361,13 @@ jobs:
         env:
           VIDEO_RATE: ${{ inputs.video_rate }}
           LIVEFORGE_TEST_DIRECT_CLIP_ISO: ${{ inputs.direct_clip_iso && '1' || '0' }}
-          QT_FORCE_STDERR_LOGGING: '1'
         run: |
           set -e -o pipefail
           python tools/verify_sync.py build/liveforge.exe build/audio-delay/iso \
             --seconds 22 --period 7 --first-pulse 4 --video-rate "$VIDEO_RATE" \
             --compare-iso-audio 2>&1 | tee build/audio-delay-iso.log
           if [[ "$LIVEFORGE_TEST_DIRECT_CLIP_ISO" == '1' ]]; then
-            grep -F 'Clip ISO preserves decoder timestamps' build/audio-delay-iso.log
+            python -c 'import json; from pathlib import Path; assert json.loads(Path("build/audio-delay/iso/clip-iso.timeline.json").read_text(encoding="utf-8"))["timestamp_source"] == "decoder"'
           fi
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}

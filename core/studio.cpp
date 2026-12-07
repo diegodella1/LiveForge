@@ -6319,6 +6319,7 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.location = location;
     output.source = source;
     output.sourceAudio = !isoAudioChannel.isEmpty();
+    output.decoderTimestamps = false;
     output.audioBus = audioBus;
     output.recordingProfile = profile;
     output.videoStats = std::make_unique<RecordingVideoStats>(videoRate_);
@@ -6662,7 +6663,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         // Use the paced decoder video before the isolated intervideo branch drops queued frames.
         output.isoSourceProbes[0] = forwardIsoSource(clip_, "clip_sink", output.pipeline, "iso_video_in", isoBase);
         output.isoSourceProbes[1] = forwardIsoSource(clip_, "clip_audio_iso", output.pipeline, "iso_audio_in", isoBase);
-        qInfo() << "Clip ISO preserves decoder timestamps";
+        output.decoderTimestamps = output.isoSourceProbes[0].second && output.isoSourceProbes[1].second;
     }
     if (recording)
         output.opening.start();
@@ -7104,6 +7105,8 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
                          {"clock_utc", recordingClockUtc_}, {"offset_ns", qint64(output.timelineOrigin)},
                          {"source", output.timelineSource}, {"source_slot", output.source}, {"audio", audioRoute},
                          {"state", state}, {"video", videoInfo}, {"segment_limits", limits}, {"segments", output.timelineSegments}};
+    if (output.decoderTimestamps)
+        metadata.insert("timestamp_source", QStringLiteral("decoder"));
     const auto lastSegment = output.timelineSegments.last().toObject();
     if (GST_CLOCK_TIME_IS_VALID(output.timelineStop)) {
         metadata.insert("requested_stop_ns", qint64(output.timelineStop));
