@@ -1132,6 +1132,7 @@ private:
     bool monitorFeedsActive_ = false;
     QHash<int, QDeadlineTimer> thumbnailRequests_;
     std::atomic<quint64> mixedProgramFrames_{0};
+    quint64 programMixerQosDrops_ = 0;
     qreal peak_ = 0;
     QString notice_;
     static constexpr qint64 projectSizeLimit = 4 * 1024 * 1024;

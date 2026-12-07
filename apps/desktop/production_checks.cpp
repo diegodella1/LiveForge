@@ -426,8 +426,11 @@ bool verifyBankSync(Studio &studio, const QString &file, const QString &recordin
     studio.take(0);
     if (studio.program() != target)
         return false;
-    if (useCanvas && qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_FLASH"))
+    const bool traceFlash = useCanvas && qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_FLASH");
+    if (traceFlash) {
+        studio.observeProgramFrames();
         studio.observeProductionFlash(media, target, 1.0);
+    }
     if (!iso.isEmpty()) {
         const auto isoFile = local(iso);
         if (!wait([&] {
@@ -440,6 +443,8 @@ bool verifyBankSync(Studio &studio, const QString &file, const QString &recordin
         }
     }
     hold(seconds * 1000);
+    if (traceFlash)
+        qInfo() << "Program frame counters" << studio.programFrameStats();
     const bool complete = studio.recordState() == "Recording" && (iso.isEmpty() || studio.isoState() == "Recording");
     studio.stopRecording();
     if (!iso.isEmpty())

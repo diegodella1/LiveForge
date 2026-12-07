@@ -727,6 +727,7 @@ bool Studio::start()
     }, nullptr, nullptr);
     gst_object_unref(bus);
     monitorFeedsActive_ = false;
+    programMixerQosDrops_ = 0;
 
     for (int slot = 0; slot < sceneSource; ++slot) {
         // Each feed already emits fixed studio caps. Editing a downstream
@@ -929,7 +930,10 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
         gst_object_unref(canvas);
     }
     const auto programPad = QByteArray("sink_") + QByteArray::number(canvasSlot);
+    const auto programCrop = QByteArray("mix_crop_") + QByteArray::number(canvasSlot);
+    watch(pipeline_, programCrop.constData(), "sink", "program-queue-output", composedMarker);
     watch(pipeline_, "mix", programPad.constData(), "program-input", composedMarker);
+    watch(pipeline_, "mix", "src", "program-mix-output", composedMarker);
     watch(pipeline_, "program", "sink", "program", composedMarker);
 }
 
@@ -958,6 +962,7 @@ QVariantMap Studio::programFrameStats() const
     gst_structure_free(stats);
     gst_object_unref(tap);
     return {{"mixed", qulonglong(mixedProgramFrames_.load(std::memory_order_relaxed))},
+            {"mix_qos_dropped", qulonglong(programMixerQosDrops_)},
             {"tap_rendered", qulonglong(rendered)}, {"tap_dropped", qulonglong(dropped)}};
 }
 
@@ -7398,6 +7403,14 @@ void Studio::tick()
             return;
         }
         if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_LATENCY) latencyChanged = true;
+        if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_QOS && GST_MESSAGE_SRC(item)
+            && g_strcmp0(GST_OBJECT_NAME(GST_MESSAGE_SRC(item)), "mix") == 0) {
+            GstFormat format = GST_FORMAT_UNDEFINED;
+            guint64 dropped = 0;
+            gst_message_parse_qos_stats(item, &format, nullptr, &dropped);
+            if (format == GST_FORMAT_BUFFERS && dropped != GST_BUFFER_OFFSET_NONE)
+                programMixerQosDrops_ = dropped;
+        }
         const auto *data = gst_message_get_structure(item);
         if (data && gst_structure_has_name(data, "level"))
             updateLevel(item, data);
