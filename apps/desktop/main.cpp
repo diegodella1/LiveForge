@@ -2078,10 +2078,17 @@ int main(int argc, char **argv)
             && waitFor([&] { return pixel(500,300,Qt::red) && pixel(1300,800,Qt::blue); }, 5000),
             "restore base and retain live overlay")) return 40;
         const auto finishedLayer = [&] {
-            return pixel(1160,656,Qt::black) && pixel(1300,660,Qt::green) && pixel(1300,800,Qt::blue);
+            return pixel(1300,660,Qt::green) && pixel(1300,800,Qt::blue) && frame.pixelColor(1160,656).alpha() == 0;
         };
-        if (!check(studio.editInputLayer(base, 1, {{"cornerRadius",25},{"borderWidth",8},{"borderColor","#00ff00"}})
-            && waitFor(finishedLayer, 5000), "round mask and green border")) return 40;
+        const bool appliedFinish = studio.editInputLayer(base, 1, {{"cornerRadius",25},{"borderWidth",8},{"borderColor","#00ff00"}});
+        const bool renderedFinish = appliedFinish && waitFor(finishedLayer, 5000);
+        if (!renderedFinish && !frame.isNull()) {
+            frame.save(dir.filePath("layer-finish-failure.png"));
+            qWarning() << "Layer finish corner, border and interior pixels:"
+                       << frame.pixelColor(1160,656) << frame.pixelColor(1300,660) << frame.pixelColor(1300,800)
+                       << studio.notice();
+        }
+        if (!check(renderedFinish, "round mask and green border")) return 40;
         if (!check(studio.editInputLayer(base, 0, {{"x",0},{"y",0},{"scale",100},{"left",0}})
             && studio.editInputLayer(base, 1, {{"shadowOpacity",50},{"shadowX",8},{"shadowY",0}})
             && waitFor([&] { return pixel(1640,800,QColor(127,0,0)) && pixel(1690,800,Qt::red)

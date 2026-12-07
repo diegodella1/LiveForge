@@ -152,6 +152,7 @@ jobs:
             build/gst-diagnostics/*.dot
             build/failed-*.png
             build/scene-guides.png
+            build/input-canvas/layer-finish-failure.png
             build/scope-*.png
             build/iso-check/*.timeline.json
             build/iso-check/isolated-*.mkv
@@ -425,6 +426,7 @@ jobs:
           name: windows-check-evidence
           path: |
             build/scene-guides.png
+            build/input-canvas/layer-finish-failure.png
             build/scope-*.png
             build/portability-diagnostics/*.dot
             build/program-av/session.timeline.json
