@@ -62,6 +62,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QString transitionDirection READ transitionDirection WRITE setTransitionDirection NOTIFY statusChanged)
     Q_PROPERTY(QVariantMap stinger READ stinger NOTIFY statusChanged)
     Q_PROPERTY(int programAudioDelay READ programAudioDelay WRITE setProgramAudioDelay NOTIFY statusChanged)
+    Q_PROPERTY(QString deckLinkOutputState READ deckLinkOutputState NOTIFY statusChanged)
     Q_PROPERTY(bool blackoutAudio READ blackoutAudio NOTIFY statusChanged)
     Q_PROPERTY(bool blackedOut READ blackedOut NOTIFY statusChanged)
     Q_PROPERTY(QVariantList mediaInputs READ mediaInputs NOTIFY mediaInputsChanged)
@@ -440,6 +441,10 @@ public:
     Q_INVOKABLE void setMonitorVolume(double gain);
     Q_INVOKABLE QStringList monitorOutputs();
     Q_INVOKABLE void selectMonitorOutput(int index);
+    QString deckLinkOutputState() const { return deckLinkOutputState_; }
+    Q_INVOKABLE QVariantList deckLinkOutputs() const;
+    Q_INVOKABLE void startDeckLinkOutput(const QString &deviceId);
+    Q_INVOKABLE void stopDeckLinkOutput();
     QVariantMap monitorDeviceAssignment() const;
     QString monitorDeviceAssignmentIssue(const QVariantMap &assignment) const;
     QString restoreMonitorDeviceAssignment(const QVariantMap &assignment);
@@ -1002,6 +1007,10 @@ private:
     void retryCameraConnections(bool immediately = false);
     void pollMicrophone();
     void pollMonitor();
+    void startDeckLinkPipeline(GstElement *pipeline, const QString &name);
+    void closeDeckLinkOutput();
+    void pollDeckLinkOutput();
+    friend bool verifyDeckLinkOutput(Studio &studio);
     bool startMonitor(int slot, bool afterFader, bool probe);
     GstElement *monitorTap(int slot, bool afterFader) const;
     void closeMonitor(const QString &state);
@@ -1082,6 +1091,10 @@ private:
     bool telestratorDirty_ = false;
     const int videoRate_;
     ProgramRelay relay_;
+    GstElement *deckLinkOutput_ = nullptr;
+    QString deckLinkOutputName_;
+    QString deckLinkOutputState_;
+    QElapsedTimer deckLinkOpening_;
     int loudnessTarget_ = -23;
     int truePeakTarget_ = -1;
     SceneEntries scenes_{};

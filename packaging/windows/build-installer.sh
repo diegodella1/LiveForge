@@ -39,6 +39,9 @@ mkdir -p "$stage/gstreamer-1.0" "$stage/gio-modules"
 for plugin in "${plugins[@]}"; do
     cp "$MINGW_PREFIX/lib/gstreamer-1.0/libgst$plugin.dll" "$stage/gstreamer-1.0/"
 done
+if [[ -f "$MINGW_PREFIX/lib/gstreamer-1.0/libgstdecklink.dll" ]]; then
+    cp "$MINGW_PREFIX/lib/gstreamer-1.0/libgstdecklink.dll" "$stage/gstreamer-1.0/"
+fi
 cp "$MINGW_PREFIX/libexec/gstreamer-1.0/gst-plugin-scanner.exe" "$stage/"
 cp "$MINGW_PREFIX/lib/gio/modules/libgioopenssl.dll" "$stage/gio-modules/"
 cp -L "$MINGW_PREFIX/etc/ssl/certs/ca-bundle.crt" "$stage/ca-bundle.crt"

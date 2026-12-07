@@ -1570,6 +1570,10 @@ ApplicationWindow {
                         }
                     }
                     InputChoice {
+                        text: studio.deckLinkOutputState.length ? "Stop DeckLink output" : "DeckLink output…"
+                        onTriggered: studio.deckLinkOutputState.length ? studio.stopDeckLinkOutput() : deckLinkDialog.open()
+                    }
+                    InputChoice {
                         text: "Camera assignments…"
                         onTriggered: window.openCameras(studio.preview === 4 ? 1 : 0)
                     }
@@ -5858,6 +5862,41 @@ ApplicationWindow {
                 text: studio.notice
                 visible: text.length > 0
                 color: window.dim
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+    Dialog {
+        id: deckLinkDialog
+        anchors.centerIn: parent
+        width: Math.min(460, window.width - 40)
+        title: "DeckLink Program output"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: {
+            deckLinkChoice.model = studio.deckLinkOutputs()
+            deckLinkChoice.currentIndex = -1
+        }
+        onAccepted: studio.startDeckLinkOutput(deckLinkChoice.currentValue)
+        Binding {
+            target: deckLinkDialog.standardButton(Dialog.Ok)
+            property: "enabled"
+            value: deckLinkChoice.currentIndex >= 0
+        }
+        contentItem: ColumnLayout {
+            ComboBox {
+                id: deckLinkChoice
+                Layout.fillWidth: true
+                enabled: count > 0
+                textRole: "label"
+                valueRole: "id"
+                displayText: currentIndex >= 0 ? currentText : "Select an output"
+                Accessible.name: "DeckLink output"
+            }
+            Label {
+                Layout.fillWidth: true
+                text: deckLinkChoice.count > 0
+                      ? "Sends Program at the studio frame rate with stereo audio."
+                      : "No compatible DeckLink output detected. Check the card and Desktop Video driver."
                 wrapMode: Text.WordWrap
             }
         }

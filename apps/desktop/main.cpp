@@ -1756,9 +1756,10 @@ int main(int argc, char **argv)
     const QCommandLineOption inputCameraTest("input-camera-test", "Verify virtual camera parallax and project restoration.", "directory");
     const QCommandLineOption streamStatusTest("stream-status-test", "Verify invalid and unreachable stream diagnostics.");
     const QCommandLineOption remoteControlTest("remote-control-test", "Verify authenticated loopback controller requests.");
+    const QCommandLineOption deckLinkTest("decklink-output-test", "Verify DeckLink output transport with software receivers.");
     const QCommandLineOption videoDelayTest("video-delay-test", "Verify input video delay with a bank file and save its project.", "project");
     const QCommandLineOption pdfInputTest("pdf-input-test", "Verify native PDF page changes and project restoration.", "directory");
-    parser.addOptions({inputCanvasTest, inputCameraTest, streamStatusTest, remoteControlTest, videoDelayTest, pdfInputTest});
+    parser.addOptions({inputCanvasTest, inputCameraTest, streamStatusTest, remoteControlTest, deckLinkTest, videoDelayTest, pdfInputTest});
     const QCommandLineOption inputTransportTest("input-transport-test", "Verify input transport, take restart and media lists.", "directory");
     parser.addOption(inputTransportTest);
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
@@ -1844,7 +1845,7 @@ int main(int argc, char **argv)
     const bool portabilityTest = parser.isSet(projectPortability) || parser.isSet(writePortableFixture);
     if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest
         || parser.isSet(remoteControlTest) || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
-        || parser.isSet(clipIsoTransportTest)) {
+        || parser.isSet(clipIsoTransportTest) || parser.isSet(deckLinkTest)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -1897,6 +1898,8 @@ int main(int argc, char **argv)
         qWarning().noquote() << studio.notice();
     if (parser.isSet(remoteControlTest))
         return started && verifyRemoteControls(studio) ? 0 : 1;
+    if (parser.isSet(deckLinkTest))
+        return started && verifyDeckLinkOutput(studio) ? 0 : 1;
     if (parser.isSet(videoDelayTest))
         return started && verifyVideoDelay(studio, parser.value(bankFile), parser.value(videoDelayTest)) ? 0 : 1;
     if (parser.isSet(pdfInputTest))

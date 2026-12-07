@@ -17,6 +17,7 @@ bool verifyProductionAudio(Studio &studio, const QString &directory, const QStri
 bool verifyProductionComposition(Studio &studio, const QString &directory);
 bool verifyAudioRoutes(Studio &studio, const QString &directory, const QStringList &media);
 bool verifyRemoteControls(Studio &studio);
+bool verifyDeckLinkOutput(Studio &studio);
 bool verifyVideoDelay(Studio &studio, const QString &media, const QString &project);
 bool verifyPdfInput(Studio &studio, const QString &directory);
 bool verifyClipIsoTransport(Studio &studio, const QString &media, const QString &recording);

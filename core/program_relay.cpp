@@ -217,6 +217,32 @@ void ProgramRelay::stop(int slot, bool drain)
     closeEncoder(audioEncoder);
 }
 
+void ProgramRelay::startRaw(GstAppSrc *video, GstAppSrc *audio, GstClockTime origin, GstClockTime audioDelay)
+{
+    stopRaw();
+    std::lock_guard lock(mutex_);
+    raw_.video = GST_APP_SRC(gst_object_ref(video));
+    raw_.audio = GST_APP_SRC(gst_object_ref(audio));
+    raw_.origin = origin;
+    raw_.audioDelay = audioDelay;
+    raw_.audioQueueLimit = gst_app_src_get_max_buffers(audio);
+}
+
+void ProgramRelay::stopRaw()
+{
+    Route route;
+    {
+        std::lock_guard lock(mutex_);
+        route = std::exchange(raw_, {});
+    }
+    if (route.video) {
+        gst_object_unref(route.video);
+        gst_object_unref(route.audio);
+    }
+    for (auto *buffer : route.pendingAudio)
+        gst_buffer_unref(buffer);
+}
+
 ProgramRelay::Encoder ProgramRelay::detachEncoder(Encoder &encoder)
 {
     const auto detached = encoder;
@@ -383,6 +409,12 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
         if (GST_CLOCK_TIME_IS_VALID(pts)) {
             std::lock_guard lock(mutex_);
             if (track == Track::RawVideo) {
+                if (raw_.video && pts >= raw_.origin
+                    && gst_app_src_push_buffer(raw_.video, withRunningTime(buffer, pts, dts, raw_.origin)) == GST_FLOW_OK
+                    && !GST_CLOCK_TIME_IS_VALID(raw_.firstVideoPts)) {
+                    raw_.firstVideoPts = pts;
+                    flushPendingAudio(raw_, GST_CLOCK_TIME_NONE);
+                }
                 std::array<bool, LiveForgeMedia::recordingProfiles.size()> accepted{};
                 for (const auto &encoder : encoders_) {
                     if (!encoder.input || !GST_CLOCK_TIME_IS_VALID(encoder.startPts) || pts < encoder.startPts)
@@ -398,6 +430,8 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
                         route.videoCounts->acceptedByEncoderInput.fetch_add(1, std::memory_order_relaxed);
                 }
             } else {
+                if (track == Track::Audio && profile == 0 && raw_.audio && pts >= raw_.origin)
+                    forwardAudio(raw_, buffer, pts, dts);
                 if (track == Track::Audio && audioEncoders_[profile].input)
                     gst_app_src_push_buffer(audioEncoders_[profile].input, withRunningTime(buffer, pts, dts, 0));
                 for (auto &route : routes_) {

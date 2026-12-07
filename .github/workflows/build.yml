@@ -67,6 +67,10 @@ jobs:
           check video-tally env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --video-tally-test
           check remote-controls env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
             build/liveforge --remote-control-test
+          for rate in 30 60; do
+            check "decklink-output-$rate" env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+              build/liveforge --decklink-output-test --video-rate "$rate"
+          done
           ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=30 -t 6 -c:v libx264 -preset ultrafast build/delay-source.mp4
           check video-delay env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
             build/liveforge --video-delay-test build/delay.lfproject --bank-file build/delay-source.mp4
@@ -322,6 +326,13 @@ jobs:
       - name: Verify authenticated loopback controller requests
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 build/liveforge.exe --remote-control-test
+      - name: Verify DeckLink output transport without hardware
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          for rate in 30 60; do
+            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+              build/liveforge.exe --decklink-output-test --video-rate "$rate" || exit 1
+          done
       - name: Verify per-input video delay and project restoration
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |

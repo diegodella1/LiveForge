@@ -675,6 +675,7 @@ Studio::~Studio()
     closeGuestReturns();
     closeBusDeviceRoutes();
     closeMonitor(QStringLiteral("Idle"));
+    closeDeckLinkOutput();
     timer_.stop();
     rundownTimer_.stop();
     browser_.stop(true);
@@ -1343,7 +1344,7 @@ void Studio::configureTransitions(int milliseconds, bool fadeProgramAudio)
 
 void Studio::setProgramAudioDelay(int milliseconds)
 {
-    if (record_.pipeline || backupRecord_.pipeline || srt_.pipeline
+    if (record_.pipeline || backupRecord_.pipeline || srt_.pipeline || deckLinkOutput_
         || std::any_of(streams_.cbegin(), streams_.cend(), [](const auto &stream) { return stream.output.pipeline; }))
         return;
     const int delay = std::clamp(milliseconds, 0, 500);
@@ -5328,7 +5329,8 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
 {
     if (!pipeline_ || !url.isLocalFile())
         return false;
-    if (record_.pipeline || backupRecord_.pipeline || isoActive() || activeRtmpDestinations() || srt_.pipeline || transitioning()) {
+    if (record_.pipeline || backupRecord_.pipeline || isoActive() || activeRtmpDestinations() || srt_.pipeline
+        || deckLinkOutput_ || transitioning()) {
         report(tr("Stop active outputs and transitions before opening a project."));
         return false;
     }
@@ -6217,6 +6219,7 @@ QVariantList Studio::runtimeChecks() const
     components("rtmp", tr("RTMP output"), false, {"rtmp2sink", "flvmux"});
     components("rtmp-input", tr("RTMP input from an ingest service"), false, {"rtmp2src", "flvdemux"});
     components("srt", tr("SRT input and output"), false, {"srtsrc", "srtsink", "mpegtsmux", "tsdemux"});
+    components("decklink", tr("DeckLink output plugins"), false, {"decklinkvideosink", "decklinkaudiosink"});
     components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
     components("http", tr("HTTP media input"), false, {"souphttpsrc"});
     components("hls", tr("HLS input"), false, {"souphttpsrc", "hlsdemux", "tsdemux"});
@@ -7621,6 +7624,7 @@ void Studio::tick()
             timer_.stop();
         return;
     }
+    pollDeckLinkOutput();
     updateInputCameraMoves();
     closeIdleThumbnails();
     if (std::exchange(telestratorDirty_, false)
@@ -7694,6 +7698,7 @@ void Studio::tick()
             stopListening();
             closeGuestReturns();
             closeBusDeviceRoutes();
+            closeDeckLinkOutput();
             stopRecording();
             stopBackupRecording();
             stopIso();

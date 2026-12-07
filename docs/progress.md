@@ -6,6 +6,8 @@ The validation branch includes scene overlays, prepared stingers, stereo matrice
 
 The latest verified 0.36.0 installers are from `0ba569d`, which starts a new input canvas on the live source clock. The Ubuntu 24.04 and Windows Server 2025 suites, installer checks and manifest verification passed. The Ubuntu Base test at `dad0881` sustained 30 fps for two hours with both HTML markers moving in Program and RTMP. [Installer validation](https://github.com/diegodella1/LiveForge/actions/runs/47882523357) [Manifest](https://github.com/diegodella1/LiveForge/actions/runs/47882523357/artifacts/16090715137) [Base cadence report](https://github.com/diegodella1/LiveForge/actions/runs/47671273913/artifacts/16001593340)
 
+Conditional automation scripts passed in Ubuntu and Windows installations built from `da72201`. The validation branch also routes Program and stereo audio to compatible DeckLink outputs. A software receiver verified the two tracks and failure isolation at 1080p30 and 1080p60. Physical connector playback, embedded audio, key/fill and external reference are still open. [Automation install checks](https://github.com/diegodella1/LiveForge/actions/runs/47891325029) [DeckLink controls](operations.md#scenes-multiview-and-graphics)
+
 The M6 plan uses the analyzed 8 h 40 min Channel recording and a one-minute Production rehearsal with eight sources and five simultaneous outputs. Production still needs to meet the minimum measured rate of 59.5 fps and the A/V limit of ±40 ms. Windows 11 desktop, physical devices, real-provider calls and the LiveForge license decision remain open. [Continuation plan](plan-continuidad-m6.md)
 
 ## Earlier increments
