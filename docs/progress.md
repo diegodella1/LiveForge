@@ -26,6 +26,8 @@ The remote panel can send Program and Preview tally to a selected MIDI output an
 
 The M6 plan uses the analyzed 8 h 40 min Channel recording and a one-minute Production rehearsal with four video inputs, four browser inputs, and five simultaneous outputs. Two Ubuntu CI rehearsals with experimental compact transports measured 60.00 fps and absolute A/V offsets up to 15.15 ms at 1080p. The default rehearsal at `d93ef91` reached 46.716–46.781 fps with one matched pulse per output and absolute offsets of 85.65–86.48 ms. At `b20ccd6`, the default run measured 52.442–52.473 fps and a 33–34 ms p95 frame interval. Both Program recordings matched three pulses each. Each RTMP and SRT capture matched two. The maximum absolute offset across all five outputs was 6.12 ms, and all four browser graphics moved. Cadence remained below the 59.5 fps minimum. Reference desktop, physical device and real-provider tests remain open, along with the LiveForge license decision. [Compact rehearsals](https://github.com/diegodella1/LiveForge/actions/runs/47912787667/artifacts/16101464414) [Earlier default rehearsal](https://github.com/diegodella1/LiveForge/actions/runs/47930460620) [Latest default rehearsal](https://github.com/diegodella1/LiveForge/actions/runs/47933227702) [Continuation plan](plan-continuidad-m6.md)
 
+The one-minute RTMP audio-pacing comparison at `b20ccd6` measured 53.385–53.400 fps and a maximum absolute A/V offset of 14.79 ms. Both runs used four logical CPUs on the same Xeon model. The pacing option remains experimental. [RTMP pacing comparison](https://github.com/diegodella1/LiveForge/actions/runs/47934290754)
+
 ## Earlier increments
 
 These entries describe their original revisions. Use the current checkpoint above for present status.
