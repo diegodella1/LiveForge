@@ -178,6 +178,7 @@ void Studio::playClip(bool play)
     clipStopped_ = false;
     if (play && sourceState_ == tr("Clip ended"))
         seekSourcePicture(clip_, "clip_sink", 0, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT));
+    setClipIsoHold(!play);
     gst_element_set_state(clip_, play ? GST_STATE_PLAYING : GST_STATE_PAUSED);
 }
 
@@ -275,6 +276,7 @@ void Studio::stopInput(int slot)
     if (slot == clipSource) {
         if (!clip_ || playlistRunning_)
             return;
+        setClipIsoHold(true);
         gst_element_set_state(clip_, GST_STATE_PAUSED);
         seekSourcePicture(clip_, "clip_sink", 0, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE));
         clipStopped_ = true;
@@ -364,6 +366,7 @@ void Studio::restartInput(int slot)
         // the clip sinks receive a new base time before rendering again.
         gst_element_set_state(clip_, GST_STATE_PAUSED);
         seekSourcePicture(clip_, "clip_sink", 0, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE));
+        setClipIsoHold(false);
         gst_element_set_state(clip_, GST_STATE_PLAYING);
         sourceState_ = tr("Clip playing");
         emit statusChanged();

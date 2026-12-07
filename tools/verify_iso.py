@@ -11,7 +11,7 @@ import time
 from verify_av import pixel, run
 from verify_dual_record import check_recording_profile, peak, recording_environment
 from verify_input_audio import levels
-from verify_sync import ordered_video_packet_metrics, video_packet_metrics
+from verify_sync import beep_times, flash_times, log, match_events, ordered_video_packet_metrics, video_packet_metrics, white_frames
 
 
 def inspect(path):
@@ -154,7 +154,8 @@ def verify_clip_transport(binary, directory):
     with_audio = directory / "with-audio.mp4"
     video_only = directory / "video-only.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
-        "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000",
+        "-f", "lavfi", "-i", r"aevalsrc=0.035*sin(2*PI*750*t)+0.6*between(t\,1.4\,1.6)*sin(2*PI*1000*t):s=48000",
+        "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,1.4,1.6)'",
         "-t", "9", "-c:v", "libx264", "-c:a", "aac", str(with_audio))
     run("ffmpeg", "-v", "error", "-i", str(with_audio), "-an", "-c:v", "copy", str(video_only))
     env = dict(recording_environment(), LIVEFORGE_TEST_DIRECT_CLIP_ISO="1")
@@ -184,6 +185,30 @@ def verify_clip_transport(binary, directory):
         assert (resumed_peak > 250 if has_audio else resumed_peak < 100), (clip.name, resumed_peak)
         report[clip.stem] = {"timestamp_source": timestamp_source, "video_packets": timing, "audio_peak": audio_peak,
                              "paused_audio_peak": paused_peak, "paused_picture": list(paused_pixel), "resumed_audio_peak": resumed_peak}
+        if has_audio:
+            held_frames = metadata["video"]["hold_frames_submitted"]
+            assert held_frames > 0 and timing["largest_interval_ms"] < 500, (held_frames, timing)
+            silence = log(["-copyts", "-i", str(segment)], "-vn", "-af", "silencedetect=n=-52dB:d=0.5")
+            hold = re.search(r"silence_end: ([\d.]+) \| silence_duration: ([\d.]+)", silence)
+            assert hold, silence
+            end, seconds = map(float, hold.groups())
+            held_picture = pixel(segment, end - seconds / 2)
+            assert held_picture[0] > 190 and held_picture[2] > 190, held_picture
+            pts = run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets", "-show_entries", "packet=pts_time",
+                      "-of", "csv=p=0", str(segment), stdout=subprocess.PIPE, text=True).stdout.splitlines()
+            start = end - seconds
+            frame_times = [float(value.split(",", 1)[0]) for value in pts if value]
+            during_hold = [time for time in frame_times if start < time < end]
+            bounds = [start, *during_hold, end]
+            held_gap = max(second - first for first, second in zip(bounds, bounds[1:]))
+            assert held_gap <= 2 / 30 + 0.001, held_gap
+            source = ["-copyts", "-i", str(segment)]
+            offsets, missing_flash, missing_beep = match_events(flash_times(white_frames(source)), beep_times(source), 0.25)
+            assert len(offsets) == 1 and not missing_flash and not missing_beep and abs(offsets[0]) <= 40, (
+                offsets, missing_flash, missing_beep)
+            report[clip.stem].update(hold_frames_submitted=held_frames, hold_silence_seconds=seconds,
+                                     hold_largest_interval_ms=round(held_gap * 1000, 2),
+                                     resumed_flash_to_tone_ms=offsets[0])
     (directory / "transport-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print("PASS Clip ISO pause, resume, seek and rewind with source audio and a video-only clip")
 

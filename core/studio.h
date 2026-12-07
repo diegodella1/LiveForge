@@ -41,6 +41,7 @@
 class QJsonValue;
 class QDir;
 class QLockFile;
+class ClipIsoTrack;
 
 class Studio final : public QObject {
     Q_OBJECT
@@ -927,6 +928,8 @@ private:
     struct Output {
         GstElement *pipeline = nullptr;
         std::array<std::pair<GstPad *, gulong>, 2> isoSourceProbes{};
+        std::array<std::shared_ptr<ClipIsoTrack>, 2> isoSourceTracks{};
+        quint64 isoHeldFrames = 0;
         QString state = QStringLiteral("Idle");
         QElapsedTimer closing;
         QString location;
@@ -982,6 +985,7 @@ private:
     void updateRecordingSegment(Output &output, const GstStructure *message, bool opened);
     void writeRecordingTimeline(Output &output, const QString &state);
     void pollIsolatedRecordings();
+    void setClipIsoHold(bool hold);
     bool isoActive(int source = -1) const;
     bool isRecordingPathInUse(const QString &location) const;
     void pollStream(RtmpDestination &stream);

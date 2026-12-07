@@ -111,9 +111,9 @@ bool verifyClipIsoTransport(Studio &studio, const QString &media, const QString 
     if (!step(std::abs(position() - pausedPosition) <= 100, "pause holds clip position"))
         return false;
     studio.playInput(clip, true);
-    if (!step(wait([&] { return playing() && position() >= pausedPosition + 300; }, 3500), "clip resumes"))
+    if (!step(wait([&] { return playing() && position() >= 2000; }, 3500), "clip resumes"))
         return false;
-    if (!step(studio.seekInput(clip, 4000) && wait([&] { return position() >= 4200; }, 3500), "clip seeks during ISO"))
+    if (!step(studio.seekInput(clip, 4000) && wait([&] { return position() >= 4550; }, 3500), "clip seeks during ISO"))
         return false;
     studio.stopInput(clip);
     if (!step(wait([&] { return transport().value("stopped").toBool() && position() <= 100; }, 3500), "stop rewinds clip"))

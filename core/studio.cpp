@@ -38,6 +38,7 @@
 #include <utility>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
+#include <gst/audio/audio.h>
 #include <gst/pbutils/pbutils.h>
 #include <gst/video/video.h>
 #if defined(Q_OS_WIN)
@@ -46,6 +47,169 @@
 #else
 #include <unistd.h>
 #endif
+
+class ClipIsoTrack {
+public:
+    ClipIsoTrack(GstAppSrc *destination, GstClockTime outputBase, int videoRate)
+        : destination_(destination), outputBase_(outputBase), video_(videoRate > 0),
+          period_(video_ ? gst_util_uint64_scale_round(1, GST_SECOND, videoRate) : 10 * GST_MSECOND) {}
+
+    ~ClipIsoTrack()
+    {
+        gst_buffer_replace(&fallback_, nullptr);
+        gst_caps_replace(&caps_, nullptr);
+        gst_object_unref(destination_);
+    }
+
+    void forward(GstPad *pad, GstBuffer *buffer)
+    {
+        auto *event = gst_pad_get_sticky_event(pad, GST_EVENT_SEGMENT, 0);
+        if (!event)
+            return;
+        const GstSegment *segment;
+        gst_event_parse_segment(event, &segment);
+        const auto running = segment->format == GST_FORMAT_TIME
+            ? gst_segment_to_running_time(segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer)) : GST_CLOCK_TIME_NONE;
+        gst_event_unref(event);
+        auto *sink = gst_pad_get_parent_element(pad);
+        const auto base = sink ? gst_element_get_base_time(sink) : GST_CLOCK_TIME_NONE;
+        if (sink)
+            gst_object_unref(sink);
+        if (!GST_CLOCK_TIME_IS_VALID(base) || !GST_CLOCK_TIME_IS_VALID(running)
+            || running >= GST_CLOCK_TIME_NONE - base || base + running < outputBase_)
+            return;
+        const auto pts = base + running - outputBase_;
+        auto *caps = gst_pad_get_current_caps(pad);
+        if (!caps)
+            return;
+        const std::lock_guard lock(mutex_);
+        if (!caps_ || !gst_caps_is_equal(caps, caps_)) {
+            gst_caps_replace(&caps_, caps);
+            gst_app_src_set_caps(destination_, caps);
+            if (!video_)
+                makeSilence(caps);
+        }
+        gst_caps_unref(caps);
+        if (GST_CLOCK_TIME_IS_VALID(holdSince_)) {
+            if (video_)
+                gst_buffer_replace(&fallback_, buffer);
+            return;
+        }
+        if (GST_CLOCK_TIME_IS_VALID(last_) && pts <= last_)
+            return;
+        if (resume_) {
+            fillTo(pts);
+            resume_ = false;
+        }
+        const auto duration = GST_BUFFER_DURATION_IS_VALID(buffer) ? GST_BUFFER_DURATION(buffer) : period_;
+        if (push(buffer, pts, duration, false) && video_)
+            gst_buffer_replace(&fallback_, buffer);
+    }
+
+    void setHold(bool hold, GstClockTime now)
+    {
+        const std::lock_guard lock(mutex_);
+        if (hold == GST_CLOCK_TIME_IS_VALID(holdSince_))
+            return;
+        if (hold) {
+            holdSince_ = now;
+            holdStart_ = next_;
+        } else {
+            holdSince_ = GST_CLOCK_TIME_NONE;
+            resume_ = GST_CLOCK_TIME_IS_VALID(holdStart_);
+        }
+    }
+
+    void updateHold(GstClockTime now, bool finalizing = false)
+    {
+        const std::lock_guard lock(mutex_);
+        if (!GST_CLOCK_TIME_IS_VALID(holdSince_) || !GST_CLOCK_TIME_IS_VALID(holdStart_) || now <= holdSince_)
+            return;
+        // Leave room for decoder timing on resume. The first decoded buffer fills the remaining gap.
+        constexpr GstClockTime resumeMargin = 100 * GST_MSECOND;
+        const auto elapsed = now - holdSince_;
+        if (finalizing)
+            fillTo(std::min(now, holdStart_ + elapsed));
+        else if (elapsed > resumeMargin)
+            fillTo(holdStart_ + elapsed - resumeMargin);
+    }
+
+    quint64 heldFrames() const
+    {
+        const std::lock_guard lock(mutex_);
+        return heldFrames_;
+    }
+
+private:
+    void makeSilence(GstCaps *caps)
+    {
+        gst_buffer_replace(&fallback_, nullptr);
+        GstAudioInfo audio;
+        gst_audio_info_init(&audio);
+        if (!gst_audio_info_from_caps(&audio, caps) || GST_AUDIO_INFO_LAYOUT(&audio) != GST_AUDIO_LAYOUT_INTERLEAVED)
+            return;
+        const auto size = gst_util_uint64_scale(period_, GST_AUDIO_INFO_RATE(&audio), GST_SECOND) * GST_AUDIO_INFO_BPF(&audio);
+        auto *silence = gst_buffer_new_allocate(nullptr, size, nullptr);
+        GstMapInfo map;
+        if (silence && gst_buffer_map(silence, &map, GST_MAP_WRITE)) {
+            gst_audio_format_info_fill_silence(audio.finfo, map.data, map.size);
+            gst_buffer_unmap(silence, &map);
+            fallback_ = silence;
+        } else if (silence) {
+            gst_buffer_unref(silence);
+        }
+    }
+
+    bool push(GstBuffer *buffer, GstClockTime pts, GstClockTime duration, bool held)
+    {
+        auto *copy = gst_buffer_copy(buffer);
+        if (!copy)
+            return false;
+        GST_BUFFER_PTS(copy) = pts;
+        GST_BUFFER_DTS(copy) = GST_CLOCK_TIME_NONE;
+        GST_BUFFER_DURATION(copy) = duration;
+        if (held) {
+            GST_BUFFER_OFFSET(copy) = GST_BUFFER_OFFSET_NONE;
+            GST_BUFFER_OFFSET_END(copy) = GST_BUFFER_OFFSET_NONE;
+            GST_BUFFER_FLAG_UNSET(copy, GST_BUFFER_FLAG_DISCONT);
+            GST_BUFFER_FLAG_UNSET(copy, GST_BUFFER_FLAG_RESYNC);
+            GST_BUFFER_FLAG_UNSET(copy, GST_BUFFER_FLAG_GAP);
+        }
+        if (gst_app_src_push_buffer(destination_, copy) != GST_FLOW_OK)
+            return false;
+        last_ = pts;
+        next_ = pts + duration;
+        return true;
+    }
+
+    void fillTo(GstClockTime end)
+    {
+        if (!fallback_ || !GST_CLOCK_TIME_IS_VALID(next_))
+            return;
+        const auto capacity = gst_app_src_get_max_buffers(destination_);
+        for (auto queued = gst_app_src_get_current_level_buffers(destination_);
+             queued < capacity && next_ < end && end - next_ >= period_; ++queued) {
+            if (!push(fallback_, next_, period_, true))
+                break;
+            if (video_)
+                ++heldFrames_;
+        }
+    }
+
+    GstAppSrc *const destination_;
+    const GstClockTime outputBase_;
+    const bool video_;
+    const GstClockTime period_;
+    mutable std::mutex mutex_;
+    GstCaps *caps_ = nullptr;
+    GstBuffer *fallback_ = nullptr;
+    GstClockTime last_ = GST_CLOCK_TIME_NONE;
+    GstClockTime next_ = GST_CLOCK_TIME_NONE;
+    GstClockTime holdSince_ = GST_CLOCK_TIME_NONE;
+    GstClockTime holdStart_ = GST_CLOCK_TIME_NONE;
+    bool resume_ = false;
+    quint64 heldFrames_ = 0;
+};
 
 namespace {
 constexpr QSize telestratorSize(960, 540);
@@ -272,61 +436,18 @@ GstElement *element(GstElement *pipeline, const char *name)
     return gst_bin_get_by_name(GST_BIN(pipeline), name);
 }
 
-std::pair<GstPad *, gulong> forwardIsoSource(GstElement *source, const char *sinkName, GstElement *output,
-                                           const char *sourceName, GstClockTime outputBase)
+std::pair<GstPad *, gulong> forwardIsoSource(GstElement *source, const char *sinkName,
+                                           const std::shared_ptr<ClipIsoTrack> &track)
 {
     auto *sink = element(source, sinkName);
     auto *pad = gst_element_get_static_pad(sink, "sink");
     gst_object_unref(sink);
-    struct Route {
-        GstElement *destination;
-        GstClockTime outputBase;
-        GstClockTime last = GST_CLOCK_TIME_NONE;
-        GstCaps *caps = nullptr;
-    };
     const auto probe = gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
         +[](GstPad *pad, GstPadProbeInfo *info, gpointer data) {
-            auto &route = *static_cast<Route *>(data);
-            auto *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
-            auto *event = gst_pad_get_sticky_event(pad, GST_EVENT_SEGMENT, 0);
-            if (!event)
-                return GST_PAD_PROBE_OK;
-            const GstSegment *segment;
-            gst_event_parse_segment(event, &segment);
-            const auto running = segment->format == GST_FORMAT_TIME
-                ? gst_segment_to_running_time(segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer)) : GST_CLOCK_TIME_NONE;
-            gst_event_unref(event);
-            auto *sink = gst_pad_get_parent_element(pad);
-            const auto base = sink ? gst_element_get_base_time(sink) : GST_CLOCK_TIME_NONE;
-            if (sink)
-                gst_object_unref(sink);
-            if (!GST_CLOCK_TIME_IS_VALID(base) || !GST_CLOCK_TIME_IS_VALID(running)
-                || running >= GST_CLOCK_TIME_NONE - base || base + running < route.outputBase)
-                return GST_PAD_PROBE_OK;
-            const auto pts = base + running - route.outputBase;
-            if (GST_CLOCK_TIME_IS_VALID(route.last) && pts <= route.last)
-                return GST_PAD_PROBE_OK;
-            auto *src = GST_APP_SRC(route.destination);
-            auto *caps = gst_pad_get_current_caps(pad);
-            if (!caps)
-                return GST_PAD_PROBE_OK;
-            if (!route.caps || !gst_caps_is_equal(caps, route.caps)) {
-                gst_caps_replace(&route.caps, caps);
-                gst_app_src_set_caps(src, caps);
-            }
-            gst_caps_unref(caps);
-            auto *copy = gst_buffer_copy(buffer);
-            GST_BUFFER_PTS(copy) = pts;
-            GST_BUFFER_DTS(copy) = GST_CLOCK_TIME_NONE;
-            if (gst_app_src_push_buffer(src, copy) == GST_FLOW_OK)
-                route.last = pts;
+            (*static_cast<std::shared_ptr<ClipIsoTrack> *>(data))->forward(pad, GST_PAD_PROBE_INFO_BUFFER(info));
             return GST_PAD_PROBE_OK;
-        }, new Route{element(output, sourceName), outputBase}, +[](gpointer data) {
-            auto *route = static_cast<Route *>(data);
-            gst_caps_replace(&route->caps, nullptr);
-            gst_object_unref(route->destination);
-            delete route;
-        });
+        }, new std::shared_ptr<ClipIsoTrack>(track),
+        +[](gpointer data) { delete static_cast<std::shared_ptr<ClipIsoTrack> *>(data); });
     return {pad, probe};
 }
 
@@ -6309,6 +6430,7 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.source = source;
     output.sourceAudio = !isoAudioChannel.isEmpty();
     output.decoderTimestamps = false;
+    output.isoHeldFrames = 0;
     output.clipIsoAudioMuted = true;
     output.audioBus = audioBus;
     output.recordingProfile = profile;
@@ -6664,8 +6786,12 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     }
     if (directClipIso && GST_CLOCK_TIME_IS_VALID(isoBase)) {
         // Use the paced decoder video before the isolated intervideo branch drops queued frames.
-        output.isoSourceProbes[0] = forwardIsoSource(clip_, "clip_sink", output.pipeline, "iso_video_in", isoBase);
-        output.isoSourceProbes[1] = forwardIsoSource(clip_, "clip_audio_iso", output.pipeline, "iso_audio_in", isoBase);
+        output.isoSourceTracks[0] = std::make_shared<ClipIsoTrack>(
+            GST_APP_SRC(element(output.pipeline, "iso_video_in")), isoBase, videoRate_);
+        output.isoSourceTracks[1] = std::make_shared<ClipIsoTrack>(
+            GST_APP_SRC(element(output.pipeline, "iso_audio_in")), isoBase, 0);
+        output.isoSourceProbes[0] = forwardIsoSource(clip_, "clip_sink", output.isoSourceTracks[0]);
+        output.isoSourceProbes[1] = forwardIsoSource(clip_, "clip_audio_iso", output.isoSourceTracks[1]);
         output.decoderTimestamps = output.isoSourceProbes[0].second && output.isoSourceProbes[1].second;
     }
     if (recording)
@@ -6728,6 +6854,9 @@ void Studio::releaseOutput(Output &output)
 {
     output.opening.invalidate();
     disconnectIsoSource(output.isoSourceProbes);
+    if (output.isoSourceTracks[0])
+        output.isoHeldFrames = output.isoSourceTracks[0]->heldFrames();
+    output.isoSourceTracks = {};
     const auto route = programRoute(output);
     if (route >= 0)
         relay_.stop(route, false);
@@ -6772,6 +6901,10 @@ void Studio::stopOutput(Output &output)
     } else {
         if (output.isoSourceProbes.front().first) {
             disconnectIsoSource(output.isoSourceProbes);
+            if (GST_CLOCK_TIME_IS_VALID(output.timelineStop)) {
+                for (const auto &track : output.isoSourceTracks)
+                    track->updateHold(output.timelineStop, true);
+            }
             for (const auto *name : {"iso_video_in", "iso_audio_in"}) {
                 auto *source = element(output.pipeline, name);
                 gst_app_src_end_of_stream(GST_APP_SRC(source));
@@ -7097,6 +7230,9 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
     };
     if (profile.mezzanine)
         videoInfo.insert("intra_only", true);
+    if (output.decoderTimestamps)
+        videoInfo.insert("hold_frames_submitted", qint64(output.isoSourceTracks[0]
+            ? output.isoSourceTracks[0]->heldFrames() : output.isoHeldFrames));
     if (const auto &counts = output.programVideoCounts) {
         videoInfo.insert("program_raw_at_tap", qint64(counts->rawAtTap.load(std::memory_order_relaxed)));
         videoInfo.insert("program_encoder_input_accepted", qint64(counts->acceptedByEncoderInput.load(std::memory_order_relaxed)));
@@ -7126,7 +7262,13 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
 void Studio::pollIsolatedRecordings()
 {
     for (auto &output : isolated_) {
-        if (output.pipeline && output.source == clipSource && output.sourceAudio && !output.decoderTimestamps) {
+        if (output.pipeline && output.decoderTimestamps && !output.closing.isValid() && pipeline_) {
+            const auto now = gst_element_get_current_running_time(pipeline_);
+            if (GST_CLOCK_TIME_IS_VALID(now) && now >= output.timelineOrigin) {
+                for (const auto &track : output.isoSourceTracks)
+                    track->updateHold(now - output.timelineOrigin);
+            }
+        } else if (output.pipeline && output.source == clipSource && output.sourceAudio && !output.decoderTimestamps) {
             const bool muted = sourceState_ != tr("Clip playing");
             if (muted != output.clipIsoAudioMuted) {
                 if (auto *gate = element(output.pipeline, "clip_iso_audio_mute")) {
@@ -7137,6 +7279,21 @@ void Studio::pollIsolatedRecordings()
             }
         }
         pollRecording(output);
+    }
+}
+
+void Studio::setClipIsoHold(bool hold)
+{
+    if (!pipeline_)
+        return;
+    const auto now = gst_element_get_current_running_time(pipeline_);
+    if (!GST_CLOCK_TIME_IS_VALID(now))
+        return;
+    for (auto &output : isolated_) {
+        if (output.pipeline && output.decoderTimestamps && !output.closing.isValid() && now >= output.timelineOrigin) {
+            for (const auto &track : output.isoSourceTracks)
+                track->setHold(hold, now - output.timelineOrigin);
+        }
     }
 }
 
@@ -7263,6 +7420,7 @@ void Studio::pollClip()
                 finishPlaylistClip(false);
                 return;
             }
+            setClipIsoHold(true);
             release(clip_);
             sourceState_ = tr("Clip error");
             if (program_ == clipSource && !transitioning()) {
@@ -7290,6 +7448,8 @@ void Studio::pollClip()
                 sourceState_ = tr("Clip ended");
                 if (clipLoop_ && !clipStopped_)
                     restartInput(clipSource);
+                else
+                    setClipIsoHold(true);
                 emit statusChanged();
             } else if (playlistRunning_ && gst_structure_has_name(data, "liveforge-clip-frame")) {
                 if (!checkpointPlaylistTake()) {
@@ -7306,6 +7466,8 @@ void Studio::pollClip()
             sourceState_ = tr("Clip ended");
             if (clipLoop_ && !clipStopped_ && !playlistRunning_)
                 restartInput(clipSource);
+            else
+                setClipIsoHold(true);
             emit statusChanged();
         } else if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_STATE_CHANGED
                    && GST_MESSAGE_SRC(item) == GST_OBJECT(clip_)) {
