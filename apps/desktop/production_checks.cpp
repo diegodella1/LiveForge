@@ -802,12 +802,13 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     };
     const bool shortCapture = seconds <= 60;
     const bool previewReady = wait([&] { return studio.preview() == productionCanvas && pictureReady(); }, 30000);
-    // Keep measuring cadence and A/V in a short run when only the motion check fails.
-    const bool previewVisible = previewReady
-        || (shortCapture && studio.preview() == productionCanvas && colorsReady());
-    if (previewVisible) {
+    // After a complete picture has been observed, keep the short capture for diagnostics.
+    // The readiness checks still determine whether the rehearsal passed.
+    const bool previewObserved = previewReady
+        || (shortCapture && studio.preview() == productionCanvas && visible.isValid());
+    if (previewObserved) {
         logStatus(previewReady ? "Production sources prewarmed in Preview"
-                               : "Production Preview motion check failed before Take");
+                               : "Production Preview picture check failed before Take");
         if (!previewReady)
             lastMonitorFrame.save(QFileInfo(recording).dir().filePath("production-preview.png"));
         visible.invalidate();
@@ -826,14 +827,14 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_FLASH"))
             studio.observeProductionFlash(clips.front(), productionCanvas, tileScale / 100);
     }
-    const bool programReady = previewVisible
+    const bool programReady = previewObserved
         && wait([&] { return studio.program() == productionCanvas && pictureReady(); }, 18000);
-    const bool programVisible = programReady
-        || (previewVisible && shortCapture && studio.program() == productionCanvas && colorsReady());
-    if (!programVisible) {
-        logStatus(previewVisible ? "Production Program picture did not start" : "Production Preview picture did not start");
+    const bool programObserved = programReady
+        || (previewObserved && shortCapture && studio.program() == productionCanvas && visible.isValid());
+    if (!programObserved) {
+        logStatus(previewObserved ? "Production Program picture did not start" : "Production Preview picture did not start");
         studio.dumpProductionGraphs();
-        lastMonitorFrame.save(QFileInfo(recording).dir().filePath(previewVisible ? "production-program.png" : "production-preview.png"));
+        lastMonitorFrame.save(QFileInfo(recording).dir().filePath(previewObserved ? "production-program.png" : "production-preview.png"));
         logCanvasMotion();
         for (const auto &source : studio.mediaInputs()) {
             const auto input = source.toMap();
@@ -869,7 +870,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         return false;
     }
     logStatus(programReady ? "Production sources visible and animated in Program"
-                           : "Production Program motion check failed before recording");
+                           : "Production Program picture check failed before recording");
     studio.recordTo(local(recording));
     studio.recordBackupTo(local(backup));
     studio.startRtmpDestination(0, primaryRtmp.toString(), {}, false);

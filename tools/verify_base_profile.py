@@ -120,7 +120,9 @@ def segment_duration(path):
 
 
 def check_picture(path, production=False):
-    picture = frame(path, min(2.0, segment_duration(path) / 3))
+    timestamp = min(2.0, segment_duration(path) / 3)
+    picture = frame(path, timestamp)
+    assert len(picture) == 320 * 180 * 3, f"No complete video frame in {path.name} at {timestamp:.3f} s"
     if production:
         for point, expected in (
             ((40, 22), (255, 0, 0)), ((120, 22), (0, 255, 0)),
