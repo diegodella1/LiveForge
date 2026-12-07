@@ -2150,6 +2150,41 @@ int main(int argc, char **argv)
         red.fill(Qt::red); blue.fill(Qt::blue);
         red.save(dir.filePath("red.png")); blue.save(dir.filePath("blue.png"));
         const int base = studio.addMediaInput(QUrl::fromLocalFile(dir.filePath("red.png")));
+        if (parser.isSet(browserSource)) {
+            const int browser = studio.addMediaInput(QUrl::fromLocalFile(parser.value(browserSource)));
+            if (!check(base >= 0 && browser >= 0
+                && waitFor([&] { return !studio.browserFrame(browser).isNull(); }, 12000), "browser inputs")) return 40;
+            QImage program;
+            QObject::connect(&studio, &Studio::monitorFrame, &studio, [&](bool onAir, const QImage &image) {
+                if (onAir)
+                    program = image;
+            });
+            const auto hasPixels = [&](QColor expected) {
+                if (program.isNull())
+                    return false;
+                const auto similar = [&](int x, QColor target) {
+                    const auto pixel = program.pixelColor(x * program.width() / 1920, program.height() / 4);
+                    return std::abs(pixel.red() - target.red()) < 30
+                        && std::abs(pixel.green() - target.green()) < 30
+                        && std::abs(pixel.blue() - target.blue()) < 30;
+                };
+                return similar(96, expected) && similar(400, Qt::red);
+            };
+            studio.select(base);
+            studio.take();
+            if (!check(waitFor([&] { return hasPixels(Qt::red); }, 6000), "browser canvas backdrop")) return 40;
+            if (!check(studio.editInputLayer(base, -1, {{"source", browser}, {"scale", 50}}), "browser layer")) return 40;
+            if (!check(waitFor([&] { return hasPixels(Qt::blue); }, 6000), "browser pixels and alpha")) {
+                program.save(dir.filePath("browser-canvas.png"));
+                studio.browserFrame(browser).save(dir.filePath("browser-source.png"));
+                return 40;
+            }
+            studio.configureInputFraming(browser, 2.0, 0.0, 0.0);
+            if (!check(waitFor([&] { return hasPixels(Qt::red); }, 6000), "browser source framing is applied live")) return 40;
+            studio.configureInputFraming(browser, 1.0, 0.0, 0.0);
+            if (!check(waitFor([&] { return hasPixels(Qt::blue); }, 6000), "browser source framing resets live")) return 40;
+            return 0;
+        }
         const int child = studio.addMediaInput(QUrl::fromLocalFile(dir.filePath("blue.png")));
         if (!check(base >= 0 && child >= 0, "inputs")) return 40;
         studio.watchInput(base);

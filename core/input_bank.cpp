@@ -209,9 +209,12 @@ void Studio::configureInputFraming(int slot, double zoom, double x, double y)
     if (!std::isfinite(zoom) || !std::isfinite(x) || !std::isfinite(y)
         || (slot < 0 || (slot >= firstMediaSlot && sceneIndex(slot) < 0 && !mediaInput(slot))))
         return;
+    const auto feed = canvasFeed(slot);
     inputFraming_.insert(QString::number(slot), QVariantMap{
         {"zoom", std::clamp(zoom, 1.0, 4.0)}, {"x", std::clamp(x, -1.0, 1.0)}, {"y", std::clamp(y, -1.0, 1.0)}});
     applyInputFraming(slot);
+    if (feed != canvasFeed(slot) && canvasReferences(slot))
+        refreshInputCanvases();
     emit inputFramingChanged();
 }
 
@@ -918,6 +921,7 @@ void Studio::configureProductionTestTransports(bool omitFullFileTransport, bool 
 void Studio::openWebInput(MediaInput &input)
 {
     input.state = tr("Error");
+    input.browserFrame = {};
     if (!htmlAvailable()) {
         input.loadError = tr("Browser sources require Edge or Chrome/Chromium and the Python browser runtime.");
         if (input.bin)
@@ -927,7 +931,7 @@ void Studio::openWebInput(MediaInput &input)
     auto graph = QStringLiteral(
         "appsrc name=web_frame format=time is-live=true do-timestamp=true max-bytes=0 max-buffers=2 leaky-type=downstream "
         "! %1").arg(LiveForgeMedia::alphaVideoCaps(videoRate_, BrowserRenderer::frameSize.width(), BrowserRenderer::frameSize.height()));
-    const bool nativeFeed = qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS") == 1;
+    const bool nativeFeed = useNativeBrowserCanvas();
     if (nativeFeed && omitFullBrowserTransportForProductionTest_) {
         graph += QStringLiteral(" ! intervideosink name=picture channel=%1 sync=false async=false")
             .arg(input.nativeBrowserCanvasChannel());
@@ -1676,6 +1680,8 @@ bool Studio::pollMediaInput(MediaInput &input)
             input.browser.reset();
             input.omt.reset();
             closeDecoder(input.decoder);
+            if (input.web)
+                input.browserFrame = {};
             if (input.gain)
                 g_object_set(input.gain, "mute", TRUE, nullptr);
             break;

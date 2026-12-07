@@ -863,6 +863,7 @@ private:
     static constexpr QSize compactFileCanvasSize{640, 360};
     bool omitFullFileTransportForProductionTest_ = false;
     bool omitFullBrowserTransportForProductionTest_ = false;
+    static bool useNativeBrowserCanvas();
     CanvasFeed canvasFeed(int slot) const;
     bool ensureInputTap(int slot);
     void refreshInputCanvases();

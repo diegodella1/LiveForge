@@ -183,8 +183,11 @@ void Studio::removeInputLayer(int slot, int index) {
     refreshInputCanvases(); emit inputCanvasesChanged(); updateSceneActivity(); updateMix(mixAmount_);
 }
 void Studio::resetInputCanvas(int slot) {
+    const auto feed = canvasFeed(slot);
     disconnectInputCanvas(slot); inputCanvases_.remove(QString::number(slot));
     inputCameraMoves_.remove(slot);
+    if (feed != canvasFeed(slot) && canvasReferences(slot))
+        refreshInputCanvases();
     emit inputCanvasesChanged(); updateSceneActivity(); updateMix(mixAmount_);
 }
 
@@ -227,20 +230,25 @@ void Studio::disconnectInputCanvas(int slot) {
     canvasStructures_.remove(slot);
 }
 
+bool Studio::useNativeBrowserCanvas()
+{
+    bool configured = false;
+    const auto value = qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS", &configured);
+    return !configured || value == 1;
+}
+
 Studio::CanvasFeed Studio::canvasFeed(int slot) const
 {
-    const bool browser = qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS") == 1;
-    const bool file = qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_CANVAS") == 1;
-    if (!browser && !file)
-        return CanvasFeed::Standard;
     const auto *input = mediaInput(slot);
     const auto key = QString::number(slot);
-    if (!input || !input->decoder || input->videoDelayMs
-        || inputCanvases_.contains(key) || inputFraming_.contains(key))
+    if (!input || input->videoDelayMs || inputCanvases_.contains(key))
         return CanvasFeed::Standard;
-    if (browser && input->web)
-        return CanvasFeed::Browser;
-    if (file && !input->hasAlpha()) {
+    if (input->web) {
+        const auto zoom = inputFraming_.value(key).toMap().value("zoom", 1.0).toDouble();
+        return useNativeBrowserCanvas() && zoom == 1.0 ? CanvasFeed::Browser : CanvasFeed::Standard;
+    }
+    if (input->decoder && !input->hasAlpha() && !inputFraming_.contains(key)
+        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_CANVAS") == 1) {
         if (auto *compact = find(input->decoder, "compact_file_pixels")) {
             gst_object_unref(compact);
             return CanvasFeed::File;
@@ -251,14 +259,8 @@ Studio::CanvasFeed Studio::canvasFeed(int slot) const
 
 void Studio::refreshInputCanvases() {
     if (!pipeline_) return;
-    for (auto it = inputCanvases_.cbegin(); it != inputCanvases_.cend(); ++it) {
-        for (const auto &entry : it.value().toList().mid(1)) {
-            const int source = entry.toMap().value("source").toInt();
-            if (canvasFeed(source) == CanvasFeed::Standard)
-                ensureInputTap(source);
-        }
+    for (auto it = inputCanvases_.cbegin(); it != inputCanvases_.cend(); ++it)
         applyInputCanvas(it.key().toInt());
-    }
     if (inputViewerSlot_ >= 0) ensureInputTap(inputViewerSlot_);
 }
 
@@ -274,11 +276,20 @@ void Studio::applyInputCanvas(int slot) {
     for (const auto &entry : layers) {
         const auto layer = entry.toMap();
         const int source = layer.value("source").toInt();
-        const auto feed = feeds.isEmpty() ? CanvasFeed::Standard : canvasFeed(source);
+        const bool overlay = !feeds.isEmpty();
+        const auto finish = CanvasFinish::fromLayer(layer);
+        const bool crop = layer.value("left").toDouble() || layer.value("right").toDouble()
+            || layer.value("top").toDouble() || layer.value("bottom").toDouble();
+        auto feed = overlay ? canvasFeed(source) : CanvasFeed::Standard;
+        // Crop and finishing effects use the same pixel grid as the full-resolution canvas.
+        if (feed == CanvasFeed::Browser && (finish.enabled() || crop))
+            feed = CanvasFeed::Standard;
+        if (overlay && feed == CanvasFeed::Standard)
+            ensureInputTap(source);
         feeds.append(feed);
         feedSizes.append(feed == CanvasFeed::Browser ? BrowserRenderer::frameSize
             : feed == CanvasFeed::File ? compactFileCanvasSize : QSize(1920, 1080));
-        finishes.append(CanvasFinish::fromLayer(layer));
+        finishes.append(finish);
         structure += QString::number(source) + (feed == CanvasFeed::Browser ? mediaInput(source)->nativeBrowserCanvasChannel()
             : feed == CanvasFeed::File ? mediaInput(source)->compactFileCanvasChannel() : QString{})
             + (finishes.back().shadowOpacity > 0 ? "s," : ",");
@@ -371,7 +382,10 @@ void Studio::applyInputCanvas(int slot) {
             double(std::max(1, int(std::lround((1920-l-r)*scale))) + marginLeft + marginRight),
             double(std::max(1, int(std::lround((1080-t-b)*scale))) + marginTop + marginBottom), v.value("depth").toDouble()});
         placeCanvasLayer(pad, geometry.back(), pose);
-        g_object_set(pad, "alpha", v.value("visible", true).toBool() ? v.value("opacity", 100).toDouble()/100 : 0.0,
+        const auto *input = mediaInput(v.value("source").toInt());
+        const bool visible = v.value("visible", true).toBool()
+            && (!input || !input->web || (input->decoder && !input->browserFrame.isNull()));
+        g_object_set(pad, "alpha", visible ? v.value("opacity", 100).toDouble() / 100 : 0.0,
             "zorder", guint(i), nullptr);
         gst_object_unref(pad);
     }
