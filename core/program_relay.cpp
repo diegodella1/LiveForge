@@ -8,6 +8,7 @@
 
 namespace {
 constexpr guint64 videoQueueLimit = 32;
+constexpr GstClockTime rtmpAudioHoldLimit = GST_SECOND;
 
 GstBuffer *withRunningTime(GstBuffer *buffer, GstClockTime pts, GstClockTime dts, GstClockTime origin)
 {
@@ -132,7 +133,8 @@ bool ProgramRelay::openEncoder(Encoder &encoder, const QString &graph, const QSt
 }
 
 bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin, int audioBus, int profile,
-                         bool receiverReady, GstClockTime audioDelay, bool sharedAac, std::shared_ptr<VideoCounts> counts)
+                         bool receiverReady, GstClockTime audioDelay, bool sharedAac, bool paceAudioWithVideo,
+                         std::shared_ptr<VideoCounts> counts)
 {
     const bool videoWasOpen = encoders_[profile].pipeline;
     if (!prepareEncoder(profile))
@@ -158,6 +160,7 @@ bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin,
         routes_[slot].audioQueueLimit = gst_app_src_get_max_buffers(audio);
         routes_[slot].videoCounts = std::move(counts);
         routes_[slot].sharedAac = sharedAac;
+        routes_[slot].paceAudioWithVideo = paceAudioWithVideo;
         auto &encoder = encoders_[profile];
         if (!GST_CLOCK_TIME_IS_VALID(encoder.startPts))
             encoder.startPts = origin;
@@ -174,13 +177,15 @@ void ProgramRelay::setReceiverReady(int slot, bool ready)
     route.receiverReady = ready;
     if (ready) {
         route.firstVideoPts = GST_CLOCK_TIME_NONE;
+        route.lastVideoPts = GST_CLOCK_TIME_NONE;
+        route.droppedPendingAudio = false;
         route.needsKeyframe = true;
         route.requestedKeyframe = true;
         encoders_[route.profile].requestKeyframe = true;
     } else {
-        for (auto *buffer : route.audioBeforeVideo)
+        for (auto *buffer : route.pendingAudio)
             gst_buffer_unref(buffer);
-        route.audioBeforeVideo.clear();
+        route.pendingAudio.clear();
     }
 }
 
@@ -206,7 +211,7 @@ void ProgramRelay::stop(int slot, bool drain)
             gst_app_src_end_of_stream(source);
         gst_object_unref(source);
     }
-    for (auto *buffer : route.audioBeforeVideo)
+    for (auto *buffer : route.pendingAudio)
         gst_buffer_unref(buffer);
     closeEncoder(videoEncoder);
     closeEncoder(audioEncoder);
@@ -300,22 +305,38 @@ void ProgramRelay::forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime 
     auto *copy = withRunningTime(buffer, pts, dts, route.origin);
     if (route.needsKeyframe)
         GST_BUFFER_FLAG_SET(copy, GST_BUFFER_FLAG_DISCONT);
+    if (route.paceAudioWithVideo && GST_CLOCK_TIME_IS_VALID(route.firstVideoPts))
+        flushPendingAudio(route, pts - route.origin);
     if (gst_app_src_push_buffer(route.video, copy) == GST_FLOW_OK) {
         if (route.videoCounts)
             route.videoCounts->acceptedByOutputInput.fetch_add(1, std::memory_order_relaxed);
         if (!GST_CLOCK_TIME_IS_VALID(route.firstVideoPts)) {
             route.firstVideoPts = pts;
-            for (auto *audio : route.audioBeforeVideo) {
-                if (GST_BUFFER_PTS(audio) >= pts - route.origin)
-                    gst_app_src_push_buffer(route.audio, audio);
-                else
-                    gst_buffer_unref(audio);
-            }
-            route.audioBeforeVideo.clear();
+            flushPendingAudio(route, route.paceAudioWithVideo ? pts - route.origin : GST_CLOCK_TIME_NONE);
         }
+        route.lastVideoPts = pts;
         route.needsKeyframe = false;
     } else {
         route.needsKeyframe = true;
+    }
+}
+
+void ProgramRelay::flushPendingAudio(Route &route, GstClockTime through)
+{
+    const auto first = route.firstVideoPts - route.origin;
+    while (!route.pendingAudio.empty()) {
+        auto *packet = route.pendingAudio.front();
+        const auto pts = GST_BUFFER_PTS(packet);
+        if (GST_CLOCK_TIME_IS_VALID(through) && pts > through)
+            break;
+        route.pendingAudio.pop_front();
+        if (pts < first) {
+            gst_buffer_unref(packet);
+            continue;
+        }
+        if (std::exchange(route.droppedPendingAudio, false))
+            GST_BUFFER_FLAG_SET(packet, GST_BUFFER_FLAG_DISCONT);
+        gst_app_src_push_buffer(route.audio, packet);
     }
 }
 
@@ -325,16 +346,28 @@ void ProgramRelay::forwardAudio(Route &route, GstBuffer *buffer, GstClockTime pt
     if (GST_CLOCK_TIME_IS_VALID(dts))
         dts += route.audioDelay;
     if (GST_CLOCK_TIME_IS_VALID(route.firstVideoPts)) {
-        if (pts >= route.firstVideoPts)
-            gst_app_src_push_buffer(route.audio, withRunningTime(buffer, pts, dts, route.origin));
-        return;
+        if (pts < route.firstVideoPts)
+            return;
+        if (!route.paceAudioWithVideo || pts <= route.lastVideoPts) {
+            auto *copy = withRunningTime(buffer, pts, dts, route.origin);
+            if (std::exchange(route.droppedPendingAudio, false))
+                GST_BUFFER_FLAG_SET(copy, GST_BUFFER_FLAG_DISCONT);
+            gst_app_src_push_buffer(route.audio, copy);
+            return;
+        }
     }
-    // The audio mix can reach the relay before the encoder delivers the opening keyframe.
-    if (route.audioBeforeVideo.size() >= route.audioQueueLimit) {
-        gst_buffer_unref(route.audioBeforeVideo.front());
-        route.audioBeforeVideo.pop_front();
+    // A live FLV mux can emit audio ahead of a delayed video encoder and drop
+    // video that then arrives with an earlier timestamp. Bound the wait per route.
+    const auto relativePts = pts - route.origin;
+    while (!route.pendingAudio.empty()
+           && (route.pendingAudio.size() >= route.audioQueueLimit
+               || (route.paceAudioWithVideo && relativePts > GST_BUFFER_PTS(route.pendingAudio.front())
+                   && relativePts - GST_BUFFER_PTS(route.pendingAudio.front()) > rtmpAudioHoldLimit))) {
+        gst_buffer_unref(route.pendingAudio.front());
+        route.pendingAudio.pop_front();
+        route.droppedPendingAudio = route.paceAudioWithVideo;
     }
-    route.audioBeforeVideo.push_back(withRunningTime(buffer, pts, dts, route.origin));
+    route.pendingAudio.push_back(withRunningTime(buffer, pts, dts, route.origin));
 }
 
 GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)

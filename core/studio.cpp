@@ -6580,7 +6580,9 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     const int route = programRoute(output);
     const auto &profile = ::recordingProfiles[output.recordingProfile];
     const bool pcm = recording && profile.mezzanine;
-    const bool sharedAac = route >= 0 && !pcm && qEnvironmentVariableIntValue("LIVEFORGE_TEST_SHARED_AAC") == 1;
+    const bool paceRtmpAudio = stream && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO") == 1;
+    const bool sharedAac = route >= 0 && !pcm
+        && (paceRtmpAudio || qEnvironmentVariableIntValue("LIVEFORGE_TEST_SHARED_AAC") == 1);
     bool directClipIso = false;
     if (recording && route < 0 && output.source == clipSource && clip_ && !isoAudioChannel.isEmpty()
         && qEnvironmentVariableIntValue("LIVEFORGE_TEST_DIRECT_CLIP_ISO") == 1
@@ -6620,7 +6622,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             graph += QStringLiteral(
                 "appsrc name=program_audio_in format=time is-live=true block=false emit-signals=false "
                 "max-bytes=0 max-buffers=%1 leaky-type=downstream "
-            ).arg(sharedAac ? (recording ? 400 : 16) : (recording ? 800 : 32));
+            ).arg(paceRtmpAudio ? 128 : sharedAac ? (recording ? 400 : 16) : (recording ? 800 : 32));
         } else if (directClipIso) {
             graph += QStringLiteral("appsrc name=iso_audio_in format=time is-live=true block=false emit-signals=false "
                                     "max-bytes=0 max-buffers=50 leaky-type=downstream ! audioconvert ");
@@ -6656,8 +6658,10 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                                 "! srtsink name=destination sync=false async=false");
     } else {
         // Let the live mux wait for encoder jitter and discard frames that arrive behind the other track.
-        graph += QStringLiteral("flvmux name=mux streamable=true latency=450000000 skip-backwards-streams=true "
-                                "! rtmp2sink name=destination timeout=5");
+        graph += QStringLiteral("flvmux name=mux streamable=true latency=%1 skip-backwards-streams=true "
+                                "! rtmp2sink name=destination timeout=5 sync=%2")
+            .arg(paceRtmpAudio ? GST_SECOND : 450 * GST_MSECOND)
+            .arg(paceRtmpAudio ? QStringLiteral("false") : QStringLiteral("true"));
     }
     QString error;
     output.pipeline = parse(graph, error);
@@ -6805,7 +6809,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         const auto audioDelay = GstClockTime(programAudioDelayMs_) * GST_MSECOND;
         if (!relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
                           output.audioBus, output.recordingProfile, !srt || !srtListener_, audioDelay, sharedAac,
-                          output.programVideoCounts)) {
+                          paceRtmpAudio, output.programVideoCounts)) {
             releaseOutput(output);
             if (stream) {
                 stream->url.clear();

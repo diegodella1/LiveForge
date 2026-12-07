@@ -28,7 +28,8 @@ public:
 
     void attach(GstElement *program);
     bool start(int slot, GstElement *destination, GstClockTime origin, int audioBus, int profile,
-               bool receiverReady, GstClockTime audioDelay, bool sharedAac, std::shared_ptr<VideoCounts> counts = {});
+               bool receiverReady, GstClockTime audioDelay, bool sharedAac, bool paceAudioWithVideo,
+               std::shared_ptr<VideoCounts> counts = {});
     void setReceiverReady(int slot, bool ready);
     void stop(int slot, bool drain);
     void poll();
@@ -47,11 +48,14 @@ private:
         GstClockTime audioDelay = 0;
         bool needsKeyframe = true;
         bool requestedKeyframe = false;
-        std::deque<GstBuffer *> audioBeforeVideo;
+        std::deque<GstBuffer *> pendingAudio;
         guint64 audioQueueLimit = 0;
         std::shared_ptr<VideoCounts> videoCounts;
         bool sharedAac = false;
         bool audioCapsSet = false;
+        bool paceAudioWithVideo = false;
+        GstClockTime lastVideoPts = GST_CLOCK_TIME_NONE;
+        bool droppedPendingAudio = false;
     };
 
     enum class Track { RawVideo, EncodedVideo, Audio, EncodedAudio };
@@ -74,6 +78,7 @@ private:
     GstFlowReturn forward(GstAppSink *sink, Track track, int profile = -1);
     void forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts);
     void forwardAudio(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts);
+    static void flushPendingAudio(Route &route, GstClockTime through);
 
     const int fps_;
     LoudnessMeter loudness_;
