@@ -54,7 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and media runtime
-        timeout-minutes: 6
+        timeout-minutes: 12
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
