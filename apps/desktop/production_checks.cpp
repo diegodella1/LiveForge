@@ -683,8 +683,9 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
                 }
             }
         });
+    const auto colorsReady = [&] { return visible.isValid() && !visible.hasExpired(2500); };
     const auto pictureReady = [&] {
-        return visible.isValid() && !visible.hasExpired(2500)
+        return colorsReady()
             && std::all_of(motion.cbegin(), motion.cend(), [=](const auto &timer) {
                 return timer.isValid() && !timer.hasExpired(maxStillMs);
             });
@@ -740,9 +741,16 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         }
         canvas.save(QFileInfo(recording).dir().filePath("production-canvas.png"));
     };
+    const bool shortCapture = seconds <= 60;
     const bool previewReady = wait([&] { return studio.preview() == productionCanvas && pictureReady(); }, 30000);
-    if (previewReady) {
-        logStatus("Production sources prewarmed in Preview");
+    // Keep measuring cadence and A/V in a short run when only the motion check fails.
+    const bool previewVisible = previewReady
+        || (shortCapture && studio.preview() == productionCanvas && colorsReady());
+    if (previewVisible) {
+        logStatus(previewReady ? "Production sources prewarmed in Preview"
+                               : "Production Preview motion check failed before Take");
+        if (!previewReady)
+            lastMonitorFrame.save(QFileInfo(recording).dir().filePath("production-preview.png"));
         visible.invalidate();
         sampled.invalidate();
         for (auto &timer : motion)
@@ -759,10 +767,14 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_FLASH"))
             studio.observeProductionFlash(clips.front(), productionCanvas, tileScale / 100);
     }
-    if (!previewReady || !wait([&] { return studio.program() == productionCanvas && pictureReady(); }, 18000)) {
-        logStatus(previewReady ? "Production Program picture did not start" : "Production Preview picture did not start");
+    const bool programReady = previewVisible
+        && wait([&] { return studio.program() == productionCanvas && pictureReady(); }, 18000);
+    const bool programVisible = programReady
+        || (previewVisible && shortCapture && studio.program() == productionCanvas && colorsReady());
+    if (!programVisible) {
+        logStatus(previewVisible ? "Production Program picture did not start" : "Production Preview picture did not start");
         studio.dumpProductionGraphs();
-        lastMonitorFrame.save(QFileInfo(recording).dir().filePath(previewReady ? "production-program.png" : "production-preview.png"));
+        lastMonitorFrame.save(QFileInfo(recording).dir().filePath(previewVisible ? "production-program.png" : "production-preview.png"));
         logCanvasMotion();
         for (const auto &source : studio.mediaInputs()) {
             const auto input = source.toMap();
@@ -797,7 +809,8 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         QObject::disconnect(picture);
         return false;
     }
-    logStatus("Production sources visible and animated in Program");
+    logStatus(programReady ? "Production sources visible and animated in Program"
+                           : "Production Program motion check failed before recording");
     studio.recordTo(local(recording));
     studio.recordBackupTo(local(backup));
     studio.startRtmpDestination(0, primaryRtmp.toString(), {}, false);
@@ -809,8 +822,8 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             && studio.srtState() == "Sending";
     };
     bool completed = false;
-    bool pictureFailed = false;
-    QImage failedPicture;
+    bool pictureFailed = !previewReady || !programReady;
+    QImage failedPicture = programReady ? QImage{} : lastMonitorFrame;
     if (wait(outputsActive, 20000)) {
         logStatus("Production overlap started");
         QEventLoop run;
@@ -827,7 +840,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         QObject::connect(&watchdog, &QTimer::timeout, &run, [&] {
             checkPicture();
             // Preserve the rest of a short capture for cadence and A/V analysis.
-            if (!outputsActive() || (pictureFailed && seconds > 60))
+            if (!outputsActive() || (pictureFailed && !shortCapture))
                 run.quit();
         });
         QObject::connect(&checkpoint, &QTimer::timeout, &run, [&] { logStatus("Production overlap checkpoint"); });
@@ -842,7 +855,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     }
     logStatus(completed ? "Production overlap completed" : "Production overlap interrupted");
     if (!completed || pictureFailed) {
-        const auto &image = pictureFailed ? failedPicture : lastMonitorFrame;
+        const auto &image = failedPicture.isNull() ? lastMonitorFrame : failedPicture;
         image.save(QFileInfo(recording).dir().filePath("production-program.png"));
         logCanvasMotion();
     }
