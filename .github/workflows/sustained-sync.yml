@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, audio-delay, base, outputs, production, production-threads, production-browser-canvas, channel, network, omt]
+        options: [sync, audio-delay, base, outputs, production, production-threads, production-browser-canvas, production-file-canvas, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -161,32 +161,40 @@ jobs:
             build/base-browser.log
             build/production-threads/**/*.json
             build/production-threads/**/*.log
-      - name: Compare browser source sizes in the Production canvas
-        if: ${{ inputs.workload == 'production-browser-canvas' }}
+      - name: Compare source sizes in the Production canvas
+        if: ${{ inputs.workload == 'production-browser-canvas' || inputs.workload == 'production-file-canvas' }}
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+          LIVEFORGE_CANVAS_BLEND_THREADS: '2'
         run: |
           set -o pipefail
           lscpu > build/production-cpu.txt
-          mkdir -p build/production-browser-canvas
+          results="build/$WORKLOAD"
+          mkdir -p "$results"
+          toggle=LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS
+          if [[ "$WORKLOAD" == production-file-canvas ]]; then
+            toggle=LIVEFORGE_TEST_COMPACT_FILE_CANVAS
+            export LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1
+          fi
           failed=0
           for native in 0 1 1 0; do
             attempt="native-$native"
-            if [[ -e "build/production-browser-canvas/$attempt.log" ]]; then
+            if [[ -e "$results/$attempt.log" ]]; then
               attempt="$attempt-repeat"
             fi
-            LIVEFORGE_CANVAS_BLEND_THREADS=2 LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS="$native" \
-              python3 -u tools/verify_base_profile.py build/liveforge "build/production-browser-canvas/$attempt" \
-              --production --seconds 60 2>&1 | tee "build/production-browser-canvas/$attempt.log" || failed=1
+            env "$toggle=$native" python3 -u tools/verify_base_profile.py build/liveforge "$results/$attempt" \
+              --production --seconds 60 2>&1 | tee "$results/$attempt.log" || failed=1
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && inputs.workload == 'production-browser-canvas' }}
+        if: ${{ always() && (inputs.workload == 'production-browser-canvas' || inputs.workload == 'production-file-canvas') }}
         with:
-          name: production-browser-canvas
+          name: ${{ inputs.workload }}
           path: |
             build/production-cpu.txt
             build/base-browser.log
-            build/production-browser-canvas/**/*.json
-            build/production-browser-canvas/**/*.log
+            build/${{ inputs.workload }}/**/*.json
+            build/${{ inputs.workload }}/**/*.log
       - name: Run scheduled Channel playout through restart and reconnect
         if: ${{ inputs.workload == 'channel' }}
         env:

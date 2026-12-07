@@ -611,9 +611,18 @@ void Studio::openMediaInput(MediaInput &input)
     // automatic network buffering can wait indefinitely on a low-bitrate feed.
     const auto decoder = QString::fromLatin1(rtmp ? LiveForgeMedia::rtmpDecoder : LiveForgeMedia::decoder);
     const auto audioSink = QByteArray("bank_audio_out_") + QByteArray::number(input.slot);
+    QString compactCanvas;
+    if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_CANVAS") == 1 && url.isLocalFile() && !input.audioOnly) {
+        compactCanvas = QStringLiteral("tee name=compact_file_pixels "
+            "compact_file_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+            "! videoscale add-borders=true ! videorate ! %1 ! intervideosink channel=%2 async=false "
+            "compact_file_pixels. ! queue ! ")
+            .arg(LiveForgeMedia::videoCaps(videoRate_, compactFileCanvasSize.width(), compactFileCanvasSize.height()),
+                 input.compactFileCanvasChannel());
+    }
     auto graph = QStringLiteral(
         "%5 name=decoder caps=\"video/x-raw; audio/x-raw\" "
-        "decoder. ! queue ! video/x-raw ! videoconvert ! %6videoscale add-borders=true ! videorate "
+        "decoder. ! queue ! video/x-raw ! videoconvert ! %6%9videoscale add-borders=true ! videorate "
         "! %1 ! tee name=video_output "
         "video_output. ! queue ! intervideosink name=picture channel=%2 "
         "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false "
@@ -622,7 +631,8 @@ void Studio::openMediaInput(MediaInput &input)
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'),
           QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'),
-          decoder, QString::fromLatin1(mpegDeinterlacingStage(url)), sourceAudioPeriodStage(), QString::fromLatin1(audioSink));
+          decoder, QString::fromLatin1(mpegDeinterlacingStage(url)), sourceAudioPeriodStage(), QString::fromLatin1(audioSink),
+          compactCanvas);
 
     if (input.audioOnly) {
         graph = QStringLiteral(

@@ -17,10 +17,10 @@ inline constexpr auto rtmpDecoder = "rtmp2src name=rtmp_input ! decodebin";
 #endif
 enum class FrameRate { Fps30 = 30, Fps60 = 60 };
 
-inline QString videoCaps(int fps)
+inline QString videoCaps(int fps, int width = 1920, int height = 1080)
 {
-    return QStringLiteral("video/x-raw,format=I420,width=1920,height=1080,framerate=%1/1,"
-                          "pixel-aspect-ratio=1/1,colorimetry=bt709").arg(fps);
+    return QStringLiteral("video/x-raw,format=I420,width=%1,height=%2,framerate=%3/1,"
+                          "pixel-aspect-ratio=1/1,colorimetry=bt709").arg(width).arg(height).arg(fps);
 }
 
 inline QString alphaVideoCaps(int fps, int width = 1920, int height = 1080)
