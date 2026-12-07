@@ -642,6 +642,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     const std::array centers{QPoint(80, 45), QPoint(240, 45), QPoint(80, 135), QPoint(240, 135),
                              QPoint(400, 225), QPoint(560, 225), QPoint(400, 315), QPoint(560, 315)};
     const std::array markerOrigins{QPoint(0, 99), QPoint(176, 99), QPoint(320, 279), QPoint(496, 279)};
+    const std::array markerTiles{2u, 3u, 6u, 7u};
     const auto markerPosition = [](const QImage &image, QPoint origin) {
         if (image.isNull())
             return -1;
@@ -725,10 +726,11 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
                 }
                 previousColorMismatch = colorMismatch;
             }
-            if (colorMismatch)
-                return;
-            visible.start();
+            if (!colorMismatch)
+                visible.start();
             for (size_t i = 0; i < markerOrigins.size(); ++i) {
+                if (colorMismatch & (1u << markerTiles[i]))
+                    continue;
                 const int left = markerPosition(image, markerOrigins[i]);
                 if (left < 0)
                     continue;
