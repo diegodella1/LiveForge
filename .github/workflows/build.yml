@@ -59,6 +59,8 @@ jobs:
           check input-viewer-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-viewer-guides-test
           check input-canvas env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
             timeout --kill-after=5s 75s build/liveforge --input-canvas-test build/input-canvas
+          check input-camera env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout --kill-after=5s 75s build/liveforge --input-camera-test build/input-camera
           check video-tally env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --video-tally-test
           check remote-controls env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
             build/liveforge --remote-control-test
@@ -201,6 +203,7 @@ jobs:
           test -s build/installed.png
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --pdf-input-test build/installed-pdf
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --input-canvas-test build/installed-canvas
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --input-camera-test build/installed-camera
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
           python3 tools/verify_legacy_input.py /usr/bin/liveforge build/installed-legacy-input
           python3 packaging/installer_sbom.py dist/*.deb dist/ubuntu-x64.spdx.json
@@ -398,6 +401,9 @@ jobs:
       - name: Verify input canvas composition and persistence
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --input-canvas-test build/input-canvas
+      - name: Verify virtual camera motion and project restoration
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --input-camera-test build/input-camera
       - name: Verify project history
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --project-history build/history.liveforge

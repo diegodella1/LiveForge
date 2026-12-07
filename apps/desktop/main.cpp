@@ -1740,11 +1740,12 @@ int main(int argc, char **argv)
     parser.addOption(inputControlsTest);
     const QCommandLineOption mixerControlsTest("mixer-controls-test", "Verify five audio-only inputs, master and source framing.", "directory");
     const QCommandLineOption inputCanvasTest("input-canvas-test", "Verify per-input layers, full-size viewer, seek and persistence.", "directory");
+    const QCommandLineOption inputCameraTest("input-camera-test", "Verify virtual camera parallax and project restoration.", "directory");
     const QCommandLineOption streamStatusTest("stream-status-test", "Verify invalid and unreachable stream diagnostics.");
     const QCommandLineOption remoteControlTest("remote-control-test", "Verify authenticated loopback controller requests.");
     const QCommandLineOption videoDelayTest("video-delay-test", "Verify input video delay with a bank file and save its project.", "project");
     const QCommandLineOption pdfInputTest("pdf-input-test", "Verify native PDF page changes and project restoration.", "directory");
-    parser.addOptions({inputCanvasTest, streamStatusTest, remoteControlTest, videoDelayTest, pdfInputTest});
+    parser.addOptions({inputCanvasTest, inputCameraTest, streamStatusTest, remoteControlTest, videoDelayTest, pdfInputTest});
     const QCommandLineOption inputTransportTest("input-transport-test", "Verify input transport, take restart and media lists.", "directory");
     parser.addOption(inputTransportTest);
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
@@ -2037,6 +2038,75 @@ int main(int argc, char **argv)
         if (studio.activeRtmpDestinations() != 0 || extraState().value("state").toString() != "Idle"
             || extraState().value("retryCount").toInt() != 0) return 41;
         std::fputs("Stream validation, errors, key redaction and retry cancellation: PASS\n", stderr);
+        return 0;
+    }
+    if (parser.isSet(inputCameraTest)) {
+        const QDir dir(parser.value(inputCameraTest));
+        QDir{}.mkpath(dir.absolutePath());
+        const auto check = [](bool ok, const char *step) {
+            std::fprintf(stderr, "Virtual camera %s: %s\n", step, ok ? "PASS" : "FAIL");
+            return ok;
+        };
+        const auto plate = [&](const QString &name, Qt::GlobalColor color) {
+            QImage image(640, 360, QImage::Format_RGB32);
+            image.fill(color);
+            const auto path = dir.filePath(name);
+            return image.save(path) ? studio.addMediaInput(QUrl::fromLocalFile(path)) : -1;
+        };
+        const int base = plate("background.png", Qt::red);
+        const int foreground = plate("foreground.png", Qt::blue);
+        if (!check(base >= 0 && foreground >= 0
+            && studio.setInputCanvasLayers(base, {
+                QVariantMap{{"source",base},{"x",10},{"y",10},{"scale",50},{"left",20},
+                    {"cameraPanX",10},{"cameraZoom",105},{"cameraDurationMs",1600}},
+                QVariantMap{{"source",foreground},{"x",60},{"y",60},{"scale",25},{"depth",100}}
+            }), "layout")) return 40;
+        studio.watchInput(base);
+        QImage frame;
+        const auto sample = [&](int x, int y, Qt::GlobalColor color) {
+            const QColor expected(color);
+            const auto actual = frame.pixelColor(x, y);
+            if (color == Qt::black && actual.alpha() == 0)
+                return true;
+            return std::abs(actual.red() - expected.red()) < 25 && std::abs(actual.green() - expected.green()) < 25
+                && std::abs(actual.blue() - expected.blue()) < 25;
+        };
+        const auto expect = [&](auto &&matches) {
+            auto next = studio.inputFrame(base);
+            if (!next.isNull())
+                frame = std::move(next);
+            return !frame.isNull() && matches();
+        };
+        const auto home = [&] { return expect([&] { return sample(500,300,Qt::red) && sample(1500,800,Qt::blue)
+            && sample(940,800,Qt::black); }); };
+        const auto target = [&] { return expect([&] { return sample(240,300,Qt::black) && sample(320,300,Qt::red)
+            && sample(940,800,Qt::blue) && sample(1380,800,Qt::blue) && sample(1500,800,Qt::black); }); };
+        if (!check(waitFor(home, 6000), "home composition")) return 40;
+        const auto project = QUrl::fromLocalFile(dir.filePath("camera.lfproject"));
+        const auto settings = studio.inputCanvases();
+        studio.saveProject(project);
+        QImage program;
+        QObject::connect(&studio, &Studio::monitorFrame, &studio, [&](bool pgm, const QImage &image) { if (pgm) program = image; });
+        studio.select(base);
+        studio.take(false);
+        const auto mid = [&] { return expect([&] { return sample(1100,800,Qt::blue) && sample(1430,800,Qt::blue); }); };
+        if (!check(studio.moveInputCamera(base, true) && waitFor(mid, 3000)
+            && !studio.inputCameraAtHome(base) && waitFor(target, 4500), "interpolated parallax")) return 40;
+        if (!check(waitFor([&] {
+            if (program.isNull())
+                return false;
+            const auto blue = program.pixelColor(940 * program.width() / 1920, 800 * program.height() / 1080);
+            const auto black = program.pixelColor(1500 * program.width() / 1920, 800 * program.height() / 1080);
+            return blue.blue() > 180 && blue.red() < 45 && std::max({black.red(), black.green(), black.blue()}) < 35;
+        }, 4500), "Program follows virtual camera")) return 40;
+        if (!check(studio.moveInputCamera(base, false)
+            && waitFor([&] { return studio.inputCameraAtHome(base) && home(); }, 4500), "return to home")) return 40;
+        studio.openProject(project);
+        studio.watchInput(base);
+        frame = {};
+        if (!check(studio.inputCanvases() == settings && waitFor(home, 6000)
+            && studio.moveInputCamera(base, true) && waitFor(target, 4500), "reopen saved motion")) return 40;
+        studio.watchInput(-1);
         return 0;
     }
     if (parser.isSet(inputCanvasTest)) {

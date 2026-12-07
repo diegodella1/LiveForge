@@ -4728,6 +4728,8 @@ ApplicationWindow {
         property int selectedLayer: 0
         property bool editing: true
         property bool showSafeAreas: false
+        property bool cameraControls: false
+        property bool cameraAtHome: true
         readonly property var layers: studio.inputCanvases[String(slot)] || [{source: slot, x: 0, y: 0, scale: 100, opacity: 100, left: 0, right: 0, top: 0, bottom: 0, visible: true}]
         readonly property var selected: layers[Math.min(selectedLayer, layers.length - 1)] || {}
         readonly property var sources: window.switcherSources.filter(input => input.slot !== slot && !input.audioOnly && input.available !== false)
@@ -4740,21 +4742,29 @@ ApplicationWindow {
             RowLayout {
                 Label { text: studio.inputName(inputCanvasPanel.slot); font.bold: true; Layout.fillWidth: true }
                 CheckBox { text: "Edit layers"; checked: inputCanvasPanel.editing; onToggled: inputCanvasPanel.editing = checked }
+                CheckBox { text: "Virtual camera"; checked: inputCanvasPanel.cameraControls; onToggled: inputCanvasPanel.cameraControls = checked }
                 SafeAreaSwitch { checked: inputCanvasPanel.showSafeAreas; onToggled: inputCanvasPanel.showSafeAreas = checked }
                 ActionButton { text: "Full screen"; onClicked: inputCanvasPanel.visibility === Window.FullScreen ? inputCanvasPanel.showNormal() : inputCanvasPanel.showFullScreen() }
             }
             Rectangle {
                 id: canvasStage
                 Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: Math.min(inputCanvasPanel.width - 24, Math.max(300, inputCanvasPanel.height - (inputCanvasPanel.editing ? 420 : 90)) * 16 / 9)
+                Layout.preferredWidth: Math.min(inputCanvasPanel.width - 24, Math.max(220, inputCanvasPanel.height
+                    - (inputCanvasPanel.editing ? 420 : 90) - (inputCanvasPanel.cameraControls ? 110 : 0)) * 16 / 9)
                 Layout.preferredHeight: width * 9 / 16
                 color: "#080b0a"; clip: true
                 VideoMonitor { id: canvasPicture; thumbnail: true; anchors.fill: parent }
                 SafeAreaGuides { anchors.fill: parent; visible: inputCanvasPanel.showSafeAreas }
-                Timer { interval: 50; repeat: true; running: inputCanvasPanel.visible; onTriggered: canvasPicture.refreshInput(inputCanvasPanel.slot) }
+                Timer {
+                    interval: 50; repeat: true; running: inputCanvasPanel.visible
+                    onTriggered: {
+                        canvasPicture.refreshInput(inputCanvasPanel.slot)
+                        inputCanvasPanel.cameraAtHome = studio.inputCameraAtHome(inputCanvasPanel.slot)
+                    }
+                }
                 Rectangle {
                     id: selectedBounds
-                    visible: inputCanvasPanel.editing
+                    visible: inputCanvasPanel.editing && inputCanvasPanel.cameraAtHome
                     color: "transparent"; border.color: window.green; border.width: 2
                     x: canvasStage.width * ((inputCanvasPanel.selected.x || 0) + (inputCanvasPanel.selected.left || 0) * (inputCanvasPanel.selected.scale || 100) / 100) / 100
                     y: canvasStage.height * ((inputCanvasPanel.selected.y || 0) + (inputCanvasPanel.selected.top || 0) * (inputCanvasPanel.selected.scale || 100) / 100) / 100
@@ -4782,6 +4792,39 @@ ApplicationWindow {
                 }
             }
             InputTimeline { slot: inputCanvasPanel.slot; Layout.fillWidth: true; visible: !!transport.available }
+            GridLayout {
+                visible: inputCanvasPanel.cameraControls
+                columns: 3
+                Repeater {
+                    model: [
+                        {key: "depth", label: "Layer depth (%)", min: 0, max: 100, initial: 0},
+                        {key: "cameraPanX", label: "Camera pan X (%)", min: -50, max: 50, initial: 0},
+                        {key: "cameraPanY", label: "Camera pan Y (%)", min: -50, max: 50, initial: 0},
+                        {key: "cameraZoom", label: "Camera zoom (%)", min: 100, max: 160, initial: 100},
+                        {key: "cameraDurationMs", label: "Duration (ms)", min: 250, max: 10000, initial: 1000}
+                    ]
+                    delegate: RowLayout {
+                        required property var modelData
+                        readonly property bool layerDepth: modelData.key === "depth"
+                        Label { text: modelData.label; color: window.dim }
+                        SpinBox {
+                            from: modelData.min; to: modelData.max; editable: true
+                            stepSize: modelData.key === "cameraDurationMs" ? 250 : 1
+                            value: (layerDepth ? inputCanvasPanel.selected : inputCanvasPanel.layers[0])[modelData.key] ?? modelData.initial
+                            Accessible.name: modelData.label
+                            onValueModified: {
+                                const patch = {}
+                                patch[modelData.key] = value
+                                studio.editInputLayer(inputCanvasPanel.slot, layerDepth ? inputCanvasPanel.selectedLayer : 0, patch)
+                            }
+                        }
+                    }
+                }
+                RowLayout {
+                    ActionButton { text: "Move camera"; onClicked: studio.moveInputCamera(inputCanvasPanel.slot, true) }
+                    ActionButton { text: "Return camera"; onClicked: studio.moveInputCamera(inputCanvasPanel.slot, false) }
+                }
+            }
             RowLayout {
                 visible: inputCanvasPanel.editing
                 ComboBox {
@@ -4824,7 +4867,7 @@ ApplicationWindow {
                     onEditingFinished: if (acceptableInput) inputCanvasPanel.change("borderColor", text)
                 }
                 CheckBox { text: "Layer visible"; checked: inputCanvasPanel.selected.visible !== false; onToggled: inputCanvasPanel.change("visible", checked) }
-                ActionButton { text: "Reset layer"; onClicked: studio.editInputLayer(inputCanvasPanel.slot, inputCanvasPanel.selectedLayer, {x:0,y:0,scale:100,opacity:100,left:0,right:0,top:0,bottom:0,visible:true,cornerRadius:0,borderWidth:0,borderColor:"#ffffff",shadowOpacity:0,shadowX:3,shadowY:3}) }
+                ActionButton { text: "Reset layer"; onClicked: studio.editInputLayer(inputCanvasPanel.slot, inputCanvasPanel.selectedLayer, {x:0,y:0,scale:100,opacity:100,left:0,right:0,top:0,bottom:0,visible:true,cornerRadius:0,borderWidth:0,borderColor:"#ffffff",shadowOpacity:0,shadowX:3,shadowY:3,depth:0}) }
                 Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Drag the outlined layer to move it; drag its corner to scale. Larger layer numbers appear on top. Changes apply live."; color: window.dim; font.pixelSize: 11 }
             }
         }

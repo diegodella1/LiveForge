@@ -387,6 +387,8 @@ public:
     QVariantMap inputFraming() const { return inputFraming_; }
     QVariantMap inputCanvases() const { return inputCanvases_; }
     Q_INVOKABLE bool editInputLayer(int slot, int index, const QVariantMap &changes);
+    Q_INVOKABLE bool moveInputCamera(int slot, bool toTarget);
+    Q_INVOKABLE bool inputCameraAtHome(int slot) const;
     bool setInputCanvasLayers(int slot, const QVariantList &layers);
     Q_INVOKABLE void removeInputLayer(int slot, int index);
     Q_INVOKABLE void resetInputCanvas(int slot);
@@ -822,6 +824,27 @@ private:
     QVariantMap inputFraming_;
     QVariantMap inputCanvases_;
     QHash<int, QString> canvasStructures_;
+    struct InputCameraPose {
+        double x = 0;
+        double y = 0;
+        double zoom = 100;
+    };
+    struct InputCameraMove {
+        InputCameraPose from;
+        InputCameraPose to;
+        InputCameraPose pose;
+        QElapsedTimer clock;
+        int duration = 0;
+    };
+    struct CanvasLayerGeometry {
+        double x;
+        double y;
+        double width;
+        double height;
+        double depth;
+    };
+    QHash<int, InputCameraMove> inputCameraMoves_;
+    QHash<int, QList<CanvasLayerGeometry>> canvasGeometry_;
     GstElement *inputViewer_ = nullptr;
     int inputViewerSlot_ = -1;
     GstElement *canvasOwner(int slot) const;
@@ -829,6 +852,9 @@ private:
     bool ensureInputTap(int slot);
     void refreshInputCanvases();
     void applyInputCanvas(int slot);
+    static void placeCanvasLayer(GstPad *pad, const CanvasLayerGeometry &layer, const InputCameraPose &pose);
+    void updateInputCameraMoves();
+    static bool usesInputCamera(const QVariantMap &canvases);
     bool updateInputCanvasLayers(int slot, const QVariantList &layers);
     void disconnectInputCanvas(int slot);
     bool canvasReferences(int slot) const;

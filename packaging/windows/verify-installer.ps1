@@ -108,6 +108,7 @@ Invoke-LiveForge '--project-history history.liveforge'
 Invoke-LiveForge '--project-portability-test'
 Invoke-LiveForge '--pdf-input-test installed-pdf'
 Invoke-LiveForge '--input-canvas-test installed-canvas'
+Invoke-LiveForge '--input-camera-test installed-camera'
 if ($PortableFixture) {
     Invoke-LiveForge "--read-portable-fixture `"$PortableFixture`""
     Write-Host 'Opened the Ubuntu portable project fixture in the Windows installation.'

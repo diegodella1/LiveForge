@@ -82,6 +82,8 @@ Click **⛶** on a visual card to open its independent full-resolution viewer. *
 
 Input-level changes apply live to Preview, Program and outputs using that input. They are saved in the project. Input layers with a mask, border or shadow save as schema 18. Cycles between inputs and scenes are rejected. Referenced sources cannot be deleted until references are removed. Audio from visible sources follows mixer and **Follow video** rules.
 
+Enable **Virtual camera** in the input viewer to animate a layered layout. Set each layer’s **Layer depth**, using lower values for the background and higher values for the foreground. Set the target pan, zoom and duration, then use **Move camera**. Layers closer to the camera move farther during the same move. **Return camera** moves back to the original framing. Set up the shot in Preview before sending it to Program. Projects with virtual camera settings use schema 19 and open at the original framing.
+
 **Zoom and framing…** in a visual source's menu provides the separate 100–400% zoom and horizontal/vertical framing controls. These apply throughout that source's uses and persist in the project; **Reset** restores the original framing.
 
 ## Mixer and audio-only sources

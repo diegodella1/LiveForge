@@ -15,7 +15,22 @@ QVariantMap defaults(int source) {
     return {{"source", source}, {"x", 0.0}, {"y", 0.0}, {"scale", 100.0}, {"opacity", 100.0},
             {"left", 0.0}, {"right", 0.0}, {"top", 0.0}, {"bottom", 0.0}, {"visible", true},
             {"cornerRadius", 0.0}, {"borderWidth", 0.0}, {"borderColor", "#ffffff"},
-            {"shadowOpacity", 0.0}, {"shadowX", 3.0}, {"shadowY", 3.0}};
+            {"shadowOpacity", 0.0}, {"shadowX", 3.0}, {"shadowY", 3.0}, {"depth", 0.0}};
+}
+constexpr std::array cameraOptions{
+    "cameraPanX", "cameraPanY", "cameraZoom", "cameraDurationMs"
+};
+constexpr std::array cameraDefaults{0.0, 0.0, 100.0, 1000.0};
+constexpr std::array cameraMinimum{-50.0, -50.0, 100.0, 250.0};
+constexpr std::array cameraMaximum{50.0, 50.0, 160.0, 10000.0};
+
+bool boundedOption(const QVariantMap &layer, const char *key, double minimum, double maximum)
+{
+    if (!layer.contains(key))
+        return true;
+    bool ok = false;
+    const double value = layer.value(key).toDouble(&ok);
+    return ok && value >= minimum && value <= maximum;
 }
 GstElement *find(GstElement *owner, const QByteArray &key) {
     return owner ? gst_bin_get_by_name(GST_BIN(owner), key.constData()) : nullptr;
@@ -62,8 +77,8 @@ bool Studio::validInputGraph(const SceneEntries &scenes, const QVariantMap &canv
         bool ok = false; const int slot = it.key().toInt(&ok);
         const auto layers = it.value().toList();
         if (!ok || layers.isEmpty() || layers.size() > 11 || !visit(visit, slot)) return false;
-        for (const auto &entry : layers) {
-            const auto layer = entry.toMap();
+        for (qsizetype index = 0; index < layers.size(); ++index) {
+            const auto layer = layers[index].toMap();
             for (const auto *key : {"x", "y", "scale", "opacity", "left", "right", "top", "bottom"}) {
                 const double v = layer.value(key, defaults(slot).value(key)).toDouble();
                 if (!std::isfinite(v) || v < (QByteArray(key) == "x" || QByteArray(key) == "y" ? -200 : 0) || v > 400) return false;
@@ -71,10 +86,32 @@ bool Studio::validInputGraph(const SceneEntries &scenes, const QVariantMap &canv
             if (layer.value("scale", 100).toDouble() < 1 || layer.value("opacity", 100).toDouble() > 100
                 || layer.value("left").toDouble() + layer.value("right").toDouble() > 95
                 || layer.value("top").toDouble() + layer.value("bottom").toDouble() > 95
-                || !CanvasFinish::fromLayer(layer).valid()) return false;
+                || !CanvasFinish::fromLayer(layer).valid() || !boundedOption(layer, "depth", 0, 100)) return false;
+            for (size_t option = 0; option < cameraOptions.size(); ++option) {
+                const auto *key = cameraOptions[option];
+                if ((index != 0 && layer.contains(key))
+                    || !boundedOption(layer, key, cameraMinimum[option], cameraMaximum[option])) return false;
+            }
         }
     }
     return true;
+}
+
+bool Studio::usesInputCamera(const QVariantMap &canvases)
+{
+    for (const auto &canvas : canvases) {
+        const auto layers = canvas.toList();
+        for (const auto &entry : layers)
+            if (entry.toMap().value("depth").toDouble() != 0)
+                return true;
+        if (layers.isEmpty())
+            continue;
+        const auto base = layers.first().toMap();
+        for (size_t i = 0; i < cameraOptions.size(); ++i)
+            if (base.value(cameraOptions[i], cameraDefaults[i]).toDouble() != cameraDefaults[i])
+                return true;
+    }
+    return false;
 }
 
 bool Studio::canvasReferences(int slot) const {
@@ -98,7 +135,9 @@ bool Studio::editInputLayer(int slot, int index, const QVariantMap &changes) {
     auto layer = layers[index].toMap();
     const auto supported = defaults(slot);
     for (auto it = changes.cbegin(); it != changes.cend(); ++it)
-        if (supported.contains(it.key())) layer.insert(it.key(), it.value());
+        if (supported.contains(it.key()) || (index == 0 && std::any_of(cameraOptions.begin(), cameraOptions.end(),
+                [&](const char *key) { return it.key() == QLatin1String(key); })))
+            layer.insert(it.key(), it.value());
     const int source = index == 0 ? slot : layer.value("source", -1).toInt();
     if (!sceneSourceAvailable(source) || (mediaInput(source) && mediaInput(source)->audioOnly)) {
         report(tr("Choose a loaded visual input for this layer.")); return false;
@@ -145,6 +184,7 @@ void Studio::removeInputLayer(int slot, int index) {
 }
 void Studio::resetInputCanvas(int slot) {
     disconnectInputCanvas(slot); inputCanvases_.remove(QString::number(slot));
+    inputCameraMoves_.remove(slot);
     emit inputCanvasesChanged(); updateSceneActivity(); updateMix(mixAmount_);
 }
 
@@ -171,6 +211,7 @@ bool Studio::ensureInputTap(int slot) {
 }
 
 void Studio::disconnectInputCanvas(int slot) {
+    canvasGeometry_.remove(slot);
     auto *owner = canvasOwner(slot);
     auto *canvas = find(owner, name("canvas_mix_", slot));
     if (!canvas) return;
@@ -267,6 +308,8 @@ void Studio::applyInputCanvas(int slot) {
             && g_object_class_find_property(G_OBJECT_GET_CLASS(mixer), "max-threads"))
             g_object_set(mixer, "max-threads", guint(workers), nullptr);
     }
+    QList<CanvasLayerGeometry> geometry;
+    const auto pose = inputCameraMoves_.value(slot).pose;
     for (int i = 0; i < layers.size(); ++i) {
         const auto v = layers[i].toMap();
         const double scale = v.value("scale", 100).toDouble() / 100;
@@ -298,11 +341,13 @@ void Studio::applyInputCanvas(int slot) {
         const int marginRight = int(std::lround(margins.right() / cropX * scale));
         const int marginTop = int(std::lround(margins.top() / cropY * scale));
         const int marginBottom = int(std::lround(margins.bottom() / cropY * scale));
-        g_object_set(pad, "xpos", int(std::lround(v.value("x").toDouble() * 19.2 + l * scale)) - marginLeft,
-            "ypos", int(std::lround(v.value("y").toDouble() * 10.8 + t * scale)) - marginTop,
-            "width", std::max(1, int(std::lround((1920-l-r)*scale))) + marginLeft + marginRight,
-            "height", std::max(1, int(std::lround((1080-t-b)*scale))) + marginTop + marginBottom,
-            "alpha", v.value("visible", true).toBool() ? v.value("opacity", 100).toDouble()/100 : 0.0, "zorder", guint(i), nullptr);
+        geometry.append({double(std::lround(v.value("x").toDouble() * 19.2 + l * scale) - marginLeft),
+            double(std::lround(v.value("y").toDouble() * 10.8 + t * scale) - marginTop),
+            double(std::max(1, int(std::lround((1920-l-r)*scale))) + marginLeft + marginRight),
+            double(std::max(1, int(std::lround((1080-t-b)*scale))) + marginTop + marginBottom), v.value("depth").toDouble()});
+        placeCanvasLayer(pad, geometry.back(), pose);
+        g_object_set(pad, "alpha", v.value("visible", true).toBool() ? v.value("opacity", 100).toDouble()/100 : 0.0,
+            "zorder", guint(i), nullptr);
         gst_object_unref(pad);
     }
     gst_object_unref(mixer);
@@ -336,7 +381,70 @@ void Studio::applyInputCanvas(int slot) {
             report(tr("Could not connect the input compositor."));
         }
     }
+    if (!newCanvas || canvasStructures_.contains(slot))
+        canvasGeometry_.insert(slot, geometry);
     gst_object_unref(canvas);
+}
+
+void Studio::placeCanvasLayer(GstPad *pad, const CanvasLayerGeometry &layer, const InputCameraPose &pose)
+{
+    const double parallax = 0.5 + layer.depth / 100;
+    const double zoom = 1 + (pose.zoom / 100 - 1) * parallax;
+    g_object_set(pad, "xpos", int(std::lround(960 + (layer.x - 960) * zoom - pose.x * 19.2 * parallax)),
+        "ypos", int(std::lround(540 + (layer.y - 540) * zoom - pose.y * 10.8 * parallax)),
+        "width", std::max(1, int(std::lround(layer.width * zoom))),
+        "height", std::max(1, int(std::lround(layer.height * zoom))), nullptr);
+}
+
+bool Studio::moveInputCamera(int slot, bool toTarget)
+{
+    if (!canvasGeometry_.contains(slot))
+        return false;
+    const auto base = inputCanvases_.value(QString::number(slot)).toList().first().toMap();
+    auto &move = inputCameraMoves_[slot];
+    move.from = move.pose;
+    move.to = toTarget ? InputCameraPose{base.value("cameraPanX", 0).toDouble(),
+        base.value("cameraPanY", 0).toDouble(), base.value("cameraZoom", 100).toDouble()} : InputCameraPose{};
+    move.duration = base.value("cameraDurationMs", 1000).toInt();
+    move.clock.start();
+    return true;
+}
+
+bool Studio::inputCameraAtHome(int slot) const
+{
+    const auto move = inputCameraMoves_.constFind(slot);
+    return move == inputCameraMoves_.cend()
+        || (!move->clock.isValid() && move->pose.x == 0 && move->pose.y == 0 && move->pose.zoom == 100);
+}
+
+void Studio::updateInputCameraMoves()
+{
+    for (auto it = inputCameraMoves_.begin(); it != inputCameraMoves_.end(); ++it) {
+        auto &move = it.value();
+        if (!move.clock.isValid())
+            continue;
+        const double progress = std::min(1.0, double(move.clock.elapsed()) / move.duration);
+        const double eased = progress * progress * (3 - 2 * progress);
+        move.pose = {std::lerp(move.from.x, move.to.x, eased), std::lerp(move.from.y, move.to.y, eased),
+            std::lerp(move.from.zoom, move.to.zoom, eased)};
+        if (progress == 1)
+            move.clock.invalidate();
+        const auto geometry = canvasGeometry_.constFind(it.key());
+        if (geometry == canvasGeometry_.cend())
+            continue;
+        auto *canvas = find(canvasOwner(it.key()), name("canvas_mix_", it.key()));
+        auto *mixer = find(canvas, "mixer");
+        if (mixer) {
+            for (int i = 0; i < geometry->size(); ++i) {
+                auto *pad = gst_element_get_static_pad(mixer, name("sink_", i).constData());
+                placeCanvasLayer(pad, geometry->at(i), move.pose);
+                gst_object_unref(pad);
+            }
+            gst_object_unref(mixer);
+        }
+        if (canvas)
+            gst_object_unref(canvas);
+    }
 }
 
 void Studio::watchInput(int slot) {

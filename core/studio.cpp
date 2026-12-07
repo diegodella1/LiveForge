@@ -79,6 +79,7 @@ constexpr int busChannelMatrixProjectVersion = 15;
 constexpr int videoDelayProjectVersion = 16;
 constexpr int documentProjectVersion = 17;
 constexpr int canvasFinishProjectVersion = 18;
+constexpr int inputCameraProjectVersion = 19;
 constexpr int lumaKeyMode = 3;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = 128000;
@@ -4752,6 +4753,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (inputDelayUsed) projectVersion = videoDelayProjectVersion;
     if (documentsUsed) projectVersion = documentProjectVersion;
     if (CanvasFinish::anyEnabled(inputCanvases_)) projectVersion = canvasFinishProjectVersion;
+    if (usesInputCamera(inputCanvases_)) projectVersion = inputCameraProjectVersion;
     const bool storesRundown = projectVersion >= rundownProjectVersion;
     for (const auto &entry : playlist_) {
         const auto path = relative(entry.path);
@@ -4976,7 +4978,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= canvasFinishProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= inputCameraProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -5037,7 +5039,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > canvasFinishProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > inputCameraProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -5530,6 +5532,10 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         report(tr("Input layer masks and borders require a newer project format."));
         return false;
     }
+    if (projectVersion < inputCameraProjectVersion && usesInputCamera(restoredCanvases)) {
+        report(tr("Virtual camera controls require a newer project format."));
+        return false;
+    }
     const auto canvasSourceValid = [&](int slot) {
         if (slot >= 0 && slot < sceneSource) return true;
         const int scene = sceneIndex(slot);
@@ -5688,6 +5694,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     watchInput(-1);
     for (const auto &key : inputCanvases_.keys()) disconnectInputCanvas(key.toInt());
     inputCanvases_.clear();
+    inputCameraMoves_.clear();
     clearMediaInputs();
     mediaInputs_ = std::move(restoredInputs);
     inputFraming_ = restoredFraming;
@@ -7203,6 +7210,7 @@ void Studio::tick()
             timer_.stop();
         return;
     }
+    updateInputCameraMoves();
     closeIdleThumbnails();
     if (std::exchange(telestratorDirty_, false)
         && !queueGraphic(pipeline_, "telestrator_image", telestratorCanvas_, videoRate_)) {

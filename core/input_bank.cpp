@@ -1554,6 +1554,8 @@ void Studio::removeMediaInput(int slot)
     mediaInputs_.erase(found);
     inputCanvases_.remove(QString::number(slot));
     canvasStructures_.remove(slot);
+    canvasGeometry_.remove(slot);
+    inputCameraMoves_.remove(slot);
     emit inputCanvasesChanged();
     inputFraming_.remove(QString::number(slot));
     emit inputFramingChanged();
