@@ -251,7 +251,7 @@ constexpr int mezzaninePcmBps = 48000 * 2 * 24;
 using LiveForgeMedia::recordingProfiles;
 
 #if defined(Q_OS_WIN)
-GstBusSyncReply prioritizeClipAudioDelivery(GstBus *, GstMessage *message, gpointer)
+GstBusSyncReply prioritizeAudioTransport(GstBus *, GstMessage *message, gpointer)
 {
     if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_STREAM_STATUS)
         return GST_BUS_PASS;
@@ -261,10 +261,12 @@ GstBusSyncReply prioritizeClipAudioDelivery(GstBus *, GstMessage *message, gpoin
     if (!owner || (type != GST_STREAM_STATUS_TYPE_ENTER && type != GST_STREAM_STATUS_TYPE_LEAVE))
         return GST_BUS_PASS;
     const auto *name = GST_ELEMENT_NAME(owner);
-    if (qstrcmp(name, "clip_audio_program_delivery") != 0 && qstrcmp(name, "clip_audio_iso_delivery") != 0)
+    if (qstrcmp(name, "clip_audio_program_delivery") != 0 && qstrcmp(name, "clip_audio_iso_delivery") != 0
+        && !g_str_has_prefix(name, "clip_audio_receive_") && !g_str_has_prefix(name, "input_audio_"))
         return GST_BUS_PASS;
 
-    // The GStreamer worker is reused. Restore its priority when it leaves the queue.
+    // Late readers overrun the inter-audio adapter, then fill missing periods with silence.
+    // Restore the worker's previous priority when it leaves the task.
     thread_local int previousPriority = THREAD_PRIORITY_ERROR_RETURN;
     const auto thread = GetCurrentThread();
     if (type == GST_STREAM_STATUS_TYPE_ENTER) {
@@ -273,7 +275,7 @@ GstBusSyncReply prioritizeClipAudioDelivery(GstBus *, GstMessage *message, gpoin
             && SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL)) {
             previousPriority = priority;
             if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_CLIP_AUDIO"))
-                qInfo() << "Prioritized clip audio delivery" << name;
+                qInfo() << "Prioritized audio transport" << name;
         }
     } else if (previousPriority != THREAD_PRIORITY_ERROR_RETURN) {
         SetThreadPriority(thread, previousPriority);
@@ -786,9 +788,9 @@ bool Studio::start()
         "! queue max-size-time=250000000 leaky=downstream "
         "! appsink name=aux_audio_tap sync=false async=false max-buffers=25 drop=true "
         "audiotestsrc is-live=true wave=sine volume=0.1 ! %2 ! volume name=pilot mute=true ! audio_mix. "
-        "interaudiosrc channel=lf-clip-0-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
+        "interaudiosrc name=clip_audio_receive_0 channel=lf-clip-0-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
         "! clip_audio_lanes.sink_0 "
-        "interaudiosrc channel=lf-clip-1-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
+        "interaudiosrc name=clip_audio_receive_1 channel=lf-clip-1-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
         "! clip_audio_lanes.sink_1 "
         "input-selector name=clip_audio_lanes sync-streams=false "
         "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=clip_processor ! level name=clip_meter interval=100000000 ! tee name=clip_tap clip_tap. ! volume name=clip_trim ! "
@@ -915,9 +917,16 @@ bool Studio::start()
     auto *bus = gst_element_get_bus(pipeline_);
     // The studio polls this bus for latency changes, errors and meter readings.
     // A project reload can post thousands of child state changes before that poll.
-    gst_bus_set_sync_handler(bus, +[](GstBus *, GstMessage *message, gpointer) {
-        if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_STATE_CHANGED)
+    gst_bus_set_sync_handler(bus, +[](GstBus *bus, GstMessage *message, gpointer data) {
+        if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_STATE_CHANGED) {
+#if defined(Q_OS_WIN)
+            return prioritizeAudioTransport(bus, message, data);
+#else
+            Q_UNUSED(bus);
+            Q_UNUSED(data);
             return GST_BUS_PASS;
+#endif
+        }
         gst_message_unref(message);
         return GST_BUS_DROP;
     }, nullptr, nullptr);
@@ -3583,7 +3592,7 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
     }
 #if defined(Q_OS_WIN)
     auto *bus = gst_element_get_bus(candidate);
-    gst_bus_set_sync_handler(bus, prioritizeClipAudioDelivery, nullptr, nullptr);
+    gst_bus_set_sync_handler(bus, prioritizeAudioTransport, nullptr, nullptr);
     gst_object_unref(bus);
 #endif
     auto *decoder = element(candidate, "decoder");
