@@ -261,12 +261,11 @@ Studio::CanvasFeed Studio::canvasFeed(int slot) const
     const auto key = QString::number(slot);
     if (!input || input->videoDelayMs || inputCanvases_.contains(key))
         return CanvasFeed::Standard;
-    if (input->web) {
-        const auto zoom = inputFraming_.value(key).toMap().value("zoom", 1.0).toDouble();
-        return useNativeBrowserCanvas() && zoom == 1.0 ? CanvasFeed::Browser : CanvasFeed::Standard;
-    }
-    if (input->decoder && !input->hasAlpha() && !inputFraming_.contains(key)
-        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_CANVAS") == 1) {
+    if (inputFraming_.value(key).toMap().value("zoom", 1.0).toDouble() != 1.0)
+        return CanvasFeed::Standard;
+    if (input->web)
+        return useNativeBrowserCanvas() ? CanvasFeed::Browser : CanvasFeed::Standard;
+    if (input->decoder && !input->hasAlpha()) {
         if (auto *compact = find(input->decoder, "compact_file_pixels")) {
             gst_object_unref(compact);
             return CanvasFeed::File;
@@ -306,20 +305,17 @@ void Studio::applyInputCanvas(int slot) {
         const bool crop = layer.value("left").toDouble() || layer.value("right").toDouble()
             || layer.value("top").toDouble() || layer.value("bottom").toDouble();
         auto feed = overlay ? canvasFeed(source) : CanvasFeed::Standard;
-        // Crop and finishing effects use the same pixel grid as the full-resolution canvas.
-        if (feed == CanvasFeed::Browser) {
-            if (finish.enabled() || crop) {
-                feed = CanvasFeed::Standard;
-            } else if (compactBrowserFeed) {
-                const double parallax = 0.5 + layer.value("depth").toDouble() / 100;
-                const double scale = layer.value("scale", 100).toDouble() / 100;
-                const double zoomedScale = scale * (1 + (maxCameraZoom / 100 - 1) * parallax);
-                if (1920 * zoomedScale <= compactBrowserCanvasSize.width()
-                    && 1080 * zoomedScale <= compactBrowserCanvasSize.height()) {
-                    feed = CanvasFeed::CompactBrowser;
-                }
-            }
-        }
+        const double parallax = 0.5 + layer.value("depth").toDouble() / 100;
+        const double scale = layer.value("scale", 100).toDouble() / 100;
+        const double zoomedScale = scale * (1 + (maxCameraZoom / 100 - 1) * parallax);
+        const auto fits = [zoomedScale](QSize size) {
+            return 1920 * zoomedScale <= size.width() && 1080 * zoomedScale <= size.height();
+        };
+        // Crop and finishing effects use the full-resolution pixel grid.
+        if (finish.enabled() || crop || (feed == CanvasFeed::File && !fits(compactFileCanvasSize)))
+            feed = CanvasFeed::Standard;
+        else if (feed == CanvasFeed::Browser && compactBrowserFeed && fits(compactBrowserCanvasSize))
+            feed = CanvasFeed::CompactBrowser;
         if (overlay && feed == CanvasFeed::Standard)
             ensureInputTap(source);
         const auto *input = mediaInput(source);
@@ -383,9 +379,12 @@ void Studio::applyInputCanvas(int slot) {
             const auto scaleStage = scaleLayers[i]
                 ? QStringLiteral(" ! videoscale add-borders=false qos=false ! capsfilter name=prescale_%1 caps-change-mode=delayed").arg(i)
                 : QString{};
-            graph += QStringLiteral("intervideosrc channel=%1 timeout=1000000000 ! %2%3 ! videoconvert ! %4 "
-                                    "! videocrop name=crop_%5%6%7 ! mixer.sink_%5 ")
-                .arg(feedChannels[i], inputCaps, (queueBeforeConversion ? queue : QString{}) + scaleStage,
+            // Like the direct file input, keep the last frame when playback pauses.
+            const auto timeout = feeds[i] == CanvasFeed::File ? QStringLiteral("18446744073709551615")
+                                                            : QStringLiteral("1000000000");
+            graph += QStringLiteral("intervideosrc channel=%1 timeout=%2 ! %3%4 ! videoconvert ! %5 "
+                                    "! videocrop name=crop_%6%7%8 ! mixer.sink_%6 ")
+                .arg(feedChannels[i], timeout, inputCaps, (queueBeforeConversion ? queue : QString{}) + scaleStage,
                      scaleLayers[i] ? QStringLiteral("video/x-raw,format=BGRA") : layerCaps)
                 .arg(i).arg(shadowBox(i), queueBeforeConversion ? QString{} : queue);
         }

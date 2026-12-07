@@ -620,7 +620,9 @@ void Studio::openMediaInput(MediaInput &input)
         "video_output. ! queue ! intervideosink name=picture channel=%2 "
         "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false ")
         .arg(LiveForgeMedia::videoCaps(videoRate_), pictureChannel);
-    if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_CANVAS") == 1 && url.isLocalFile() && !input.audioOnly) {
+    bool compactOverride = false;
+    const int compactSetting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_CANVAS", &compactOverride);
+    if (url.isLocalFile() && !input.audioOnly && (!compactOverride || compactSetting == 1)) {
         const auto compactOutput = QStringLiteral(
             "videoscale add-borders=true ! videorate ! %1 ! intervideosink %3channel=%2 async=false ")
             .arg(LiveForgeMedia::videoCaps(videoRate_, compactFileCanvasSize.width(), compactFileCanvasSize.height()),

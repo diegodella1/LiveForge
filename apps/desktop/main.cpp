@@ -2253,13 +2253,52 @@ int main(int argc, char **argv)
         if (!check(base >= 0 && child >= 0, "inputs")) return 40;
         studio.watchInput(base);
         QImage frame;
+        int watched = base;
         const auto pixel = [&](int x, int y, QColor expected) {
-            auto next = studio.inputFrame(base); if (!next.isNull()) frame = next;
+            auto next = studio.inputFrame(watched); if (!next.isNull()) frame = next;
             if (frame.isNull()) return false;
             const auto actual = frame.pixelColor(x,y);
             return std::abs(actual.red()-expected.red()) < 25 && std::abs(actual.green()-expected.green()) < 25 && std::abs(actual.blue()-expected.blue()) < 25;
         };
         if (!check(waitFor([&] { return pixel(960,540,Qt::red); },6000) && frame.size() == QSize(1920,1080), "full resolution viewer")) return 40;
+        if (parser.isSet(bankFile)) {
+            const auto fixture = QUrl::fromLocalFile(parser.value(bankFile));
+            const int file = studio.addMediaInput(fixture);
+            const auto smallFileLayer = [&] {
+                return pixel(60, 135, Qt::blue) && pixel(360, 135, Qt::green) && pixel(600, 135, Qt::red);
+            };
+            if (!check(file >= 0 && studio.editInputLayer(base, -1, {{"source", file}, {"scale", 25}})
+                && waitFor(smallFileLayer, 8000), "small file layer")) return 40;
+            studio.playMediaInput(file, false);
+            if (!check(studio.editInputLayer(base, 1, {{"scale", 50}}) && waitFor([&] {
+                return pixel(700, 135, Qt::green) && pixel(1100, 135, Qt::red);
+            }, 6000), "paused file layer enlarges")) return 40;
+            if (!check(studio.editInputLayer(base, 1, {{"scale", 25}, {"left", 50}}) && waitFor([&] {
+                return pixel(60, 135, Qt::red) && pixel(360, 135, Qt::green);
+            }, 6000), "small file layer is cropped")) return 40;
+            if (!check(studio.editInputLayer(base, 1, {{"left", 0}})
+                && waitFor(smallFileLayer, 6000), "paused file layer restores small size")) return 40;
+            studio.configureInputFraming(file, 2.0, -1.0, 0.0);
+            if (!check(waitFor([&] { return pixel(360, 135, Qt::blue); }, 6000), "small file layer follows input framing")) return 40;
+            studio.configureInputFraming(file, 1.0, 0.0, 0.0);
+            QElapsedTimer pauseDuration;
+            pauseDuration.start();
+            if (!check(waitFor([&] { return pauseDuration.hasExpired(1300) && smallFileLayer(); }, 6000),
+                "small file layer restores input framing and holds the paused frame")) return 40;
+            watched = file;
+            frame = {};
+            studio.watchInput(file);
+            if (!check(waitFor([&] { return pixel(600, 540, Qt::blue) && pixel(1400, 540, Qt::green); }, 6000)
+                && frame.size() == QSize(1920, 1080), "direct file viewer retains full resolution")) return 40;
+            const int sequence = studio.addSequenceInput(QStringLiteral("video"), {fixture});
+            watched = base;
+            frame = {};
+            studio.watchInput(base);
+            if (!check(sequence >= 0 && studio.editInputLayer(base, 1, {{"source", sequence}, {"x", 40}})
+                && waitFor([&] { return pixel(60, 135, Qt::red) && pixel(900, 135, Qt::blue)
+                    && pixel(1128, 135, Qt::green); }, 6000), "small playlist layer shows its first paused frame")) return 40;
+            return 0;
+        }
         if (!check(studio.editInputLayer(base, 0, {{"scale",50},{"x",10},{"y",10},{"left",20}}), "base transform")) return 40;
         const bool transformed = waitFor([&] { return pixel(500,300,Qt::red) && pixel(200,300,Qt::black) && pixel(1700,800,Qt::black); },5000);
         frame.save(dir.filePath("base-transform.png"));
