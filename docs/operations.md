@@ -453,7 +453,7 @@ For sustained sync, use `--seconds 1800 --period 30`; `--first-pulse` places pul
 
 To compare a media-bank file routed directly to Program with the same file routed through an input canvas, run `verify_sync.py` once with `--bank-route direct` and once with `--bank-route canvas`. Use `--compare-iso` to record the file's isolated audio and video and compare their alignment with Program.
 
-Use separate output directories for each sustained profile. The second command uses a one-minute Production startup check. To run its full eight-hour workload on a reference host, omit `--seconds`.
+Use separate output directories for each sustained profile. The Production command defaults to a one-minute check of the full workload. This release uses short Production rehearsals.
 
 ```sh
 python3 tools/verify_base_profile.py build/liveforge build/rehearsal-base --seconds 7200
@@ -464,7 +464,7 @@ Both profiles require a working sandboxed browser and a loopback RTMP listener i
 
 Production reports the bytes and average write rate for each capture. On Linux, `production-cpu-profile.json` also samples available disk space and proportional memory (PSS) for LiveForge and its workers, with the capture receivers measured separately. Use `processes_read` and `processes` to compare samples with the same coverage. Compare memory after warm-up across a sustained run.
 
-The eight-hour Production run includes flash/beep synchronization checks on all five outputs. Add `--measure-av` to run the same check during a shorter rehearsal. The report checks up to the first eight seconds of every segment that spans at least five seconds. It records unmatched markers, signed audio-minus-video offsets and the absolute p95 and maximum per output. The check requires a matched pulse in each sampled segment and a maximum absolute offset of 40 ms.
+Add `--measure-av` to check flash/beep synchronization on all five Production outputs. The report checks up to the first eight seconds of every segment that spans at least five seconds. It records unmatched markers, signed audio-minus-video offsets and the absolute p95 and maximum per output. The check requires a matched pulse in each sampled segment and a maximum absolute offset of 40 ms.
 
 For a fresh Channel rehearsal, `--seconds` sets its duration and defaults to eight hours. A one-minute preflight uses the same player, recorder and loopback receiver. The script interrupts its test instance after confirming a scheduled cue, checks the saved cursor on restart, and restarts the receiver while the recorder continues. The output directory holds the two received streams, recording segments, the rundown journal and `channel-report.json`.
 

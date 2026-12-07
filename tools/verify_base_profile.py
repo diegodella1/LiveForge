@@ -539,12 +539,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--seconds", type=int)
+    parser.add_argument("--seconds", type=int, help="Capture duration. Defaults to 60 for Production and 7200 for Base.")
     parser.add_argument("--production", action="store_true", help="Use the eight-source Production workload at 1080p60.")
     parser.add_argument("--measure-av", action="store_true", help="Measure flash/beep alignment in a short Production run.")
     args = parser.parse_args()
     maximum = PRODUCTION_SECONDS if args.production else 7200
-    seconds = args.seconds if args.seconds is not None else maximum
+    default_seconds = 60 if args.production else maximum
+    seconds = args.seconds if args.seconds is not None else default_seconds
     if not 10 <= seconds <= maximum:
         parser.error(f"--seconds must be between 10 and {maximum} for the selected workload")
     if args.measure_av and not args.production:

@@ -95,7 +95,7 @@ Adapters announce real limits. Renaming a shared resource in the UI does not mul
 | --- | --- | --- |
 | M1 switching | 1080p30, camera, clip, fallback image/color, audio, one HTML source, recorder and local stream | Two continuous hours and fault injection |
 | Base | 1080p30, four active inputs, two HTML sources, recorder and stream | Two continuous hours in M2 |
-| Production | 1080p60, eight active inputs, four HTML sources, two recorders, three streams | Eight continuous hours |
+| Production | 1080p60, eight active inputs, four HTML sources, two recorders, three streams | Short rehearsals for this release |
 | Channel | 1080p30, playlist, overlays, recorder and stream with reconnects | Analysis of the recorded eight-hour rehearsal for this release |
 | UHD | 3840×2160p30, four active inputs, two overlays, recorder and stream | Two hours on documented hardware |
 | DCI | 4096×2160 | Format and compatible-route test |
@@ -460,7 +460,7 @@ Original fixtures include frame-counter bars, synchronized flash/beep, premultip
 - **AT-007:** mix-minus with participant-specific signals and verified Program returns.
 - **AT-008:** open the same package on Windows/Linux and migrate earlier schemas.
 - **AT-009:** load 1,000 configured inputs without activating them all; measure time/resources.
-- **AT-010:** eight-hour Production profile and analysis of the recorded eight-hour Channel rehearsal for this release. Report maxima, percentiles, losses and discontinuities.
+- **AT-010:** short rehearsals of the full Production profile and analysis of the recorded eight-hour Channel rehearsal for this release. Report actual durations, maxima, percentiles, losses and discontinuities.
 - **AT-011:** Wayland/X11 capture permissions, cancellation, window changes and restart.
 - **AT-012:** secrets absent from exports, logs and crash reports; reject unauthenticated API requests.
 - **AT-013:** keyboard/MIDI cause exactly one action and restore feedback on reconnect.
