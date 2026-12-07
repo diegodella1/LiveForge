@@ -16,6 +16,7 @@ import time
 
 from verify_av import run
 from verify_playlist import media_environment
+from verify_rtmp_reconnect import receiver as rtmp_receiver
 from verify_scene import frame, sample
 from verify_sync import match_events, ordered_video_packet_metrics, video_packet_metrics
 
@@ -450,7 +451,7 @@ def analyze_production_outputs(directory, seconds, system, streams, measure_av=F
         report["failure"] = str(run_failure)
     validation_errors = {}
     for name in ("program-a", "program-b", *streams):
-        segments = sorted(directory.glob(f"{name}-*.mkv"))
+        segments = sorted(directory.glob(streams.get(name, f"{name}-*.mkv")))
         try:
             manifest = None
             if name not in streams:
@@ -485,7 +486,7 @@ def analyze_production_outputs(directory, seconds, system, streams, measure_av=F
     return report
 
 
-def verify_production(binary, directory, seconds, measure_av=False):
+def verify_production(binary, directory, seconds, measure_av=False, mediamtx=None):
     directory.mkdir(parents=True, exist_ok=False)
     system = profile_environment(directory)
     env = media_environment()
@@ -498,10 +499,13 @@ def verify_production(binary, directory, seconds, measure_av=False):
     videos, pages = make_sources(directory, seconds, production=True, measure_av=measure_av)
     with ExitStack() as sockets:
         rtmp_urls = []
+        rtmp_ports = []
         for index in (1, 2):
             probe = sockets.enter_context(socket.socket())
             probe.bind(("127.0.0.1", 0))
-            rtmp_urls.append(f"rtmp://127.0.0.1:{probe.getsockname()[1]}/live/production-{index}")
+            port = probe.getsockname()[1]
+            rtmp_ports.append(port)
+            rtmp_urls.append(f"rtmp://127.0.0.1:{port}/live/production-{index}")
         udp = sockets.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
         udp.bind(("127.0.0.1", 0))
         srt_url = f"srt://127.0.0.1:{udp.getsockname()[1]}"
@@ -523,10 +527,23 @@ def verify_production(binary, directory, seconds, measure_av=False):
         "rtmp-2": ["-listen", "1", "-i", rtmp_urls[1]],
         "srt": ["-f", "mpegts", "-i", srt_url + "?mode=listener"],
     }
+    capture_patterns = {output: f"{output}-*.mkv" for output in capture_inputs}
+    if mediamtx:
+        system["rtmp_recording_backend"] = "MediaMTX fragmented MP4"
     failure = None
     with ExitStack() as cleanup:
         receivers = {}
+        media_mtx_logs = {}
+        if mediamtx:
+            for index, port in enumerate(rtmp_ports, start=1):
+                output = f"rtmp-{index}"
+                target = directory / f"production-{index}.flv"
+                receivers[output] = cleanup.enter_context(rtmp_receiver(port, target, None, mediamtx))
+                media_mtx_logs[output] = target.with_suffix(".log")
+                capture_patterns[output] = f"live/{target.stem}/*.mp4"
         for output, arguments in capture_inputs.items():
+            if output in media_mtx_logs:
+                continue
             log = cleanup.enter_context((directory / f"{output}.log").open("wb"))
             receiver = cleanup.enter_context(subprocess.Popen([
                 "ffmpeg", "-hide_banner", "-nostdin", *arguments, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
@@ -543,12 +560,19 @@ def verify_production(binary, directory, seconds, measure_av=False):
             deadline = time.monotonic() + 15
             for output, receiver in receivers.items():
                 # A failed start can leave listeners waiting for their first connection.
-                if status != 0 and receiver.poll() is None and not any(directory.glob(f"{output}-*.mkv")):
+                if status != 0 and receiver.poll() is None and not any(directory.glob(capture_patterns[output])):
                     continue
-                try:
-                    finalized = receiver.wait(timeout=max(0, deadline - time.monotonic())) == 0
-                except subprocess.TimeoutExpired:
-                    finalized = False
+                if output in media_mtx_logs:
+                    log = media_mtx_logs[output]
+                    finalized = "[recorder] recording stopped" in log.read_text(encoding="utf-8", errors="replace")
+                    while not finalized and receiver.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                        finalized = "[recorder] recording stopped" in log.read_text(encoding="utf-8", errors="replace")
+                else:
+                    try:
+                        finalized = receiver.wait(timeout=max(0, deadline - time.monotonic())) == 0
+                    except subprocess.TimeoutExpired:
+                        finalized = False
                 if not finalized:
                     receiver_failures.append(output)
             if status != 0:
@@ -559,7 +583,7 @@ def verify_production(binary, directory, seconds, measure_av=False):
             failure = error
     if failure is not None:
         print((directory / "liveforge.log").read_text(encoding="utf-8", errors="replace"), end="", flush=True)
-    report = analyze_production_outputs(directory, seconds, system, capture_inputs, measure_av, run_failure=failure)
+    report = analyze_production_outputs(directory, seconds, system, capture_patterns, measure_av, run_failure=failure)
     print(f"PASS eight sources, two recorders and three streams for {seconds} seconds at nominal 1080p60")
     for name, timing in report["outputs"].items():
         print(f"{name}: {timing['observed_fps']:.2f} fps, "
@@ -574,6 +598,7 @@ if __name__ == "__main__":
     parser.add_argument("--seconds", type=int, help="Capture duration. Defaults to 60 for Production and 7200 for Base.")
     parser.add_argument("--production", action="store_true", help="Use the eight-source Production workload at 1080p60.")
     parser.add_argument("--measure-av", action="store_true", help="Measure flash/beep alignment in a short Production run.")
+    parser.add_argument("--mediamtx", type=Path, help="Use MediaMTX to receive and record the two Production RTMP streams.")
     args = parser.parse_args()
     maximum = PRODUCTION_SECONDS if args.production else 7200
     default_seconds = 60 if args.production else maximum
@@ -582,7 +607,10 @@ if __name__ == "__main__":
         parser.error(f"--seconds must be between 10 and {maximum} for the selected workload")
     if args.measure_av and not args.production:
         parser.error("--measure-av requires --production")
+    if args.mediamtx and (not args.production or not args.mediamtx.is_file()):
+        parser.error("--mediamtx requires --production and a MediaMTX executable")
     if args.production:
-        verify_production(args.binary, args.directory.resolve(), seconds, args.measure_av or seconds == PRODUCTION_SECONDS)
+        verify_production(args.binary, args.directory.resolve(), seconds,
+                          args.measure_av or seconds == PRODUCTION_SECONDS, args.mediamtx)
     else:
         verify(args.binary, args.directory.resolve(), seconds)
