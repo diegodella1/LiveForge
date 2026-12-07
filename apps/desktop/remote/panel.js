@@ -10,6 +10,9 @@ let state = null;
 let timer = 0;
 let busy = false;
 let queued = null;
+let eventSocket = null;
+let eventsReady = false;
+let retryEventsAt = 0;
 let midiAccess = null;
 let learning = null;
 let midiControllerId = "";
@@ -48,6 +51,11 @@ function stopMidi() {
 
 function disconnect(message) {
     clearTimeout(timer);
+    const socket = eventSocket;
+    eventSocket = null;
+    eventsReady = false;
+    retryEventsAt = 0;
+    socket?.close();
     token = "";
     state = null;
     queued = null;
@@ -59,8 +67,45 @@ function disconnect(message) {
     status.textContent = message;
 }
 
+function connectEvents() {
+    if (typeof WebSocket !== "function" || eventSocket || performance.now() < retryEventsAt)
+        return;
+    const url = new URL("/v1/events", location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(url);
+    eventSocket = socket;
+    socket.onopen = () => {
+        if (socket === eventSocket)
+            socket.send(token);
+    };
+    socket.onmessage = message => {
+        if (socket !== eventSocket)
+            return;
+        let event;
+        try { event = JSON.parse(message.data); } catch { return; }
+        if (event?.version !== 1 || event.event !== "state" || event.state?.version !== 1)
+            return;
+        const connectionChanged = !eventsReady || event.state.locked !== state?.locked;
+        eventsReady = true;
+        state = event.state;
+        draw();
+        if (connectionChanged)
+            status.textContent = state.locked ? "The local operator is using an editor." : "Connected";
+    };
+    socket.onclose = () => {
+        if (socket !== eventSocket)
+            return;
+        const wasReady = eventsReady;
+        eventSocket = null;
+        eventsReady = false;
+        retryEventsAt = performance.now() + 3000;
+        if (wasReady)
+            setTimeout(() => request(), 500);
+    };
+}
+
 async function request(action) {
-    if (!token)
+    if (!token || (!action && eventsReady))
         return;
     if (busy) {
         if (action && !queued)
@@ -86,8 +131,14 @@ async function request(action) {
         }
         if (!response.ok && response.status !== 409)
             throw new Error("Remote desk unavailable");
-        state = await response.json();
-        draw();
+        const snapshot = await response.json();
+        if (token !== code)
+            return;
+        if (!eventsReady) {
+            state = snapshot;
+            draw();
+            connectEvents();
+        }
         status.textContent = response.status === 409 ? "Action unavailable at the desk."
             : state.locked ? "The local operator is using an editor." : "Connected";
     } catch {
@@ -102,7 +153,8 @@ async function request(action) {
         else if (token) {
             if (next?.action.action === "drawTelestrator")
                 status.textContent = "The stroke expired before the desk was ready.";
-            timer = setTimeout(() => request(), 500);
+            if (!eventsReady)
+                timer = setTimeout(() => request(), 500);
         }
     }
 }

@@ -343,7 +343,9 @@ Select **Profile and feedback input** and its **Feedback output** to display tal
 
 Use **Export profile** to save the selected controller's bindings as JSON. On the receiving browser, enable MIDI, select the controller to import onto and choose **Import profile…**. Imported bindings replace matching controls and retain the other bindings. Preview actions use the source IDs of the show, so open the corresponding project to reuse those actions.
 
-Current API: `GET /v1/state` and `POST /v1/action`, with `Authorization: Bearer <token>`. Actions include `preview` with an input `id`, `cut`, `fade`, `nextClip`, and `blackout`/`scheduleHeld` with boolean `enabled` values. These endpoints are the current implementation, separate from the PRD's proposed future API.
+Use `GET /v1/state` and `POST /v1/action` with `Authorization: Bearer <token>`. Actions include `preview` with an input `id`, `cut`, `fade`, `nextClip`, and `blackout` or `scheduleHeld` with boolean `enabled` values.
+
+Subscribe at `/v1/events` on the same port, using `ws://` on loopback or `wss://` with LAN HTTPS. Send the access code as the first text message within five seconds. Once authenticated, the connection sends `{"version":1,"event":"state","state":{...}}` with a complete snapshot in the same format as `/v1/state`. Further snapshots are sent when the state changes. Reconnect and send the code again to receive current Program, Preview and tally. The browser panel resumes HTTP polling when its subscription drops and retries the subscription. Send actions through `POST /v1/action`.
 
 `GET /v1/state` exposes video tally as `videoTally`. Match its keys against the `slot` values in `inputs`. Each active entry provides independent `program` and `preview` booleans. An absent entry has both indicators off.
 

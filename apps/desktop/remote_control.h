@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QJsonArray>
 #include <QProcess>
 #include <QStringList>
@@ -11,6 +12,8 @@
 
 class QTcpServer;
 class QTcpSocket;
+class QWebSocket;
+class QWebSocketServer;
 class QJsonObject;
 class Studio;
 
@@ -38,7 +41,11 @@ signals:
 
 private:
     void acceptConnections();
-    void readRequest(QTcpSocket &socket, QByteArray &request);
+    void readRequest(QTcpSocket &socket, QTimer &deadline);
+    void acceptEventConnections();
+    void queueEventSnapshot();
+    void publishEventSnapshot();
+    void closeEvents();
     QJsonArray inputs() const;
     int sourceSlot(const QString &id) const;
     QByteArray state() const;
@@ -52,6 +59,10 @@ private:
 
     Studio &studio_;
     std::unique_ptr<QTcpServer> server_;
+    std::unique_ptr<QWebSocketServer> eventServer_;
+    // An empty value denotes a peer that has not authenticated yet.
+    QHash<QWebSocket *, QByteArray> eventPeers_;
+    QTimer eventTimer_;
     QByteArray token_;
     QJsonArray macroSteps_;
     QTimer macroTimer_;

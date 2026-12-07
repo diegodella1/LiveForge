@@ -16,6 +16,7 @@
 #include <QPdfWriter>
 #include <QTcpServer>
 #include <QThread>
+#include <QWebSocket>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 #include <algorithm>
@@ -183,6 +184,73 @@ bool verifyRemoteControls(Studio &studio)
         studio.take(0);
     if (!wait([&] { return studio.program() == 0 && !studio.transitioning(); }, 3000))
         return false;
+    {
+        auto eventUrl = base.resolved(QUrl(QStringLiteral("v1/events")));
+        eventUrl.setScheme(QStringLiteral("ws"));
+        const auto origin = base.adjusted(QUrl::RemovePath).toString();
+        QWebSocket rejected(QStringLiteral("https://example.invalid"));
+        rejected.setProxy(QNetworkProxy::NoProxy);
+        bool crossOriginRefused = false;
+        QObject::connect(&rejected, &QWebSocket::stateChanged, &rejected, [&](auto state) {
+            crossOriginRefused = state == QAbstractSocket::UnconnectedState;
+        });
+        rejected.open(eventUrl);
+        if (!wait([&] { return crossOriginRefused; }, 3000) || rejected.isValid()) {
+            qWarning("Cross-origin WebSocket connection was not refused");
+            return false;
+        }
+
+        QWebSocket subscription(origin), unauthenticated(origin);
+        subscription.setProxy(QNetworkProxy::NoProxy);
+        unauthenticated.setProxy(QNetworkProxy::NoProxy);
+        QJsonObject snapshot;
+        int unauthorizedMessages = 0;
+        QObject::connect(&unauthenticated, &QWebSocket::textMessageReceived, &unauthenticated,
+                         [&](const QString &) { ++unauthorizedMessages; });
+        QObject::connect(&subscription, &QWebSocket::textMessageReceived, &subscription, [&](const QString &message) {
+            const auto event = QJsonDocument::fromJson(message.toUtf8()).object();
+            if (event.value("version") == 1 && event.value("event") == QStringLiteral("state"))
+                snapshot = event.value("state").toObject();
+        });
+        subscription.open(eventUrl);
+        unauthenticated.open(eventUrl);
+        if (!wait([&] { return subscription.isValid() && unauthenticated.isValid(); }, 3000)) {
+            qWarning("WebSocket event upgrade failed");
+            return false;
+        }
+        subscription.sendTextMessage(service.token());
+        if (!wait([&] { return snapshot.value("program") == 0 && snapshot.value("version") == 1; }, 3000)) {
+            qWarning("WebSocket did not deliver the initial snapshot");
+            return false;
+        }
+        studio.select(1);
+        service.setLocked(true);
+        if (!wait([&] {
+            return snapshot.value("preview") == 1 && snapshot.value("locked").toBool()
+                && snapshot.value("videoTally").toObject().value("1").toObject().value("preview").toBool();
+        }, 3000) || unauthorizedMessages != 0) {
+            qWarning("WebSocket did not isolate or publish Preview tally and lock");
+            return false;
+        }
+        unauthenticated.sendTextMessage(QStringLiteral("incorrect code"));
+        subscription.close();
+        if (!wait([&] { return !subscription.isValid() && !unauthenticated.isValid(); }, 3000)
+            || unauthenticated.closeCode() != QWebSocketProtocol::CloseCodePolicyViolated || unauthorizedMessages != 0)
+            return false;
+
+        studio.select(0);
+        service.setLocked(false);
+        snapshot = {};
+        subscription.open(eventUrl);
+        if (!wait([&] { return subscription.isValid(); }, 3000))
+            return false;
+        subscription.sendTextMessage(service.token());
+        if (!wait([&] { return snapshot.value("preview") == 0 && snapshot.value("locked") == false; }, 3000)) {
+            qWarning("WebSocket did not refresh its snapshot after reconnecting");
+            return false;
+        }
+        qInfo("PASS authenticated WebSocket state, tally, origin isolation and reconnect snapshot");
+    }
     if (!request({}, false, 401) || !request({}, true, 200, "program", 0)
         || !request(R"({"action":"preview","id":"builtin:1"})", true, 200, "preview", 1)
         || !request(R"({"action":"cut"})", true, 200)

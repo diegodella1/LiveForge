@@ -62,7 +62,7 @@ jobs:
           apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
           sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install -y \
-            ninja-build qt6-base-dev qt6-declarative-dev ffmpeg \
+            ninja-build qt6-base-dev qt6-declarative-dev qt6-websockets-dev ffmpeg \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libebur128-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
@@ -430,7 +430,7 @@ jobs:
           install: >-
             mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-libebur128
+            mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-websockets mingw-w64-ucrt-x86_64-libebur128
             mingw-w64-ucrt-x86_64-gstreamer mingw-w64-ucrt-x86_64-gst-plugins-base
             mingw-w64-ucrt-x86_64-gst-plugins-good mingw-w64-ucrt-x86_64-gst-plugins-bad
             mingw-w64-ucrt-x86_64-gst-plugins-ugly mingw-w64-ucrt-x86_64-gst-libav
@@ -533,7 +533,7 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
           sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y avahi-daemon clang dotnet-sdk-8.0 zlib1g-dev \
-            ninja-build qt6-base-dev qt6-declarative-dev ffmpeg libebur128-dev \
+            ninja-build qt6-base-dev qt6-declarative-dev qt6-websockets-dev ffmpeg libebur128-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
             gstreamer1.0-plugins-ugly gstreamer1.0-libav
@@ -613,7 +613,7 @@ jobs:
           install: >-
             curl unzip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-libebur128
+            mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-websockets mingw-w64-ucrt-x86_64-libebur128
             mingw-w64-ucrt-x86_64-gstreamer mingw-w64-ucrt-x86_64-gst-plugins-base
             mingw-w64-ucrt-x86_64-gst-plugins-good mingw-w64-ucrt-x86_64-gst-plugins-bad
             mingw-w64-ucrt-x86_64-gst-plugins-ugly mingw-w64-ucrt-x86_64-gst-libav

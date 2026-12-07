@@ -21,6 +21,7 @@ cp assets/{lower-third,ticker,clock,scoreboard}.html "$stage/graphics/"
 echo "Deploying Qt runtime and QML modules"
 windeployqt --release --no-translations --qmldir apps/desktop "$stage/liveforge.exe"
 test -f "$stage/qml/QtQuick/Controls/qtquickcontrols2plugin.dll"
+test -f "$stage/Qt6WebSockets.dll"
 cat > "$stage/qt.conf" <<'EOF'
 [Paths]
 Prefix = .

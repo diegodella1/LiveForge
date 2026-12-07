@@ -17,12 +17,16 @@
 #include <QSslSocket>
 #include <QTcpSocket>
 #include <QTimer>
+#include <QWebSocket>
+#include <QWebSocketServer>
 #include <algorithm>
 #include <cmath>
 
 namespace {
 constexpr qsizetype maxHeader = 8192;
 constexpr qsizetype maxBody = 4096;
+constexpr qsizetype maxEventPeers = 8;
+constexpr qint64 maxEventBacklog = 256 * 1024;
 
 int macroTimeout(const QJsonObject &command)
 {
@@ -78,8 +82,18 @@ QByteArray randomToken()
 }
 }
 
-RemoteControl::RemoteControl(Studio &studio) : studio_(studio)
+RemoteControl::RemoteControl(Studio &studio) : studio_(studio),
+    eventServer_(std::make_unique<QWebSocketServer>(QStringLiteral("LiveForge"), QWebSocketServer::NonSecureMode))
 {
+    connect(eventServer_.get(), &QWebSocketServer::newConnection, this, &RemoteControl::acceptEventConnections);
+    eventTimer_.setSingleShot(true);
+    eventTimer_.setInterval(50);
+    connect(&eventTimer_, &QTimer::timeout, this, &RemoteControl::publishEventSnapshot);
+    for (auto signal : {&Studio::selectionChanged, &Studio::videoTallyChanged, &Studio::statusChanged,
+                        &Studio::builtInInputNamesChanged, &Studio::mediaInputsChanged, &Studio::sceneCatalogChanged,
+                        &Studio::playlistChanged, &Studio::rundownChanged, &Studio::telestratorLiveChanged})
+        connect(&studio_, signal, this, &RemoteControl::queueEventSnapshot);
+
     macroTimer_.setSingleShot(true);
     macroTimer_.setTimerType(Qt::PreciseTimer);
     connect(&macroTimer_, &QTimer::timeout, this, &RemoteControl::advanceMacro);
@@ -121,12 +135,14 @@ RemoteControl::RemoteControl(Studio &studio) : studio_(studio)
             return;
         }
         macroState_ = QStringLiteral("running");
+        queueEventSnapshot();
         macroTimer_.start(0);
     });
 }
 
 RemoteControl::~RemoteControl()
 {
+    closeEvents();
     scriptWorker_.disconnect(this);
     if (scriptWorker_.state() != QProcess::NotRunning)
         scriptWorker_.kill();
@@ -137,9 +153,12 @@ QString RemoteControl::token() const { return QString::fromLatin1(token_); }
 
 void RemoteControl::setLocked(bool locked)
 {
+    if (locked_ == locked)
+        return;
     locked_ = locked;
     if (locked_ && macroActive())
         finishMacro(QStringLiteral("cancelled"));
+    queueEventSnapshot();
 }
 
 QStringList RemoteControl::addresses() const
@@ -206,6 +225,7 @@ void RemoteControl::stop()
     if (macroActive())
         finishMacro(QStringLiteral("cancelled"));
     server_.reset();
+    closeEvents();
     token_.clear();
     emit changed();
 }
@@ -213,29 +233,30 @@ void RemoteControl::stop()
 void RemoteControl::acceptConnections()
 {
     while (auto *socket = server_->nextPendingConnection()) {
-        connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        connect(socket, &QTcpSocket::disconnected, this, [socket] { socket->deleteLater(); });
         if (server_->findChildren<QTcpSocket *>(QString(), Qt::FindDirectChildrenOnly).size() > 16) {
             socket->abort();
             continue;
         }
         socket->setReadBufferSize(maxHeader + maxBody + 1);
-        QTimer::singleShot(5000, socket, &QTcpSocket::abort);
-        const auto read = [this, socket, request = QByteArray{}]() mutable {
-            readRequest(*socket, request);
-        };
-        connect(socket, &QTcpSocket::readyRead, this, read);
+        auto *deadline = new QTimer(socket);
+        deadline->setSingleShot(true);
+        connect(deadline, &QTimer::timeout, socket, &QTcpSocket::abort);
+        deadline->start(5000);
+        connect(socket, &QTcpSocket::readyRead, this, [this, socket, deadline] { readRequest(*socket, *deadline); });
         if (socket->bytesAvailable())
             QMetaObject::invokeMethod(socket, "readyRead", Qt::QueuedConnection);
     }
 }
 
-void RemoteControl::readRequest(QTcpSocket &socket, QByteArray &request)
+void RemoteControl::readRequest(QTcpSocket &socket, QTimer &deadline)
 {
     if (socket.state() != QAbstractSocket::ConnectedState)
         return;
     if (socket.property("responded").toBool())
         return;
-    request += socket.readAll();
+    // Preserve the upgrade request in the socket for Qt's WebSocket parser.
+    const auto request = socket.peek(maxHeader + maxBody + 1);
     const auto end = request.indexOf("\r\n\r\n");
     const auto respond = [&](const QByteArray &status, const QByteArray &type = "text/plain",
                              const QByteArray &body = QByteArray{}) {
@@ -279,6 +300,28 @@ void RemoteControl::readRequest(QTcpSocket &socket, QByteArray &request)
         return;
     }
     const auto &path = first[1];
+    if (path == "/v1/events") {
+        if (first[0] != "GET" || first[2] != "HTTP/1.1" || length != 0
+            || headers.value("upgrade").toLower() != "websocket" || headers.value("host").isEmpty()) {
+            respond("400 Bad Request");
+            return;
+        }
+        const QByteArray scheme = network_ ? "https://" : "http://";
+        const auto origin = QUrl::fromEncoded(headers.value("origin"), QUrl::StrictMode);
+        const auto expectedOrigin = QUrl::fromEncoded(scheme + headers.value("host"), QUrl::StrictMode);
+        if (headers.contains("origin") && (!origin.isValid() || origin != expectedOrigin)) {
+            respond("403 Forbidden");
+            return;
+        }
+        if (eventPeers_.size() >= maxEventPeers) {
+            respond("503 Service Unavailable");
+            return;
+        }
+        deadline.stop();
+        socket.disconnect(this);
+        eventServer_->handleConnection(&socket);
+        return;
+    }
     if (first[0] == "GET" && (path == "/" || path == "/panel.js" || path == "/panel.css")) {
         socket.setProperty("responded", true);
         servePanelFile(socket, path);
@@ -325,6 +368,75 @@ void RemoteControl::readRequest(QTcpSocket &socket, QByteArray &request)
     } else {
         respond("404 Not Found");
     }
+}
+
+void RemoteControl::acceptEventConnections()
+{
+    while (auto *peer = eventServer_->nextPendingConnection()) {
+        if (!running() || eventPeers_.size() >= maxEventPeers) {
+            peer->close(QWebSocketProtocol::CloseCodePolicyViolated);
+            peer->deleteLater();
+            continue;
+        }
+        peer->setParent(this);
+        peer->setMaxAllowedIncomingFrameSize(128);
+        peer->setMaxAllowedIncomingMessageSize(128);
+        eventPeers_.insert(peer, {});
+        connect(peer, &QWebSocket::disconnected, this, [this, peer] {
+            eventPeers_.remove(peer);
+            peer->deleteLater();
+        });
+        connect(peer, &QWebSocket::binaryMessageReceived, this, [peer] {
+            peer->close(QWebSocketProtocol::CloseCodePolicyViolated);
+        });
+        connect(peer, &QWebSocket::textMessageReceived, this, [this, peer](const QString &message) {
+            auto last = eventPeers_.find(peer);
+            if (last == eventPeers_.end() || !last->isEmpty() || !matchesToken("Bearer " + message.toLatin1(), token_)) {
+                peer->close(QWebSocketProtocol::CloseCodePolicyViolated);
+                return;
+            }
+            *last = state();
+            peer->sendTextMessage(QString::fromUtf8("{\"version\":1,\"event\":\"state\",\"state\":" + *last + '}'));
+        });
+        QTimer::singleShot(5000, peer, [this, peer] {
+            if (eventPeers_.contains(peer) && eventPeers_.value(peer).isEmpty())
+                peer->close(QWebSocketProtocol::CloseCodePolicyViolated);
+        });
+    }
+}
+
+void RemoteControl::queueEventSnapshot()
+{
+    if (!eventPeers_.isEmpty() && !eventTimer_.isActive())
+        eventTimer_.start();
+}
+
+void RemoteControl::publishEventSnapshot()
+{
+    const auto current = state();
+    const auto message = QString::fromUtf8("{\"version\":1,\"event\":\"state\",\"state\":" + current + '}');
+    for (auto *peer : eventPeers_.keys()) {
+        auto last = eventPeers_.find(peer);
+        if (last == eventPeers_.end() || last->isEmpty() || *last == current)
+            continue;
+        if (peer->bytesToWrite() > maxEventBacklog) {
+            peer->abort();
+            continue;
+        }
+        *last = current;
+        peer->sendTextMessage(message);
+    }
+}
+
+void RemoteControl::closeEvents()
+{
+    eventTimer_.stop();
+    for (auto *peer : eventPeers_.keys()) {
+        peer->disconnect(this);
+        peer->close(QWebSocketProtocol::CloseCodeGoingAway);
+        peer->deleteLater();
+    }
+    eventPeers_.clear();
 }
 
 QJsonArray RemoteControl::inputs() const
@@ -384,6 +496,7 @@ bool RemoteControl::startMacro(const QJsonObject &command)
     macroState_ = QStringLiteral("running");
     macroElapsed_.start();
     macroTimer_.start(0);
+    queueEventSnapshot();
     return true;
 }
 
@@ -417,6 +530,7 @@ bool RemoteControl::startScript(const QJsonObject &command)
     if (scriptWorker_.write(payload) != payload.size())
         finishMacro(QStringLiteral("failed"));
     scriptWorker_.closeWriteChannel();
+    queueEventSnapshot();
     return true;
 }
 
@@ -434,6 +548,7 @@ void RemoteControl::finishMacro(const QString &status)
     macroSteps_ = {};
     if (compiling && scriptWorker_.state() != QProcess::NotRunning)
         scriptWorker_.kill();
+    queueEventSnapshot();
 }
 
 void RemoteControl::advanceMacro()
@@ -478,6 +593,7 @@ void RemoteControl::advanceMacro()
         }
     }
     ++macroStep_;
+    queueEventSnapshot();
     macroTimer_.start(int(std::min<qint64>(remaining, delay)));
 }
 
