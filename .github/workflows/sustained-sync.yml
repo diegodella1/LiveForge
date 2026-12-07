@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, base, outputs, rtmp-reconnect, production, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, base, outputs, rtmp-reconnect, production, production-crop, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -171,10 +171,11 @@ jobs:
             build/production-profile/production-program.png
             build/production-profile/production-preview.png
             build/production-profile/production-canvas.png
-      - name: Compare compositor, canvas queue or AAC settings on the same runner
-        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue"]'), inputs.workload) }}
+      - name: Compare compositor, canvas queue, Program crop or AAC settings on the same runner
+        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue","production-crop"]'), inputs.workload) }}
         env:
           WORKLOAD: ${{ inputs.workload }}
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
         run: |
           set -o pipefail
           lscpu > build/production-cpu.txt
@@ -183,7 +184,8 @@ jobs:
           toggle=LIVEFORGE_CANVAS_BLEND_THREADS
           values=(0 1 2 0)
           extra=()
-          if [[ "$WORKLOAD" != production-threads ]]; then
+          seconds=60
+          if [[ "$WORKLOAD" != production-threads && "$WORKLOAD" != production-crop ]]; then
             export LIVEFORGE_CANVAS_BLEND_THREADS=2 LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1 LIVEFORGE_TEST_NATIVE_BROWSER_ONLY=1
             export LIVEFORGE_TEST_COMPACT_FILE_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_ONLY=1
           fi
@@ -198,6 +200,11 @@ jobs:
             toggle=LIVEFORGE_TEST_CANVAS_EARLY_QUEUE
             values=(0 1 0)
             extra+=(--measure-av)
+          elif [[ "$WORKLOAD" == production-crop ]]; then
+            toggle=LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF
+            values=(0 1)
+            seconds=30
+            extra+=(--measure-av)
           fi
           failed=0
           for value in "${values[@]}"; do
@@ -206,12 +213,12 @@ jobs:
               attempt="$attempt-repeat"
             fi
             env "$toggle=$value" python3 -u tools/verify_base_profile.py \
-              build/liveforge "$results/$attempt" --production --seconds 60 "${extra[@]}" \
+              build/liveforge "$results/$attempt" --production --seconds "$seconds" "${extra[@]}" \
               2>&1 | tee "$results/$attempt.log" || failed=1
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue"]'), inputs.workload) }}
+        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue","production-crop"]'), inputs.workload) }}
         with:
           name: ${{ inputs.workload == 'production-threads' && 'production-canvas-workers' || inputs.workload }}
           path: |
