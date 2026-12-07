@@ -4,9 +4,7 @@ Updated for the 0.36.0 development source. The final product is an installable r
 
 ## Current checkpoint
 
-0.36.0 continues M2 with direct per-input overlay channels, Follow audio without duplicate contributions, prepared alpha/audio stingers and directional motion transitions. M3 gains two independent full-resolution Program/Preview windows. These build on 0.35.0 source/master DSP, LUTs and UUID-based Merge. M2 remains open for complete bus/channel routing, loudness/true-peak metering, advanced key/color/scopes, auxiliary mixes and sustained/hardware acceptance; M3 still needs transport expansion, NDI and Production-profile qualification.
-
-The Windows 0.34.4 package passed short local checks for media input handling, capture, independent audio, browser interaction/audio isolation, transport/lists, timelines, ten-layer input compositions, persistence, startup/tool windows and RTMP reconnection while recording. These results do not close sustained production or cross-platform acceptance. See [validation](docs/validation.md) for commands, artifacts and limits, and [Releases](https://github.com/diegodella1/LiveForge/releases) for binaries actually published by CI.
+The latest verified 0.36.0 installers are from `83ba94b`. Both platform suites and packaging checks passed. The short Production rehearsal still needs to meet the cadence and A/V alignment targets with eight sources and five simultaneous outputs. Channel evidence comes from the analyzed 8 h 40 min rehearsal. Acceptance on the reference desktops, physical devices and authorized guest accounts remains open, and the product owner deferred the LiveForge license decision. [Development checkpoint](docs/progress.md) [M6 evidence](docs/plan-continuidad-m6.md)
 
 | Area | Available for testing | Remaining work |
 | --- | --- | --- |
