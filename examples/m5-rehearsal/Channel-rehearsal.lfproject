@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 4,
+  "preview": 0,
+  "clip": "",
+  "graphic": "",
+  "inputs": [
+    {
+      "slot": 8,
+      "id": "c0be4049-ce23-4c94-9bc2-a44b3169df39",
+      "kind": "image",
+      "name": "Fallback slate",
+      "path": "media/fallback.png",
+      "loaded": true
+    }
+  ],
+  "playlist": [
+    {
+      "id": "a81751c6-dcca-4e90-9280-ed2b774147a6",
+      "path": "media/01-opening.mp4",
+      "inMs": 1000,
+      "outMs": 6500
+    },
+    {
+      "id": "fc032a59-f193-45af-aac5-50793bddddb4",
+      "path": "media/02-intentionally-missing.mp4",
+      "inMs": 0,
+      "outMs": -1
+    },
+    {
+      "id": "10110892-e754-43e5-b181-96a3c33d7dc0",
+      "path": "media/03-resume.mp4",
+      "inMs": 0,
+      "outMs": -1
+    }
+  ],
+  "playlistFallbackId": "c0be4049-ce23-4c94-9bc2-a44b3169df39",
+  "playlistRepeat": false,
+  "rundown": {
+    "armed": false,
+    "starts": [
+      {
+        "id": "5926c3dd-bdfe-49bb-bfff-da3c46850847",
+        "clipId": "10110892-e754-43e5-b181-96a3c33d7dc0",
+        "local": "2099-01-01 12:00:00",
+        "zone": "UTC",
+        "occurrence": 0,
+        "utc": "2099-01-01T12:00:00Z",
+        "hard": false,
+        "graceSeconds": 10
+      },
+      {
+        "id": "4131347e-3b27-4e3a-9d3d-7acc6ecb0740",
+        "clipId": "a81751c6-dcca-4e90-9280-ed2b774147a6",
+        "local": "2099-01-01 12:00:00",
+        "zone": "UTC",
+        "occurrence": 0,
+        "utc": "2099-01-01T12:00:00Z",
+        "hard": true,
+        "graceSeconds": 10
+      }
+    ]
+  },
+  "overlays": [
+    {
+      "source": -1,
+      "layout": 0,
+      "headline": "Channel rehearsal",
+      "detail": "Local title data"
+    }
+  ],
+  "overlayData": {
+    "0": {
+      "file": "title.json",
+      "followOnAir": true
+    }
+  }
+}

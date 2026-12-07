@@ -1,0 +1,19 @@
+# LiveForge M5 rehearsal results
+
+- OS and version
+- LiveForge build
+- Test date and timezone
+- Browser and version, if used
+- MIDI controller model, if used
+
+| Check | Pass / Fail / Skipped | Observations |
+| --- | --- | --- |
+| Playlist and schedule dry runs | | |
+| Trim, missing clip skip, and fallback | | |
+| Scheduled start and Hold starts | | |
+| JSON update, invalid edit, and CSV | | |
+| Remote panel and tally | | |
+| MIDI binding, feedback, and reconnect | | |
+| Remote macro | | |
+
+For each failure, record the steps, expected result and observed result. Include a screenshot or short recording if available. Keep access codes and account credentials out of this file and any attachments.
