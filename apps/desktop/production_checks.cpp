@@ -443,11 +443,15 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
         qWarning("Production requires four videos, four HTML pages, two recordings, two loopback RTMP receivers and a loopback SRT receiver");
         return false;
     }
-    if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_CANVAS") == 1
-        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_ONLY") == 1) {
-        studio.omitFullFileTransportForProductionTest();
+    const bool compactFileOnly = qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_CANVAS") == 1
+        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_ONLY") == 1;
+    const bool nativeBrowserOnly = qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS") == 1
+        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_ONLY") == 1;
+    studio.configureProductionTestTransports(compactFileOnly, nativeBrowserOnly);
+    if (compactFileOnly)
         qInfo("Production file overlays use only the compact feed");
-    }
+    if (nativeBrowserOnly)
+        qInfo("Production HTML overlays use only the capture-resolution feed");
     const auto local = [](const QString &path) { return QUrl::fromLocalFile(path); };
     std::array<int, 4> clips, graphics;
     for (int i = 0; i < 4; ++i) {

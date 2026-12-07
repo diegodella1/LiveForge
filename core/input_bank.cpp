@@ -909,6 +909,12 @@ void Studio::renderDocumentPage(MediaInput &input, int page)
 #endif
 }
 
+void Studio::configureProductionTestTransports(bool omitFullFileTransport, bool omitFullBrowserTransport)
+{
+    omitFullFileTransportForProductionTest_ = omitFullFileTransport;
+    omitFullBrowserTransportForProductionTest_ = omitFullBrowserTransport;
+}
+
 void Studio::openWebInput(MediaInput &input)
 {
     input.state = tr("Error");
@@ -921,15 +927,21 @@ void Studio::openWebInput(MediaInput &input)
     auto graph = QStringLiteral(
         "appsrc name=web_frame format=time is-live=true do-timestamp=true max-bytes=0 max-buffers=2 leaky-type=downstream "
         "! %1").arg(LiveForgeMedia::alphaVideoCaps(videoRate_, BrowserRenderer::frameSize.width(), BrowserRenderer::frameSize.height()));
-    if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS") == 1) {
-        graph += QStringLiteral(" ! tee name=browser_pixels "
-            "browser_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
-            "! intervideosink channel=%1 sync=false async=false "
-            "browser_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream")
+    const bool nativeFeed = qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS") == 1;
+    if (nativeFeed && omitFullBrowserTransportForProductionTest_) {
+        graph += QStringLiteral(" ! intervideosink name=picture channel=%1 sync=false async=false")
             .arg(input.nativeBrowserCanvasChannel());
+    } else {
+        if (nativeFeed) {
+            graph += QStringLiteral(" ! tee name=browser_pixels "
+                "browser_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+                "! intervideosink channel=%1 sync=false async=false "
+                "browser_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream")
+                .arg(input.nativeBrowserCanvasChannel());
+        }
+        graph += QStringLiteral(" ! videoscale ! %1 ! intervideosink name=picture channel=%2 sync=false async=false")
+            .arg(LiveForgeMedia::alphaVideoCaps(videoRate_), channel(input.channelToken, 'v'));
     }
-    graph += QStringLiteral(" ! videoscale ! %1 ! intervideosink name=picture channel=%2 sync=false async=false")
-        .arg(LiveForgeMedia::alphaVideoCaps(videoRate_), channel(input.channelToken, 'v'));
     GError *error = nullptr;
     input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);
     if (error || !input.decoder) {
