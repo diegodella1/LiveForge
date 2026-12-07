@@ -442,16 +442,10 @@ def partial_production_timing(segments, measure_av=False):
     return timing
 
 
-def write_partial_production_report(directory, seconds, system, outputs, error, measure_av=False):
-    report = {"requested_seconds": seconds, **system, "failure": str(error), "outputs": {}}
-    for name in outputs:
-        segments = sorted(directory.glob(f"{name}-*.mkv"))
-        report["outputs"][name] = partial_production_timing(segments, measure_av)
-    (directory / "production-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-
-
-def analyze_production_outputs(directory, seconds, system, streams, measure_av=False):
+def analyze_production_outputs(directory, seconds, system, streams, measure_av=False, run_failure=None):
     report = {"requested_seconds": seconds, **system, "outputs": {}}
+    if run_failure is not None:
+        report["failure"] = str(run_failure)
     validation_errors = {}
     for name in ("program-a", "program-b", *streams):
         segments = sorted(directory.glob(f"{name}-*.mkv"))
@@ -482,6 +476,8 @@ def analyze_production_outputs(directory, seconds, system, streams, measure_av=F
     path = directory / "production-report.json"
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2), flush=True)
+    if run_failure is not None:
+        raise run_failure
     if validation_errors:
         raise RuntimeError(f"Production capture validation failed for {', '.join(validation_errors)}. See {path}")
     return report
@@ -541,20 +537,27 @@ def verify_production(binary, directory, seconds, measure_av=False):
             app = cleanup.enter_context(subprocess.Popen(command, env=env, stdout=app_log, stderr=app_log))
             cleanup.callback(stop_process, app)
             status = wait_for_production(app, directory, seconds + 130, receivers)
+            receiver_failures = []
+            deadline = time.monotonic() + 15
+            for output, receiver in receivers.items():
+                # A failed start can leave listeners waiting for their first connection.
+                if status != 0 and receiver.poll() is None and not any(directory.glob(f"{output}-*.mkv")):
+                    continue
+                try:
+                    finalized = receiver.wait(timeout=max(0, deadline - time.monotonic())) == 0
+                except subprocess.TimeoutExpired:
+                    finalized = False
+                if not finalized:
+                    receiver_failures.append(output)
             if status != 0:
                 raise subprocess.CalledProcessError(status, command)
-            for output, receiver in receivers.items():
-                if receiver.wait(timeout=15) != 0:
-                    raise RuntimeError(f"{output} receiver did not finalize. See {directory / f'{output}.log'}")
+            if receiver_failures:
+                raise RuntimeError(f"Capture receivers did not finalize ({', '.join(receiver_failures)}). See {directory}")
         except (subprocess.SubprocessError, RuntimeError) as error:
             failure = error
     if failure is not None:
         print((directory / "liveforge.log").read_text(encoding="utf-8", errors="replace"), end="", flush=True)
-        write_partial_production_report(directory, seconds, system, ("program-a", "program-b", *capture_inputs),
-                                        failure, measure_av)
-        raise failure
-
-    report = analyze_production_outputs(directory, seconds, system, capture_inputs, measure_av)
+    report = analyze_production_outputs(directory, seconds, system, capture_inputs, measure_av, run_failure=failure)
     print(f"PASS eight sources, two recorders and three streams for {seconds} seconds at nominal 1080p60")
     for name, timing in report["outputs"].items():
         print(f"{name}: {timing['observed_fps']:.2f} fps, "
