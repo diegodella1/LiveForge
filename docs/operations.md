@@ -188,7 +188,17 @@ The scene inspector locks when its scene contributes to Program. Prepare scene c
 
 **Tools → DeckLink output…** selects a playback device at the studio's 1080p30 or 1080p60 rate. Connect the card and configure its output in Blackmagic Desktop Video before launching LiveForge. The route sends Program as 8-bit YUV with embedded 48 kHz stereo and uses the configured Program audio delay. Select **Tools → Stop DeckLink output** to release the card before switching projects. The transport has passed software tests. Connector playback and embedded audio still require bench testing. Key/fill and external reference remain pending. [GStreamer DeckLink video](https://gstreamer.freedesktop.org/documentation/decklink/decklinkvideosink.html) [GStreamer DeckLink audio](https://gstreamer.freedesktop.org/documentation/decklink/decklinkaudiosink.html)
 
-On Linux, **Tools → Start virtual camera** exposes Program as **LiveForge Camera** at 720p30 through PipeWire. This requires a running PipeWire session, the GStreamer PipeWire plugin and an application with PipeWire camera support. Grant camera access in the receiving application when prompted. Select **Tools → Stop virtual camera** to remove the device before switching projects. Microphone routing and meeting-app acceptance are still open. [PipeWire stream roles](https://pipewire.pages.freedesktop.org/pipewire/page_streams.html)
+On Linux, **Tools → Start virtual camera** exposes Program as **LiveForge Camera** at 720p30 through PipeWire. This requires a running PipeWire session, the GStreamer PipeWire plugin and an application with PipeWire camera support. Grant camera access in the receiving application when prompted. Select **Tools → Stop virtual camera** to remove the device before switching projects. [PipeWire stream roles](https://pipewire.pages.freedesktop.org/pipewire/page_streams.html)
+
+To expose Program audio as a microphone, run the following command in a PipeWire session with PulseAudio compatibility enabled.
+
+```sh
+pw-loopback --name=liveforge-virtual-audio --channels=2 \
+  --capture-props='{ media.class=Audio/Sink node.name=liveforge-virtual-audio-in node.description=LiveForge-Audio-In }' \
+  --playback-props='{ media.class=Audio/Source node.name=liveforge-virtual-microphone node.description=LiveForge-Microphone }'
+```
+
+Open **Audio → Audio buses… → Device outputs…**, select **LiveForge-Audio-In** in the Program row, and click **Send**. Choose **LiveForge-Microphone** in the receiving application. Click **Stop** on the Program route before ending the loopback command. An isolated Linux session verified both devices with Program media. Acceptance in a meeting app remains open.
 
 **Tools → Video scopes…** analyzes Preview or Program. The **Luma histogram** counts samples by brightness. The **Luma waveform** shows brightness by horizontal position on a 0–100 scale. The **Vectorscope** plots Cb and Cr with neutral colors at the center. The panel samples the SDR monitor image up to five times a second. [ITU-R BT.709](https://www.itu.int/rec/R-REC-BT.709-6-201506-I/en)
 

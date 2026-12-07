@@ -1759,10 +1759,12 @@ int main(int argc, char **argv)
     const QCommandLineOption deckLinkTest("decklink-output-test", "Verify DeckLink output transport with software receivers.");
     const QCommandLineOption virtualCameraProbe("virtual-camera-probe",
         "Expose Program color bars on the virtual camera for a software receiver.", "seconds");
+    const QCommandLineOption virtualAudioProbe("virtual-audio-probe",
+        "Route a Program test tone to a named audio device during the virtual camera probe.", "device");
     const QCommandLineOption videoDelayTest("video-delay-test", "Verify input video delay with a bank file and save its project.", "project");
     const QCommandLineOption pdfInputTest("pdf-input-test", "Verify native PDF page changes and project restoration.", "directory");
     parser.addOptions({inputCanvasTest, inputCameraTest, streamStatusTest, remoteControlTest, deckLinkTest, videoDelayTest, pdfInputTest});
-    parser.addOption(virtualCameraProbe);
+    parser.addOptions({virtualCameraProbe, virtualAudioProbe});
     const QCommandLineOption inputTransportTest("input-transport-test", "Verify input transport, take restart and media lists.", "directory");
     parser.addOption(inputTransportTest);
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
@@ -1913,18 +1915,37 @@ int main(int argc, char **argv)
         studio.select(0);
         studio.take(false);
         studio.startVirtualCamera();
+        const bool withAudio = parser.isSet(virtualAudioProbe);
+        const auto hasAudioRoute = [&studio] {
+            return studio.busDeviceRoutes().first().toMap().value("active").toBool();
+        };
+        if (withAudio && studio.virtualCameraActive()) {
+            const auto devices = studio.busOutputDevices();
+            const int device = devices.indexOf(parser.value(virtualAudioProbe));
+            if (device < 0) {
+                qWarning().noquote() << "Audio output devices:" << devices.join(", ");
+                return 1;
+            }
+            studio.setTone(true);
+            studio.startBusDeviceRoute(0, device);
+        }
+        const auto running = [&] { return studio.virtualCameraActive() && (!withAudio || hasAudioRoute()); };
         QEventLoop probe;
-        QObject::connect(&studio, &Studio::statusChanged, &probe, [&] {
-            if (!studio.virtualCameraActive())
+        const auto stopOnFailure = [&] {
+            if (!running())
                 probe.quit();
-        });
-        if (studio.virtualCameraActive()) {
+        };
+        QObject::connect(&studio, &Studio::statusChanged, &probe, stopOnFailure);
+        QObject::connect(&studio, &Studio::busDeviceRoutesChanged, &probe, stopOnFailure);
+        if (running()) {
             QTimer::singleShot(seconds * 1000, &probe, &QEventLoop::quit);
             probe.exec();
         }
-        const bool success = studio.virtualCameraActive();
+        const bool success = running();
         if (!success)
             qWarning().noquote() << studio.notice();
+        if (withAudio)
+            studio.stopBusDeviceRoute(0);
         studio.stopVirtualCamera();
         return success ? 0 : 1;
     }
