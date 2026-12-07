@@ -36,7 +36,10 @@ permissions:
 
 jobs:
   ubuntu-software:
-    if: (github.event_name == 'workflow_dispatch' && inputs.workload != 'omt') || contains(github.event.head_commit.message, '[sync-check]')
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.workload != 'omt'
+      && (inputs.workload != 'audio-delay' || !inputs.direct_clip_iso))
+      || contains(github.event.head_commit.message, '[sync-check]')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.minutes == '120' && 155 || 55 }}
     steps:

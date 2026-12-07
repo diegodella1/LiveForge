@@ -3411,7 +3411,7 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
           QString::fromLatin1(mpegDeinterlacingStage(url)), sourceAudioPeriodStage());
     if (lane == 0 && !standby) {
         graph += QStringLiteral(
-            "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink name=clip_video_iso channel=lf-clip-iso-v async=false "
+            "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-clip-iso-v async=false "
             "clip_audio_output. ! queue name=clip_audio_iso_delivery "
             "! interaudiosink name=clip_audio_iso channel=lf-clip-iso-a async=false");
     }
@@ -6659,7 +6659,8 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         return;
     }
     if (directClipIso && GST_CLOCK_TIME_IS_VALID(isoBase)) {
-        output.isoSourceProbes[0] = forwardIsoSource(clip_, "clip_video_iso", output.pipeline, "iso_video_in", isoBase);
+        // Use the paced decoder video before the isolated intervideo branch drops queued frames.
+        output.isoSourceProbes[0] = forwardIsoSource(clip_, "clip_sink", output.pipeline, "iso_video_in", isoBase);
         output.isoSourceProbes[1] = forwardIsoSource(clip_, "clip_audio_iso", output.pipeline, "iso_audio_in", isoBase);
         qInfo() << "Clip ISO preserves decoder timestamps";
     }
