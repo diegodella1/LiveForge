@@ -761,9 +761,13 @@ bool Studio::start()
     const auto video = LiveForgeMedia::videoCaps(videoRate_);
     const auto overlayVideo = LiveForgeMedia::alphaVideoCaps(videoRate_);
     const auto telestratorVideo = LiveForgeMedia::alphaVideoCaps(videoRate_, telestratorSize.width(), telestratorSize.height());
+    // A planar alpha format lets the compositor accept transparent overlays while keeping Program in YUV.
+    const auto programMixCaps = qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_A420") == 1
+        ? QString(video).replace(QStringLiteral("format=I420"), QStringLiteral("format=A420")) + QStringLiteral(" ! ")
+        : QString{};
     QString graph = QStringLiteral(
         "compositor name=mix background=black force-live=true ignore-inactive-pads=true "
-        "! videoconvert ! %1 ! tee name=program "
+        "! %8videoconvert ! %1 ! tee name=program "
         "program. ! queue max-size-buffers=8 max-size-bytes=0 max-size-time=0 leaky=downstream "
         // Clock feedback lets the compositor skip overdue frames. Allow two frames of lateness.
         "! appsink name=program_video_tap sync=true async=false qos=true max-lateness=%6 "
@@ -808,7 +812,8 @@ bool Studio::start()
         "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=16,height=16,framerate=%7/1,pixel-aspect-ratio=1/1,colorimetry=bt709 "
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%5 "
     ).arg(video, audio, overlayVideo, QString::number(overlayPad), QString::number(blackoutPad),
-          QString::number(gst_util_uint64_scale_round(2, GST_SECOND, videoRate_)), QString::number(videoRate_));
+          QString::number(gst_util_uint64_scale_round(2, GST_SECOND, videoRate_)), QString::number(videoRate_),
+          programMixCaps);
     const int drawingPad = blackoutPad + int(sceneSlots.size());
     graph += QStringLiteral(
         "appsrc name=telestrator_image is-live=true format=time do-timestamp=true max-bytes=0 "

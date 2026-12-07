@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -181,7 +181,7 @@ jobs:
             build/production-profile/production-preview.png
             build/production-profile/production-canvas.png
       - name: Compare compositor, canvas, Program crop or AAC settings on the same runner
-        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale"]'), inputs.workload) }}
+        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-program-format","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale"]'), inputs.workload) }}
         env:
           WORKLOAD: ${{ inputs.workload }}
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
@@ -194,13 +194,18 @@ jobs:
           values=(0 1 2 0)
           extra=()
           seconds=60
-          if [[ "$WORKLOAD" == production-program-workers || "$WORKLOAD" == production-aac || "$WORKLOAD" == production-canvas-queue ]]; then
+          if [[ "$WORKLOAD" == production-program-workers || "$WORKLOAD" == production-program-format || "$WORKLOAD" == production-aac || "$WORKLOAD" == production-canvas-queue ]]; then
             export LIVEFORGE_CANVAS_BLEND_THREADS=2 LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1 LIVEFORGE_TEST_NATIVE_BROWSER_ONLY=1
             export LIVEFORGE_TEST_COMPACT_FILE_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_ONLY=1
           fi
           if [[ "$WORKLOAD" == production-program-workers ]]; then
             toggle=LIVEFORGE_TEST_PROGRAM_BLEND_THREADS
             values=(0 1 2 4 0)
+          elif [[ "$WORKLOAD" == production-program-format ]]; then
+            toggle=LIVEFORGE_TEST_PROGRAM_A420
+            export LIVEFORGE_TEST_SHARED_AAC=1
+            values=(0 1)
+            extra+=(--measure-av)
           elif [[ "$WORKLOAD" == production-aac ]]; then
             toggle=LIVEFORGE_TEST_SHARED_AAC
             values=(0 1 0)
@@ -229,10 +234,13 @@ jobs:
             env "$toggle=$value" python3 -u tools/verify_base_profile.py \
               build/liveforge "$results/$attempt" --production --seconds "$seconds" "${extra[@]}" \
               2>&1 | tee "$results/$attempt.log" || failed=1
+            if [[ "$WORKLOAD" == production-program-format && "$value" == 1 ]]; then
+              grep -Fx 'Production flash format program-mix-output A420 1920 1080' "$results/$attempt/liveforge.log" || failed=1
+            fi
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale"]'), inputs.workload) }}
+        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-program-format","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale"]'), inputs.workload) }}
         with:
           name: ${{ inputs.workload == 'production-threads' && 'production-canvas-workers' || inputs.workload }}
           path: |
