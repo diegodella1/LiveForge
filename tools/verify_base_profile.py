@@ -106,10 +106,20 @@ span {{ display: block; width: 12vw; height: 8vh; background: white; animation: 
     return videos, pages
 
 
+def segment_duration(path):
+    output = run("ffprobe", "-v", "error", "-show_entries", "format=start_time,duration:format_tags=encoder",
+                 "-of", "json", str(path), text=True, stdout=subprocess.PIPE).stdout
+    info = json.loads(output)["format"]
+    duration = float(info["duration"])
+    # FFmpeg's Matroska receiver segments report the end on the continuous clock.
+    # GStreamer's Matroska recorders report the segment's own elapsed duration.
+    if info.get("tags", {}).get("ENCODER", "").startswith("Lavf"):
+        duration -= float(info.get("start_time", 0))
+    return duration
+
+
 def check_picture(path, production=False):
-    output = run("ffprobe", "-v", "error", "-show_entries", "format=duration",
-                 "-of", "csv=p=0", str(path), text=True, stdout=subprocess.PIPE).stdout
-    picture = frame(path, min(2.0, float(output) / 3))
+    picture = frame(path, min(2.0, segment_duration(path) / 3))
     if production:
         for point, expected in (
             ((40, 22), (255, 0, 0)), ((120, 22), (0, 255, 0)),
@@ -199,9 +209,7 @@ def production_av_alignment(segments):
     samples = {}
     last_sample = None
     for segment in segments:
-        probe = run("ffprobe", "-v", "error", "-show_entries", "format=duration",
-                    "-of", "csv=p=0", str(segment), text=True, stdout=subprocess.PIPE).stdout
-        total = float(probe)
+        total = segment_duration(segment)
         duration = min(total, AV_SAMPLE_SECONDS)
         if duration < AV_PULSE_PERIOD + 1:
             continue
