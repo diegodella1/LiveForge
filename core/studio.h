@@ -926,6 +926,7 @@ private:
 
     struct Output {
         GstElement *pipeline = nullptr;
+        std::array<std::pair<GstPad *, gulong>, 2> isoSourceProbes{};
         QString state = QStringLiteral("Idle");
         QElapsedTimer closing;
         QString location;

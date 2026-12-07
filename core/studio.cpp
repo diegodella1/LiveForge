@@ -272,6 +272,74 @@ GstElement *element(GstElement *pipeline, const char *name)
     return gst_bin_get_by_name(GST_BIN(pipeline), name);
 }
 
+std::pair<GstPad *, gulong> forwardIsoSource(GstElement *source, const char *sinkName, GstElement *output,
+                                           const char *sourceName, GstClockTime outputBase)
+{
+    auto *sink = element(source, sinkName);
+    auto *pad = gst_element_get_static_pad(sink, "sink");
+    gst_object_unref(sink);
+    struct Route {
+        GstElement *destination;
+        GstClockTime outputBase;
+        GstClockTime last = GST_CLOCK_TIME_NONE;
+        GstCaps *caps = nullptr;
+    };
+    const auto probe = gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
+        +[](GstPad *pad, GstPadProbeInfo *info, gpointer data) {
+            auto &route = *static_cast<Route *>(data);
+            auto *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+            auto *event = gst_pad_get_sticky_event(pad, GST_EVENT_SEGMENT, 0);
+            if (!event)
+                return GST_PAD_PROBE_OK;
+            const GstSegment *segment;
+            gst_event_parse_segment(event, &segment);
+            const auto running = segment->format == GST_FORMAT_TIME
+                ? gst_segment_to_running_time(segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer)) : GST_CLOCK_TIME_NONE;
+            gst_event_unref(event);
+            auto *sink = gst_pad_get_parent_element(pad);
+            const auto base = sink ? gst_element_get_base_time(sink) : GST_CLOCK_TIME_NONE;
+            if (sink)
+                gst_object_unref(sink);
+            if (!GST_CLOCK_TIME_IS_VALID(base) || !GST_CLOCK_TIME_IS_VALID(running)
+                || running >= GST_CLOCK_TIME_NONE - base || base + running < route.outputBase)
+                return GST_PAD_PROBE_OK;
+            const auto pts = base + running - route.outputBase;
+            if (GST_CLOCK_TIME_IS_VALID(route.last) && pts <= route.last)
+                return GST_PAD_PROBE_OK;
+            auto *src = GST_APP_SRC(route.destination);
+            auto *caps = gst_pad_get_current_caps(pad);
+            if (!caps)
+                return GST_PAD_PROBE_OK;
+            if (!route.caps || !gst_caps_is_equal(caps, route.caps)) {
+                gst_caps_replace(&route.caps, caps);
+                gst_app_src_set_caps(src, caps);
+            }
+            gst_caps_unref(caps);
+            auto *copy = gst_buffer_copy(buffer);
+            GST_BUFFER_PTS(copy) = pts;
+            GST_BUFFER_DTS(copy) = GST_CLOCK_TIME_NONE;
+            if (gst_app_src_push_buffer(src, copy) == GST_FLOW_OK)
+                route.last = pts;
+            return GST_PAD_PROBE_OK;
+        }, new Route{element(output, sourceName), outputBase}, +[](gpointer data) {
+            auto *route = static_cast<Route *>(data);
+            gst_caps_replace(&route->caps, nullptr);
+            gst_object_unref(route->destination);
+            delete route;
+        });
+    return {pad, probe};
+}
+
+void disconnectIsoSource(std::array<std::pair<GstPad *, gulong>, 2> &probes)
+{
+    for (auto &[pad, probe] : probes) {
+        if (!pad)
+            continue;
+        gst_pad_remove_probe(pad, probe);
+        gst_object_unref(std::exchange(pad, nullptr));
+    }
+}
+
 GstMessage *message(GstElement *pipeline)
 {
     auto *bus = gst_element_get_bus(pipeline);
@@ -3343,7 +3411,7 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
           QString::fromLatin1(mpegDeinterlacingStage(url)), sourceAudioPeriodStage());
     if (lane == 0 && !standby) {
         graph += QStringLiteral(
-            "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-clip-iso-v async=false "
+            "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink name=clip_video_iso channel=lf-clip-iso-v async=false "
             "clip_audio_output. ! queue name=clip_audio_iso_delivery "
             "! interaudiosink name=clip_audio_iso channel=lf-clip-iso-a async=false");
     }
@@ -6400,12 +6468,18 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     const auto &profile = ::recordingProfiles[output.recordingProfile];
     const bool pcm = recording && profile.mezzanine;
     const bool sharedAac = route >= 0 && !pcm && qEnvironmentVariableIntValue("LIVEFORGE_TEST_SHARED_AAC") == 1;
+    const bool directClipIso = recording && route < 0 && output.source == clipSource && clip_ && !isoAudioChannel.isEmpty()
+        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_DIRECT_CLIP_ISO") == 1
+        && GST_CLOCK_TIME_IS_VALID(gst_element_get_current_running_time(pipeline_));
     QString graph;
     if (route >= 0) {
         graph = QStringLiteral("appsrc name=program_video_in format=time is-live=true block=false emit-signals=false "
                                "max-bytes=0 ");
     } else {
-        graph = QStringLiteral("intervideosrc name=iso_video_in channel=%1 ! %2 ").arg(isoChannel, LiveForgeMedia::videoCaps(videoRate_));
+        graph = directClipIso
+            ? QStringLiteral("appsrc name=iso_video_in format=time is-live=true block=false emit-signals=false "
+                             "max-bytes=0 max-buffers=8 leaky-type=downstream ! %1 ").arg(LiveForgeMedia::videoCaps(videoRate_))
+            : QStringLiteral("intervideosrc name=iso_video_in channel=%1 ! %2 ").arg(isoChannel, LiveForgeMedia::videoCaps(videoRate_));
         if (profile.width != frameWidth || profile.height != frameHeight) {
             graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ")
                          .arg(profile.width).arg(profile.height);
@@ -6423,9 +6497,12 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                 "appsrc name=program_audio_in format=time is-live=true block=false emit-signals=false "
                 "max-bytes=0 max-buffers=%1 leaky-type=downstream "
             ).arg(sharedAac ? (recording ? 400 : 16) : (recording ? 800 : 32));
+        } else if (directClipIso) {
+            graph += QStringLiteral("appsrc name=iso_audio_in format=time is-live=true block=false emit-signals=false "
+                                    "max-bytes=0 max-buffers=50 leaky-type=downstream ! audioconvert ");
         } else {
             graph += QStringLiteral(
-                "interaudiosrc channel=%1 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
+                "interaudiosrc name=iso_audio_in channel=%1 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
                 "! audioconvert "
             ).arg(isoAudioChannel);
         }
@@ -6502,15 +6579,18 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         gst_object_unref(parser);
     }
     output.state = tr("Starting");
+    GstClockTime isoBase = GST_CLOCK_TIME_NONE;
     if (recording && route < 0) {
         // An ISO samples the latest picture even when the source misses a turn.
-        auto *source = element(output.pipeline, "iso_video_in");
-        auto *pad = gst_element_get_static_pad(source, "src");
-        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
-                          new InterVideoTiming{nullptr, GstClockTime(GST_SECOND) / videoRate_},
-                          [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
-        gst_object_unref(pad);
-        gst_object_unref(source);
+        if (!directClipIso) {
+            auto *source = element(output.pipeline, "iso_video_in");
+            auto *pad = gst_element_get_static_pad(source, "src");
+            gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
+                              new InterVideoTiming{nullptr, GstClockTime(GST_SECOND) / videoRate_},
+                              [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
+            gst_object_unref(pad);
+            gst_object_unref(source);
+        }
         // ISO timestamps are relative to a fixed base on the engine clock.
         if (auto *clock = gst_element_get_clock(pipeline_)) {
             const auto now = gst_clock_get_time(clock);
@@ -6520,6 +6600,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                 gst_element_set_start_time(output.pipeline, GST_CLOCK_TIME_NONE);
                 gst_element_set_base_time(output.pipeline, now);
                 output.timelineOrigin = now - base;
+                isoBase = now;
             }
             gst_object_unref(clock);
         }
@@ -6576,6 +6657,11 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         report(tr("The output could not start."));
         emit outputError();
         return;
+    }
+    if (directClipIso && GST_CLOCK_TIME_IS_VALID(isoBase)) {
+        output.isoSourceProbes[0] = forwardIsoSource(clip_, "clip_video_iso", output.pipeline, "iso_video_in", isoBase);
+        output.isoSourceProbes[1] = forwardIsoSource(clip_, "clip_audio_iso", output.pipeline, "iso_audio_in", isoBase);
+        qInfo() << "Clip ISO preserves decoder timestamps";
     }
     if (recording)
         output.opening.start();
@@ -6636,6 +6722,7 @@ int Studio::rtmpIndex(const Output &output) const
 void Studio::releaseOutput(Output &output)
 {
     output.opening.invalidate();
+    disconnectIsoSource(output.isoSourceProbes);
     const auto route = programRoute(output);
     if (route >= 0)
         relay_.stop(route, false);
@@ -6678,9 +6765,18 @@ void Studio::stopOutput(Output &output)
     if (route >= 0) {
         relay_.stop(route, true);
     } else {
-        gst_element_call_async(output.pipeline, +[](GstElement *pipeline, gpointer) {
-            gst_element_send_event(pipeline, gst_event_new_eos());
-        }, nullptr, nullptr);
+        if (output.isoSourceProbes.front().first) {
+            disconnectIsoSource(output.isoSourceProbes);
+            for (const auto *name : {"iso_video_in", "iso_audio_in"}) {
+                auto *source = element(output.pipeline, name);
+                gst_app_src_end_of_stream(GST_APP_SRC(source));
+                gst_object_unref(source);
+            }
+        } else {
+            gst_element_call_async(output.pipeline, +[](GstElement *pipeline, gpointer) {
+                gst_element_send_event(pipeline, gst_event_new_eos());
+            }, nullptr, nullptr);
+        }
     }
     emit statusChanged();
 }

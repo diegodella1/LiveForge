@@ -18,6 +18,10 @@ on:
         type: choice
         default: '30'
         options: ['30', '60']
+      direct_clip_iso:
+        description: Preserve decoder timestamps in the Windows audio-delay ISO
+        type: boolean
+        default: false
       extra_rtmp:
         description: Additional RTMP destinations for the simultaneous output exercise
         type: choice
@@ -353,11 +357,16 @@ jobs:
       - name: Measure Program and ISO audio and video
         env:
           VIDEO_RATE: ${{ inputs.video_rate }}
+          LIVEFORGE_TEST_DIRECT_CLIP_ISO: ${{ inputs.direct_clip_iso && '1' || '0' }}
+          QT_FORCE_STDERR_LOGGING: '1'
         run: |
-          set -o pipefail
+          set -e -o pipefail
           python tools/verify_sync.py build/liveforge.exe build/audio-delay/iso \
             --seconds 22 --period 7 --first-pulse 4 --video-rate "$VIDEO_RATE" \
             --compare-iso-audio 2>&1 | tee build/audio-delay-iso.log
+          if [[ "$LIVEFORGE_TEST_DIRECT_CLIP_ISO" == '1' ]]; then
+            grep -F 'Clip ISO preserves decoder timestamps' build/audio-delay-iso.log
+          fi
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
