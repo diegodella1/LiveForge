@@ -32,8 +32,10 @@ public:
                std::shared_ptr<VideoCounts> counts = {});
     void setReceiverReady(int slot, bool ready);
     void stop(int slot, bool drain);
-    void startRaw(GstAppSrc *video, GstAppSrc *audio, GstClockTime origin, GstClockTime audioDelay);
-    void stopRaw();
+    enum class RawDestination { DeckLink, VirtualCamera, Count };
+    void startRaw(RawDestination destination, GstAppSrc *video, GstAppSrc *audio,
+                  GstClockTime origin, GstClockTime audioDelay);
+    void stopRaw(RawDestination destination);
     void poll();
     QVariantMap loudness() const { return loudness_.values(); }
     void resetLoudness() { loudness_.reset(); }
@@ -85,7 +87,7 @@ private:
     const int fps_;
     LoudnessMeter loudness_;
     std::mutex mutex_;
-    Route raw_;
+    std::array<Route, static_cast<std::size_t>(RawDestination::Count)> rawRoutes_{};
     std::array<Route, 3 + LiveForgeMedia::rtmpDestinationCount> routes_{};
     std::array<Encoder, LiveForgeMedia::recordingProfiles.size()> encoders_{};
     std::array<Encoder, 1 + LiveForgeMedia::auxiliaryBusCount> audioEncoders_{};

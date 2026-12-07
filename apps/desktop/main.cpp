@@ -1757,9 +1757,12 @@ int main(int argc, char **argv)
     const QCommandLineOption streamStatusTest("stream-status-test", "Verify invalid and unreachable stream diagnostics.");
     const QCommandLineOption remoteControlTest("remote-control-test", "Verify authenticated loopback controller requests.");
     const QCommandLineOption deckLinkTest("decklink-output-test", "Verify DeckLink output transport with software receivers.");
+    const QCommandLineOption virtualCameraProbe("virtual-camera-probe",
+        "Expose Program color bars on the virtual camera for a software receiver.", "seconds");
     const QCommandLineOption videoDelayTest("video-delay-test", "Verify input video delay with a bank file and save its project.", "project");
     const QCommandLineOption pdfInputTest("pdf-input-test", "Verify native PDF page changes and project restoration.", "directory");
     parser.addOptions({inputCanvasTest, inputCameraTest, streamStatusTest, remoteControlTest, deckLinkTest, videoDelayTest, pdfInputTest});
+    parser.addOption(virtualCameraProbe);
     const QCommandLineOption inputTransportTest("input-transport-test", "Verify input transport, take restart and media lists.", "directory");
     parser.addOption(inputTransportTest);
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
@@ -1845,7 +1848,7 @@ int main(int argc, char **argv)
     const bool portabilityTest = parser.isSet(projectPortability) || parser.isSet(writePortableFixture);
     if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest
         || parser.isSet(remoteControlTest) || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
-        || parser.isSet(clipIsoTransportTest) || parser.isSet(deckLinkTest)) {
+        || parser.isSet(clipIsoTransportTest) || parser.isSet(deckLinkTest) || parser.isSet(virtualCameraProbe)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -1900,6 +1903,31 @@ int main(int argc, char **argv)
         return started && verifyRemoteControls(studio) ? 0 : 1;
     if (parser.isSet(deckLinkTest))
         return started && verifyDeckLinkOutput(studio) ? 0 : 1;
+    if (parser.isSet(virtualCameraProbe)) {
+        bool valid = false;
+        const auto seconds = parser.value(virtualCameraProbe).toInt(&valid);
+        if (!valid || seconds < 1 || seconds > 30)
+            return 2;
+        if (!started || !studio.virtualCameraAvailable())
+            return 1;
+        studio.select(0);
+        studio.take(false);
+        studio.startVirtualCamera();
+        QEventLoop probe;
+        QObject::connect(&studio, &Studio::statusChanged, &probe, [&] {
+            if (!studio.virtualCameraActive())
+                probe.quit();
+        });
+        if (studio.virtualCameraActive()) {
+            QTimer::singleShot(seconds * 1000, &probe, &QEventLoop::quit);
+            probe.exec();
+        }
+        const bool success = studio.virtualCameraActive();
+        if (!success)
+            qWarning().noquote() << studio.notice();
+        studio.stopVirtualCamera();
+        return success ? 0 : 1;
+    }
     if (parser.isSet(videoDelayTest))
         return started && verifyVideoDelay(studio, parser.value(bankFile), parser.value(videoDelayTest)) ? 0 : 1;
     if (parser.isSet(pdfInputTest))

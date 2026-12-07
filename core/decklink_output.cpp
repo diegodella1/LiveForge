@@ -153,7 +153,7 @@ void Studio::startDeckLinkPipeline(GstElement *pipeline, const QString &name)
     auto *video = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline), "decklink_video_in"));
     auto *audio = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(pipeline), "decklink_audio_in"));
     const auto now = gst_element_get_current_running_time(pipeline_);
-    relay_.startRaw(video, audio, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
+    relay_.startRaw(ProgramRelay::RawDestination::DeckLink, video, audio, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
                     GstClockTime(programAudioDelayMs_) * GST_MSECOND);
     gst_object_unref(video);
     gst_object_unref(audio);
@@ -172,7 +172,7 @@ void Studio::closeDeckLinkOutput()
 {
     if (!deckLinkOutput_)
         return;
-    relay_.stopRaw();
+    relay_.stopRaw(ProgramRelay::RawDestination::DeckLink);
     gst_element_set_state(deckLinkOutput_, GST_STATE_NULL);
     gst_object_unref(deckLinkOutput_);
     deckLinkOutput_ = nullptr;

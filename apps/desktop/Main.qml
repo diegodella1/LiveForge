@@ -1574,6 +1574,11 @@ ApplicationWindow {
                         onTriggered: studio.deckLinkOutputState.length ? studio.stopDeckLinkOutput() : deckLinkDialog.open()
                     }
                     InputChoice {
+                        visible: studio.virtualCameraAvailable
+                        text: studio.virtualCameraActive ? "Stop virtual camera" : "Start virtual camera"
+                        onTriggered: studio.virtualCameraActive ? studio.stopVirtualCamera() : studio.startVirtualCamera()
+                    }
+                    InputChoice {
                         text: "Camera assignments…"
                         onTriggered: window.openCameras(studio.preview === 4 ? 1 : 0)
                     }

@@ -63,6 +63,8 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantMap stinger READ stinger NOTIFY statusChanged)
     Q_PROPERTY(int programAudioDelay READ programAudioDelay WRITE setProgramAudioDelay NOTIFY statusChanged)
     Q_PROPERTY(QString deckLinkOutputState READ deckLinkOutputState NOTIFY statusChanged)
+    Q_PROPERTY(bool virtualCameraAvailable READ virtualCameraAvailable CONSTANT)
+    Q_PROPERTY(bool virtualCameraActive READ virtualCameraActive NOTIFY statusChanged)
     Q_PROPERTY(bool blackoutAudio READ blackoutAudio NOTIFY statusChanged)
     Q_PROPERTY(bool blackedOut READ blackedOut NOTIFY statusChanged)
     Q_PROPERTY(QVariantList mediaInputs READ mediaInputs NOTIFY mediaInputsChanged)
@@ -445,6 +447,10 @@ public:
     Q_INVOKABLE QVariantList deckLinkOutputs() const;
     Q_INVOKABLE void startDeckLinkOutput(const QString &deviceId);
     Q_INVOKABLE void stopDeckLinkOutput();
+    bool virtualCameraAvailable() const;
+    bool virtualCameraActive() const { return virtualCamera_ != nullptr; }
+    Q_INVOKABLE void startVirtualCamera();
+    Q_INVOKABLE void stopVirtualCamera();
     QVariantMap monitorDeviceAssignment() const;
     QString monitorDeviceAssignmentIssue(const QVariantMap &assignment) const;
     QString restoreMonitorDeviceAssignment(const QVariantMap &assignment);
@@ -1010,6 +1016,8 @@ private:
     void startDeckLinkPipeline(GstElement *pipeline, const QString &name);
     void closeDeckLinkOutput();
     void pollDeckLinkOutput();
+    void closeVirtualCamera();
+    void pollVirtualCamera();
     friend bool verifyDeckLinkOutput(Studio &studio);
     bool startMonitor(int slot, bool afterFader, bool probe);
     GstElement *monitorTap(int slot, bool afterFader) const;
@@ -1095,6 +1103,7 @@ private:
     QString deckLinkOutputName_;
     QString deckLinkOutputState_;
     QElapsedTimer deckLinkOpening_;
+    GstElement *virtualCamera_ = nullptr;
     int loudnessTarget_ = -23;
     int truePeakTarget_ = -1;
     SceneEntries scenes_{};

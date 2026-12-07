@@ -8,6 +8,8 @@ The latest verified 0.36.0 installers are from `0ba569d`, which starts a new inp
 
 Conditional automation scripts passed in Ubuntu and Windows installations built from `da72201`. The validation branch also routes Program and stereo audio to compatible DeckLink outputs. A software receiver verified the two tracks and failure isolation at 1080p30 and 1080p60. Physical connector playback, embedded audio, key/fill and external reference are still open. [Automation install checks](https://github.com/diegodella1/LiveForge/actions/runs/47891325029) [DeckLink controls](operations.md#scenes-multiview-and-graphics)
 
+Linux also exposes Program as a 720p30 PipeWire camera. An isolated receiver verified the Program image and device removal. Virtual microphone routing and use from a meeting app remain open. [Virtual camera controls](operations.md#scenes-multiview-and-graphics)
+
 The M6 plan uses the analyzed 8 h 40 min Channel recording and a one-minute Production rehearsal with eight sources and five simultaneous outputs. Production still needs to meet the minimum measured rate of 59.5 fps and the A/V limit of ±40 ms. Windows 11 desktop, physical devices, real-provider calls and the LiveForge license decision remain open. [Continuation plan](plan-continuidad-m6.md)
 
 ## Earlier increments

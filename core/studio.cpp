@@ -676,6 +676,7 @@ Studio::~Studio()
     closeBusDeviceRoutes();
     closeMonitor(QStringLiteral("Idle"));
     closeDeckLinkOutput();
+    closeVirtualCamera();
     timer_.stop();
     rundownTimer_.stop();
     browser_.stop(true);
@@ -5330,7 +5331,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     if (!pipeline_ || !url.isLocalFile())
         return false;
     if (record_.pipeline || backupRecord_.pipeline || isoActive() || activeRtmpDestinations() || srt_.pipeline
-        || deckLinkOutput_ || transitioning()) {
+        || deckLinkOutput_ || virtualCamera_ || transitioning()) {
         report(tr("Stop active outputs and transitions before opening a project."));
         return false;
     }
@@ -6220,6 +6221,9 @@ QVariantList Studio::runtimeChecks() const
     components("rtmp-input", tr("RTMP input from an ingest service"), false, {"rtmp2src", "flvdemux"});
     components("srt", tr("SRT input and output"), false, {"srtsrc", "srtsink", "mpegtsmux", "tsdemux"});
     components("decklink", tr("DeckLink output plugins"), false, {"decklinkvideosink", "decklinkaudiosink"});
+#if defined(Q_OS_LINUX)
+    components("virtual-camera", tr("PipeWire virtual camera"), false, {"pipewiresink"});
+#endif
     components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
     components("http", tr("HTTP media input"), false, {"souphttpsrc"});
     components("hls", tr("HLS input"), false, {"souphttpsrc", "hlsdemux", "tsdemux"});
@@ -7625,6 +7629,7 @@ void Studio::tick()
         return;
     }
     pollDeckLinkOutput();
+    pollVirtualCamera();
     updateInputCameraMoves();
     closeIdleThumbnails();
     if (std::exchange(telestratorDirty_, false)
@@ -7699,6 +7704,7 @@ void Studio::tick()
             closeGuestReturns();
             closeBusDeviceRoutes();
             closeDeckLinkOutput();
+            closeVirtualCamera();
             stopRecording();
             stopBackupRecording();
             stopIso();
