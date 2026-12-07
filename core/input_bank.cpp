@@ -556,6 +556,15 @@ bool Studio::attachMediaInput(MediaInput &input)
         auto *padTemplate = gst_element_class_get_pad_template(GST_ELEMENT_GET_CLASS(link.target), "sink_%u");
         link.pad = gst_element_request_pad(link.target, padTemplate, nullptr, nullptr);
         auto *source = gst_element_get_static_pad(bin, outputs[qsizetype(i)].toLatin1().constData());
+        if (!gates[qsizetype(i)].isEmpty()) {
+            // These software scene layers can allocate their own frames. A dormant
+            // compositor can leave an allocation query queued across a scene change.
+            gst_pad_add_probe(source, GST_PAD_PROBE_TYPE_QUERY_DOWNSTREAM,
+                +[](GstPad *, GstPadProbeInfo *info, gpointer) {
+                    return GST_QUERY_TYPE(GST_PAD_PROBE_INFO_QUERY(info)) == GST_QUERY_ALLOCATION
+                        ? GST_PAD_PROBE_DROP : GST_PAD_PROBE_OK;
+                }, nullptr, nullptr);
+        }
         const bool linked = link.pad && gst_pad_link(source, link.pad) == GST_PAD_LINK_OK;
         gst_object_unref(source);
         if (!linked) {

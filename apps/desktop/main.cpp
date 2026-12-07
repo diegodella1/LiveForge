@@ -1175,9 +1175,28 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     qInfo("Chroma probe: reopening project");
     studio.openProject(local(project));
     if (studio.preview() != sceneSlot || studio.layerChroma() != chroma
-        || chroma[2].toMap().value("mode").toInt() != 1
-        || !waitFor([&] { return studio.sourceState() == "Clip playing"; }, 4000))
+        || chroma[2].toMap().value("mode").toInt() != 1)
         return false;
+    QColor backdrop, subject, unkeyed;
+    const auto previewFrame = QObject::connect(&studio, &Studio::monitorFrame, &studio,
+        [&](bool program, const QImage &frame) {
+            if (program || frame.isNull())
+                return;
+            const int y = frame.height() * 4 / 9;
+            backdrop = frame.pixelColor(frame.width() * 3 / 16, y);
+            subject = frame.pixelColor(frame.width() / 2, y);
+            unkeyed = frame.pixelColor(frame.width() * 13 / 16, y);
+        });
+    const bool keyed = waitFor([&] {
+        return studio.sourceState() == "Clip playing" && backdrop.red() > 180 && backdrop.green() > 180
+            && backdrop.blue() < 32 && subject.red() > 180 && subject.green() < 32 && subject.blue() < 32
+            && unkeyed.red() < 32 && unkeyed.green() < 32 && unkeyed.blue() > 180;
+    }, 5000);
+    QObject::disconnect(previewFrame);
+    if (!keyed) {
+        qWarning() << "Chroma Preview did not show the restored composition" << backdrop << subject << unkeyed;
+        return false;
+    }
     qInfo("Chroma probe: recording the green key");
     studio.recordTo(local(recording));
     if (!waitFor([&] { return studio.recordState() == "Recording"; }, 4500))
