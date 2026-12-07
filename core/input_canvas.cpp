@@ -300,6 +300,7 @@ void Studio::applyInputCanvas(int slot) {
         QString graph = QStringLiteral("queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
             "! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0%1 ! mixer.sink_0 ").arg(shadowBox(0));
         const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
+        const bool queueBeforeConversion = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_EARLY_QUEUE") == 1;
         for (int i = 1; i < layers.size(); ++i) {
             const int source = layers[i].toMap().value("source").toInt();
             const auto *input = mediaInput(source);
@@ -309,9 +310,12 @@ void Studio::applyInputCanvas(int slot) {
             const auto layerCaps = LiveForgeMedia::alphaVideoCaps(videoRate_, size.width(), size.height());
             const auto inputCaps = input && input->hasAlpha() ? layerCaps
                 : LiveForgeMedia::videoCaps(videoRate_, size.width(), size.height());
-            graph += QStringLiteral("intervideosrc channel=%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2%5 "
-                                    " ! queue name=cv%6_l%2 max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
-                .arg(feed).arg(i).arg(inputCaps, layerCaps).arg(shadowBox(i)).arg(slot);
+            const auto queue = QStringLiteral(" ! queue name=cv%1_l%2 max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream")
+                .arg(slot).arg(i);
+            graph += QStringLiteral("intervideosrc channel=%1 timeout=1000000000 ! %2%3 ! videoconvert ! %4 "
+                                    "! videocrop name=crop_%5%6%7 ! mixer.sink_%5 ")
+                .arg(feed, inputCaps, queueBeforeConversion ? queue : QString{}, layerCaps)
+                .arg(i).arg(shadowBox(i), queueBeforeConversion ? QString{} : queue);
         }
         graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true ! %1 ! videoconvert ! %2 ! identity name=canvas_end")
             .arg(alphaCaps, mediaInput(slot) && mediaInput(slot)->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));

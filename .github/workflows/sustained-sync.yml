@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, base, outputs, production, production-av, production-threads, production-program-workers, production-aac, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, base, outputs, production, production-av, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -156,8 +156,8 @@ jobs:
             build/production-profile/production-program.png
             build/production-profile/production-preview.png
             build/production-profile/production-canvas.png
-      - name: Compare compositor workers or AAC sharing on the same runner
-        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-aac"]'), inputs.workload) }}
+      - name: Compare compositor, canvas queue or AAC settings on the same runner
+        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue"]'), inputs.workload) }}
         env:
           WORKLOAD: ${{ inputs.workload }}
         run: |
@@ -179,6 +179,10 @@ jobs:
             toggle=LIVEFORGE_TEST_SHARED_AAC
             values=(0 1 0)
             extra+=(--measure-av)
+          elif [[ "$WORKLOAD" == production-canvas-queue ]]; then
+            toggle=LIVEFORGE_TEST_CANVAS_EARLY_QUEUE
+            values=(0 1 0)
+            extra+=(--measure-av)
           fi
           failed=0
           for value in "${values[@]}"; do
@@ -192,7 +196,7 @@ jobs:
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-aac"]'), inputs.workload) }}
+        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue"]'), inputs.workload) }}
         with:
           name: ${{ inputs.workload == 'production-threads' && 'production-canvas-workers' || inputs.workload }}
           path: |
