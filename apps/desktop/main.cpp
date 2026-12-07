@@ -2089,10 +2089,17 @@ int main(int argc, char **argv)
                        << studio.notice();
         }
         if (!check(renderedFinish, "round mask and green border")) return 40;
-        if (!check(studio.editInputLayer(base, 0, {{"x",0},{"y",0},{"scale",100},{"left",0}})
+        const bool renderedShadow = studio.editInputLayer(base, 0, {{"x",0},{"y",0},{"scale",100},{"left",0}})
             && studio.editInputLayer(base, 1, {{"shadowOpacity",50},{"shadowX",8},{"shadowY",0}})
             && waitFor([&] { return pixel(1640,800,QColor(127,0,0)) && pixel(1690,800,Qt::red)
-                                  && pixel(1300,800,Qt::blue); }, 5000), "shadow outside the unchanged source bounds")) return 40;
+                                  && pixel(1300,800,Qt::blue); }, 5000);
+        if (!renderedShadow && !frame.isNull()) {
+            frame.save(dir.filePath("layer-finish-failure.png"));
+            qWarning() << "Layer shadow, backdrop and source pixels:"
+                       << frame.pixelColor(1640,800) << frame.pixelColor(1690,800) << frame.pixelColor(1300,800)
+                       << studio.notice();
+        }
+        if (!check(renderedShadow, "shadow outside the unchanged source bounds")) return 40;
         if (!check(studio.editInputLayer(base, 1, {{"scale",20}})
             && waitFor([&] { return pixel(1544,800,QColor(127,0,0)) && pixel(1570,800,Qt::red)
                                   && pixel(1300,800,Qt::blue); }, 5000)

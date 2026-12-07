@@ -224,7 +224,7 @@ void Studio::applyInputCanvas(int slot) {
         nativeLayers.append(native);
         finishes.append(CanvasFinish::fromLayer(layer));
         structure += QString::number(source) + (native ? mediaInput(source)->nativeBrowserCanvasChannel() : QString{})
-            + (finishes.back().enabled() ? "f" : "") + (finishes.back().shadowOpacity > 0 ? "s," : ",");
+            + (finishes.back().shadowOpacity > 0 ? "s," : ",");
     }
     auto *canvas = find(owner, name("canvas_mix_", slot));
     if (canvas && canvasStructures_.value(slot) != structure) { gst_object_unref(canvas); disconnectInputCanvas(slot); canvas = nullptr; }
@@ -233,16 +233,12 @@ void Studio::applyInputCanvas(int slot) {
         const auto nativeCount = std::count(nativeLayers.cbegin(), nativeLayers.cend(), true);
         if (nativeCount)
             qInfo() << "Canvas browser layers at capture resolution:" << nativeCount;
-        const auto finishStage = [&finishes](int index) {
-            if (!finishes[index].enabled())
-                return QString{};
-            auto stage = QStringLiteral(" ! videoscale add-borders=false ! capsfilter name=finish_size_%1").arg(index);
-            if (finishes[index].shadowOpacity > 0)
-                stage += QStringLiteral(" ! videobox name=shadow_%1 border-alpha=0 ! video/x-raw,format=BGRA").arg(index);
-            return stage;
+        const auto shadowBox = [&finishes](int index) {
+            return finishes[index].shadowOpacity > 0
+                ? QStringLiteral(" ! videobox name=shadow_%1 border-alpha=0 ! video/x-raw,format=BGRA").arg(index) : QString{};
         };
         QString graph = QStringLiteral("queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
-            "! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0%1 ! mixer.sink_0 ").arg(finishStage(0));
+            "! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0%1 ! mixer.sink_0 ").arg(shadowBox(0));
         const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
         for (int i = 1; i < layers.size(); ++i) {
             const int source = layers[i].toMap().value("source").toInt();
@@ -253,7 +249,7 @@ void Studio::applyInputCanvas(int slot) {
                 : input && input->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_);
             graph += QStringLiteral("intervideosrc channel=%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2%5 "
                                     " ! queue name=cv%6_l%2 max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
-                .arg(feed).arg(i).arg(inputCaps, nativeLayers[i] ? inputCaps : alphaCaps).arg(finishStage(i)).arg(slot);
+                .arg(feed).arg(i).arg(inputCaps, nativeLayers[i] ? inputCaps : alphaCaps).arg(shadowBox(i)).arg(slot);
         }
         graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true ! %1 ! videoconvert ! %2 ! identity name=canvas_end")
             .arg(alphaCaps, mediaInput(slot) && mediaInput(slot)->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
@@ -283,43 +279,29 @@ void Studio::applyInputCanvas(int slot) {
         auto *crop = find(canvas, name("crop_", i));
         g_object_set(crop, "left", left, "right", right, "top", top, "bottom", bottom, nullptr);
         const auto &finish = finishes[i];
-        const int displayWidth = std::max(1, int(std::lround((1920-l-r)*scale)));
-        const int displayHeight = std::max(1, int(std::lround((1080-t-b)*scale)));
-        QMargins displayMargins;
-        if (finish.enabled()) {
+        QMargins margins;
+        if (finish.shadowOpacity > 0) {
             const int sourceWidth = nativeLayers[i] ? BrowserRenderer::frameSize.width() : 1920;
             const int sourceHeight = nativeLayers[i] ? BrowserRenderer::frameSize.height() : 1080;
-            // Paint at the cropped display size where possible. The mixer can
-            // still upscale a layer without allocating a larger paint buffer.
-            const int width = std::min(displayWidth, sourceWidth - left - right);
-            const int height = std::min(displayHeight, sourceHeight - top - bottom);
-            auto *size = find(canvas, name("finish_size_", i));
-            const auto capsText = LiveForgeMedia::alphaVideoCaps(videoRate_, width, height).toUtf8();
-            auto *caps = gst_caps_from_string(capsText.constData());
-            g_object_set(size, "caps", caps, nullptr);
-            gst_caps_unref(caps);
-            if (finish.shadowOpacity > 0) {
-                const auto margins = finish.shadowMargins(width, height);
-                auto *shadow = find(canvas, name("shadow_", i));
-                g_object_set(shadow, "left", -margins.left(), "right", -margins.right(),
-                    "top", -margins.top(), "bottom", -margins.bottom(), nullptr);
-                finish.apply(shadow, margins);
-                gst_object_unref(shadow);
-                const double scaleX = double(displayWidth) / width;
-                const double scaleY = double(displayHeight) / height;
-                displayMargins = {int(std::lround(margins.left() * scaleX)), int(std::lround(margins.top() * scaleY)),
-                    int(std::lround(margins.right() * scaleX)), int(std::lround(margins.bottom() * scaleY))};
-            } else {
-                finish.apply(size);
-            }
-            gst_object_unref(size);
+            margins = finish.shadowMargins(sourceWidth - left - right, sourceHeight - top - bottom);
+            auto *shadow = find(canvas, name("shadow_", i));
+            g_object_set(shadow, "left", -margins.left(), "right", -margins.right(),
+                "top", -margins.top(), "bottom", -margins.bottom(), nullptr);
+            finish.apply(shadow, margins);
+            gst_object_unref(shadow);
+        } else {
+            finish.apply(crop);
         }
         gst_object_unref(crop);
         auto *pad = gst_element_get_static_pad(mixer, name("sink_", i).constData());
-        g_object_set(pad, "xpos", int(std::lround(v.value("x").toDouble() * 19.2 + l * scale)) - displayMargins.left(),
-            "ypos", int(std::lround(v.value("y").toDouble() * 10.8 + t * scale)) - displayMargins.top(),
-            "width", displayWidth + displayMargins.left() + displayMargins.right(),
-            "height", displayHeight + displayMargins.top() + displayMargins.bottom(),
+        const int marginLeft = int(std::lround(margins.left() / cropX * scale));
+        const int marginRight = int(std::lround(margins.right() / cropX * scale));
+        const int marginTop = int(std::lround(margins.top() / cropY * scale));
+        const int marginBottom = int(std::lround(margins.bottom() / cropY * scale));
+        g_object_set(pad, "xpos", int(std::lround(v.value("x").toDouble() * 19.2 + l * scale)) - marginLeft,
+            "ypos", int(std::lround(v.value("y").toDouble() * 10.8 + t * scale)) - marginTop,
+            "width", std::max(1, int(std::lround((1920-l-r)*scale))) + marginLeft + marginRight,
+            "height", std::max(1, int(std::lround((1080-t-b)*scale))) + marginTop + marginBottom,
             "alpha", v.value("visible", true).toBool() ? v.value("opacity", 100).toDouble()/100 : 0.0, "zorder", guint(i), nullptr);
         gst_object_unref(pad);
     }
