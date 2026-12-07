@@ -2093,6 +2093,11 @@ int main(int argc, char **argv)
             && studio.editInputLayer(base, 1, {{"shadowOpacity",50},{"shadowX",8},{"shadowY",0}})
             && waitFor([&] { return pixel(1640,800,QColor(127,0,0)) && pixel(1690,800,Qt::red)
                                   && pixel(1300,800,Qt::blue); }, 5000), "shadow outside the unchanged source bounds")) return 40;
+        if (!check(studio.editInputLayer(base, 1, {{"scale",20}})
+            && waitFor([&] { return pixel(1544,800,QColor(127,0,0)) && pixel(1570,800,Qt::red)
+                                  && pixel(1300,800,Qt::blue); }, 5000)
+            && studio.editInputLayer(base, 1, {{"scale",25}})
+            && waitFor([&] { return pixel(1640,800,QColor(127,0,0)); }, 5000), "resize a finished layer live")) return 40;
         if (!check(studio.editInputLayer(base, 0, {{"x",10},{"y",10},{"scale",50},{"left",20}})
             && waitFor(finishedLayer, 5000), "restore backdrop beneath finished overlay")) return 40;
         QImage program;
