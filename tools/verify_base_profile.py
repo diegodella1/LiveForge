@@ -4,9 +4,11 @@
 import argparse
 from contextlib import ExitStack
 import json
+import math
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -15,7 +17,13 @@ import time
 from verify_av import run
 from verify_playlist import media_environment
 from verify_scene import frame, sample
-from verify_sync import ordered_video_packet_metrics, video_packet_metrics
+from verify_sync import flash_times, match_events, ordered_video_packet_metrics, video_packet_metrics
+
+
+PRODUCTION_SECONDS = 8 * 3600
+AV_SAMPLE_SECONDS = 8
+AV_PULSE_PERIOD = 4
+AV_LIMIT_MS = 40
 
 
 def profile_environment(directory):
@@ -58,7 +66,7 @@ def profile_environment(directory):
     }
 
 
-def make_sources(directory, seconds, production=False):
+def make_sources(directory, seconds, production=False, measure_av=False):
     fps = 60 if production else 30
     video_sources = [("red", 650), ("lime", 1250)]
     html_sources = [("blue", "#0000ff"), ("yellow", "#ffff00")]
@@ -69,9 +77,16 @@ def make_sources(directory, seconds, production=False):
     for color, tone in video_sources:
         fixture = directory / f"{color}-template.mp4"
         video = directory / f"{color}.mp4"
+        audio = f"sine=frequency={tone}:sample_rate=48000"
+        marker = "drawbox=x=20:y=20:w=80:h=20:color=white:t=fill:enable='lt(mod(t,2),1)'"
+        if measure_av and color == "red":
+            pulse = f"gte(t,1.5)*lt(mod(t-1.5,{AV_PULSE_PERIOD}),0.20)"
+            marker = f"drawbox=x=24:y=24:w=96:h=56:color=white:t=fill:enable='{pulse}'"
+            audio_pulse = pulse.replace(",", r"\,")
+            audio = (f"aevalsrc=0.125*sin(2*PI*{tone}*t)+0.35*({audio_pulse})"
+                     "*sin(2*PI*3000*t):sample_rate=48000")
         run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=640x360:rate={fps}",
-            "-f", "lavfi", "-i", f"sine=frequency={tone}:sample_rate=48000",
-            "-vf", "drawbox=x=20:y=20:w=80:h=20:color=white:t=fill:enable='lt(mod(t,2),1)'",
+            "-f", "lavfi", "-i", audio, "-vf", marker,
             "-t", "8", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(fixture))
         run("ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", str(fixture),
             "-t", str(seconds + (100 if production else 60)), "-c", "copy", str(video))
@@ -154,6 +169,46 @@ def production_packet_metrics(segments):
     if timing["non_monotonic_pts_packets"]:
         timing.update(video_packet_metrics(segments, 60))
     return timing
+
+
+def production_av_alignment(segments):
+    samples = {}
+    for segment in segments:
+        probe = run("ffprobe", "-v", "error", "-show_entries", "format=duration",
+                    "-of", "csv=p=0", str(segment), text=True, stdout=subprocess.PIPE).stdout
+        duration = min(float(probe), AV_SAMPLE_SECONDS)
+        if duration < AV_PULSE_PERIOD + 1:
+            continue
+        # The red tile's flash box occupies this area of the 1080p output.
+        scan = run("ffmpeg", "-hide_banner", "-nostats", "-t", str(duration), "-i", str(segment),
+                   "-vf", "crop=32:16:24:24,scale=1:1,signalstats,"
+                          "metadata=select:key=lavfi.signalstats.YAVG:value=220:function=greater,showinfo",
+                   "-af", "bandpass=f=3000:width_type=h:w=300,bandpass=f=3000:width_type=h:w=300,"
+                          "silencedetect=n=-27dB:d=0.3", "-f", "null", "-",
+                   text=True, stderr=subprocess.PIPE).stderr
+        flashes = flash_times([float(value) for value in re.findall(r"pts_time:([\d.]+)", scan)])
+        beeps = [float(value) for value in re.findall(r"silence_end: ([\d.]+)", scan)]
+        offsets, video_only, audio_only = match_events([time for time in flashes if 0.1 < time < duration - 0.1],
+                                                       [time for time in beeps if 0.1 < time < duration - 0.1], 0.5)
+        samples[segment.name] = {
+            "sample_seconds": duration, "audio_minus_video_ms": offsets,
+            "unmatched_video_seconds": [time for time in video_only if 0.4 < time < duration - 0.4],
+            "unmatched_audio_seconds": [time for time in audio_only if 0.4 < time < duration - 0.4],
+        }
+    offsets = sorted(abs(offset) for sample in samples.values() for offset in sample["audio_minus_video_ms"])
+    return {"samples": samples, "matched_pulses": len(offsets), "limit_ms": AV_LIMIT_MS,
+            "absolute_offset_p95_ms": offsets[math.ceil(len(offsets) * 0.95) - 1] if offsets else None,
+            "absolute_offset_max_ms": offsets[-1] if offsets else None}
+
+
+def check_production_av(alignment):
+    assert alignment["matched_pulses"], "No matched flash/beep pulses in the sampled captures"
+    incomplete = [name for name, sample in alignment["samples"].items()
+                  if not sample["audio_minus_video_ms"] or sample["unmatched_video_seconds"]
+                  or sample["unmatched_audio_seconds"]]
+    assert not incomplete, f"Missing flash/beep pulses in {len(incomplete)} capture samples"
+    assert alignment["absolute_offset_max_ms"] <= AV_LIMIT_MS, (
+        f"A/V offset reached {alignment['absolute_offset_max_ms']:.2f} ms (limit {AV_LIMIT_MS} ms)")
 
 
 def summarize(segments, seconds, production=False):
@@ -343,24 +398,30 @@ def wait_for_production(process, directory, timeout, receivers):
         (directory / "production-cpu-profile.json").write_text(json.dumps(trace, indent=2) + "\n", encoding="utf-8")
 
 
-def partial_production_timing(segments):
+def partial_production_timing(segments, measure_av=False):
     if not segments:
         return {"error": "No video segments were written."}
     try:
-        return production_packet_metrics(segments)
+        timing = production_packet_metrics(segments)
     except (OSError, subprocess.SubprocessError, ValueError) as error:
-        return {"error": str(error)}
+        timing = {"error": str(error)}
+    if measure_av:
+        try:
+            timing["av_alignment"] = production_av_alignment(segments)
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            timing["av_alignment"] = {"error": str(error)}
+    return timing
 
 
-def write_partial_production_report(directory, seconds, system, outputs, error):
+def write_partial_production_report(directory, seconds, system, outputs, error, measure_av=False):
     report = {"requested_seconds": seconds, **system, "failure": str(error), "outputs": {}}
     for name in outputs:
         segments = sorted(directory.glob(f"{name}-*.mkv"))
-        report["outputs"][name] = partial_production_timing(segments)
+        report["outputs"][name] = partial_production_timing(segments, measure_av)
     (directory / "production-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
-def analyze_production_outputs(directory, seconds, system, streams):
+def analyze_production_outputs(directory, seconds, system, streams, measure_av=False):
     report = {"requested_seconds": seconds, **system, "outputs": {}}
     validation_errors = {}
     for name in ("program-a", "program-b", *streams):
@@ -376,11 +437,15 @@ def analyze_production_outputs(directory, seconds, system, streams):
                 timing["recorder_video"] = manifest["video"]
                 timing["recorder_video_tail_gap_ns"] = manifest["video_tail_gap_ns"]
             report["outputs"][name] = timing
+            if measure_av:
+                timing["av_alignment"] = production_av_alignment(segments)
             check_browser_motion(timing)
+            if measure_av:
+                check_production_av(timing["av_alignment"])
         except (AssertionError, KeyError, OSError, subprocess.SubprocessError, ValueError) as error:
             validation_errors[name] = str(error)
             if name not in report["outputs"]:
-                report["outputs"][name] = partial_production_timing(segments)
+                report["outputs"][name] = partial_production_timing(segments, measure_av)
     if validation_errors:
         report["validation_errors"] = validation_errors
     path = directory / "production-report.json"
@@ -391,7 +456,7 @@ def analyze_production_outputs(directory, seconds, system, streams):
     return report
 
 
-def verify_production(binary, directory, seconds):
+def verify_production(binary, directory, seconds, measure_av=False):
     directory.mkdir(parents=True, exist_ok=False)
     system = profile_environment(directory)
     env = media_environment()
@@ -399,7 +464,7 @@ def verify_production(binary, directory, seconds):
     env["GST_DEBUG_DUMP_DOT_DIR"] = str(directory)
     runtime = run(str(binary.resolve()), "--system-check", env=env, timeout=15, stdout=subprocess.PIPE).stdout
     (directory / "system-check.json").write_bytes(runtime)
-    videos, pages = make_sources(directory, seconds, production=True)
+    videos, pages = make_sources(directory, seconds, production=True, measure_av=measure_av)
     with ExitStack() as sockets:
         rtmp_urls = []
         for index in (1, 2):
@@ -452,10 +517,11 @@ def verify_production(binary, directory, seconds):
             failure = error
     if failure is not None:
         print((directory / "liveforge.log").read_text(encoding="utf-8", errors="replace"), end="", flush=True)
-        write_partial_production_report(directory, seconds, system, ("program-a", "program-b", *capture_inputs), failure)
+        write_partial_production_report(directory, seconds, system, ("program-a", "program-b", *capture_inputs),
+                                        failure, measure_av)
         raise failure
 
-    report = analyze_production_outputs(directory, seconds, system, capture_inputs)
+    report = analyze_production_outputs(directory, seconds, system, capture_inputs, measure_av)
     print(f"PASS eight sources, two recorders and three streams for {seconds} seconds at nominal 1080p60")
     for name, timing in report["outputs"].items():
         print(f"{name}: {timing['observed_fps']:.2f} fps, "
@@ -469,10 +535,15 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--seconds", type=int)
     parser.add_argument("--production", action="store_true", help="Use the eight-source Production workload at 1080p60.")
+    parser.add_argument("--measure-av", action="store_true", help="Measure flash/beep alignment in a short Production run.")
     args = parser.parse_args()
-    maximum = 8 * 3600 if args.production else 7200
+    maximum = PRODUCTION_SECONDS if args.production else 7200
     seconds = args.seconds if args.seconds is not None else maximum
     if not 10 <= seconds <= maximum:
         parser.error(f"--seconds must be between 10 and {maximum} for the selected workload")
-    exercise = verify_production if args.production else verify
-    exercise(args.binary, args.directory.resolve(), seconds)
+    if args.measure_av and not args.production:
+        parser.error("--measure-av requires --production")
+    if args.production:
+        verify_production(args.binary, args.directory.resolve(), seconds, args.measure_av or seconds == PRODUCTION_SECONDS)
+    else:
+        verify(args.binary, args.directory.resolve(), seconds)
