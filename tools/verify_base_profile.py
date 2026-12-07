@@ -181,17 +181,21 @@ def production_av_alignment(segments):
             continue
         # The red tile's flash box occupies this area of the 1080p output.
         scan = run("ffmpeg", "-hide_banner", "-nostats", "-t", str(duration), "-i", str(segment),
-                   "-vf", "crop=32:16:24:24,scale=1:1,signalstats,"
-                          "metadata=select:key=lavfi.signalstats.YAVG:value=220:function=greater,showinfo",
+                   "-vf", "crop=32:16:24:24,scale=1:1,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
                    "-af", "bandpass=f=3000:width_type=h:w=300,bandpass=f=3000:width_type=h:w=300,"
                           "silencedetect=n=-27dB:d=0.3", "-f", "null", "-",
-                   text=True, stderr=subprocess.PIPE).stderr
-        flashes = flash_times([float(value) for value in re.findall(r"pts_time:([\d.]+)", scan)])
-        beeps = [float(value) for value in re.findall(r"silence_end: ([\d.]+)", scan)]
+                   text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        luma = [(float(timestamp), float(level)) for timestamp, level in re.findall(
+            r"pts_time:([\d.]+)\s*\n\s*lavfi\.signalstats\.YAVG=([\d.]+)", scan.stdout)]
+        flashes = flash_times([timestamp for timestamp, level in luma if level > 220])
+        beeps = [float(value) for value in re.findall(r"silence_end: ([\d.]+)", scan.stderr)]
         offsets, video_only, audio_only = match_events([time for time in flashes if 0.1 < time < duration - 0.1],
                                                        [time for time in beeps if 0.1 < time < duration - 0.1], 0.5)
         samples[segment.name] = {
             "sample_seconds": duration, "audio_minus_video_ms": offsets,
+            "video_frames_sampled": len(luma),
+            "minimum_flash_region_luma": min((level for _, level in luma), default=None),
+            "maximum_flash_region_luma": max((level for _, level in luma), default=None),
             "unmatched_video_seconds": [time for time in video_only if 0.4 < time < duration - 0.4],
             "unmatched_audio_seconds": [time for time in audio_only if 0.4 < time < duration - 0.4],
         }
