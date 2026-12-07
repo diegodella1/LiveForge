@@ -424,7 +424,7 @@ python3 tools/verify_base_profile.py build/liveforge build/rehearsal-base --seco
 python3 tools/verify_base_profile.py build/liveforge build/rehearsal-production --production --seconds 60
 ```
 
-Both profiles require a working sandboxed browser and a loopback RTMP listener in FFmpeg. Production also requires SRT. Review the profile JSON for measured frame cadence, estimated missing frames and HTML motion. The output folder holds segmented recordings, receiver captures, application logs and timeline manifests.
+Both profiles require a working sandboxed browser and a loopback RTMP listener in FFmpeg. Production also requires SRT. Review the profile JSON for measured frame cadence, estimated missing frames and HTML motion. The report retains timestamps for up to ten of the largest frame gaps per output. The output folder holds segmented recordings, receiver captures, application logs and timeline manifests.
 
 For the Channel rehearsal, omit `--seconds` to run the 72-hour profile on the reference host. A one-minute preflight uses the same player, recorder and loopback receiver. The script interrupts its test instance after confirming a scheduled cue, checks the saved cursor on restart, and restarts the receiver while the recorder continues. The output directory holds the two received streams, recording segments, the rundown journal and `channel-report.json`.
 

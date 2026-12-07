@@ -3,6 +3,8 @@
 
 import argparse
 from collections import Counter
+import heapq
+from itertools import pairwise
 import json
 import math
 import os
@@ -50,6 +52,21 @@ def flash_times(frames):
     return [current for previous, current in zip([-10.0, *frames], frames) if current - previous > 0.25]
 
 
+def record_video_interval(intervals, discontinuities, before, after, gap_threshold_ms):
+    duration = round((after - before) * 1000, 3)
+    if duration < 0:
+        return False
+    intervals[duration] += 1
+    if duration < gap_threshold_ms:
+        return True
+    event = (duration, before, after)
+    if len(discontinuities) < 10:
+        heapq.heappush(discontinuities, event)
+    elif event > discontinuities[0]:
+        heapq.heapreplace(discontinuities, event)
+    return True
+
+
 def inspect_video_packets(segments, fps):
     timestamps = []
     starts = []
@@ -64,14 +81,17 @@ def inspect_video_packets(segments, fps):
                           if "pts_time" in packet)
     timestamps.sort()
     # Segment timestamps stay on the recorder clock. Sorting also accounts for encoded frame reordering.
-    intervals = Counter(round((after - before) * 1000, 3)
-                        for before, after in zip(timestamps, timestamps[1:]))
+    intervals = Counter()
+    discontinuities = []
+    gap_threshold_ms = 1500 / fps
+    for before, after in pairwise(timestamps):
+        record_video_interval(intervals, discontinuities, before, after, gap_threshold_ms)
     first = timestamps[0] if timestamps else None
     last = timestamps[-1] if timestamps else None
-    return summarize_video_intervals(len(timestamps), first, last, intervals, fps), starts
+    return summarize_video_intervals(len(timestamps), first, last, intervals, discontinuities, fps), starts
 
 
-def summarize_video_intervals(packets, first, last, intervals, fps):
+def summarize_video_intervals(packets, first, last, intervals, discontinuities, fps):
     gap_percentiles = {}
     gap_count = sum(intervals.values())
     cumulative_count = 0
@@ -91,6 +111,11 @@ def summarize_video_intervals(packets, first, last, intervals, fps):
         "largest_interval_ms": max(intervals) if intervals else None,
         "interval_percentiles_ms": gap_percentiles,
         "intervals_over_1_5_frames": sum(count for interval, count in intervals.items() if interval > 1500 / fps),
+        "largest_discontinuities": [
+            {"previous_pts_seconds": before, "next_pts_seconds": after, "duration_ms": duration,
+             "estimated_missing_frames": math.floor(duration * fps / 1000 + 0.5) - 1}
+            for duration, before, after in sorted(discontinuities, reverse=True)
+        ],
         "estimated_missing_frames": sum(count * (math.floor(interval * fps / 1000 + 0.5) - 1)
                                         for interval, count in intervals.items() if interval >= 1500 / fps),
         "duplicate_pts_packets": intervals[0],
@@ -105,6 +130,8 @@ def video_packet_metrics(segments, fps):
 def ordered_video_packet_metrics(segments, fps):
     """Measure zero-latency streams without retaining every packet timestamp."""
     intervals = Counter()
+    discontinuities = []
+    gap_threshold_ms = 1500 / fps
     first = previous = None
     packets = backwards = 0
     for segment in segments:
@@ -120,18 +147,14 @@ def ordered_video_packet_metrics(segments, fps):
                     packets += 1
                     if previous is None:
                         first = current
-                    else:
-                        interval = round((current - previous) * 1000, 3)
-                        if interval < 0:
-                            backwards += 1
-                        else:
-                            intervals[interval] += 1
+                    elif not record_video_interval(intervals, discontinuities, previous, current, gap_threshold_ms):
+                        backwards += 1
                     previous = current
             finally:
                 probe.stdout.close()
             if probe.wait():
                 raise subprocess.CalledProcessError(probe.returncode, command)
-    timing = summarize_video_intervals(packets, first, previous, intervals, fps)
+    timing = summarize_video_intervals(packets, first, previous, intervals, discontinuities, fps)
     timing["non_monotonic_pts_packets"] = backwards
     if backwards:
         timing["observed_fps"] = None
