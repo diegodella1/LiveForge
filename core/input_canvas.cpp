@@ -35,14 +35,6 @@ bool boundedOption(const QVariantMap &layer, const char *key, double minimum, do
 GstElement *find(GstElement *owner, const QByteArray &key) {
     return owner ? gst_bin_get_by_name(GST_BIN(owner), key.constData()) : nullptr;
 }
-void setCanvasCrop(GstElement *element, int left, int right, int top, int bottom)
-{
-    int currentLeft, currentRight, currentTop, currentBottom;
-    g_object_get(element, "left", &currentLeft, "right", &currentRight,
-                 "top", &currentTop, "bottom", &currentBottom, nullptr);
-    if (left != currentLeft || right != currentRight || top != currentTop || bottom != currentBottom)
-        g_object_set(element, "left", left, "right", right, "top", top, "bottom", bottom, nullptr);
-}
 void unlinkRequested(GstElement *bin, const char *padName) {
     auto *pad = gst_element_get_static_pad(bin, padName);
     if (!pad) return;
@@ -353,7 +345,7 @@ void Studio::applyInputCanvas(int slot) {
         const int left = int(std::lround(l * cropX)), right = int(std::lround(r * cropX));
         const int top = int(std::lround(t * cropY)), bottom = int(std::lround(b * cropY));
         auto *crop = find(canvas, name("crop_", i));
-        setCanvasCrop(crop, left, right, top, bottom);
+        g_object_set(crop, "left", left, "right", right, "top", top, "bottom", bottom, nullptr);
         const auto &finish = finishes[i];
         QMargins margins;
         if (finish.shadowOpacity > 0) {
@@ -361,7 +353,8 @@ void Studio::applyInputCanvas(int slot) {
             const int sourceHeight = feedSizes[i].height();
             margins = finish.shadowMargins(sourceWidth - left - right, sourceHeight - top - bottom);
             auto *shadow = find(canvas, name("shadow_", i));
-            setCanvasCrop(shadow, -margins.left(), -margins.right(), -margins.top(), -margins.bottom());
+            g_object_set(shadow, "left", -margins.left(), "right", -margins.right(),
+                "top", -margins.top(), "bottom", -margins.bottom(), nullptr);
             finish.apply(shadow, margins);
             gst_object_unref(shadow);
         } else {
@@ -422,17 +415,10 @@ void Studio::placeCanvasLayer(GstPad *pad, const CanvasLayerGeometry &layer, con
 {
     const double parallax = 0.5 + layer.depth / 100;
     const double zoom = 1 + (pose.zoom / 100 - 1) * parallax;
-    const int x = int(std::lround(960 + (layer.x - 960) * zoom - pose.x * 19.2 * parallax));
-    const int y = int(std::lround(540 + (layer.y - 540) * zoom - pose.y * 10.8 * parallax));
-    const int width = std::max(1, int(std::lround(layer.width * zoom)));
-    const int height = std::max(1, int(std::lround(layer.height * zoom)));
-    int currentX, currentY, currentWidth, currentHeight;
-    g_object_get(pad, "xpos", &currentX, "ypos", &currentY,
-                 "width", &currentWidth, "height", &currentHeight, nullptr);
-    if (x != currentX || y != currentY)
-        g_object_set(pad, "xpos", x, "ypos", y, nullptr);
-    if (width != currentWidth || height != currentHeight)
-        g_object_set(pad, "width", width, "height", height, nullptr);
+    g_object_set(pad, "xpos", int(std::lround(960 + (layer.x - 960) * zoom - pose.x * 19.2 * parallax)),
+        "ypos", int(std::lround(540 + (layer.y - 540) * zoom - pose.y * 10.8 * parallax)),
+        "width", std::max(1, int(std::lround(layer.width * zoom))),
+        "height", std::max(1, int(std::lround(layer.height * zoom))), nullptr);
 }
 
 bool Studio::moveInputCamera(int slot, bool toTarget)
