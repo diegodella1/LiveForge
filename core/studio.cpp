@@ -851,6 +851,86 @@ void Studio::observeProgramFrames()
     gst_object_unref(tee);
 }
 
+void Studio::observeProductionFlash(int sourceSlot, int canvasSlot)
+{
+    const auto *input = mediaInput(sourceSlot);
+    if (!input || !input->decoder || !input->bin)
+        return;
+    struct Marker {
+        const char *stage;
+        QPointF position;
+        GstVideoInfo video{};
+        int lastBright = -1;
+    };
+    const auto watch = [](GstElement *bin, const char *elementName, const char *padName, const char *stage, QPointF position) {
+        auto *node = element(bin, elementName);
+        if (!node)
+            return;
+        auto *pad = gst_element_get_static_pad(node, padName);
+        gst_object_unref(node);
+        if (!pad)
+            return;
+        gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+            +[](GstPad *pad, GstPadProbeInfo *probe, gpointer data) {
+                auto &marker = *static_cast<Marker *>(data);
+                if (GST_PAD_PROBE_INFO_TYPE(probe) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+                    auto *event = GST_PAD_PROBE_INFO_EVENT(probe);
+                    if (GST_EVENT_TYPE(event) == GST_EVENT_CAPS) {
+                        GstCaps *caps = nullptr;
+                        gst_event_parse_caps(event, &caps);
+                        gst_video_info_from_caps(&marker.video, caps);
+                    }
+                    return GST_PAD_PROBE_OK;
+                }
+                if (!marker.video.finfo) {
+                    auto *caps = gst_pad_get_current_caps(pad);
+                    if (!caps)
+                        return GST_PAD_PROBE_OK;
+                    const bool valid = gst_video_info_from_caps(&marker.video, caps);
+                    gst_caps_unref(caps);
+                    if (!valid)
+                        return GST_PAD_PROBE_OK;
+                }
+                const auto format = GST_VIDEO_INFO_FORMAT(&marker.video);
+                if (format != GST_VIDEO_FORMAT_I420 && format != GST_VIDEO_FORMAT_BGRA)
+                    return GST_PAD_PROBE_OK;
+                auto *buffer = GST_PAD_PROBE_INFO_BUFFER(probe);
+                GstVideoFrame frame;
+                if (!gst_video_frame_map(&frame, &marker.video, buffer, GST_MAP_READ))
+                    return GST_PAD_PROBE_OK;
+                const int x = int(GST_VIDEO_FRAME_WIDTH(&frame) * marker.position.x());
+                const int y = int(GST_VIDEO_FRAME_HEIGHT(&frame) * marker.position.y());
+                const auto *row = static_cast<const uchar *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0))
+                    + y * GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
+                const int level = format == GST_VIDEO_FORMAT_I420 ? row[x]
+                    : std::min({row[4 * x], row[4 * x + 1], row[4 * x + 2]});
+                gst_video_frame_unmap(&frame);
+                const int bright = level > 220;
+                if (bright != marker.lastBright) {
+                    marker.lastBright = bright;
+                    const auto pts = GST_BUFFER_PTS(buffer);
+                    qInfo() << "Production flash" << marker.stage << "bright" << bright << "level" << level
+                            << "pts_ms" << (GST_CLOCK_TIME_IS_VALID(pts) ? qint64(pts / GST_MSECOND) : -1)
+                            << "monotonic_ms" << qint64(gst_util_get_timestamp() / GST_MSECOND);
+                }
+                return GST_PAD_PROBE_OK;
+            }, new Marker{stage, position}, +[](gpointer data) { delete static_cast<Marker *>(data); });
+        gst_object_unref(pad);
+    };
+    // The synthetic white box lies inside the first tile of the Production canvas.
+    const QPointF sourceMarker(.0875, .12);
+    const QPointF composedMarker = sourceMarker * .225;
+    watch(input->decoder, "picture", "sink", "decoder", sourceMarker);
+    watch(input->bin, "image", "sink", "input", sourceMarker);
+    const auto canvasName = QByteArray("canvas_mix_") + QByteArray::number(canvasSlot);
+    if (auto *canvas = element(pipeline_, canvasName.constData())) {
+        watch(canvas, "mixer", "sink_1", "canvas-layer", sourceMarker);
+        watch(canvas, "canvas_end", "src", "canvas", composedMarker);
+        gst_object_unref(canvas);
+    }
+    watch(pipeline_, "program", "sink", "program", composedMarker);
+}
+
 void Studio::dumpProductionGraphs() const
 {
     if (!pipeline_ || !qEnvironmentVariableIsSet("GST_DEBUG_DUMP_DOT_DIR"))

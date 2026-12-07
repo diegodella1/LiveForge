@@ -156,6 +156,7 @@ public:
     ~Studio() override;
     bool start();
     void observeProgramFrames();
+    void observeProductionFlash(int sourceSlot, int canvasSlot);
     void dumpProductionGraphs() const;
     QVariantMap programFrameStats() const;
     int preview() const { return preview_; }

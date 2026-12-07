@@ -570,6 +570,8 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     }
     studio.select(productionCanvas);
     studio.observeProgramFrames();
+    if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_FLASH"))
+        studio.observeProductionFlash(clips.front(), productionCanvas);
 
     // Four tiles occupy each diagonal quadrant of the 640 × 360 monitor.
     const std::array colors{QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue), QColor(Qt::yellow),
