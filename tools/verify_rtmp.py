@@ -66,6 +66,29 @@ def report_recorders(directory, secondary_hd, overlap_seconds, fps):
     print(json.dumps(report, indent=2))
 
 
+def verify_shared_aac(directory, paths):
+    packet_hashes = {}
+    for path in paths:
+        # Normalize the AAC framing across Matroska, FLV and MPEG-TS without encoding.
+        adts = run("ffmpeg", "-v", "error", "-i", str(path), "-t", "30", "-map", "0:a:0",
+                   "-c", "copy", "-f", "adts", "-", stdout=subprocess.PIPE).stdout
+        packets = json.loads(run(
+            "ffprobe", "-v", "error", "-f", "aac", "-show_packets", "-show_entries", "packet=data_hash",
+            "-show_data_hash", "sha256", "-of", "json", "-", input=adts, stdout=subprocess.PIPE,
+        ).stdout)["packets"]
+        packet_hashes[path.name] = {packet["data_hash"] for packet in packets}
+    common = len(set.intersection(*packet_hashes.values()))
+    report = {
+        "unique_packets": {name: len(hashes) for name, hashes in packet_hashes.items()},
+        "shared_unique_packets": common,
+    }
+    (directory / "shared-aac-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    # Require distinct payloads so repeated AAC silence cannot satisfy the check.
+    if common < 40:
+        raise RuntimeError(f"Expected at least 40 distinct Program AAC packets in all captures: {report}")
+    print(f"PASS {common} distinct AAC packets reached every Program destination")
+
+
 def verify_srt_listener(binary, directory, env, fps):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
@@ -270,6 +293,9 @@ def verify(binary, directory, with_srt=False, production=False, secondary_hd=Fal
         verify_srt_listener(binary, directory, env, fps)
     if production:
         report_recorders(directory, secondary_hd, overlap_seconds, fps)
+        if env.get("LIVEFORGE_TEST_SHARED_AAC") == "1":
+            backup_segment = min(directory.glob("backup-*.mkv"))
+            verify_shared_aac(directory, [program_segments[0], backup_segment, *captures, srt_capture])
         streams = {f"rtmp-{index + 1}": video_packet_metrics([path], fps)
                    for index, path in enumerate(captures)}
         streams["srt"] = video_packet_metrics([srt_capture], fps)

@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, base, outputs, rtmp-reconnect, production, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -144,11 +144,12 @@ jobs:
           python3 -u tools/verify_base_profile.py build/liveforge build/base-profile \
             --seconds "$RECORDING_SECONDS" 2>&1 | tee build/base-profile.log
       - name: Run simultaneous Program and ISO recording with RTMP and SRT
-        if: ${{ inputs.workload == 'outputs' }}
+        if: ${{ inputs.workload == 'outputs' || inputs.workload == 'outputs-shared-aac' }}
         env:
           OVERLAP_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
           VIDEO_RATE: ${{ inputs.video_rate || '30' }}
           EXTRA_RTMP: ${{ inputs.extra_rtmp || '1' }}
+          LIVEFORGE_TEST_SHARED_AAC: ${{ inputs.workload == 'outputs-shared-aac' && '1' || '0' }}
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
         run: |
           set -o pipefail
@@ -325,7 +326,7 @@ jobs:
             build/*-input-check/*.log
             build/*-input-check/*.timeline.json
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && inputs.workload == 'outputs' }}
+        if: ${{ always() && (inputs.workload == 'outputs' || inputs.workload == 'outputs-shared-aac') }}
         with:
           name: simultaneous-output-report
           path: |
