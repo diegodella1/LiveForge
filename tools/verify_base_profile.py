@@ -172,7 +172,7 @@ def summarize(segments, seconds, production=False):
     timing = production_packet_metrics(segments) if production else video_packet_metrics(segments, fps)
     assert timing["observed_fps"] is not None, timing
     span = timing["last_pts_seconds"] - timing["first_pts_seconds"]
-    assert span >= seconds - 1, timing
+    assert span >= seconds - 1, f"Video covers {span:.3f} seconds of the requested {seconds}"
     if production:
         timing["recorded_bytes"] = sum(segment.stat().st_size for segment in segments)
         timing["mean_recorded_bytes_per_second"] = round(timing["recorded_bytes"] / span)
@@ -343,18 +343,52 @@ def wait_for_production(process, directory, timeout, receivers):
         (directory / "production-cpu-profile.json").write_text(json.dumps(trace, indent=2) + "\n", encoding="utf-8")
 
 
+def partial_production_timing(segments):
+    if not segments:
+        return {"error": "No video segments were written."}
+    try:
+        return production_packet_metrics(segments)
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        return {"error": str(error)}
+
+
 def write_partial_production_report(directory, seconds, system, outputs, error):
     report = {"requested_seconds": seconds, **system, "failure": str(error), "outputs": {}}
     for name in outputs:
         segments = sorted(directory.glob(f"{name}-*.mkv"))
-        timing = {"error": "No video segments were written."}
-        if segments:
-            try:
-                timing = production_packet_metrics(segments)
-            except (OSError, subprocess.SubprocessError, ValueError) as probe_error:
-                timing = {"error": str(probe_error)}
-        report["outputs"][name] = timing
+        report["outputs"][name] = partial_production_timing(segments)
     (directory / "production-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+def analyze_production_outputs(directory, seconds, system, streams):
+    report = {"requested_seconds": seconds, **system, "outputs": {}}
+    validation_errors = {}
+    for name in ("program-a", "program-b", *streams):
+        segments = sorted(directory.glob(f"{name}-*.mkv"))
+        try:
+            manifest = None
+            if name not in streams:
+                manifest = json.loads((directory / f"{name}.timeline.json").read_text(encoding="utf-8"))
+                assert manifest["state"] == "closed" and manifest["video"]["fps"] == 60, manifest
+                segments = [directory / item["file"] for item in manifest["segments"]]
+            timing = summarize(segments, seconds, production=True)
+            if manifest:
+                timing["recorder_video"] = manifest["video"]
+                timing["recorder_video_tail_gap_ns"] = manifest["video_tail_gap_ns"]
+            report["outputs"][name] = timing
+            check_browser_motion(timing)
+        except (AssertionError, KeyError, OSError, subprocess.SubprocessError, ValueError) as error:
+            validation_errors[name] = str(error)
+            if name not in report["outputs"]:
+                report["outputs"][name] = partial_production_timing(segments)
+    if validation_errors:
+        report["validation_errors"] = validation_errors
+    path = directory / "production-report.json"
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, indent=2), flush=True)
+    if validation_errors:
+        raise RuntimeError(f"Production capture validation failed for {', '.join(validation_errors)}. See {path}")
+    return report
 
 
 def verify_production(binary, directory, seconds):
@@ -421,20 +455,7 @@ def verify_production(binary, directory, seconds):
         write_partial_production_report(directory, seconds, system, ("program-a", "program-b", *capture_inputs), failure)
         raise failure
 
-    report = {"requested_seconds": seconds, **system, "outputs": {}}
-    for name in ("program-a", "program-b"):
-        manifest = json.loads((directory / f"{name}.timeline.json").read_text(encoding="utf-8"))
-        assert manifest["state"] == "closed" and manifest["video"]["fps"] == 60, manifest
-        timing = summarize([directory / item["file"] for item in manifest["segments"]], seconds, production=True)
-        timing["recorder_video"] = manifest["video"]
-        timing["recorder_video_tail_gap_ns"] = manifest["video_tail_gap_ns"]
-        report["outputs"][name] = timing
-    for name in capture_inputs:
-        report["outputs"][name] = summarize(sorted(directory.glob(f"{name}-*.mkv")), seconds, production=True)
-    (directory / "production-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(report, indent=2), flush=True)
-    for timing in report["outputs"].values():
-        check_browser_motion(timing)
+    report = analyze_production_outputs(directory, seconds, system, capture_inputs)
     print(f"PASS eight sources, two recorders and three streams for {seconds} seconds at nominal 1080p60")
     for name, timing in report["outputs"].items():
         print(f"{name}: {timing['observed_fps']:.2f} fps, "
