@@ -227,7 +227,7 @@ jobs:
           values=(0 1 2 0)
           extra=()
           seconds=60
-          if [[ "$WORKLOAD" == production-program-workers || "$WORKLOAD" == production-program-format || "$WORKLOAD" == production-aac || "$WORKLOAD" == production-canvas-queue ]]; then
+          if [[ "$WORKLOAD" == production-program-workers || "$WORKLOAD" == production-aac || "$WORKLOAD" == production-canvas-queue ]]; then
             export LIVEFORGE_CANVAS_BLEND_THREADS=2 LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1 LIVEFORGE_TEST_NATIVE_BROWSER_ONLY=1
             export LIVEFORGE_TEST_COMPACT_FILE_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_ONLY=1
           fi
@@ -236,7 +236,8 @@ jobs:
             values=(0 1 2 4 0)
           elif [[ "$WORKLOAD" == production-program-format ]]; then
             toggle=LIVEFORGE_TEST_PROGRAM_A420
-            export LIVEFORGE_TEST_SHARED_AAC=1
+            unset LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS LIVEFORGE_TEST_COMPACT_FILE_CANVAS
+            unset LIVEFORGE_TEST_ALWAYS_FULL_BROWSER_VIDEO LIVEFORGE_TEST_ALWAYS_FULL_FILE_VIDEO
             values=(0 1)
             extra+=(--measure-av)
           elif [[ "$WORKLOAD" == production-aac ]]; then
