@@ -1,4 +1,5 @@
 #include "studio.h"
+#include <gst/base/gstaggregator.h>
 #include <gst/base/gstbasesrc.h>
 #include "media_caps.h"
 #include "video_delay.h"
@@ -1121,7 +1122,11 @@ void Studio::detachMediaInput(MediaInput &input)
 #endif
     if (!input.bin)
         return;
-    // Stop the producers before disconnecting their live video and audio pads.
+    // Wake queued mixer queries before waiting for the old input's filter pads to stop.
+    for (const auto &link : input.links) {
+        if (link.pad && GST_IS_AGGREGATOR(link.target))
+            gst_pad_send_event(link.pad, gst_event_new_flush_start());
+    }
     gst_element_set_state(input.bin, GST_STATE_NULL);
     for (auto &link : input.links) {
         if (link.pad) {

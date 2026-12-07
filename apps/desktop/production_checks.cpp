@@ -1337,7 +1337,8 @@ bool verifyStinger(Studio &studio, const QString &directory, const QString &medi
     if(!check(pixel(.5,.5).green()>180 && pixel(.95,.95).blue()>180,"stinger switches under animation at cut point")) return false;
     if(!check(wait([&]{return !studio.transitioning() && pixel(.5,.5).blue()>180;},4000)
         && studio.program()==blue && studio.preview()==red,"stinger completes Preview/Program swap")) return false;
-    hold(600);studio.stopRecording();if(!wait([&]{return studio.recordState()=="Idle";},7000))return false;
+    // Leave enough recorded silence for the 3.25–3.40 s audio verification window.
+    hold(950);studio.stopRecording();if(!wait([&]{return studio.recordState()=="Idle";},7000))return false;
     studio.take(500);
     if(!check(wait([&]{return !studio.transitioning() && pixel(.5,.5).red()>180;},4000),"prepared stinger can be reused")) return false;
     studio.openProject(project);
@@ -1372,19 +1373,28 @@ bool verifyMotionTransitions(Studio &studio, const QString &directory) {
                 qWarning("Split source did not reach Preview for %s %s", style, direction);
                 return false;
             }
-            studio.setTransitionStyle(style);studio.setTransitionDirection(direction);studio.take(1400);hold(700);
-            bool visible=false;
-            if(QByteArray(style)=="slide" || QByteArray(style)=="wipe") {
-                if(QByteArray(direction)=="left") visible=pixel(.25,.5).red()>180 && (QByteArray(style)=="slide"?pixel(.75,.5).green():pixel(.75,.5).blue())>180;
-                if(QByteArray(direction)=="right") visible=pixel(.75,.5).red()>180 && (QByteArray(style)=="slide"?pixel(.25,.5).blue():pixel(.25,.5).green())>180;
-                if(QByteArray(direction)=="up") visible=pixel(.75,.25).red()>180 && pixel(.75,.75).blue()>180;
-                if(QByteArray(direction)=="down") visible=pixel(.75,.75).red()>180 && pixel(.75,.25).blue()>180;
-            } else if(QByteArray(style)=="zoom") visible=pixel(.05,.05).red()>180 && pixel(.4,.5).green()>70 && pixel(.6,.5).blue()>70;
-            else {
-                const double x=QByteArray(direction)=="left"?.9:QByteArray(direction)=="right"?.1:.5;
-                const double y=QByteArray(direction)=="up"?.9:QByteArray(direction)=="down"?.1:.5;
-                const auto p=pixel(x,y);visible=p.green()>50 || p.blue()>50;
-            }
+            studio.setTransitionStyle(style);studio.setTransitionDirection(direction);studio.take(1400);hold(620);
+            const QByteArray motion(style), travel(direction);
+            // Preview and Program monitors skip frames. Check for an actual mixed frame near midpoint.
+            const bool visible = wait([&] {
+                if (!studio.transitioning())
+                    return false;
+                if (motion == "slide" || motion == "wipe") {
+                    if (travel == "left")
+                        return pixel(.25, .5).red() > 180 && (motion == "slide" ? pixel(.75, .5).green() : pixel(.75, .5).blue()) > 180;
+                    if (travel == "right")
+                        return pixel(.75, .5).red() > 180 && (motion == "slide" ? pixel(.25, .5).blue() : pixel(.25, .5).green()) > 180;
+                    if (travel == "up")
+                        return pixel(.75, .25).red() > 180 && pixel(.75, .75).blue() > 180;
+                    return pixel(.75, .75).red() > 180 && pixel(.75, .25).blue() > 180;
+                }
+                if (motion == "zoom")
+                    return pixel(.05, .05).red() > 180 && pixel(.4, .5).green() > 70 && pixel(.6, .5).blue() > 70;
+                const double x = travel == "left" ? .9 : travel == "right" ? .1 : .5;
+                const double y = travel == "up" ? .9 : travel == "down" ? .1 : .5;
+                const auto incoming = pixel(x, y);
+                return (incoming.green() > 50 || incoming.blue() > 50) && pixel(1 - x, 1 - y).red() > 180;
+            }, 250);
             program.save(out.filePath(QStringLiteral("%1-%2.png").arg(style,direction)));
             if(!visible){qWarning("FAIL %s %s midpoint",style,direction);return false;}
             studio.take();
