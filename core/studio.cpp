@@ -777,6 +777,12 @@ bool Studio::start()
     gst_caps_unref(drawingCaps);
     gst_object_unref(drawing);
     auto *compositor = element(pipeline_, "mix");
+    const int programWorkers = qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_BLEND_THREADS");
+    if (programWorkers > 0 && programWorkers <= 64
+        && g_object_class_find_property(G_OBJECT_GET_CLASS(compositor), "max-threads")) {
+        g_object_set(compositor, "max-threads", guint(programWorkers), nullptr);
+        qInfo() << "Program compositor workers:" << programWorkers;
+    }
     const auto drawingPadName = QByteArray("sink_") + QByteArray::number(drawingPad);
     auto *drawingSink = gst_element_get_static_pad(compositor, drawingPadName.constData());
     g_object_set(drawingSink, "width", frameWidth, "height", frameHeight, "zorder", 140u, "alpha", 0.0, nullptr);
