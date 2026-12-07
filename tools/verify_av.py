@@ -92,9 +92,11 @@ def verify_segments(binary, directory):
     clip = directory / 'motion.mp4'
     run('ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30',
         '-c:v', 'libx264', '-preset', 'ultrafast', '-t', '12', str(clip))
-    for name, seconds, limit_seconds, limit_mib in (('time', 7, 2, 0), ('size', 10, 0, 1)):
+    cases = (('time', 7, 2, 0, 0), ('size', 10, 0, 1, 0), ('size-forwarded', 10, 0, 1, 1))
+    for name, seconds, limit_seconds, limit_mib, message_loss in cases:
+        test_env = {**env, 'LIVEFORGE_TEST_RECORDING_MESSAGE_LOSS': str(message_loss)}
         run(str(binary), '--smoke', str(seconds), '--clip', str(clip), '--record', str(directory / f'{name}.mkv'),
-            '--segment-seconds', str(limit_seconds), '--segment-mib', str(limit_mib), env=env, timeout=seconds + 20)
+            '--segment-seconds', str(limit_seconds), '--segment-mib', str(limit_mib), env=test_env, timeout=seconds + 20)
         manifest = json.loads((directory / f'{name}.timeline.json').read_text(encoding='utf-8'))
         assert manifest['state'] == 'closed' and len(manifest['segments']) > 1, manifest
         assert manifest['segment_limits'] == {'time_ns': limit_seconds * 10**9, 'bytes': limit_mib * 1024**2}, manifest
@@ -110,6 +112,14 @@ def verify_segments(binary, directory):
         for left, right in zip(manifest['segments'], manifest['segments'][1:]):
             assert abs(right['start_ns'] - left['end_ns']) <= 67_000_000, (left, right)
         print(f"PASS {name}-limited rollover, continuity, UTC and file sizes across {len(manifest['segments'])} segments")
+    incomplete = directory / 'unconfirmed.mkv'
+    result = subprocess.run((str(binary), '--smoke', '4', '--clip', str(clip), '--record', str(incomplete)),
+                            env={**env, 'LIVEFORGE_TEST_RECORDING_MESSAGE_LOSS': '2'},
+                            capture_output=True, timeout=22)
+    manifest = json.loads(incomplete.with_suffix('.timeline.json').read_text(encoding='utf-8'))
+    assert result.returncode == 4 and manifest['state'] == 'error', (result, manifest)
+    assert any('end_ns' not in segment for segment in manifest['segments']), manifest
+    print('PASS recording remains in error when a segment lacks its close confirmation')
 
 
 def verify_mezzanine(binary, directory):

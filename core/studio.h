@@ -986,6 +986,7 @@ private:
         quint64 segmentTime = 0;
         quint64 segmentBytes = 0;
         bool timelineWarning = false;
+        bool recordingEos = false;
     };
 
     struct RtmpDestination {

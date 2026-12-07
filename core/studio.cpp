@@ -6513,6 +6513,7 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.timelineOrigin = GST_CLOCK_TIME_NONE;
     output.timelineStop = GST_CLOCK_TIME_NONE;
     output.timelineSegments = {};
+    output.recordingEos = false;
     output.segmentTime = quint64(segmentSeconds_) * GST_SECOND;
     output.segmentBytes = quint64(segmentMebibytes_) * 1024 * 1024;
     output.timelineWarning = false;
@@ -6729,7 +6730,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     }
     if (recording) {
         graph += QStringLiteral("splitmuxsink name=mux muxer-factory=matroskamux "
-                                "async-finalize=true max-size-time=%1 max-size-bytes=%2")
+                                "async-finalize=true message-forward=true max-size-time=%1 max-size-bytes=%2")
             .arg(output.segmentTime).arg(output.segmentBytes);
     } else if (srt) {
         graph += QStringLiteral("mpegtsmux name=mux alignment=7 "
@@ -6767,6 +6768,20 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         return;
     }
     if (recording) {
+        const int testMessageLoss = qEnvironmentVariableIntValue("LIVEFORGE_TEST_RECORDING_MESSAGE_LOSS");
+        if (testMessageLoss == 1 || testMessageLoss == 2) {
+            auto *bus = gst_element_get_bus(output.pipeline);
+            gst_bus_set_sync_handler(bus, +[](GstBus *, GstMessage *message, gpointer mode) {
+                const auto *structure = gst_message_get_structure(message);
+                const bool drop = GPOINTER_TO_INT(mode) == 1 ? GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS
+                    : (structure && gst_structure_has_name(structure, "splitmuxsink-fragment-closed"));
+                if (!drop)
+                    return GST_BUS_PASS;
+                gst_message_unref(message);
+                return GST_BUS_DROP;
+            }, GINT_TO_POINTER(testMessageLoss), nullptr);
+            gst_object_unref(bus);
+        }
         auto *parser = element(output.pipeline, "output_video");
         auto *pad = gst_element_get_static_pad(parser, "src");
         gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
@@ -7213,11 +7228,7 @@ void Studio::pollRecording(Output &output)
             break;
         }
         case GST_MESSAGE_EOS:
-            releaseOutput(output);
-            output.closing.invalidate();
-            output.state = tr("Idle");
-            writeRecordingTimeline(output, QStringLiteral("closed"));
-            emit statusChanged();
+            output.recordingEos = true;
             break;
         case GST_MESSAGE_ELEMENT: {
             const auto *structure = gst_message_get_structure(item);
@@ -7230,6 +7241,16 @@ void Studio::pollRecording(Output &output)
                 }
             } else if (structure && gst_structure_has_name(structure, "splitmuxsink-fragment-closed")) {
                 updateRecordingSegment(output, structure, false);
+            } else if (structure && gst_structure_has_name(structure, "GstBinForwarded")
+                       && g_strcmp0(GST_OBJECT_NAME(GST_MESSAGE_SRC(item)), "mux") == 0) {
+                // splitmuxsink consumes rollover EOS messages before forwarding
+                // the final filesink EOS. Older async sinks can still be closing.
+                const auto *wrapped = gst_structure_get_value(structure, "message");
+                if (wrapped && G_VALUE_HOLDS(wrapped, GST_TYPE_MESSAGE)) {
+                    const auto *forwarded = static_cast<const GstMessage *>(g_value_get_boxed(wrapped));
+                    if (forwarded && GST_MESSAGE_TYPE(forwarded) == GST_MESSAGE_EOS)
+                        output.recordingEos = true;
+                }
             }
             break;
         }
@@ -7237,6 +7258,17 @@ void Studio::pollRecording(Output &output)
             break;
         }
         gst_message_unref(item);
+    }
+    if (output.pipeline && output.recordingEos
+        && std::all_of(output.timelineSegments.cbegin(), output.timelineSegments.cend(), [](const auto &entry) {
+            const auto segment = entry.toObject();
+            return segment.contains("start_ns") && segment.contains("end_ns") && segment.value("bytes").toInteger(0) > 0;
+        })) {
+        releaseOutput(output);
+        output.closing.invalidate();
+        output.state = tr("Idle");
+        writeRecordingTimeline(output, QStringLiteral("closed"));
+        emit statusChanged();
     }
     if (output.opening.isValid() && output.opening.hasExpired(8000)) {
         releaseOutput(output);
