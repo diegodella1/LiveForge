@@ -921,6 +921,7 @@ bool Studio::start()
     programCropQosDrops_ = 0;
     observedProgramCanvas_.clear();
     programCanvasQosDrops_ = 0;
+    programCanvasConvertQosDrops_ = 0;
 
     for (int slot = 0; slot < sceneSource; ++slot) {
         // Each feed already emits fixed studio caps. Editing a downstream
@@ -1125,6 +1126,12 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
     const auto canvasName = QByteArray("canvas_mix_") + QByteArray::number(canvasSlot);
     if (auto *canvas = element(pipeline_, canvasName.constData())) {
         observedProgramCanvas_ = canvasName;
+        if (auto *convert = element(canvas, "canvas_convert")) {
+            gboolean qos = FALSE;
+            g_object_get(convert, "qos", &qos, nullptr);
+            qInfo() << "Production canvas conversion QoS enabled" << (qos != FALSE);
+            gst_object_unref(convert);
+        }
         watch(canvas, "mixer", "sink_1", "canvas-layer", sourceMarker);
         watch(canvas, "mixer", "src", "canvas-mix-output", composedMarker);
         watch(canvas, "canvas_end", "src", "canvas", composedMarker);
@@ -1175,6 +1182,7 @@ QVariantMap Studio::programFrameStats() const
             {"mix_qos_dropped", qulonglong(programMixerQosDrops_)},
             {"crop_qos_dropped", qulonglong(programCropQosDrops_)},
             {"canvas_qos_dropped", qulonglong(programCanvasQosDrops_)},
+            {"canvas_convert_qos_dropped", qulonglong(programCanvasConvertQosDrops_)},
             {"tap_rendered", qulonglong(rendered)}, {"tap_dropped", qulonglong(dropped)}};
 }
 
@@ -7711,8 +7719,9 @@ void Studio::tick()
             const auto *source = GST_OBJECT_NAME(messageSource);
             const bool mixer = g_strcmp0(source, "mix") == 0;
             const bool crop = !observedProgramCrop_.isEmpty() && observedProgramCrop_ == source;
+            const bool canvasConvert = g_strcmp0(source, "canvas_convert") == 0;
             bool canvas = false;
-            if (!observedProgramCanvas_.isEmpty() && g_strcmp0(source, "mixer") == 0) {
+            if (!observedProgramCanvas_.isEmpty() && (canvasConvert || g_strcmp0(source, "mixer") == 0)) {
                 if (auto *owner = gst_object_get_parent(messageSource)) {
                     canvas = observedProgramCanvas_ == GST_OBJECT_NAME(owner);
                     gst_object_unref(owner);
@@ -7725,6 +7734,8 @@ void Studio::tick()
                 if (format == GST_FORMAT_BUFFERS && dropped != GST_BUFFER_OFFSET_NONE) {
                     if (mixer)
                         programMixerQosDrops_ = dropped;
+                    else if (canvas && canvasConvert)
+                        programCanvasConvertQosDrops_ = dropped;
                     else if (canvas)
                         programCanvasQosDrops_ = dropped;
                     else {

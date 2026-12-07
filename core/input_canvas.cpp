@@ -329,11 +329,14 @@ void Studio::applyInputCanvas(int slot) {
         const auto outputQueue = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_OUTPUT_QUEUE") == 1
             ? QStringLiteral("! queue name=canvas_output_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ")
             : QString{};
+        const auto conversionQos = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_CONVERT_QOS_OFF") == 1
+            ? QStringLiteral("qos=false ") : QString{};
         // A canvas can be attached to an already running Studio. Start with the
         // first input timestamp so it does not render from the start of the show.
         graph += QStringLiteral("compositor name=mixer background=transparent force-live=true start-time-selection=first ignore-inactive-pads=true "
-                                "! %1 %2! videoconvert ! %3 ! identity name=canvas_end")
-            .arg(alphaCaps, outputQueue, mediaInput(slot) && mediaInput(slot)->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
+                                "! %1 %2! videoconvert name=canvas_convert %3! %4 ! identity name=canvas_end")
+            .arg(alphaCaps, outputQueue, conversionQos,
+                 mediaInput(slot) && mediaInput(slot)->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
         GError *error = nullptr;
         canvas = gst_parse_bin_from_description(graph.toUtf8().constData(), TRUE, &error);
         if (error || !canvas) {
