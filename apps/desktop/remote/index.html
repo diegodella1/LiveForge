@@ -50,6 +50,15 @@
                     <label for="midi-bound">Saved bindings</label>
                     <select id="midi-bound" disabled></select>
                     <button id="midi-remove" type="button" disabled>Remove binding</button>
+                    <label for="midi-controller">Profile and feedback input</label>
+                    <select id="midi-controller" disabled></select>
+                    <div class="actions">
+                        <button id="midi-export" type="button" disabled>Export profile</button>
+                        <button id="midi-import" type="button" disabled>Import profile…</button>
+                        <input id="midi-profile" type="file" accept=".json,application/json" hidden>
+                    </div>
+                    <label for="midi-output">Feedback output</label>
+                    <select id="midi-output" disabled><option value="">Off</option></select>
                     <p id="midi-status" role="status"></p>
                 </div>
             </details>

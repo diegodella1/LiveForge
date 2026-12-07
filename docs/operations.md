@@ -339,6 +339,10 @@ Project format additions include playlist trims (2), scheduling (3), fallback st
 
 The panel selects Preview, cuts/fades, controls blackout, advances clips and holds/resumes scheduling. In browsers supporting Web MIDI, choose **MIDI control → Enable MIDI**, grant device access, select an action and Learn a note/control. Bindings are stored in that browser and can be removed there.
 
+Select **Profile and feedback input** and its **Feedback output** to display tally on a controller that accepts the learned MIDI messages. Source bindings send value 127 for Program, 64 for Preview and 0 when the source is off air. The panel restores the tally when the selected output reconnects. [Web MIDI output](https://developer.mozilla.org/en-US/docs/Web/API/MIDIOutput/send)
+
+Use **Export profile** to save the selected controller's bindings as JSON. On the receiving browser, enable MIDI, select the controller to import onto and choose **Import profile…**. Imported bindings replace matching controls and retain the other bindings. Preview actions use the source IDs of the show, so open the corresponding project to reuse those actions.
+
 Current API: `GET /v1/state` and `POST /v1/action`, with `Authorization: Bearer <token>`. Actions include `preview` with an input `id`, `cut`, `fade`, `nextClip`, and `blackout`/`scheduleHeld` with boolean `enabled` values. These endpoints are the current implementation, separate from the PRD's proposed future API.
 
 `GET /v1/state` exposes video tally as `videoTally`. Match its keys against the `slot` values in `inputs`. Each active entry provides independent `program` and `preview` booleans. An absent entry has both indicators off.

@@ -69,6 +69,7 @@ jobs:
           check video-tally env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --video-tally-test
           check remote-controls env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
             build/liveforge --remote-control-test
+          check midi-panel node tools/verify_midi_panel.js
           for rate in 30 60; do
             check "decklink-output-$rate" env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
               build/liveforge --decklink-output-test --video-rate "$rate"

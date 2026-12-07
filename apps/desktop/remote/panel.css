@@ -17,5 +17,9 @@ form, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; 
 #drawing[aria-disabled="true"] { opacity: .45; cursor: default; }
 .midi { display: grid; grid-template-columns: 1fr 2fr auto; align-items: center; gap: 8px; margin: 12px 0; }
 .midi > button:first-child, #midi-status { grid-column: 1 / -1; }
-@media (max-width: 540px) { .midi { grid-template-columns: minmax(0, 1fr); } }
+#midi-output { grid-column: 2 / -1; }
+@media (max-width: 540px) {
+    .midi { grid-template-columns: minmax(0, 1fr); }
+    #midi-output { grid-column: auto; }
+}
 @media (min-width: 620px) { .sources { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
