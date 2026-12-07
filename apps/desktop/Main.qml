@@ -751,24 +751,14 @@ ApplicationWindow {
                 visible: overlayDesk.showData && overlayKind.currentIndex === 0
                 ActionButton {
                     compact: true
-                    text: overlayDesk.channel.dataFile ? "Replace data file…" : "Link JSON or CSV…"
-                    onClicked: {
-                        overlayDataPicker.slot = overlayDesk.slot
-                        overlayDataPicker.layoutIndex = overlayLayout.currentIndex
-                        overlayDataPicker.open()
-                    }
+                    objectName: "liveforgeLinkLocalTitleData"
+                    text: overlayDesk.channel.dataFile ? "Edit data file…" : "Link JSON or CSV…"
+                    onClicked: overlayDataDialog.openFor(false)
                 }
                 ActionButton {
                     compact: true
                     text: overlayDesk.channel.dataUrl ? "Edit feed…" : "Link feed…"
-                    onClicked: {
-                        overlayFeedDialog.slot = overlayDesk.slot
-                        overlayFeedDialog.layoutIndex = overlayLayout.currentIndex
-                        overlayFeedAddress.text = overlayDesk.channel.dataUrl || ""
-                        overlayFeedFormat.currentIndex = overlayDesk.channel.dataCsv ? 1 : 0
-                        overlayFeedDialog.invalidAddress = false
-                        overlayFeedDialog.open()
-                    }
+                    onClicked: overlayDataDialog.openFor(true)
                 }
                 ActionButton {
                     compact: true
@@ -802,53 +792,123 @@ ApplicationWindow {
     }
 
     Dialog {
-        id: overlayFeedDialog
+        id: overlayDataDialog
+        objectName: "liveforgeOverlayDataLink"
         parent: overlayDesk.contentItem
         anchors.centerIn: parent
         width: Math.min(540, parent.width - 24)
-        title: "Link a title data feed"
+        title: remote ? "Link a title data feed" : "Link a title data file"
         modal: true
         property int slot: -1
         property int layoutIndex: 0
-        property bool invalidAddress: false
+        property bool remote: false
+        property bool invalid: false
+        property url dataFile
+
+        function openFor(fromNetwork: bool) {
+            remote = fromNetwork
+            slot = overlayDesk.slot
+            layoutIndex = overlayLayout.currentIndex
+            invalid = false
+            dataFile = overlayDesk.channel.dataFileUrl
+            overlayFeedAddress.text = overlayDesk.channel.dataUrl
+            overlayFeedFormat.currentIndex = overlayDesk.channel.dataCsv ? 1 : 0
+            overlayHeadlineField.text = overlayDesk.channel.dataHeadlineField
+            overlayDetailField.text = overlayDesk.channel.dataDetailField
+            open()
+        }
 
         contentItem: ColumnLayout {
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !overlayDataDialog.remote
+                Button {
+                    text: "Choose file…"
+                    onClicked: overlayDataPicker.open()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: overlayDataDialog.dataFile.toString()
+                    elide: Text.ElideMiddle
+                }
+            }
             TextField {
                 id: overlayFeedAddress
                 Layout.fillWidth: true
+                visible: overlayDataDialog.remote
                 placeholderText: "https://example.com/title.json"
                 Accessible.name: "Title data feed address"
                 maximumLength: 2048
                 selectByMouse: true
-                onTextEdited: overlayFeedDialog.invalidAddress = false
+                onTextEdited: overlayDataDialog.invalid = false
             }
             ComboBox {
                 id: overlayFeedFormat
+                visible: overlayDataDialog.remote
                 Accessible.name: "Title data format"
                 model: ["JSON", "CSV"]
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                Label { text: "Headline field" }
+                TextField {
+                    id: overlayHeadlineField
+                    objectName: "liveforgeTitleHeadlineField"
+                    Layout.fillWidth: true
+                    maximumLength: 128
+                    Accessible.name: "Headline field"
+                    onTextEdited: overlayDataDialog.invalid = false
+                }
+                Label { text: "Detail field" }
+                TextField {
+                    id: overlayDetailField
+                    objectName: "liveforgeTitleDetailField"
+                    Layout.fillWidth: true
+                    maximumLength: 128
+                    placeholderText: "Leave blank to hide detail"
+                    Accessible.name: "Detail field"
+                    onTextEdited: overlayDataDialog.invalid = false
+                }
             }
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: overlayFeedDialog.invalidAddress
-                    ? "Enter a valid HTTP or HTTPS address without credentials or a fragment."
+                text: "Enter a CSV column or JSON key. Use /game/home to select a nested JSON value."
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                visible: overlayDataDialog.remote || overlayDataDialog.invalid
+                text: overlayDataDialog.invalid
+                    ? (overlayDataDialog.remote ? "Check the HTTP or HTTPS address and field names."
+                                                : "Check that the file contains both selected title fields.")
                     : "The project saves the feed address. Use a URL without credentials."
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 Button {
                     text: "Cancel"
-                    onClicked: overlayFeedDialog.close()
+                    onClicked: overlayDataDialog.close()
                 }
                 Button {
-                    text: "Connect"
-                    enabled: overlayFeedAddress.text.trim().length > 0
+                    objectName: "liveforgeConfirmTitleDataLink"
+                    text: overlayDataDialog.remote ? "Connect" : "Link file"
+                    enabled: overlayHeadlineField.text.trim().length > 0 && (overlayDataDialog.remote
+                        ? overlayFeedAddress.text.trim().length > 0 : overlayDataDialog.dataFile.toString().length > 0)
                     onClicked: {
-                        if (studio.linkOverlayDataFeed(overlayFeedDialog.slot, overlayFeedDialog.layoutIndex,
-                                                       overlayFeedAddress.text, overlayFeedFormat.currentIndex === 1)) {
-                            overlayFeedDialog.close()
+                        let linked = overlayDataDialog.remote
+                            ? studio.linkOverlayDataFeed(overlayDataDialog.slot, overlayDataDialog.layoutIndex,
+                                overlayFeedAddress.text, overlayFeedFormat.currentIndex === 1,
+                                overlayHeadlineField.text, overlayDetailField.text)
+                            : studio.linkOverlayData(overlayDataDialog.slot, overlayDataDialog.layoutIndex,
+                                overlayDataDialog.dataFile, overlayHeadlineField.text, overlayDetailField.text)
+                        if (linked) {
+                            if (overlayDesk.slot === overlayDataDialog.slot)
+                                overlayDesk.loadChannel()
+                            overlayDataDialog.close()
                         } else {
-                            overlayFeedDialog.invalidAddress = true
+                            overlayDataDialog.invalid = true
                         }
                     }
                 }
@@ -4605,13 +4665,11 @@ ApplicationWindow {
     }
     FileDialog {
         id: overlayDataPicker
-        property int slot: -1
-        property int layoutIndex: 0
         title: "Link a title data file"
         nameFilters: ["Title data (*.json *.csv)"]
         onAccepted: {
-            if (studio.linkOverlayData(slot, layoutIndex, selectedFile) && overlayDesk.slot === slot)
-                overlayDesk.loadChannel()
+            overlayDataDialog.dataFile = selectedFile
+            overlayDataDialog.invalid = false
         }
     }
     FileDialog {

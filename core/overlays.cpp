@@ -10,6 +10,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPainter>
+#include <QRegularExpression>
 #include <algorithm>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
@@ -69,7 +70,47 @@ QStringList csvFields(const QString &line)
     return values;
 }
 
-std::optional<std::pair<QString, QString>> titleData(bool csv, const QByteArray &bytes)
+QJsonValue jsonTitleValue(const QJsonObject &document, const QString &field)
+{
+    if (!field.startsWith('/'))
+        return document.value(field);
+    QJsonValue value(document);
+    for (auto token : field.mid(1).split('/')) {
+        token.replace(QStringLiteral("~1"), QStringLiteral("/"));
+        token.replace(QStringLiteral("~0"), QStringLiteral("~"));
+        if (value.isObject()) {
+            value = value.toObject().value(token);
+        } else if (value.isArray()) {
+            bool ok = false;
+            const auto index = token.toInt(&ok);
+            const auto array = value.toArray();
+            if (!ok || index < 0 || index >= array.size() || QString::number(index) != token)
+                return QJsonValue::Undefined;
+            value = array.at(index);
+        } else {
+            return QJsonValue::Undefined;
+        }
+    }
+    return value;
+}
+
+std::optional<QString> jsonTitleText(const QJsonObject &document, const QString &field, bool headline)
+{
+    if (field.isEmpty())
+        return QString{};
+    const auto value = jsonTitleValue(document, field);
+    if (value.isString())
+        return value.toString();
+    const bool legacyField = headline ? field == "headline" : field == "detail";
+    if (legacyField && !headline && value.isUndefined())
+        return QString{};
+    if (!legacyField && (value.isDouble() || value.isBool()))
+        return value.toVariant().toString();
+    return {};
+}
+
+std::optional<std::pair<QString, QString>> titleData(bool csv, const QByteArray &bytes,
+                                                      const QString &headlineField, const QString &detailField)
 {
     if (bytes.isEmpty())
         return {};
@@ -84,20 +125,24 @@ std::optional<std::pair<QString, QString>> titleData(bool csv, const QByteArray 
             if (row.endsWith('\r'))
                 row.chop(1);
         }
-        if (rows.size() != 2 || csvFields(rows[0]) != QStringList{"headline", "detail"})
+        if (rows.size() != 2)
             return {};
+        const auto columns = csvFields(rows[0]);
         const auto record = csvFields(rows[1]);
-        if (record.size() != 2)
+        if (columns.size() != record.size() || columns.count(headlineField) != 1
+            || (!detailField.isEmpty() && columns.count(detailField) != 1))
             return {};
-        headline = record[0];
-        detail = record[1];
+        headline = record[columns.indexOf(headlineField)];
+        if (!detailField.isEmpty())
+            detail = record[columns.indexOf(detailField)];
     } else {
         const auto record = QJsonDocument::fromJson(bytes).object();
-        if (!record.value("headline").isString() || (!record.value("detail").isUndefined()
-            && !record.value("detail").isString()))
+        const auto first = jsonTitleText(record, headlineField, true);
+        const auto second = jsonTitleText(record, detailField, false);
+        if (!first || !second)
             return {};
-        headline = record.value("headline").toString();
-        detail = record.value("detail").toString();
+        headline = *first;
+        detail = *second;
     }
     headline = headline.simplified();
     detail = detail.simplified();
@@ -216,7 +261,9 @@ QVariantList Studio::overlayChannels() const
             {"previewing", overlayPreviewSlot_ == slot},
             {"name", cue.source >= 0 ? inputName(cue.source) : cue.headline},
             {"dataFile", channel.data.path}, {"dataStatus", channel.data.status}, {"followData", channel.data.followOnAir},
+            {"dataFileUrl", channel.data.path.isEmpty() ? QUrl{} : QUrl::fromLocalFile(channel.data.path)},
             {"dataUrl", channel.data.url.toString(QUrl::FullyEncoded)}, {"dataCsv", channel.data.csv},
+            {"dataHeadlineField", channel.data.headlineField}, {"dataDetailField", channel.data.detailField},
             {"dataFetching", channel.data.fetching},
             {"liveName", !channel.live ? QString{} : channel.live->cue.source >= 0
                 ? inputName(channel.live->cue.source) : channel.live->cue.headline},
@@ -388,22 +435,35 @@ bool Studio::prepareOverlayInput(int slot, int source, int layout)
     return true;
 }
 
-bool Studio::linkOverlayData(int slot, int layout, const QUrl &file)
+bool Studio::validOverlayDataFields(const QString &headline, const QString &detail, bool csv)
+{
+    static const QRegularExpression badPointerEscape(QStringLiteral("~(?![01])"));
+    const auto valid = [&](const QString &field) {
+        return field.size() <= 128 && (!field.contains(QChar::Null))
+            && (csv || !field.startsWith('/') || !badPointerEscape.match(field).hasMatch());
+    };
+    return !headline.trimmed().isEmpty() && valid(headline) && valid(detail);
+}
+
+bool Studio::linkOverlayData(int slot, int layout, const QUrl &file, const QString &headlineField, const QString &detailField)
 {
     const auto path = file.toLocalFile();
+    const bool csv = path.endsWith(".csv", Qt::CaseInsensitive);
     if (!overlaySlot(slot) || layout < 0 || layout > 2 || path.isEmpty()
-        || (!path.endsWith(".csv", Qt::CaseInsensitive) && !path.endsWith(".json", Qt::CaseInsensitive)))
+        || (!csv && !path.endsWith(".json", Qt::CaseInsensitive))
+        || !validOverlayDataFields(headlineField, detailField, csv))
         return false;
     const auto bytes = readDataFile(path);
-    const bool csv = path.endsWith(".csv", Qt::CaseInsensitive);
-    const auto data = titleData(csv, bytes);
+    const auto data = titleData(csv, bytes, headlineField, detailField);
     if (!data) {
-        report(tr("Choose a readable JSON or CSV file with valid headline and detail fields."));
+        report(tr("Choose a readable JSON or CSV file that contains the selected title fields."));
         return false;
     }
     clearOverlayData(slot);
     auto &channel = overlays_[slot];
     channel.data.path = path;
+    channel.data.headlineField = headlineField;
+    channel.data.detailField = detailField;
     channel.data.status = tr("Data ready");
     channel.data.snapshot = bytes;
     channel.data.csv = csv;
@@ -423,16 +483,19 @@ QUrl Studio::overlayDataAddress(const QString &address)
     return url;
 }
 
-bool Studio::linkOverlayDataFeed(int slot, int layout, const QString &address, bool csv)
+bool Studio::linkOverlayDataFeed(int slot, int layout, const QString &address, bool csv,
+                                 const QString &headlineField, const QString &detailField)
 {
     const auto url = overlayDataAddress(address);
-    if (!overlaySlot(slot) || layout < 0 || layout > 2 || url.isEmpty())
+    if (!overlaySlot(slot) || layout < 0 || layout > 2 || url.isEmpty() || !validOverlayDataFields(headlineField, detailField, csv))
         return false;
     clearOverlayData(slot);
     auto &channel = overlays_[slot];
     channel.cue.source = -1;
     channel.cue.layout = layout;
     channel.data.url = url;
+    channel.data.headlineField = headlineField;
+    channel.data.detailField = detailField;
     channel.data.csv = csv;
     startOverlayDataFeed(slot);
     return true;
@@ -518,7 +581,7 @@ void Studio::updateOverlayData(int slot, const QByteArray &bytes)
     if (data.snapshot && bytes == *data.snapshot)
         return;
     data.snapshot = bytes;
-    const auto title = titleData(data.csv, bytes);
+    const auto title = titleData(data.csv, bytes, data.headlineField, data.detailField);
     const auto status = title ? tr("Data ready") : tr("Data unavailable or invalid");
     if (!title || (channel.cue.headline == title->first && channel.cue.detail == title->second)) {
         if (data.status != status) {

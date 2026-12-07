@@ -797,6 +797,39 @@ static bool probeRundownRehearsalUi(Studio &studio, QObject &root, const QUrl &p
     return true;
 }
 
+static bool probeTitleDataDialog(Studio &studio, QObject &root)
+{
+    const QTemporaryDir directory;
+    const auto path = directory.filePath("score.json");
+    const auto data = QByteArrayLiteral(R"({"game":{"name":"North","score":7}})");
+    QFile file(path);
+    if (!directory.isValid() || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size())
+        return false;
+    file.close();
+    studio.unlinkOverlayData(0);
+    auto *desk = root.findChild<QObject *>(QStringLiteral("liveforgeOverlayDesk"));
+    auto *openLink = root.findChild<QObject *>(QStringLiteral("liveforgeLinkLocalTitleData"));
+    auto *dialog = root.findChild<QObject *>(QStringLiteral("liveforgeOverlayDataLink"));
+    auto *headline = root.findChild<QObject *>(QStringLiteral("liveforgeTitleHeadlineField"));
+    auto *detail = root.findChild<QObject *>(QStringLiteral("liveforgeTitleDetailField"));
+    auto *confirm = root.findChild<QObject *>(QStringLiteral("liveforgeConfirmTitleDataLink"));
+    if (!desk || !openLink || !dialog || !headline || !detail || !confirm
+        || !QMetaObject::invokeMethod(desk, "open") || !desk->setProperty("showData", true)
+        || !QMetaObject::invokeMethod(openLink, "clicked") || !dialog->property("visible").toBool()
+        || !dialog->setProperty("dataFile", QUrl::fromLocalFile(path))
+        || !headline->setProperty("text", QStringLiteral("/game/name"))
+        || !detail->setProperty("text", QStringLiteral("/game/score"))
+        || !confirm->property("enabled").toBool() || !QMetaObject::invokeMethod(confirm, "clicked"))
+        return false;
+    const auto title = studio.overlayChannels().first().toMap();
+    if (!waitFor([&] { return !dialog->property("visible").toBool(); }, 1500)
+        || title.value("headline") != "North" || title.value("detail") != "7")
+        return false;
+    studio.unlinkOverlayData(0);
+    qInfo("PASS title data dialog links the selected fields to the displayed title");
+    return true;
+}
+
 static bool prepareRundownProbe(Studio &studio, const QUrl &project, const QStringList &files)
 {
     if (files.size() != 2 || !probeRundownClock())
@@ -1926,8 +1959,8 @@ int main(int argc, char **argv)
         qWarning().noquote() << studio.notice();
     if (parser.isSet(remoteControlTest))
         return started && verifyRemoteControls(studio) ? 0 : 1;
-    if (parser.isSet(titleDataFeedTest))
-        return started && verifyTitleDataFeed(studio) ? 0 : 1;
+    if (parser.isSet(titleDataFeedTest) && (!started || !verifyTitleDataFeed(studio)))
+        return 1;
     if (parser.isSet(deckLinkTest))
         return started && verifyDeckLinkOutput(studio) ? 0 : 1;
     if (parser.isSet(virtualCameraProbe)) {
@@ -3737,6 +3770,8 @@ int main(int argc, char **argv)
     if (engine.rootObjects().isEmpty())
         return 1;
     if (splash) { splash->close(); splash.reset(); }
+    if (parser.isSet(titleDataFeedTest))
+        return probeTitleDataDialog(studio, *engine.rootObjects().constFirst()) ? 0 : 1;
     if (rundownRehearsalUi) {
         if (parser.value(playlistProject).isEmpty())
             return 2;

@@ -253,6 +253,48 @@ bool verifyTitleDataFeed(Studio &studio)
         || channel().value("headline") != "Updated")
         return false;
     qInfo("PASS HTTP title feed literal JSON and CSV, live update, last valid data, response limit, timeout, redirect, reconnect, paused project restore and portable export");
+
+    const auto home = QStringLiteral("/game/teams/0/name~1short~0live");
+    const auto score = QStringLiteral("/game/teams/0/score");
+    body = R"({"game":{"teams":[{"name/short~live":"North","score":3}]}})";
+    if (!studio.linkOverlayDataFeed(0, 0, address, false, home, score) || !waitForTitle("North")
+        || channel().value("detail") != "3" || studio.linkOverlayDataFeed(0, 0, address, false, "/game/~2", {}))
+        return false;
+    body = R"({"game":{"teams":[{"score":4}]}})";
+    if (!wait([&] { return channel().value("dataStatus") == "Data unavailable or invalid"; }, 4500)
+        || channel().value("headline") != "North" || channel().value("detail") != "3")
+        return false;
+    studio.saveProject(file);
+    studio.openProject(file);
+    if (channel().value("dataHeadlineField") != home || channel().value("dataDetailField") != score
+        || channel().value("dataFetching").toBool() || channel().value("headline") != "North")
+        return false;
+    body = R"({"game":{"teams":[{"name/short~live":"<b>South</b>","score":5}]}})";
+    studio.startOverlayDataFeed(0);
+    if (!waitForTitle("<b>South</b>") || channel().value("detail") != "5")
+        return false;
+
+    const auto csvPath = directory.filePath("score.csv");
+    const auto csvUrl = QUrl::fromLocalFile(csvPath);
+    const auto writeCsv = [&](const QByteArray &contents) {
+        QFile csv(csvPath);
+        return csv.open(QIODevice::WriteOnly) && csv.write(contents) == contents.size();
+    };
+    if (!writeCsv("score,venue,team\n5,Studio,\"South, United\"\n")
+        || !studio.linkOverlayData(0, 0, csvUrl, "team", "score")
+        || channel().value("headline") != "South, United" || channel().value("detail") != "5")
+        return false;
+    studio.saveProject(file);
+    studio.openProject(file);
+    if (channel().value("dataHeadlineField") != "team" || channel().value("dataDetailField") != "score"
+        || !writeCsv("score,team,team\n6,North,East\n")
+        || !wait([&] { return channel().value("dataStatus") == "Data unavailable or invalid"; }, 2500)
+        || channel().value("headline") != "South, United" || channel().value("detail") != "5")
+        return false;
+    if (!writeCsv("team,score\nEast,6\n") || !waitForTitle("East") || channel().value("detail") != "6"
+        || !studio.linkOverlayData(0, 0, csvUrl, "team", {}) || !channel().value("detail").toString().isEmpty())
+        return false;
+    qInfo("PASS title field mapping for nested JSON, escaped keys, numbers, quoted CSV, last valid titles and project restore");
     return true;
 }
 

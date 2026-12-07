@@ -379,8 +379,12 @@ public:
     bool queuePublicComment(const QJsonObject &comment);
     Q_INVOKABLE bool approvePublicComment(const QString &key, int overlay);
     Q_INVOKABLE void removePublicComment(const QString &key);
-    Q_INVOKABLE bool linkOverlayData(int slot, int layout, const QUrl &file);
-    Q_INVOKABLE bool linkOverlayDataFeed(int slot, int layout, const QString &address, bool csv);
+    Q_INVOKABLE bool linkOverlayData(int slot, int layout, const QUrl &file,
+                                     const QString &headlineField = QStringLiteral("headline"),
+                                     const QString &detailField = QStringLiteral("detail"));
+    Q_INVOKABLE bool linkOverlayDataFeed(int slot, int layout, const QString &address, bool csv,
+                                         const QString &headlineField = QStringLiteral("headline"),
+                                         const QString &detailField = QStringLiteral("detail"));
     Q_INVOKABLE void startOverlayDataFeed(int slot);
     Q_INVOKABLE void unlinkOverlayData(int slot);
     Q_INVOKABLE void followOverlayDataOnAir(int slot, bool follow);
@@ -676,6 +680,8 @@ private:
         std::unique_ptr<OverlayFeed> pending;
         struct Data {
             QString path;
+            QString headlineField = QStringLiteral("headline");
+            QString detailField = QStringLiteral("detail");
             QString status;
             std::optional<QByteArray> snapshot;
             bool followOnAir = false;
@@ -708,6 +714,7 @@ private:
     void requestOverlayData(int slot);
     void updateOverlayData(int slot, const QByteArray &bytes);
     static QUrl overlayDataAddress(const QString &address);
+    static bool validOverlayDataFields(const QString &headline, const QString &detail, bool csv);
     QNetworkAccessManager *overlayDataNetwork_ = nullptr;
     QElapsedTimer overlayDataPoll_;
     void resetOverlayChannels(const OverlayCues &cues);

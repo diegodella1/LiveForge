@@ -5139,6 +5139,10 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         }
         if (!binding.isEmpty()) {
             binding.insert("followOnAir", data.followOnAir);
+            if (data.headlineField != "headline")
+                binding.insert("headlineField", data.headlineField);
+            if (data.detailField != "detail")
+                binding.insert("detailField", data.detailField);
             overlayData.insert(QString::number(slot), binding);
         }
     }
@@ -5931,7 +5935,18 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
                     data.status = tr("Feed paused. Start it to fetch new titles.");
             }
         }
-        data.followOnAir = data.linked() && link.value("followOnAir").toBool();
+        if (data.linked()) {
+            const auto headline = link.value("headlineField");
+            const auto detail = link.value("detailField");
+            if ((!headline.isUndefined() && !headline.isString()) || (!detail.isUndefined() && !detail.isString())
+                || !validOverlayDataFields(headline.toString(data.headlineField), detail.toString(data.detailField), data.csv)) {
+                data = {};
+                continue;
+            }
+            data.headlineField = headline.toString(data.headlineField);
+            data.detailField = detail.toString(data.detailField);
+            data.followOnAir = link.value("followOnAir").toBool();
+        }
     }
     setTelestratorLive(false);
     clearTelestrator();
