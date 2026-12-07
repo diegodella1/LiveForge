@@ -4,7 +4,7 @@ Updated for the 0.36.0 development source. The final product is an installable r
 
 ## Current checkpoint
 
-The latest verified 0.36.0 installers are from `4455d83`. Both platform suites and packaging checks passed, and the local packages and inventories match the manifest checksums. Ubuntu CI met the short Production cadence and A/V targets with eight sources and five simultaneous outputs using compact source transports. Production acceptance with the default configuration remains open. Channel evidence comes from the analyzed 8 h 40 min rehearsal. Acceptance on the reference desktops, physical devices and authorized guest accounts remains open, and the product owner deferred the LiveForge license decision. [Development checkpoint](docs/progress.md) [M6 evidence](docs/plan-continuidad-m6.md)
+The verified M6.2 prerelease contains the Windows x64 and Ubuntu 24.04 x64 installers from `d93ef91`. Both platform suites and installer checks passed, and the published packages and inventories match the release manifest. Ubuntu CI met the short Production targets with eight sources and five simultaneous outputs using experimental compact transports. The default run at `1536566` reached 56.57–56.60 fps with a maximum measured A/V offset of 27.92 ms. The default cadence target remains 59.5 fps. Channel evidence comes from the analyzed 8 h 40 min rehearsal. Acceptance on the reference desktops, physical devices and authorized guest accounts remains open, and the product owner deferred the LiveForge license decision. [M6.2 prerelease](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.2) [Development checkpoint](docs/progress.md) [M6 evidence](docs/plan-continuidad-m6.md)
 
 | Area | Available for testing | Remaining work |
 | --- | --- | --- |

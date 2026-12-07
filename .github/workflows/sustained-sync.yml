@@ -35,6 +35,10 @@ on:
         description: Disable frame dropping in the Program crop during the Production trace
         type: boolean
         default: false
+      program_planar_alpha:
+        description: Measure the default Production workload with an A420 Program compositor
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: [.github/workflows/sustained-sync.yml, CMakeLists.txt]
@@ -181,6 +185,7 @@ jobs:
         env:
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
           LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
+          LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '0' }}
           LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
           LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
         run: |
