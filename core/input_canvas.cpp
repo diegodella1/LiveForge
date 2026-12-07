@@ -35,6 +35,17 @@ bool boundedOption(const QVariantMap &layer, const char *key, double minimum, do
 GstElement *find(GstElement *owner, const QByteArray &key) {
     return owner ? gst_bin_get_by_name(GST_BIN(owner), key.constData()) : nullptr;
 }
+
+QSize canvasScaleSize(QSize source, double scale)
+{
+    const int width = int(std::ceil(1920 * scale));
+    const int height = int(std::ceil(1080 * scale));
+    // Choose a size tier above the displayed rectangle so small edits do not renegotiate.
+    while (source.width() / 2 >= width && source.height() / 2 >= height)
+        source = QSize((source.width() / 2 + 1) & ~1, (source.height() / 2 + 1) & ~1);
+    return source;
+}
+
 void unlinkRequested(GstElement *bin, const char *padName) {
     auto *pad = gst_element_get_static_pad(bin, padName);
     if (!pad) return;
@@ -267,10 +278,15 @@ void Studio::applyInputCanvas(int slot) {
     if (!owner) return;
     const auto layers = inputCanvases_.value(QString::number(slot)).toList();
     if (layers.isEmpty()) return;
+    const bool prescale = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_PRESCALE") == 1;
+    const auto camera = inputCameraMoves_.value(slot);
+    const double maxCameraZoom = std::max({100.0, camera.pose.zoom, camera.to.zoom,
+        layers.first().toMap().value("cameraZoom", 100).toDouble()});
     QString structure;
     QList<CanvasFeed> feeds;
     QList<QSize> feedSizes;
     QList<CanvasFinish> finishes;
+    QList<bool> scaleLayers;
     for (const auto &entry : layers) {
         const auto layer = entry.toMap();
         const int source = layer.value("source").toInt();
@@ -288,9 +304,11 @@ void Studio::applyInputCanvas(int slot) {
         feedSizes.append(feed == CanvasFeed::Browser ? BrowserRenderer::frameSize
             : feed == CanvasFeed::File ? compactFileCanvasSize : QSize(1920, 1080));
         finishes.append(finish);
+        // Crop and finishing effects use the original pixel grid.
+        scaleLayers.append(prescale && overlay && !crop && !finish.enabled());
         structure += QString::number(source) + (feed == CanvasFeed::Browser ? mediaInput(source)->nativeBrowserCanvasChannel()
             : feed == CanvasFeed::File ? mediaInput(source)->compactFileCanvasChannel() : QString{})
-            + (finishes.back().shadowOpacity > 0 ? "s," : ",");
+            + (finish.shadowOpacity > 0 ? "s" : "") + (scaleLayers.back() ? "p," : ",");
     }
     auto *canvas = find(owner, name("canvas_mix_", slot));
     if (canvas && canvasStructures_.value(slot) != structure) { gst_object_unref(canvas); disconnectInputCanvas(slot); canvas = nullptr; }
@@ -321,9 +339,13 @@ void Studio::applyInputCanvas(int slot) {
                 : LiveForgeMedia::videoCaps(videoRate_, size.width(), size.height());
             const auto queue = QStringLiteral(" ! queue name=cv%1_l%2 max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream")
                 .arg(slot).arg(i);
+            const auto scaleStage = scaleLayers[i]
+                ? QStringLiteral(" ! videoscale add-borders=false qos=false ! capsfilter name=prescale_%1 caps-change-mode=delayed").arg(i)
+                : QString{};
             graph += QStringLiteral("intervideosrc channel=%1 timeout=1000000000 ! %2%3 ! videoconvert ! %4 "
                                     "! videocrop name=crop_%5%6%7 ! mixer.sink_%5 ")
-                .arg(feed, inputCaps, queueBeforeConversion ? queue : QString{}, layerCaps)
+                .arg(feed, inputCaps, (queueBeforeConversion ? queue : QString{}) + scaleStage,
+                     scaleLayers[i] ? QStringLiteral("video/x-raw,format=BGRA") : layerCaps)
                 .arg(i).arg(shadowBox(i), queueBeforeConversion ? QString{} : queue);
         }
         const auto outputQueue = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_OUTPUT_QUEUE") == 1
@@ -352,19 +374,33 @@ void Studio::applyInputCanvas(int slot) {
             g_object_set(mixer, "max-threads", guint(workers), nullptr);
     }
     QList<CanvasLayerGeometry> geometry;
-    const auto pose = inputCameraMoves_.value(slot).pose;
+    const auto pose = camera.pose;
     for (int i = 0; i < layers.size(); ++i) {
         const auto v = layers[i].toMap();
         const double scale = v.value("scale", 100).toDouble() / 100;
         const int l = std::lround(v.value("left").toDouble() * 19.2), r = std::lround(v.value("right").toDouble() * 19.2);
         const int t = std::lround(v.value("top").toDouble() * 10.8), b = std::lround(v.value("bottom").toDouble() * 10.8);
+        const auto &finish = finishes[i];
+        if (scaleLayers[i]) {
+            const double parallax = 0.5 + v.value("depth").toDouble() / 100;
+            const auto size = canvasScaleSize(feedSizes[i], scale * (1 + (maxCameraZoom / 100 - 1) * parallax));
+            auto *filter = find(canvas, name("prescale_", i));
+            GstCaps *before = nullptr;
+            g_object_get(filter, "caps", &before, nullptr);
+            auto *after = gst_caps_new_simple("video/x-raw", "width", G_TYPE_INT, size.width(),
+                "height", G_TYPE_INT, size.height(), "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, nullptr);
+            if (!before || !gst_caps_is_equal(before, after))
+                g_object_set(filter, "caps", after, nullptr);
+            gst_clear_caps(&before);
+            gst_caps_unref(after);
+            gst_object_unref(filter);
+        }
         const double cropX = feedSizes[i].width() / 1920.0;
         const double cropY = feedSizes[i].height() / 1080.0;
         const int left = int(std::lround(l * cropX)), right = int(std::lround(r * cropX));
         const int top = int(std::lround(t * cropY)), bottom = int(std::lround(b * cropY));
         auto *crop = find(canvas, name("crop_", i));
         g_object_set(crop, "left", left, "right", right, "top", top, "bottom", bottom, nullptr);
-        const auto &finish = finishes[i];
         QMargins margins;
         if (finish.shadowOpacity > 0) {
             const int sourceWidth = feedSizes[i].width();

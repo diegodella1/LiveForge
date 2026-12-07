@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, base, outputs, rtmp-reconnect, production, production-crop, production-canvas-output, production-canvas-convert, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, base, outputs, rtmp-reconnect, production, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -58,8 +58,13 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y \
+          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+            sudo sed -Ei 's@https?://(azure|([a-z0-9-]+\.)?ec2)\.archive\.ubuntu\.com/ubuntu@https://archive.ubuntu.com/ubuntu@g' \
+              /etc/apt/sources.list.d/ubuntu.sources
+          fi
+          apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install -y \
             ninja-build qt6-base-dev qt6-declarative-dev ffmpeg \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libebur128-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
@@ -175,7 +180,7 @@ jobs:
             build/production-profile/production-preview.png
             build/production-profile/production-canvas.png
       - name: Compare compositor, canvas, Program crop or AAC settings on the same runner
-        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert"]'), inputs.workload) }}
+        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale"]'), inputs.workload) }}
         env:
           WORKLOAD: ${{ inputs.workload }}
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
@@ -203,11 +208,12 @@ jobs:
             toggle=LIVEFORGE_TEST_CANVAS_EARLY_QUEUE
             values=(0 1 0)
             extra+=(--measure-av)
-          elif [[ "$WORKLOAD" == production-crop || "$WORKLOAD" == production-canvas-output || "$WORKLOAD" == production-canvas-convert ]]; then
+          elif [[ "$WORKLOAD" == production-crop || "$WORKLOAD" == production-canvas-output || "$WORKLOAD" == production-canvas-convert || "$WORKLOAD" == production-canvas-prescale ]]; then
             case "$WORKLOAD" in
               production-crop) toggle=LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF ;;
               production-canvas-output) toggle=LIVEFORGE_TEST_CANVAS_OUTPUT_QUEUE ;;
               production-canvas-convert) toggle=LIVEFORGE_TEST_CANVAS_CONVERT_QOS_OFF ;;
+              production-canvas-prescale) toggle=LIVEFORGE_TEST_CANVAS_PRESCALE ;;
             esac
             values=(0 1)
             seconds=30
@@ -225,7 +231,7 @@ jobs:
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert"]'), inputs.workload) }}
+        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale"]'), inputs.workload) }}
         with:
           name: ${{ inputs.workload == 'production-threads' && 'production-canvas-workers' || inputs.workload }}
           path: |
