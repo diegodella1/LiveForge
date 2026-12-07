@@ -1143,6 +1143,8 @@ private:
     quint64 programMixerQosDrops_ = 0;
     QByteArray observedProgramCrop_;
     quint64 programCropQosDrops_ = 0;
+    QByteArray observedProgramCanvas_;
+    quint64 programCanvasQosDrops_ = 0;
     qreal peak_ = 0;
     QString notice_;
     static constexpr qint64 projectSizeLimit = 4 * 1024 * 1024;
