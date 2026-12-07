@@ -274,8 +274,10 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
                             white_frames(["-copyts", "-i", str(segment)]))
         iso_flashes = flash_times(iso_frames)
         iso_offsets, _, iso_missing = match_events(iso_flashes, beeps, 0.5, expected_delay)
+        video_path_offsets, _, _ = match_events(iso_flashes, flashes, 0.5)
         result["iso_flashes_on_program_clock_seconds"] = iso_flashes
         result["program_audio_minus_iso_video_ms"] = iso_offsets
+        result["program_video_minus_iso_video_ms"] = video_path_offsets
         result["audio_pulses_missing_from_iso_seconds"] = iso_missing
         result["audio_pulses_visible_only_in_iso_seconds"] = [
             beep for beep in unmatched_beeps if any(abs(beep - flash - expected_delay) <= 0.5 for flash in iso_flashes)
