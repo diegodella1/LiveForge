@@ -2055,12 +2055,7 @@ int main(int argc, char **argv)
         };
         const int base = plate("background.png", Qt::red);
         const int foreground = plate("foreground.png", Qt::blue);
-        if (!check(base >= 0 && foreground >= 0
-            && studio.setInputCanvasLayers(base, {
-                QVariantMap{{"source",base},{"x",10},{"y",10},{"scale",50},{"left",20},
-                    {"cameraPanX",10},{"cameraZoom",105},{"cameraDurationMs",1600}},
-                QVariantMap{{"source",foreground},{"x",60},{"y",60},{"scale",25},{"depth",100}}
-            }), "layout")) return 40;
+        if (!check(base >= 0 && foreground >= 0, "inputs")) return 40;
         studio.watchInput(base);
         QImage frame;
         const auto sample = [&](int x, int y, Qt::GlobalColor color) {
@@ -2081,7 +2076,17 @@ int main(int argc, char **argv)
             && sample(940,800,Qt::black); }); };
         const auto target = [&] { return expect([&] { return sample(240,300,Qt::black) && sample(320,300,Qt::red)
             && sample(940,800,Qt::blue) && sample(1380,800,Qt::blue) && sample(1500,800,Qt::black); }); };
-        if (!check(waitFor(home, 6000), "home composition")) return 40;
+        if (!check(waitFor([&] { return expect([&] { return sample(500,300,Qt::red); }); }, 6000)
+            && studio.editInputLayer(base, 0, {{"x",10},{"y",10},{"scale",50},{"left",20},
+                {"cameraPanX",10},{"cameraZoom",105},{"cameraDurationMs",1600}})
+            && waitFor([&] { return expect([&] { return sample(500,300,Qt::red) && sample(200,300,Qt::black); }); }, 6000)
+            && studio.editInputLayer(base, -1, {{"source",foreground},{"x",60},{"y",60},{"scale",25},{"depth",100}}),
+            "layout")) return 40;
+        if (!check(waitFor(home, 6000), "home composition")) {
+            if (!frame.isNull())
+                frame.save(dir.filePath("camera-home-failure.png"));
+            return 40;
+        }
         const auto project = QUrl::fromLocalFile(dir.filePath("camera.lfproject"));
         const auto settings = studio.inputCanvases();
         studio.saveProject(project);
