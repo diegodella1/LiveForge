@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, audio-delay, base, outputs, production, production-threads, channel, network, omt]
+        options: [sync, audio-delay, base, outputs, production, production-threads, production-browser-canvas, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -73,7 +73,7 @@ jobs:
             --program-audio-delay 120 --video-rate "$VIDEO_RATE" 2>&1 | tee build/audio-delay-delayed.log || failed=1
           exit "$failed"
       - name: Select the sandboxed browser for HTML workloads
-        if: ${{ inputs.workload == 'base' || inputs.workload == 'production' || inputs.workload == 'production-threads' }}
+        if: ${{ inputs.workload == 'base' || startsWith(inputs.workload, 'production') }}
         run: |
           # Ubuntu's AppArmor profile covers Chrome's installed path.
           browser=$(command -v google-chrome-stable)
@@ -81,7 +81,7 @@ jobs:
           ln -s "$(readlink -f "$browser")" "$browser_path/chromium"
           echo "$browser_path" >> "$GITHUB_PATH"
       - name: Check browser startup for HTML workloads
-        if: ${{ inputs.workload == 'base' || inputs.workload == 'production' || inputs.workload == 'production-threads' }}
+        if: ${{ inputs.workload == 'base' || startsWith(inputs.workload, 'production') }}
         run: |
           browser=$(command -v chromium)
           profile=$(mktemp -d)
@@ -161,6 +161,32 @@ jobs:
             build/base-browser.log
             build/production-threads/**/*.json
             build/production-threads/**/*.log
+      - name: Compare browser source sizes in the Production canvas
+        if: ${{ inputs.workload == 'production-browser-canvas' }}
+        run: |
+          set -o pipefail
+          lscpu > build/production-cpu.txt
+          mkdir -p build/production-browser-canvas
+          failed=0
+          for native in 0 1 1 0; do
+            attempt="native-$native"
+            if [[ -e "build/production-browser-canvas/$attempt.log" ]]; then
+              attempt="$attempt-repeat"
+            fi
+            LIVEFORGE_CANVAS_BLEND_THREADS=2 LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS="$native" \
+              python3 -u tools/verify_base_profile.py build/liveforge "build/production-browser-canvas/$attempt" \
+              --production --seconds 60 2>&1 | tee "build/production-browser-canvas/$attempt.log" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'production-browser-canvas' }}
+        with:
+          name: production-browser-canvas
+          path: |
+            build/production-cpu.txt
+            build/base-browser.log
+            build/production-browser-canvas/**/*.json
+            build/production-browser-canvas/**/*.log
       - name: Run scheduled Channel playout through restart and reconnect
         if: ${{ inputs.workload == 'channel' }}
         env:

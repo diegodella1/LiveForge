@@ -181,10 +181,24 @@ void Studio::disconnectInputCanvas(int slot) {
     canvasStructures_.remove(slot);
 }
 
+bool Studio::useNativeBrowserCanvas(int slot) const
+{
+    if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS") != 1)
+        return false;
+    const auto *input = mediaInput(slot);
+    const auto key = QString::number(slot);
+    return input && input->web && input->decoder && !input->videoDelayMs
+        && !inputCanvases_.contains(key) && !inputFraming_.contains(key);
+}
+
 void Studio::refreshInputCanvases() {
     if (!pipeline_) return;
     for (auto it = inputCanvases_.cbegin(); it != inputCanvases_.cend(); ++it) {
-        for (const auto &entry : it.value().toList().mid(1)) ensureInputTap(entry.toMap().value("source").toInt());
+        for (const auto &entry : it.value().toList().mid(1)) {
+            const int source = entry.toMap().value("source").toInt();
+            if (!useNativeBrowserCanvas(source))
+                ensureInputTap(source);
+        }
         applyInputCanvas(it.key().toInt());
     }
     if (inputViewerSlot_ >= 0) ensureInputTap(inputViewerSlot_);
@@ -196,20 +210,32 @@ void Studio::applyInputCanvas(int slot) {
     const auto layers = inputCanvases_.value(QString::number(slot)).toList();
     if (layers.isEmpty()) return;
     QString structure;
-    for (const auto &entry : layers) structure += QString::number(entry.toMap().value("source").toInt()) + ',';
+    QList<bool> nativeLayers;
+    for (const auto &entry : layers) {
+        const int source = entry.toMap().value("source").toInt();
+        const bool native = !nativeLayers.isEmpty() && useNativeBrowserCanvas(source);
+        nativeLayers.append(native);
+        structure += QString::number(source) + (native ? mediaInput(source)->nativeBrowserCanvasChannel() : QString{}) + ',';
+    }
     auto *canvas = find(owner, name("canvas_mix_", slot));
     if (canvas && canvasStructures_.value(slot) != structure) { gst_object_unref(canvas); disconnectInputCanvas(slot); canvas = nullptr; }
     const bool newCanvas = !canvas;
     if (newCanvas) {
+        const auto nativeCount = std::count(nativeLayers.cbegin(), nativeLayers.cend(), true);
+        if (nativeCount)
+            qInfo() << "Canvas browser layers at capture resolution:" << nativeCount;
         QString graph = "queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0 ! mixer.sink_0 ";
         const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
         for (int i = 1; i < layers.size(); ++i) {
             const int source = layers[i].toMap().value("source").toInt();
             const auto *input = mediaInput(source);
-            const auto inputCaps = input && input->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_);
-            graph += QStringLiteral("intervideosrc channel=lf-canvas-%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2 "
+            const auto feed = nativeLayers[i] ? input->nativeBrowserCanvasChannel() : QStringLiteral("lf-canvas-%1").arg(source);
+            const auto inputCaps = nativeLayers[i]
+                ? LiveForgeMedia::alphaVideoCaps(videoRate_, BrowserRenderer::frameSize.width(), BrowserRenderer::frameSize.height())
+                : input && input->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_);
+            graph += QStringLiteral("intervideosrc channel=%1 timeout=1000000000 ! %3 ! videoconvert ! %4 ! videocrop name=crop_%2 "
                                     "! queue name=cv%5_l%2 max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mixer.sink_%2 ")
-                .arg(source).arg(i).arg(inputCaps, alphaCaps).arg(slot);
+                .arg(feed).arg(i).arg(inputCaps, nativeLayers[i] ? inputCaps : alphaCaps).arg(slot);
         }
         graph += QStringLiteral("compositor name=mixer background=transparent force-live=true ignore-inactive-pads=true ! %1 ! videoconvert ! %2 ! identity name=canvas_end")
             .arg(alphaCaps, mediaInput(slot) && mediaInput(slot)->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
@@ -232,8 +258,12 @@ void Studio::applyInputCanvas(int slot) {
         const double scale = v.value("scale", 100).toDouble() / 100;
         const int l = std::lround(v.value("left").toDouble() * 19.2), r = std::lround(v.value("right").toDouble() * 19.2);
         const int t = std::lround(v.value("top").toDouble() * 10.8), b = std::lround(v.value("bottom").toDouble() * 10.8);
+        const double cropX = nativeLayers[i] ? BrowserRenderer::frameSize.width() / 1920.0 : 1.0;
+        const double cropY = nativeLayers[i] ? BrowserRenderer::frameSize.height() / 1080.0 : 1.0;
         auto *crop = find(canvas, name("crop_", i));
-        g_object_set(crop, "left", l, "right", r, "top", t, "bottom", b, nullptr); gst_object_unref(crop);
+        g_object_set(crop, "left", int(std::lround(l * cropX)), "right", int(std::lround(r * cropX)),
+            "top", int(std::lround(t * cropY)), "bottom", int(std::lround(b * cropY)), nullptr);
+        gst_object_unref(crop);
         auto *pad = gst_element_get_static_pad(mixer, name("sink_", i).constData());
         g_object_set(pad, "xpos", int(std::lround(v.value("x").toDouble() * 19.2 + l * scale)),
             "ypos", int(std::lround(v.value("y").toDouble() * 10.8 + t * scale)),
