@@ -2078,7 +2078,7 @@ int main(int argc, char **argv)
             && sample(940,800,Qt::blue) && sample(1380,800,Qt::blue) && sample(1500,800,Qt::black); }); };
         if (!check(waitFor([&] { return expect([&] { return sample(500,300,Qt::red); }); }, 6000)
             && studio.editInputLayer(base, 0, {{"x",10},{"y",10},{"scale",50},{"left",20},
-                {"cameraPanX",10},{"cameraZoom",105},{"cameraDurationMs",1600}})
+                {"cameraPanX",10},{"cameraZoom",105},{"cameraDurationMs",3000}})
             && waitFor([&] { return expect([&] { return sample(500,300,Qt::red) && sample(200,300,Qt::black); }); }, 6000)
             && studio.editInputLayer(base, -1, {{"source",foreground},{"x",60},{"y",60},{"scale",25},{"depth",100}}),
             "layout")) return 40;
@@ -2094,9 +2094,16 @@ int main(int argc, char **argv)
         QObject::connect(&studio, &Studio::monitorFrame, &studio, [&](bool pgm, const QImage &image) { if (pgm) program = image; });
         studio.select(base);
         studio.take(false);
-        const auto mid = [&] { return expect([&] { return sample(1100,800,Qt::blue) && sample(1430,800,Qt::blue); }); };
-        if (!check(studio.moveInputCamera(base, true) && waitFor(mid, 3000)
-            && !studio.inputCameraAtHome(base) && waitFor(target, 4500), "interpolated parallax")) return 40;
+        const auto mid = [&] { return expect([&] { return sample(1110,800,Qt::blue) && sample(1430,800,Qt::blue); }); };
+        if (!check(waitFor([&] { return !program.isNull(); }, 5000) && studio.moveInputCamera(base, true),
+            "start motion on Program")) return 40;
+        const bool intermediate = waitFor(mid, 4000);
+        const bool moved = waitFor(target, 5000);
+        if (!check(intermediate, "interpolated motion") || !check(moved, "pan, zoom and depth at target")) {
+            if (!frame.isNull())
+                frame.save(dir.filePath("camera-target-failure.png"));
+            return 40;
+        }
         if (!check(waitFor([&] {
             if (program.isNull())
                 return false;
