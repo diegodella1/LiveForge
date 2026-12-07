@@ -21,6 +21,7 @@ from verify_sync import match_events, ordered_video_packet_metrics, video_packet
 
 
 PRODUCTION_SECONDS = 8 * 3600
+PRODUCTION_MIN_OBSERVED_FPS = 59.5
 AV_SAMPLE_SECONDS = 8
 AV_PULSE_PERIOD = 4
 AV_LIMIT_MS = 40
@@ -178,6 +179,9 @@ def production_packet_metrics(segments):
     timing = ordered_video_packet_metrics(segments, 60)
     if timing["non_monotonic_pts_packets"]:
         timing.update(video_packet_metrics(segments, 60))
+    observed_fps = timing["observed_fps"]
+    timing["minimum_observed_fps"] = PRODUCTION_MIN_OBSERVED_FPS
+    timing["cadence_meets_target"] = observed_fps is not None and observed_fps >= PRODUCTION_MIN_OBSERVED_FPS
     return timing
 
 
@@ -467,6 +471,8 @@ def analyze_production_outputs(directory, seconds, system, streams, measure_av=F
             check_browser_motion(timing)
             if measure_av:
                 check_production_av(timing["av_alignment"])
+            assert timing["cadence_meets_target"], (
+                f"Measured {timing['observed_fps']:.3f} fps (minimum {PRODUCTION_MIN_OBSERVED_FPS:g} fps)")
         except (AssertionError, KeyError, OSError, subprocess.SubprocessError, ValueError) as error:
             validation_errors[name] = str(error)
             if name not in report["outputs"]:
