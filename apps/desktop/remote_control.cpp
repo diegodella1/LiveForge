@@ -15,6 +15,7 @@
 #include <QSslSocket>
 #include <QTcpSocket>
 #include <QTimer>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -69,11 +70,23 @@ QByteArray randomToken()
 }
 }
 
-RemoteControl::RemoteControl(Studio &studio) : studio_(studio) {}
+RemoteControl::RemoteControl(Studio &studio) : studio_(studio)
+{
+    macroTimer_.setSingleShot(true);
+    macroTimer_.setTimerType(Qt::PreciseTimer);
+    connect(&macroTimer_, &QTimer::timeout, this, &RemoteControl::advanceMacro);
+}
 RemoteControl::~RemoteControl() = default;
 
 bool RemoteControl::running() const { return server_ && server_->isListening(); }
 QString RemoteControl::token() const { return QString::fromLatin1(token_); }
+
+void RemoteControl::setLocked(bool locked)
+{
+    locked_ = locked;
+    if (locked_ && !macroSteps_.isEmpty())
+        finishMacro(QStringLiteral("cancelled"));
+}
 
 QStringList RemoteControl::addresses() const
 {
@@ -136,6 +149,8 @@ void RemoteControl::stop()
 {
     if (!server_)
         return;
+    if (!macroSteps_.isEmpty())
+        finishMacro(QStringLiteral("cancelled"));
     server_.reset();
     token_.clear();
     emit changed();
@@ -234,7 +249,19 @@ void RemoteControl::readRequest(QTcpSocket &socket, QByteArray &request)
                 respond("409 Conflict");
             return;
         }
-        if (!performAction(body)) {
+        const auto command = QJsonDocument::fromJson(body).object();
+        const auto action = command.value("action").toString();
+        bool ok = false;
+        if (action == "startMacro") {
+            ok = startMacro(command);
+        } else if (action == "cancelMacro") {
+            ok = command.size() == 1 && !macroSteps_.isEmpty();
+            if (ok)
+                finishMacro(QStringLiteral("cancelled"));
+        } else {
+            ok = performAction(command);
+        }
+        if (!ok) {
             respond("409 Conflict", "application/json", state());
             return;
         }
@@ -272,31 +299,117 @@ QByteArray RemoteControl::state() const
         {"telestratorLive", studio_.telestratorLive()},
         {"record", studio_.recordState()}, {"rtmp", studio_.streamState()}, {"srt", studio_.srtState()},
         {"playlistRunning", studio_.playlistRunning()}, {"scheduleArmed", studio_.rundownArmed()},
-        {"scheduleHeld", studio_.rundownHeld()}, {"locked", locked_}}).toJson(QJsonDocument::Compact);
+        {"scheduleHeld", studio_.rundownHeld()}, {"locked", locked_},
+        {"macroState", macroState_}, {"macroStep", int(macroStep_)}}).toJson(QJsonDocument::Compact);
 }
 
-bool RemoteControl::performAction(const QByteArray &body)
+int RemoteControl::sourceSlot(const QString &id) const
+{
+    if (id.isEmpty())
+        return -1;
+    for (const auto &entry : inputs()) {
+        const auto source = entry.toObject();
+        if (source.value("id").toString() == id)
+            return source.value("slot").toInt(-1);
+    }
+    return -1;
+}
+
+bool RemoteControl::startMacro(const QJsonObject &command)
+{
+    const auto steps = command.value("steps").toArray();
+    const int timeout = command.value("timeoutMs").toInt(-1);
+    if (locked_ || !macroSteps_.isEmpty() || command.size() != 3
+        || steps.isEmpty() || steps.size() > 32 || timeout < 100 || timeout > 30000)
+        return false;
+    for (const auto &value : steps) {
+        const auto step = value.toObject();
+        const auto action = step.value("action").toString();
+        const auto id = step.value("id").toString();
+        const int delay = step.value("milliseconds").toInt(-1);
+        const bool sourceAction = action == "preview" || action == "cut" || action == "fade" || action == "waitForProgram";
+        const bool valid = step.size() == 2 && ((action == "pause" && delay >= 1 && delay <= 5000)
+            || (sourceAction && !id.isEmpty() && id.size() <= 128)
+            || (action == "blackout" && step.value("enabled").isBool()));
+        if (!valid)
+            return false;
+    }
+    macroSteps_ = steps;
+    macroTimeoutMs_ = timeout;
+    macroStep_ = 0;
+    macroState_ = QStringLiteral("running");
+    macroElapsed_.start();
+    macroTimer_.start(0);
+    return true;
+}
+
+void RemoteControl::finishMacro(const QString &status)
+{
+    macroTimer_.stop();
+    macroSteps_ = {};
+    macroState_ = status;
+}
+
+void RemoteControl::advanceMacro()
+{
+    if (macroSteps_.isEmpty())
+        return;
+    if (locked_) {
+        finishMacro(QStringLiteral("cancelled"));
+        return;
+    }
+    const auto remaining = macroTimeoutMs_ - macroElapsed_.elapsed();
+    if (remaining <= 0) {
+        finishMacro(QStringLiteral("timedOut"));
+        return;
+    }
+    if (macroStep_ == macroSteps_.size()) {
+        finishMacro(QStringLiteral("completed"));
+        return;
+    }
+    const auto step = macroSteps_.at(macroStep_).toObject();
+    const auto action = step.value("action").toString();
+    int delay = 0;
+    if (action == "pause") {
+        delay = step.value("milliseconds").toInt();
+    } else if (action == "waitForProgram") {
+        const int slot = sourceSlot(step.value("id").toString());
+        if (slot < 0 || studio_.transitioning() || slot != studio_.program()) {
+            macroTimer_.start(int(std::min<qint64>(remaining, 25)));
+            return;
+        }
+    } else {
+        const bool take = action == "cut" || action == "fade";
+        const int target = take ? sourceSlot(step.value("id").toString()) : -1;
+        const bool allowed = !take || (target >= 0 && target == studio_.preview());
+        const bool performed = allowed && performAction(step);
+        const bool tookTarget = !take || studio_.program() == target || (action == "fade" && studio_.transitioning());
+        if (macroSteps_.isEmpty())
+            return;
+        if (!performed || !tookTarget) {
+            finishMacro(QStringLiteral("failed"));
+            return;
+        }
+    }
+    ++macroStep_;
+    macroTimer_.start(int(std::min<qint64>(remaining, delay)));
+}
+
+bool RemoteControl::performAction(const QJsonObject &command)
 {
     if (locked_)
         return false;
-    const auto command = QJsonDocument::fromJson(body).object();
     const auto action = command.value("action").toString();
     if (action == "drawTelestrator")
         return drawTelestrator(command);
     if (action == "preview") {
         if (studio_.transitioning())
             return false;
-        const auto id = command.value("id").toString();
-        const auto available = inputs();
-        for (const auto &input : available) {
-            const auto source = input.toObject();
-            if (source.value("id").toString() == id) {
-                const int slot = source.value("slot").toInt();
-                studio_.select(slot);
-                return studio_.preview() == slot;
-            }
-        }
-        return false;
+        const int slot = sourceSlot(command.value("id").toString());
+        if (slot < 0)
+            return false;
+        studio_.select(slot);
+        return studio_.preview() == slot;
     }
     if (action == "cut" || action == "fade") {
         if (studio_.transitioning() || studio_.playlistRunning() || studio_.preview() == studio_.program())

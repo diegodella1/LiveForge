@@ -333,6 +333,25 @@ For remote drawing, the operator at the desk chooses **Take drawing** in the loc
 
 API clients can send `drawTelestrator` to `/v1/action` with `points` containing up to 64 `[x, y]` pairs normalized between 0 and 1, `thickness` between 2 and 80 and a `color` in `#RRGGBB` form. Use `erase: true` for an erasing stroke. Send `clearTelestrator` to clear the layer. Both actions use the same access code as the other controls and require `telestratorLive` in `/v1/state`.
 
+### Remote macros
+
+Send `startMacro` to the authenticated `/v1/action` endpoint with 1–32 steps and an overall `timeoutMs` of 100–30,000. LiveForge validates every step before accepting the request and runs one macro at a time. The macro below previews Black, waits 250 ms, cuts to Black, then waits until Black is on Program and the transition has finished.
+
+```json
+{
+  "action": "startMacro",
+  "timeoutMs": 5000,
+  "steps": [
+    {"action": "preview", "id": "builtin:1"},
+    {"action": "pause", "milliseconds": 250},
+    {"action": "cut", "id": "builtin:1"},
+    {"action": "waitForProgram", "id": "builtin:1"}
+  ]
+}
+```
+
+Macro `cut` and `fade` require the ID of the intended Preview source and fail if Preview changes. Use source IDs from `GET /v1/state`. `pause` accepts 1–5,000 ms, and `blackout` accepts a boolean `enabled` value. The state response includes `macroState` and the zero-based `macroStep` index. A macro ends with `completed`, `failed`, `timedOut` or `cancelled`. Send `{"action":"cancelMacro"}` to cancel pending steps. Locking remote controls or stopping the service also cancels pending steps. A transition already started finishes normally.
+
 ### Stream Deck with Bitfocus Companion
 
 Run Companion on the LiveForge computer for loopback control. Start the service from **Tools → Remote control…** and copy the displayed address and access code. If Companion runs on another computer, start the LAN HTTPS service and use an address whose certificate Companion trusts.

@@ -140,6 +140,44 @@ bool verifyRemoteControls(Studio &studio)
         return false;
     service.setProperty("locked", false);
 
+    const QByteArray macro = R"({"action":"startMacro","timeoutMs":5000,"steps":[{"action":"preview","id":"builtin:1"},{"action":"pause","milliseconds":20},{"action":"cut","id":"builtin:1"},{"action":"waitForProgram","id":"builtin:1"}]})";
+    const QByteArray pausedMacro = R"({"action":"startMacro","timeoutMs":3000,"steps":[{"action":"pause","milliseconds":1000},{"action":"blackout","enabled":true}]})";
+    if (!request(macro, false, 401) || !request(macro, true, 200, "macroState", "running")
+        || !wait([&] { return studio.program() == 1 && !studio.transitioning(); }, 3000))
+        return false;
+    hold(75);
+    if (!request({}, true, 200, "macroState", "completed")
+        || !request(pausedMacro, true, 200, "macroState", "running")
+        || !request(pausedMacro, true, 409, "macroState", "running")
+        || !request(R"({"action":"cancelMacro"})", true, 200, "macroState", "cancelled")
+        || !request(pausedMacro, true, 200, "macroState", "running"))
+        return false;
+    service.setProperty("locked", true);
+    if (!request({}, true, 200, "macroState", "cancelled"))
+        return false;
+    service.setProperty("locked", false);
+    if (!request(R"({"action":"startMacro","timeoutMs":120,"steps":[{"action":"waitForProgram","id":"builtin:0"},{"action":"blackout","enabled":true}]})",
+                 true, 200, "macroState", "running"))
+        return false;
+    hold(180);
+    if (!request({}, true, 200, "macroState", "timedOut")
+        || !request(R"({"action":"startMacro","timeoutMs":500,"steps":[{"action":"cut","id":"builtin:1"},{"action":"blackout","enabled":true}]})",
+                    true, 200, "macroState", "running"))
+        return false;
+    hold(75);
+    if (!request({}, true, 200, "macroState", "failed")
+        || !request(R"({"action":"startMacro","timeoutMs":500,"steps":[{"action":"blackout","enabled":true},{"action":"nextClip"}]})",
+                    true, 409, "macroState", "failed"))
+        return false;
+    hold(850);
+    if (studio.program() != 1 || studio.blackedOut())
+        return false;
+    studio.select(0);
+    studio.take(0);
+    if (!wait([&] { return studio.program() == 0 && !studio.transitioning(); }, 3000))
+        return false;
+    qInfo("PASS remote macro validation, pause, Program condition, timeout and cancellation");
+
     const QByteArray stroke = R"({"action":"drawTelestrator","points":[[0.25,0.5],[0.75,0.5]],"thickness":24,"color":"#00ff00"})";
     const QByteArray clear = R"({"action":"clearTelestrator"})";
     if (!request(stroke, true, 409, "telestratorLive", false))
