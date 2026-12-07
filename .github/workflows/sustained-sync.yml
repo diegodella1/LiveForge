@@ -9,10 +9,10 @@ on:
         default: '1'
         options: ['1', '30', '120']
       workload:
-        description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, network inputs, or the OMT SDK
+        description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, base, outputs, production, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, base, outputs, rtmp-reconnect, production, production-threads, production-program-workers, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -42,6 +42,7 @@ jobs:
   ubuntu-software:
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.workload != 'omt'
+      && inputs.workload != 'rtmp-reconnect'
       && (inputs.workload != 'audio-delay' || !inputs.direct_clip_iso))
       || contains(github.event.head_commit.message, '[sync-check]')
     runs-on: ubuntu-24.04
@@ -343,7 +344,8 @@ jobs:
             build/sustained-sync/clip-iso-*.mkv
 
   windows-audio-delay:
-    if: github.event_name == 'workflow_dispatch' && inputs.workload == 'audio-delay'
+    name: ${{ inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || 'windows-audio-delay' }}
+    if: github.event_name == 'workflow_dispatch' && (inputs.workload == 'audio-delay' || inputs.workload == 'rtmp-reconnect')
     runs-on: windows-2025
     timeout-minutes: 15
     defaults:
@@ -366,6 +368,7 @@ jobs:
         id: compile
         run: cmake --preset release && cmake --build --preset release
       - name: Measure Program and ISO audio and video
+        if: ${{ inputs.workload == 'audio-delay' }}
         env:
           VIDEO_RATE: ${{ inputs.video_rate }}
           LIVEFORGE_TEST_DIRECT_CLIP_ISO: ${{ inputs.direct_clip_iso && '1' || '0' }}
@@ -378,13 +381,13 @@ jobs:
             python -c 'import json; from pathlib import Path; assert json.loads(Path("build/audio-delay/iso/clip-iso.timeline.json").read_text(encoding="utf-8"))["timestamp_source"] == "decoder"'
           fi
       - name: Verify Clip controls during ISO recording
-        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.direct_clip_iso }}
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'audio-delay' && inputs.direct_clip_iso }}
         run: |
           set -o pipefail
           python tools/verify_iso.py build/liveforge.exe build/audio-delay/transport --clip-transport-only \
             2>&1 | tee build/audio-delay-transport.log
       - uses: actions/upload-artifact@v4
-        if: ${{ always() }}
+        if: ${{ always() && inputs.workload == 'audio-delay' }}
         with:
           name: windows-program-iso-sync
           path: |
@@ -394,6 +397,27 @@ jobs:
             build/audio-delay-transport.log
             build/audio-delay/transport/*.json
             build/audio-delay/transport/iso-*.mkv
+      - name: Restart the RTMP receiver and cancel a second retry with paced audio
+        if: ${{ inputs.workload == 'rtmp-reconnect' }}
+        env:
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: '1'
+        run: |
+          set -o pipefail
+          failed=0
+          python -u tools/verify_rtmp_reconnect.py build/liveforge.exe build/rtmp-reconnect \
+            2>&1 | tee build/rtmp-reconnect.log || failed=1
+          python -u tools/verify_rtmp_reconnect.py build/liveforge.exe build/rtmp-cancel --cancel \
+            2>&1 | tee build/rtmp-cancel.log || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'rtmp-reconnect' }}
+        with:
+          name: windows-rtmp-reconnect
+          path: |
+            build/rtmp-reconnect.log
+            build/rtmp-cancel.log
+            build/rtmp-*/*.timeline.json
+            build/rtmp-*/*/*.log
 
   omt-sdk:
     if: github.event_name == 'workflow_dispatch' && inputs.workload == 'omt'
