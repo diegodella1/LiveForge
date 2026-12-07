@@ -173,6 +173,9 @@ def summarize(segments, seconds, production=False):
     assert timing["observed_fps"] is not None, timing
     span = timing["last_pts_seconds"] - timing["first_pts_seconds"]
     assert span >= seconds - 1, timing
+    if production:
+        timing["recorded_bytes"] = sum(segment.stat().st_size for segment in segments)
+        timing["mean_recorded_bytes_per_second"] = round(timing["recorded_bytes"] / span)
     motion = {segment.name: browser_motion(segment, production) for segment in sampled_segments}
     # A recorder can open a short final segment just before the stop request.
     # Use the latest segment long enough to measure motion as well as that tail.
@@ -271,7 +274,30 @@ def production_cpu_snapshot(pid):
     return {"threads": threads, "processes": processes}
 
 
-def wait_for_production(process, directory, timeout):
+def production_resources(directory, engine_processes, receivers):
+    def memory(processes):
+        totals = {"rss_kib": 0, "pss_kib": 0, "processes": len(processes), "processes_read": 0}
+        for pid in processes:
+            try:
+                lines = (Path("/proc") / str(pid) / "smaps_rollup").read_text().splitlines()
+            except OSError:
+                continue
+            fields = {line.split(":", 1)[0]: int(line.split()[1]) for line in lines
+                      if line.startswith(("Rss:", "Pss:"))}
+            if "Rss" in fields and "Pss" in fields:
+                totals["rss_kib"] += fields["Rss"]
+                totals["pss_kib"] += fields["Pss"]
+                totals["processes_read"] += 1
+        if not totals["processes_read"]:
+            totals.update(rss_kib=None, pss_kib=None)
+        return totals
+
+    return {"engine_and_workers_memory": memory(engine_processes),
+            "receivers_memory": memory(receivers),
+            "storage_available_bytes": shutil.disk_usage(directory).free}
+
+
+def wait_for_production(process, directory, timeout, receivers):
     if platform.system() != "Linux":
         return process.wait(timeout=timeout)
 
@@ -281,6 +307,8 @@ def wait_for_production(process, directory, timeout):
     deadline = started + timeout
     previous = production_cpu_snapshot(process.pid)
     samples = []
+    resource_samples = []
+    last_resource_time = None
     try:
         while True:
             remaining = deadline - time.monotonic()
@@ -304,8 +332,14 @@ def wait_for_production(process, directory, timeout):
                     sample[kind] = ranked[:12]
                 samples.append(sample)
                 previous, previous_time = current, now
+                if last_resource_time is None or now - last_resource_time >= 60:
+                    engine_pids = [pid for pid, _ in current["processes"]]
+                    receiver_pids = [receiver.pid for receiver in receivers.values() if receiver.poll() is None]
+                    resources = production_resources(directory, engine_pids, receiver_pids)
+                    resource_samples.append({"seconds_since_launch": sample["seconds_since_launch"], **resources})
+                    last_resource_time = now
     finally:
-        trace = {"interval_seconds": interval, "samples": samples}
+        trace = {"interval_seconds": interval, "samples": samples, "resource_samples": resource_samples}
         (directory / "production-cpu-profile.json").write_text(json.dumps(trace, indent=2) + "\n", encoding="utf-8")
 
 
@@ -374,7 +408,7 @@ def verify_production(binary, directory, seconds):
         try:
             app = cleanup.enter_context(subprocess.Popen(command, env=env, stdout=app_log, stderr=app_log))
             cleanup.callback(stop_process, app)
-            status = wait_for_production(app, directory, seconds + 130)
+            status = wait_for_production(app, directory, seconds + 130, receivers)
             if status != 0:
                 raise subprocess.CalledProcessError(status, command)
             for output, receiver in receivers.items():

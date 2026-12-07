@@ -441,6 +441,8 @@ python3 tools/verify_base_profile.py build/liveforge build/rehearsal-production 
 
 Both profiles require a working sandboxed browser and a loopback RTMP listener in FFmpeg. Production also requires SRT. Review the profile JSON for measured frame cadence, estimated missing frames and HTML motion. The report retains timestamps for up to ten of the largest frame gaps per output. The output folder holds segmented recordings, receiver captures, application logs and timeline manifests.
 
+Production reports the bytes and average write rate for each capture. On Linux, `production-cpu-profile.json` also samples available disk space and proportional memory (PSS) for LiveForge and its workers, with the capture receivers measured separately. Use `processes_read` and `processes` to compare samples with the same coverage. Compare memory after warm-up across a sustained run.
+
 For a fresh Channel rehearsal, `--seconds` sets its duration and defaults to eight hours. A one-minute preflight uses the same player, recorder and loopback receiver. The script interrupts its test instance after confirming a scheduled cue, checks the saved cursor on restart, and restarts the receiver while the recorder continues. The output directory holds the two received streams, recording segments, the rundown journal and `channel-report.json`.
 
 ```sh
