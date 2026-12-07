@@ -59,7 +59,8 @@ jobs:
             build/liveforge --input-tiles-test build/tile-fixture.png
           check scene-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --show-layers --ui-snapshot build/scene-guides.png
           check input-viewer-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-viewer-guides-test
-          check input-canvas env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+          check input-canvas env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 GST_DEBUG_NO_COLOR=1 \
+            GST_DEBUG_DUMP_DOT_DIR=build/input-canvas \
             timeout --kill-after=5s 75s build/liveforge --input-canvas-test build/input-canvas
           check input-camera env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
             timeout --kill-after=5s 75s build/liveforge --input-camera-test build/input-camera
@@ -163,6 +164,7 @@ jobs:
             build/failed-*.png
             build/scene-guides.png
             build/input-canvas/layer-finish-failure.png
+            build/input-canvas/*studio-error.dot
             build/input-camera/camera-*-failure.png
             build/scope-*.png
             build/iso-check/*.timeline.json
@@ -379,6 +381,8 @@ jobs:
       - name: Verify HTTP title data and paused project restore
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --title-data-feed-test
+      - name: Verify Windows browser startup while Chromium publishes its address
+        run: python -m unittest tools.test_browser_start
       - name: Verify independent Program recorders and sink failure isolation
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record
@@ -436,7 +440,9 @@ jobs:
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --input-viewer-guides-test
       - name: Verify input canvas composition and persistence
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --input-canvas-test build/input-canvas
+        run: |
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 GST_DEBUG_NO_COLOR=1 \
+            GST_DEBUG_DUMP_DOT_DIR=build/input-canvas build/liveforge.exe --input-canvas-test build/input-canvas
       - name: Verify virtual camera motion and project restoration
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --input-camera-test build/input-camera
@@ -472,6 +478,7 @@ jobs:
             build/production-processing-check/**/*.mkv
             build/scene-guides.png
             build/input-canvas/layer-finish-failure.png
+            build/input-canvas/*studio-error.dot
             build/input-camera/camera-*-failure.png
             build/scope-*.png
             build/portability-diagnostics/*.dot

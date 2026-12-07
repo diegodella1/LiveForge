@@ -9,6 +9,7 @@ import json
 import os
 import queue
 from pathlib import Path
+import re
 import shutil
 import signal
 import select
@@ -208,6 +209,25 @@ class Browser:
                 return message.get("result", {})
 
 
+def wait_for_windows_devtools(endpoint, process, stopped):
+    address = re.compile(r"([0-9]{1,5})\n(/devtools/browser/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-"
+                         r"[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
+    deadline = time.monotonic() + 20
+    while not stopped.is_set():
+        if process.poll() is not None or time.monotonic() >= deadline:
+            raise RuntimeError("The browser did not start its rendering connection")
+        try:
+            # On Windows the file may exist while Chromium still holds it open for writing.
+            contents = endpoint.read_text(encoding="ascii")
+        except (FileNotFoundError, PermissionError, UnicodeDecodeError):
+            contents = ""
+        match = address.fullmatch(contents.rstrip())
+        if match and 0 < (port := int(match[1])) <= 65535:
+            return port, match[2]
+        stopped.wait(0.05)
+    return None
+
+
 def render(page, executable=None):
     chromium = executable or shutil.which("chromium") or shutil.which("google-chrome")
     if not chromium:
@@ -252,16 +272,10 @@ def render(page, executable=None):
             transport = None
             try:
                 if windows:
-                    endpoint = Path(profile) / "DevToolsActivePort"
-                    deadline = time.monotonic() + 20
-                    while not endpoint.exists() and not stopped.is_set():
-                        if process.poll() is not None or time.monotonic() >= deadline:
-                            raise RuntimeError("The browser did not start its rendering connection")
-                        time.sleep(0.05)
-                    if stopped.is_set():
+                    endpoint = wait_for_windows_devtools(Path(profile) / "DevToolsActivePort", process, stopped)
+                    if endpoint is None:
                         return
-                    lines = endpoint.read_text().splitlines()
-                    transport = DevToolsSocket(int(lines[0]), lines[1])
+                    transport = DevToolsSocket(*endpoint)
                 browser = Browser(process, root, transport)
                 targets = browser.call("Target.getTargets")["targetInfos"]
                 target = next(item for item in targets if item["type"] == "page")
