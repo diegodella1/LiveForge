@@ -611,28 +611,36 @@ void Studio::openMediaInput(MediaInput &input)
     // automatic network buffering can wait indefinitely on a low-bitrate feed.
     const auto decoder = QString::fromLatin1(rtmp ? LiveForgeMedia::rtmpDecoder : LiveForgeMedia::decoder);
     const auto audioSink = QByteArray("bank_audio_out_") + QByteArray::number(input.slot);
-    QString compactCanvas;
+    const auto pictureChannel = channel(input.channelToken, 'v');
+    QString videoOutput = QStringLiteral(
+        "videoscale add-borders=true ! videorate ! %1 ! tee name=video_output "
+        "video_output. ! queue ! intervideosink name=picture channel=%2 "
+        "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false ")
+        .arg(LiveForgeMedia::videoCaps(videoRate_), pictureChannel);
     if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_CANVAS") == 1 && url.isLocalFile() && !input.audioOnly) {
-        compactCanvas = QStringLiteral("tee name=compact_file_pixels "
-            "compact_file_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
-            "! videoscale add-borders=true ! videorate ! %1 ! intervideosink channel=%2 async=false "
-            "compact_file_pixels. ! queue ! ")
+        const auto compactOutput = QStringLiteral(
+            "videoscale add-borders=true ! videorate ! %1 ! intervideosink %3channel=%2 async=false ")
             .arg(LiveForgeMedia::videoCaps(videoRate_, compactFileCanvasSize.width(), compactFileCanvasSize.height()),
                  input.compactFileCanvasChannel());
+        if (omitFullFileTransportForProductionTest_) {
+            // The reference Production fixture uses these clips only as canvas layers.
+            // Keep the picture sink for availability and end-of-file detection.
+            videoOutput = QStringLiteral("identity name=compact_file_pixels ! ")
+                + compactOutput.arg(QStringLiteral("name=picture "));
+        } else {
+            videoOutput = QStringLiteral("tee name=compact_file_pixels "
+                "compact_file_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! ")
+                + compactOutput.arg(QString{}) + QStringLiteral("compact_file_pixels. ! queue ! ") + videoOutput;
+        }
     }
     auto graph = QStringLiteral(
-        "%5 name=decoder caps=\"video/x-raw; audio/x-raw\" "
-        "decoder. ! queue ! video/x-raw ! videoconvert ! %6%9videoscale add-borders=true ! videorate "
-        "! %1 ! tee name=video_output "
-        "video_output. ! queue ! intervideosink name=picture channel=%2 "
-        "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false "
-        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %3 %7! tee name=audio_output "
-        "audio_output. ! queue ! interaudiosink name=%8 channel=%4 async=false "
-        "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
-    ).arg(LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'),
-          QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'),
-          decoder, QString::fromLatin1(mpegDeinterlacingStage(url)), sourceAudioPeriodStage(), QString::fromLatin1(audioSink),
-          compactCanvas);
+        "%1 name=decoder caps=\"video/x-raw; audio/x-raw\" "
+        "decoder. ! queue ! video/x-raw ! videoconvert ! %2%3"
+        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %4 %5! tee name=audio_output "
+        "audio_output. ! queue ! interaudiosink name=%6 channel=%7 async=false "
+        "audio_output. ! queue ! interaudiosink channel=%7-iso async=false"
+    ).arg(decoder, QString::fromLatin1(mpegDeinterlacingStage(url)), videoOutput, QString::fromLatin1(LiveForgeMedia::audio),
+          sourceAudioPeriodStage(), QString::fromLatin1(audioSink), channel(input.channelToken, 'a'));
 
     if (input.audioOnly) {
         graph = QStringLiteral(

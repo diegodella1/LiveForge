@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, audio-delay, base, outputs, production, production-threads, production-browser-canvas, production-file-canvas, channel, network, omt]
+        options: [sync, audio-delay, base, outputs, production, production-threads, production-browser-canvas, production-file-canvas, production-file-upscale, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -162,7 +162,7 @@ jobs:
             build/production-threads/**/*.json
             build/production-threads/**/*.log
       - name: Compare source sizes in the Production canvas
-        if: ${{ inputs.workload == 'production-browser-canvas' || inputs.workload == 'production-file-canvas' }}
+        if: ${{ inputs.workload == 'production-browser-canvas' || inputs.workload == 'production-file-canvas' || inputs.workload == 'production-file-upscale' }}
         env:
           WORKLOAD: ${{ inputs.workload }}
           LIVEFORGE_CANVAS_BLEND_THREADS: '2'
@@ -172,10 +172,16 @@ jobs:
           results="build/$WORKLOAD"
           mkdir -p "$results"
           toggle=LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS
-          if [[ "$WORKLOAD" == production-file-canvas ]]; then
-            toggle=LIVEFORGE_TEST_COMPACT_FILE_CANVAS
-            export LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1
-          fi
+          case "$WORKLOAD" in
+            production-file-canvas)
+              toggle=LIVEFORGE_TEST_COMPACT_FILE_CANVAS
+              export LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1
+              ;;
+            production-file-upscale)
+              toggle=LIVEFORGE_TEST_COMPACT_FILE_ONLY
+              export LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_CANVAS=1
+              ;;
+          esac
           failed=0
           for native in 0 1 1 0; do
             attempt="native-$native"
@@ -187,7 +193,7 @@ jobs:
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && (inputs.workload == 'production-browser-canvas' || inputs.workload == 'production-file-canvas') }}
+        if: ${{ always() && (inputs.workload == 'production-browser-canvas' || inputs.workload == 'production-file-canvas' || inputs.workload == 'production-file-upscale') }}
         with:
           name: ${{ inputs.workload }}
           path: |

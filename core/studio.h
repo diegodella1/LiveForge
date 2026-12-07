@@ -390,6 +390,7 @@ public:
     Q_INVOKABLE bool moveInputCamera(int slot, bool toTarget);
     Q_INVOKABLE bool inputCameraAtHome(int slot) const;
     bool setInputCanvasLayers(int slot, const QVariantList &layers);
+    void omitFullFileTransportForProductionTest() { omitFullFileTransportForProductionTest_ = true; }
     Q_INVOKABLE void removeInputLayer(int slot, int index);
     Q_INVOKABLE void resetInputCanvas(int slot);
     Q_INVOKABLE void watchInput(int slot);
@@ -851,6 +852,7 @@ private:
     GstElement *canvasOwner(int slot) const;
     enum class CanvasFeed { Standard, Browser, File };
     static constexpr QSize compactFileCanvasSize{640, 360};
+    bool omitFullFileTransportForProductionTest_ = false;
     CanvasFeed canvasFeed(int slot) const;
     bool ensureInputTap(int slot);
     void refreshInputCanvases();
