@@ -520,6 +520,9 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     bool monitorProgram = false;
     QImage lastMonitorFrame;
     int sampledFrames = 0;
+    int colorMismatchSamples = 0;
+    int loggedColorChanges = 0;
+    unsigned previousColorMismatch = 0;
     const auto picture = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &image) {
             if (program != monitorProgram || image.isNull() || (sampled.isValid() && !sampled.hasExpired(125)))
@@ -547,15 +550,35 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             const auto pixel = [&](int x, int y) {
                 return image.pixelColor(x * image.width() / 640, y * image.height() / 360);
             };
-            bool allVisible = true;
+            unsigned colorMismatch = 0;
             for (size_t i = 0; i < colors.size(); ++i) {
                 const auto color = pixel(centers[i].x(), centers[i].y());
                 lastColors[i] = color;
                 const auto &expected = colors[i];
-                allVisible = allVisible && std::max({std::abs(color.red() - expected.red()),
-                    std::abs(color.green() - expected.green()), std::abs(color.blue() - expected.blue())}) < 65;
+                if (std::max({std::abs(color.red() - expected.red()), std::abs(color.green() - expected.green()),
+                              std::abs(color.blue() - expected.blue())}) >= 65)
+                    colorMismatch |= 1u << i;
             }
-            if (!allVisible)
+            if (monitorProgram && visible.isValid()) {
+                if (colorMismatch)
+                    ++colorMismatchSamples;
+                if (colorMismatch != previousColorMismatch && loggedColorChanges < 24) {
+                    QStringList programColors, browserColors;
+                    for (const auto &color : lastColors)
+                        programColors.append(color.name());
+                    for (const auto slot : graphics) {
+                        const auto browser = studio.browserFrame(slot);
+                        browserColors.append(browser.isNull() ? QStringLiteral("unavailable")
+                            : browser.pixelColor(browser.width() / 2, browser.height() / 2).name());
+                    }
+                    qInfo().noquote() << "Production color change at monitor sample" << sampledFrames
+                        << "mismatched tiles" << colorMismatch << "Program colors" << programColors
+                        << "browser frame centers" << browserColors;
+                    ++loggedColorChanges;
+                }
+                previousColorMismatch = colorMismatch;
+            }
+            if (colorMismatch)
                 return;
             visible.start();
             for (size_t i = 0; i < markerOrigins.size(); ++i) {
@@ -591,7 +614,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             sourceMotionAge.append(timer.isValid() ? timer.elapsed() : -1);
         qInfo().noquote() << stage << "sampled frames" << sampledFrames << "last frame age (ms)"
             << (sampled.isValid() ? sampled.elapsed() : -1) << "tile colors" << actual
-            << "color age (ms)" << (visible.isValid() ? visible.elapsed() : -1)
+            << "color age (ms)" << (visible.isValid() ? visible.elapsed() : -1) << "color-mismatch samples" << colorMismatchSamples
             << "browser marker positions" << markerPositions[0] << markerPositions[1]
             << markerPositions[2] << markerPositions[3]
             << "source browser marker spans" << pageMotion << "source motion ages (ms)" << sourceMotionAge
@@ -696,7 +719,6 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     bool completed = false;
     if (wait(healthy, 20000)) {
         logStatus("Production overlap started");
-        studio.dumpProductionGraphs();
         QEventLoop run;
         QTimer watchdog, checkpoint;
         watchdog.setInterval(250);
@@ -719,8 +741,10 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
     studio.stopSrt();
     studio.stopRecording();
     studio.stopBackupRecording();
-    return wait([&] { return studio.recordState() == "Idle" && studio.backupRecordState() == "Idle"; }, 15000)
-        && completed;
+    const bool recordersClosed = wait([&] { return studio.recordState() == "Idle" && studio.backupRecordState() == "Idle"; }, 15000);
+    // DOT serialization blocks the event loop that delivers new Chromium frames.
+    studio.dumpProductionGraphs();
+    return recordersClosed && completed;
 }
 
 bool verifyProductionAudio(Studio &studio, const QString &directory, const QString &media) {
