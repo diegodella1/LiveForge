@@ -328,6 +328,45 @@ jobs:
             build/sustained-sync/sync-*.mkv
             build/sustained-sync/clip-iso-*.mkv
 
+  windows-audio-delay:
+    if: github.event_name == 'workflow_dispatch' && inputs.workload == 'audio-delay'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-libebur128
+            mingw-w64-ucrt-x86_64-gstreamer mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-plugins-ugly mingw-w64-ucrt-x86_64-gst-libav
+            mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-python
+      - name: Compile release binary
+        run: cmake --preset release && cmake --build --preset release
+      - name: Measure Program and ISO audio and video
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+        run: |
+          set -o pipefail
+          python tools/verify_sync.py build/liveforge.exe build/audio-delay/iso \
+            --seconds 22 --period 7 --first-pulse 4 --video-rate "$VIDEO_RATE" \
+            --compare-iso-audio 2>&1 | tee build/audio-delay-iso.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: windows-program-iso-sync
+          path: |
+            build/audio-delay-iso.log
+            build/audio-delay/iso/*.json
+            build/audio-delay/iso/*.mkv
+
   omt-sdk:
     if: github.event_name == 'workflow_dispatch' && inputs.workload == 'omt'
     runs-on: ubuntu-24.04

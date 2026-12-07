@@ -2864,7 +2864,7 @@ int main(int argc, char **argv)
         if (expectBackupFailure && !parser.isSet(backupRecord))
             return 2;
         const bool keepIso = parser.isSet(isoThroughout);
-        if (keepIso && (!parser.isSet(iso) || parser.isSet(isoAudio) || parser.isSet(secondIso)))
+        if (keepIso && (!parser.isSet(iso) || parser.isSet(secondIso)))
             return 2;
         bool backupFailed = false;
         bool streamSent = false;
@@ -3430,7 +3430,7 @@ int main(int argc, char **argv)
                     studio.stopIso(otherIsoSource);
                 });
             }
-            if (isoWithAudio) {
+            if (isoWithAudio && !keepIso) {
                 QTimer::singleShot(overlapping ? stopMs - 2000 : 5400, &app, [&] {
                     studio.select(1);
                     studio.take();

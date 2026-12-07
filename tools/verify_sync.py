@@ -170,7 +170,7 @@ def ordered_video_packet_metrics(segments, fps):
 
 
 def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0,
-           fixture=None, fps=30, bank_route=None):
+           fixture=None, fps=30, bank_route=None, iso_audio=False):
     directory.mkdir(parents=True, exist_ok=False)
     clip = fixture.resolve() if fixture else directory / "flash-beep.mp4"
     if fixture is None:
@@ -186,6 +186,8 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
     env.pop("QT_STYLE_OVERRIDE", None)
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     iso_options = ["--iso", str(directory / "clip-iso.mkv"), "--iso-throughout"] if compare_iso else []
+    if iso_audio and not bank_route:
+        iso_options.append("--iso-audio")
     delay_options = ["--program-audio-delay", str(audio_delay_ms)] if audio_delay_ms else []
     rate_options = ["--video-rate", str(fps)] if fps != 30 else []
     source_options = ["--bank-file", str(clip), "--bank-sync-route", bank_route] if bank_route else ["--clip", str(clip)]
@@ -195,10 +197,10 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
         for stem in ("sync", "clip-iso") if compare_iso else ("sync",):
             manifest = json.loads((directory / f"{stem}.timeline.json").read_text(encoding="utf-8"))
             assert manifest["video"]["fps"] == fps, manifest
-    return analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms)
+    return analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms, iso_audio)
 
 
-def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms):
+def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms, iso_audio=False):
     segments = sorted(directory.glob("sync-*.mkv"))
     if not segments:
         raise RuntimeError("No Program recording")
@@ -286,10 +288,15 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
             iso_beeps = sorted(delay + time for segment in iso_segments for time in
                                beep_times(["-copyts", "-i", str(segment)]))
             offsets_iso, iso_flashes_only, iso_beeps_only = match_events(iso_flashes, iso_beeps, 0.5)
+            audio_path_offsets, _, _ = match_events(iso_beeps, beeps, 0.5, expected_delay)
             result.update(iso_beeps_on_program_clock_seconds=iso_beeps, iso_audio_minus_video_ms=offsets_iso,
+                          program_audio_minus_iso_audio_ms=audio_path_offsets,
                           iso_unmatched_video_seconds=iso_flashes_only, iso_unmatched_audio_seconds=iso_beeps_only)
     report = directory / "sync-report.json"
     report.write_text(json.dumps(result, indent=2) + "\n")
+    if iso_audio and (len(result.get("iso_audio_minus_video_ms", [])) < expected
+                      or result.get("iso_unmatched_video_seconds") or result.get("iso_unmatched_audio_seconds")):
+        raise RuntimeError(f"ISO source audio did not match all expected video pulses. See {report}")
 
     for name in ("program", "iso"):
         packets = result.get(f"{name}_video_packets")
@@ -311,7 +318,9 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
     if len(offsets) < expected or unmatched_flashes or unmatched_beeps or iso_missing:
         raise RuntimeError(f"Unpaired or missing events in {report}")
     print(f"A/V across {len(offsets)} events: {min(offsets):+.1f} to {max(offsets):+.1f} ms")
-    return offsets
+    if iso_offsets := result.get("iso_audio_minus_video_ms"):
+        print(f"ISO A/V across {len(iso_offsets)} events: {min(iso_offsets):+.1f} to {max(iso_offsets):+.1f} ms")
+    return result
 
 
 if __name__ == "__main__":
@@ -324,10 +333,12 @@ if __name__ == "__main__":
     parser.add_argument("--first-pulse", type=float, default=3.0,
                         help="First flash/beep in the input, to position pulses near a segment boundary.")
     parser.add_argument("--tolerance-ms", type=float, default=40,
-                        help="Maximum difference between the measured A/V offset and the configured Program audio delay.")
+                        help="Maximum A/V error from the configured Program delay or zero delay in the source ISO.")
     parser.add_argument("--program-audio-delay", type=int, default=0, metavar="MS")
     parser.add_argument("--compare-iso", action="store_true",
                         help="Record the input in parallel to locate flashes missing from Program.")
+    parser.add_argument("--compare-iso-audio", action="store_true",
+                        help="Record isolated video and source audio to compare playback with Program.")
     parser.add_argument("--fixture", type=Path, help="Reuse a generated clip with the same duration and pulse settings.")
     parser.add_argument("--bank-route", choices=("direct", "canvas"), help="Measure a media-bank input with or without an input canvas.")
     parser.add_argument("--analyze-only", action="store_true", help="Analyze recordings already saved in the directory.")
@@ -340,12 +351,17 @@ if __name__ == "__main__":
         parser.error("Program audio delay must be between 0 and 500 ms")
     if args.fixture is not None and not args.fixture.is_file():
         parser.error("the fixture file does not exist")
+    compare_iso = args.compare_iso or args.compare_iso_audio
     if args.analyze_only:
-        offsets = analyze(args.directory.resolve(), args.seconds, args.period, args.first_pulse,
-                          args.compare_iso, args.program_audio_delay)
+        report = analyze(args.directory.resolve(), args.seconds, args.period, args.first_pulse,
+                         compare_iso, args.program_audio_delay, args.compare_iso_audio)
     else:
         if args.binary is None:
             parser.error("a LiveForge binary is required to record a session")
-        offsets = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse,
-                         args.compare_iso, args.program_audio_delay, args.fixture, args.video_rate, args.bank_route)
-    raise SystemExit(max(abs(offset - args.program_audio_delay) for offset in offsets) > args.tolerance_ms)
+        report = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse,
+                        compare_iso, args.program_audio_delay, args.fixture, args.video_rate, args.bank_route,
+                        args.compare_iso_audio)
+    errors = [abs(offset - args.program_audio_delay) for offset in report["audio_minus_video_ms"]]
+    if args.compare_iso_audio:
+        errors.extend(abs(offset) for offset in report["iso_audio_minus_video_ms"])
+    raise SystemExit(max(errors) > args.tolerance_ms)

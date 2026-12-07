@@ -311,7 +311,7 @@ jobs:
           set -o pipefail
           python tools/verify_sync.py build/liveforge.exe build/audio-delay/trace \
             --seconds 22 --period 7 --first-pulse 4 --fixture build/audio-delay/baseline/flash-beep.mp4 \
-            --compare-iso 2>&1 | tee build/audio-delay-trace.log
+            --compare-iso-audio 2>&1 | tee build/audio-delay-trace.log
       - name: Verify 1080p60 Program recording and video counters
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_av.py build/liveforge.exe --directory build/program-av-60 --video-rate 60
