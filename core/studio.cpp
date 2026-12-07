@@ -917,6 +917,8 @@ bool Studio::start()
     gst_object_unref(bus);
     monitorFeedsActive_ = false;
     programMixerQosDrops_ = 0;
+    observedProgramCrop_.clear();
+    programCropQosDrops_ = 0;
 
     for (int slot = 0; slot < sceneSource; ++slot) {
         // Each feed already emits fixed studio caps. Editing a downstream
@@ -1051,6 +1053,7 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
         QPointF position;
         GstVideoInfo video{};
         int lastBright = -1;
+        bool describeFormat = true;
     };
     const auto watch = [](GstElement *bin, const char *elementName, const char *padName, const char *stage, QPointF position) {
         auto *node = element(bin, elementName);
@@ -1069,6 +1072,7 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
                         GstCaps *caps = nullptr;
                         gst_event_parse_caps(event, &caps);
                         gst_video_info_from_caps(&marker.video, caps);
+                        marker.describeFormat = true;
                     }
                     return GST_PAD_PROBE_OK;
                 }
@@ -1082,6 +1086,10 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
                         return GST_PAD_PROBE_OK;
                 }
                 const auto format = GST_VIDEO_INFO_FORMAT(&marker.video);
+                if (std::exchange(marker.describeFormat, false)) {
+                    qInfo() << "Production flash format" << marker.stage << gst_video_format_to_string(format)
+                            << GST_VIDEO_INFO_WIDTH(&marker.video) << GST_VIDEO_INFO_HEIGHT(&marker.video);
+                }
                 if (format != GST_VIDEO_FORMAT_I420 && format != GST_VIDEO_FORMAT_BGRA)
                     return GST_PAD_PROBE_OK;
                 auto *buffer = GST_PAD_PROBE_INFO_BUFFER(probe);
@@ -1119,8 +1127,9 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
         gst_object_unref(canvas);
     }
     const auto programPad = QByteArray("sink_") + QByteArray::number(canvasSlot);
-    const auto programCrop = QByteArray("mix_crop_") + QByteArray::number(canvasSlot);
-    watch(pipeline_, programCrop.constData(), "sink", "program-queue-output", composedMarker);
+    observedProgramCrop_ = QByteArray("mix_crop_") + QByteArray::number(canvasSlot);
+    watch(pipeline_, observedProgramCrop_.constData(), "sink", "program-queue-output", composedMarker);
+    watch(pipeline_, observedProgramCrop_.constData(), "src", "program-crop-output", composedMarker);
     watch(pipeline_, "mix", programPad.constData(), "program-input", composedMarker);
     watch(pipeline_, "mix", "src", "program-mix-output", composedMarker);
     watch(pipeline_, "program", "sink", "program", composedMarker);
@@ -1152,6 +1161,7 @@ QVariantMap Studio::programFrameStats() const
     gst_object_unref(tap);
     return {{"mixed", qulonglong(mixedProgramFrames_.load(std::memory_order_relaxed))},
             {"mix_qos_dropped", qulonglong(programMixerQosDrops_)},
+            {"crop_qos_dropped", qulonglong(programCropQosDrops_)},
             {"tap_rendered", qulonglong(rendered)}, {"tap_dropped", qulonglong(dropped)}};
 }
 
@@ -7683,13 +7693,27 @@ void Studio::tick()
             return;
         }
         if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_LATENCY) latencyChanged = true;
-        if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_QOS && GST_MESSAGE_SRC(item)
-            && g_strcmp0(GST_OBJECT_NAME(GST_MESSAGE_SRC(item)), "mix") == 0) {
-            GstFormat format = GST_FORMAT_UNDEFINED;
-            guint64 dropped = 0;
-            gst_message_parse_qos_stats(item, &format, nullptr, &dropped);
-            if (format == GST_FORMAT_BUFFERS && dropped != GST_BUFFER_OFFSET_NONE)
-                programMixerQosDrops_ = dropped;
+        if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_QOS && GST_MESSAGE_SRC(item)) {
+            const auto *source = GST_OBJECT_NAME(GST_MESSAGE_SRC(item));
+            const bool mixer = g_strcmp0(source, "mix") == 0;
+            const bool crop = !observedProgramCrop_.isEmpty() && observedProgramCrop_ == source;
+            if (mixer || crop) {
+                GstFormat format = GST_FORMAT_UNDEFINED;
+                guint64 dropped = 0;
+                gst_message_parse_qos_stats(item, &format, nullptr, &dropped);
+                if (format == GST_FORMAT_BUFFERS && dropped != GST_BUFFER_OFFSET_NONE) {
+                    if (mixer)
+                        programMixerQosDrops_ = dropped;
+                    else {
+                        programCropQosDrops_ = dropped;
+                        GstClockTime pts = GST_CLOCK_TIME_NONE;
+                        gst_message_parse_qos(item, nullptr, nullptr, nullptr, &pts, nullptr);
+                        qInfo() << "Production crop QoS" << "pts_ms"
+                                << (GST_CLOCK_TIME_IS_VALID(pts) ? qint64(pts / GST_MSECOND) : -1)
+                                << "dropped" << dropped;
+                    }
+                }
+            }
         }
         const auto *data = gst_message_get_structure(item);
         if (data && gst_structure_has_name(data, "level"))
