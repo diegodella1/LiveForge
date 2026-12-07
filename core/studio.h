@@ -934,6 +934,7 @@ private:
         int source = -1;
         bool sourceAudio = false;
         bool decoderTimestamps = false;
+        bool clipIsoAudioMuted = true;
         int audioBus = 0;
         int recordingProfile = 0;
         std::unique_ptr<RecordingVideoStats> videoStats;

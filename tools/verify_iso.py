@@ -11,7 +11,7 @@ import time
 from verify_av import pixel, run
 from verify_dual_record import check_recording_profile, peak, recording_environment
 from verify_input_audio import levels
-from verify_sync import video_packet_metrics
+from verify_sync import ordered_video_packet_metrics, video_packet_metrics
 
 
 def inspect(path):
@@ -149,13 +149,55 @@ def verify_live_clock(binary, directory):
         print(f"PASS {name} preserved a {packets['largest_interval_ms']:.0f} ms gap on the recording clock")
 
 
+def verify_clip_transport(binary, directory):
+    directory.mkdir(parents=True, exist_ok=False)
+    with_audio = directory / "with-audio.mp4"
+    video_only = directory / "video-only.mp4"
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
+        "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000",
+        "-t", "9", "-c:v", "libx264", "-c:a", "aac", str(with_audio))
+    run("ffmpeg", "-v", "error", "-i", str(with_audio), "-an", "-c:v", "copy", str(video_only))
+    env = dict(recording_environment(), LIVEFORGE_TEST_DIRECT_CLIP_ISO="1")
+    report = {}
+    for clip, has_audio in ((with_audio, True), (video_only, False)):
+        recording = directory / f"iso-{clip.stem}.mkv"
+        run(str(binary.resolve()), "--clip", str(clip), "--clip-iso-transport-test", str(recording),
+            env=env, timeout=35)
+        metadata = timeline(recording, "source")
+        timestamp_source = "decoder" if has_audio else None
+        assert metadata.get("timestamp_source") == timestamp_source, metadata
+        segment = directory / metadata["segments"][0]["file"]
+        tracks = inspect(segment)["streams"]
+        assert {track["codec_type"] for track in tracks} == {"video", "audio"}, tracks
+        timing = ordered_video_packet_metrics([segment], 30)
+        assert timing["non_monotonic_pts_packets"] == 0 and timing["packets_with_pts"] > 0, timing
+        audio_peak = peak(segment, 0.25)
+        assert (audio_peak > 250 if has_audio else audio_peak < 100), (clip.name, audio_peak)
+        paused = recording.with_stem(recording.stem + "-paused")
+        paused_metadata = timeline(paused, "source")
+        assert "timestamp_source" not in paused_metadata, paused_metadata
+        paused_segment = directory / paused_metadata["segments"][0]["file"]
+        paused_peak = peak(paused_segment, 0.25)
+        paused_pixel = pixel(paused_segment, 0.25)
+        assert paused_peak < 100 and paused_pixel[0] > 190 and paused_pixel[2] > 190, (clip.name, paused_peak, paused_pixel)
+        resumed_peak = peak(paused_segment, 1.0)
+        assert (resumed_peak > 250 if has_audio else resumed_peak < 100), (clip.name, resumed_peak)
+        report[clip.stem] = {"timestamp_source": timestamp_source, "video_packets": timing, "audio_peak": audio_peak,
+                             "paused_audio_peak": paused_peak, "paused_picture": list(paused_pixel), "resumed_audio_peak": resumed_peak}
+    (directory / "transport-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print("PASS Clip ISO pause, resume, seek and rewind with source audio and a video-only clip")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--clock-stall-only", action="store_true", help="Check Program and ISO timestamps across a Linux process stall")
+    parser.add_argument("--clip-transport-only", action="store_true", help="Check Clip playback controls while recording ISO")
     args = parser.parse_args()
     if args.clock_stall_only:
         verify_live_clock(args.binary, args.directory.resolve())
+    elif args.clip_transport_only:
+        verify_clip_transport(args.binary, args.directory.resolve())
     else:
         verify(args.binary, args.directory.resolve())

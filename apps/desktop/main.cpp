@@ -1742,6 +1742,8 @@ int main(int argc, char **argv)
     const QCommandLineOption iso("iso", "Record the loaded clip in isolation during a smoke test.", "path");
     const QCommandLineOption isoAudio("iso-audio", "Include source audio in the isolated recording.");
     const QCommandLineOption isoThroughout("iso-throughout", "Keep the isolated clip recording until Program stops.");
+    const QCommandLineOption clipIsoTransportTest("clip-iso-transport-test", "Test clip transport while recording a source ISO.", "file");
+    parser.addOption(clipIsoTransportTest);
     const QCommandLineOption secondIso("second-iso", "Also isolate the video supplied with --bank-file.", "path");
     const QCommandLineOption micProbe("mic-probe", "Verify default audio input without storing or streaming samples.");
     const QCommandLineOption inputControlsTest("input-controls-test", "Verify Cut, Fade, T-bar exchange and input removal.", "image");
@@ -1838,7 +1840,8 @@ int main(int argc, char **argv)
     std::optional<QTemporaryDir> fixtureSettings;
     const bool portabilityTest = parser.isSet(projectPortability) || parser.isSet(writePortableFixture);
     if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest
-        || parser.isSet(remoteControlTest) || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)) {
+        || parser.isSet(remoteControlTest) || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
+        || parser.isSet(clipIsoTransportTest)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -1895,6 +1898,8 @@ int main(int argc, char **argv)
         return started && verifyVideoDelay(studio, parser.value(bankFile), parser.value(videoDelayTest)) ? 0 : 1;
     if (parser.isSet(pdfInputTest))
         return started && verifyPdfInput(studio, parser.value(pdfInputTest)) ? 0 : 1;
+    if (parser.isSet(clipIsoTransportTest))
+        return started && verifyClipIsoTransport(studio, parser.value(clip), parser.value(clipIsoTransportTest)) ? 0 : 1;
     if (parser.isSet(catalogTest)) {
         const auto images = parser.values(libraryImage);
         if (images.size() != 1)
@@ -3399,8 +3404,16 @@ int main(int argc, char **argv)
                 });
             }
         } else if (!browserScenario && !audioScenario) {
-            QTimer::singleShot(1200, &app, [&] {
-                if (parser.isSet(clip) && !libraryScenario)
+            const bool prewarmIsoClip = parser.isSet(clip) && !libraryScenario && keepIso && isoWithAudio
+                && qEnvironmentVariableIntValue("LIVEFORGE_TEST_DIRECT_CLIP_ISO") == 1;
+            if (prewarmIsoClip) {
+                studio.loadClip(QUrl::fromLocalFile(parser.value(clip)));
+                studio.playClip(false);
+            }
+            QTimer::singleShot(1200, &app, [&, prewarmIsoClip] {
+                if (prewarmIsoClip)
+                    studio.playClip(true);
+                else if (parser.isSet(clip) && !libraryScenario)
                     studio.loadClip(QUrl::fromLocalFile(parser.value(clip)));
                 if (parser.isSet(sceneTest)) {
                     studio.configureScene(1, 2, 40, 90, 90, 75);

@@ -3570,17 +3570,6 @@ void Studio::openClip(const QUrl &url)
     emit statusChanged();
 }
 
-void Studio::playClip(bool play)
-{
-    if (!clip_ || playlistRunning_)
-        return;
-    clipStopped_ = false;
-    if (play && sourceState_ == tr("Clip ended"))
-        gst_element_seek_simple(clip_, GST_FORMAT_TIME,
-                                GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT), 0);
-    gst_element_set_state(clip_, play ? GST_STATE_PLAYING : GST_STATE_PAUSED);
-}
-
 QStringList Studio::playlistNames() const
 {
     QStringList names;
@@ -6320,6 +6309,7 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.source = source;
     output.sourceAudio = !isoAudioChannel.isEmpty();
     output.decoderTimestamps = false;
+    output.clipIsoAudioMuted = true;
     output.audioBus = audioBus;
     output.recordingProfile = profile;
     output.videoStats = std::make_unique<RecordingVideoStats>(videoRate_);
@@ -6469,9 +6459,20 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     const auto &profile = ::recordingProfiles[output.recordingProfile];
     const bool pcm = recording && profile.mezzanine;
     const bool sharedAac = route >= 0 && !pcm && qEnvironmentVariableIntValue("LIVEFORGE_TEST_SHARED_AAC") == 1;
-    const bool directClipIso = recording && route < 0 && output.source == clipSource && clip_ && !isoAudioChannel.isEmpty()
+    bool directClipIso = false;
+    if (recording && route < 0 && output.source == clipSource && clip_ && !isoAudioChannel.isEmpty()
         && qEnvironmentVariableIntValue("LIVEFORGE_TEST_DIRECT_CLIP_ISO") == 1
-        && GST_CLOCK_TIME_IS_VALID(gst_element_get_current_running_time(pipeline_));
+        && GST_CLOCK_TIME_IS_VALID(gst_element_get_current_running_time(pipeline_)) && sourceState_ != tr("Clip ended")) {
+        auto *decodedAudio = element(clip_, "clip_audio_decoded");
+        auto *input = gst_element_get_static_pad(decodedAudio, "sink");
+        GstState state, pending;
+        gst_element_get_state(clip_, &state, &pending, 0);
+        // A paused or video-only clip still needs a clocked picture and silent audio.
+        const bool playing = pending == GST_STATE_PLAYING || (state == GST_STATE_PLAYING && pending == GST_STATE_VOID_PENDING);
+        directClipIso = playing && gst_pad_is_linked(input);
+        gst_object_unref(input);
+        gst_object_unref(decodedAudio);
+    }
     QString graph;
     if (route >= 0) {
         graph = QStringLiteral("appsrc name=program_video_in format=time is-live=true block=false emit-signals=false "
@@ -6509,6 +6510,8 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         }
         if (!sharedAac)
             graph += QStringLiteral("! %1,format=F32LE ").arg(audio);
+        if (recording && route < 0 && output.source == clipSource && !directClipIso)
+            graph += QStringLiteral("! volume name=clip_iso_audio_mute mute=true ");
         const auto aacMuxPad = srt ? QStringLiteral("mux.") : recording ? QStringLiteral("mux.audio_0") : QStringLiteral("mux.audio");
         if (sharedAac) {
             graph += QStringLiteral("! queue max-size-time=1000000000 ! %1 ").arg(aacMuxPad);
@@ -7122,8 +7125,19 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
 
 void Studio::pollIsolatedRecordings()
 {
-    for (auto &output : isolated_)
+    for (auto &output : isolated_) {
+        if (output.pipeline && output.source == clipSource && output.sourceAudio && !output.decoderTimestamps) {
+            const bool muted = sourceState_ != tr("Clip playing");
+            if (muted != output.clipIsoAudioMuted) {
+                if (auto *gate = element(output.pipeline, "clip_iso_audio_mute")) {
+                    g_object_set(gate, "mute", muted, nullptr);
+                    gst_object_unref(gate);
+                }
+                output.clipIsoAudioMuted = muted;
+            }
+        }
         pollRecording(output);
+    }
 }
 
 void Studio::pollCamera(int slot)

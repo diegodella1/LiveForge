@@ -356,6 +356,7 @@ jobs:
             mingw-w64-ucrt-x86_64-gst-plugins-ugly mingw-w64-ucrt-x86_64-gst-libav
             mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-python
       - name: Compile release binary
+        id: compile
         run: cmake --preset release && cmake --build --preset release
       - name: Measure Program and ISO audio and video
         env:
@@ -369,6 +370,12 @@ jobs:
           if [[ "$LIVEFORGE_TEST_DIRECT_CLIP_ISO" == '1' ]]; then
             python -c 'import json; from pathlib import Path; assert json.loads(Path("build/audio-delay/iso/clip-iso.timeline.json").read_text(encoding="utf-8"))["timestamp_source"] == "decoder"'
           fi
+      - name: Verify Clip controls during ISO recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.direct_clip_iso }}
+        run: |
+          set -o pipefail
+          python tools/verify_iso.py build/liveforge.exe build/audio-delay/transport --clip-transport-only \
+            2>&1 | tee build/audio-delay-transport.log
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
@@ -377,6 +384,9 @@ jobs:
             build/audio-delay-iso.log
             build/audio-delay/iso/*.json
             build/audio-delay/iso/*.mkv
+            build/audio-delay-transport.log
+            build/audio-delay/transport/*.json
+            build/audio-delay/transport/iso-*.mkv
 
   omt-sdk:
     if: github.event_name == 'workflow_dispatch' && inputs.workload == 'omt'

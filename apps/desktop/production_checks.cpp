@@ -86,6 +86,63 @@ double peak(const std::vector<float> &v, int channel) {
 }
 }
 
+bool verifyClipIsoTransport(Studio &studio, const QString &media, const QString &recording)
+{
+    constexpr int clip = 2;
+    const auto transport = [&] { return studio.inputTransports().value(QString::number(clip)).toMap(); };
+    const auto position = [&] { return transport().value("positionMs").toLongLong(); };
+    const auto playing = [&] { return transport().value("playing").toBool(); };
+    const auto step = [&studio](bool success, const char *description) {
+        qInfo().noquote() << (success ? "PASS" : "FAIL") << description << studio.notice();
+        return success;
+    };
+    studio.loadClip(QUrl::fromLocalFile(QFileInfo(media).absoluteFilePath()));
+    if (!step(wait([&] { return playing() && position() >= 200; }, 6000), "clip playback"))
+        return false;
+    studio.recordIsoTo(QUrl::fromLocalFile(QFileInfo(recording).absoluteFilePath()), clip, true);
+    if (!step(wait([&] { return studio.isoState() == "Recording"; }, 6000), "ISO starts with source audio requested"))
+        return false;
+    hold(550);
+    studio.playInput(clip, false);
+    if (!step(wait([&] { return !playing(); }, 3000), "clip pauses while recording"))
+        return false;
+    const auto pausedPosition = position();
+    hold(700);
+    if (!step(std::abs(position() - pausedPosition) <= 100, "pause holds clip position"))
+        return false;
+    studio.playInput(clip, true);
+    if (!step(wait([&] { return playing() && position() >= pausedPosition + 300; }, 3500), "clip resumes"))
+        return false;
+    if (!step(studio.seekInput(clip, 4000) && wait([&] { return position() >= 4200; }, 3500), "clip seeks during ISO"))
+        return false;
+    studio.stopInput(clip);
+    if (!step(wait([&] { return transport().value("stopped").toBool() && position() <= 100; }, 3500), "stop rewinds clip"))
+        return false;
+    hold(500);
+    studio.playInput(clip, true);
+    if (!step(wait([&] { const auto ms = position(); return playing() && ms >= 400 && ms < 1600; }, 3500),
+              "clip replays after stop"))
+        return false;
+    studio.playInput(clip, false);
+    if (!step(wait([&] { return !playing(); }, 3000), "clip pauses before closing ISO"))
+        return false;
+    studio.stopIso(clip);
+    if (!step(wait([&] { return studio.isoState() == "Idle"; }, 6000), "ISO finalizes while clip is paused"))
+        return false;
+    const QFileInfo file(recording);
+    studio.recordIsoTo(QUrl::fromLocalFile(file.absoluteDir().filePath(file.completeBaseName() + "-paused.mkv")), clip, true);
+    if (!step(wait([&] { return studio.isoState() == "Recording"; }, 6000), "ISO starts on a paused clip"))
+        return false;
+    hold(650);
+    const auto resumePosition = position();
+    studio.playInput(clip, true);
+    if (!step(wait([&] { return playing() && position() >= resumePosition + 500; }, 3500), "paused ISO continues after resuming"))
+        return false;
+    hold(300);
+    studio.stopIso(clip);
+    return step(wait([&] { return studio.isoState() == "Idle"; }, 6000), "paused ISO finalizes");
+}
+
 bool verifyRemoteControls(Studio &studio)
 {
     QTcpServer probe;
