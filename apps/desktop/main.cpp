@@ -2286,9 +2286,13 @@ int main(int argc, char **argv)
             if (!check(file >= 0 && studio.editInputLayer(base, -1, {{"source", file}, {"scale", 25}})
                 && waitFor(smallFileLayer, 8000), "small file layer")) return 40;
             studio.playMediaInput(file, false);
+            if (!check(studio.seekInput(file, 12000) && waitFor([&] { return pixel(60, 135, Qt::yellow); }, 6000),
+                "small file layer shows the new paused seek frame")) return 40;
             if (!check(studio.editInputLayer(base, 1, {{"scale", 50}}) && waitFor([&] {
-                return pixel(700, 135, Qt::green) && pixel(1100, 135, Qt::red);
+                return pixel(180, 135, Qt::yellow) && pixel(700, 135, Qt::green) && pixel(1100, 135, Qt::red);
             }, 6000), "paused file layer enlarges")) return 40;
+            if (!check(studio.seekInput(file, 0) && waitFor([&] { return pixel(180, 135, Qt::blue); }, 6000),
+                "enlarged file layer follows another paused seek")) return 40;
             if (!check(studio.editInputLayer(base, 1, {{"scale", 25}, {"left", 50}}) && waitFor([&] {
                 return pixel(60, 135, Qt::red) && pixel(360, 135, Qt::green);
             }, 6000), "small file layer is cropped")) return 40;

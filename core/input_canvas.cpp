@@ -205,8 +205,8 @@ void Studio::resetInputCanvas(int slot) {
 bool Studio::ensureInputTap(int slot) {
     auto *owner = canvasOwner(slot);
     if (!owner) return false;
-    if (auto *input = mediaInput(slot); input && input->web)
-        setBrowserFullVideo(*input, true);
+    if (auto *input = mediaInput(slot))
+        setFullVideoEnabled(*input, true);
     if (auto *existing = find(owner, name("canvas_tap_", slot))) { gst_object_unref(existing); return true; }
     const auto teeName = mediaInput(slot) ? QByteArray("image") : sceneIndex(slot) >= 0
         ? name("scene_video_", sceneIndex(slot)) : name("s", slot);

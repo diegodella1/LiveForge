@@ -447,8 +447,16 @@ bool Studio::attachMediaInput(MediaInput &input)
 {
     const auto videoChannel = channel(input.channelToken, 'v');
     const auto audioChannel = channel(input.channelToken, 'a');
+    const auto fullCaps = input.hasAlpha() ? LiveForgeMedia::alphaVideoCaps(videoRate_) : LiveForgeMedia::videoCaps(videoRate_);
+    input.nativeFileVideo = useNativeFileVideo(input);
+    input.fullVideoEnabled = true;
+    auto pictureInput = fullCaps;
+    if (input.nativeFileVideo) {
+        pictureInput = LiveForgeMedia::nativeVideoCaps(videoRate_)
+            + QStringLiteral(" ! valve name=file_full_video drop-mode=forward-sticky-events ! videoscale add-borders=true ! ") + fullCaps;
+    }
     auto graph = QStringLiteral(
-        "intervideosrc channel=%1 timeout=%5 ! %2 ! videocrop name=input_crop ! videoscale ! %2 "
+        "intervideosrc channel=%1 timeout=%5 ! %8 ! videocrop name=input_crop ! videoscale ! %2 "
         "! lfvideodelay name=input_video_delay ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=image allow-not-linked=true "
         "image. ! videocrop name=mix_crop_%6 ! queue name=main_out max-size-buffers=3 leaky=downstream "
         "image. %7! queue name=preview_out max-size-buffers=2 leaky=downstream "
@@ -456,13 +464,13 @@ bool Studio::attachMediaInput(MediaInput &input)
         "! audioconvert ! %4,format=F32LE ! lfaudioprocessor name=input_processor ! level name=input_meter interval=100000000 ! tee name=audio_tap "
         "audio_tap. ! volume name=input_trim ! volume name=input_gain mute=true ! queue name=audio_out max-size-time=200000000 leaky=downstream "
         "audio_tap. ! volume name=auxiliary_gain mute=true ! queue name=aux_out max-size-time=200000000 leaky=downstream "
-    ).arg(videoChannel, input.hasAlpha() ? LiveForgeMedia::alphaVideoCaps(videoRate_) : LiveForgeMedia::videoCaps(videoRate_),
+    ).arg(videoChannel, fullCaps,
           audioChannel, QString::fromLatin1(LiveForgeMedia::audio),
           input.network ? QStringLiteral("1000000000") : QStringLiteral("18446744073709551615"), QString::number(input.slot),
           input.hasAlpha() ? QStringLiteral("! queue max-size-buffers=2 leaky=downstream "
                                             "! valve name=preview_convert_gate drop=true drop-mode=forward-sticky-events "
                                             "! videoconvert ! %1 ")
-                                 .arg(LiveForgeMedia::videoCaps(videoRate_)) : QString{});
+                                 .arg(LiveForgeMedia::videoCaps(videoRate_)) : QString{}, pictureInput);
     graph += extraAuxiliaryBranches("audio_tap", "input_send", true);
     graph += thumbnailBranch(QStringLiteral("image"), QString::number(input.slot));
 
@@ -616,14 +624,19 @@ void Studio::openMediaInput(MediaInput &input)
     const auto decoder = QString::fromLatin1(rtmp ? LiveForgeMedia::rtmpDecoder : LiveForgeMedia::decoder);
     const auto audioSink = QByteArray("bank_audio_out_") + QByteArray::number(input.slot);
     const auto pictureChannel = channel(input.channelToken, 'v');
-    QString videoOutput = QStringLiteral(
-        "videoscale add-borders=true ! videorate ! %1 ! tee name=video_output "
-        "video_output. ! queue ! intervideosink name=picture channel=%2 "
+    input.nativeFileVideo = useNativeFileVideo(input);
+    const auto pictureCaps = input.nativeFileVideo ? LiveForgeMedia::nativeVideoCaps(videoRate_)
+                                                  : LiveForgeMedia::videoCaps(videoRate_);
+    QString videoOutput = input.nativeFileVideo ? QString{} : QStringLiteral("videoscale add-borders=true ! ");
+    // A byte-limited queue can hold nearly a second of small frames. Bound the
+    // clocked picture branch so the parallel ISO queue keeps those frames in order.
+    const auto pictureQueue = input.nativeFileVideo ? QStringLiteral("queue max-size-buffers=2") : QStringLiteral("queue");
+    videoOutput += QStringLiteral(
+        "videorate ! %1 ! tee name=video_output "
+        "video_output. ! %3 ! intervideosink name=picture channel=%2 "
         "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false ")
-        .arg(LiveForgeMedia::videoCaps(videoRate_), pictureChannel);
-    bool compactOverride = false;
-    const int compactSetting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_CANVAS", &compactOverride);
-    if (url.isLocalFile() && !input.audioOnly && (!compactOverride || compactSetting == 1)) {
+        .arg(pictureCaps, pictureChannel, pictureQueue);
+    if (url.isLocalFile() && !input.audioOnly && useCompactFileCanvas()) {
         const auto compactOutput = QStringLiteral(
             "videoscale add-borders=true ! videorate ! %1 ! intervideosink %3channel=%2 async=false ")
             .arg(LiveForgeMedia::videoCaps(videoRate_, compactFileCanvasSize.width(), compactFileCanvasSize.height()),
@@ -635,8 +648,9 @@ void Studio::openMediaInput(MediaInput &input)
                 + compactOutput.arg(QStringLiteral("name=picture "));
         } else {
             videoOutput = QStringLiteral("tee name=compact_file_pixels "
-                "compact_file_pixels. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! ")
-                + compactOutput.arg(QString{}) + QStringLiteral("compact_file_pixels. ! queue ! ") + videoOutput;
+                "compact_file_pixels. ! queue max-size-buffers=%1 max-size-bytes=0 max-size-time=0 leaky=downstream ! ")
+                .arg(input.nativeFileVideo ? 8 : 2) + compactOutput.arg(QString{})
+                + QStringLiteral("compact_file_pixels. ! %1 ! ").arg(pictureQueue) + videoOutput;
         }
     }
     auto graph = QStringLiteral(
@@ -921,7 +935,21 @@ void Studio::configureProductionTestTransports(bool omitFullFileTransport, bool 
     omitFullBrowserTransportForProductionTest_ = omitFullBrowserTransport;
 }
 
-bool Studio::browserNeedsFullVideo(const MediaInput &input) const
+bool Studio::useCompactFileCanvas()
+{
+    bool overridden = false;
+    const int setting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_FILE_CANVAS", &overridden);
+    return !overridden || setting == 1;
+}
+
+bool Studio::useNativeFileVideo(const MediaInput &input) const
+{
+    return !input.hasAlpha() && !input.screen && !input.network && !input.audioOnly && mediaUrl(input).isLocalFile()
+        && useCompactFileCanvas() && !omitFullFileTransportForProductionTest_
+        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_ALWAYS_FULL_FILE_VIDEO") != 1;
+}
+
+bool Studio::needsFullVideo(const MediaInput &input) const
 {
     const int slot = input.slot;
     if (!input.receivedPicture.load(std::memory_order_acquire) || !canvasReferences(slot)
@@ -938,16 +966,20 @@ bool Studio::browserNeedsFullVideo(const MediaInput &input) const
     });
 }
 
-void Studio::setBrowserFullVideo(MediaInput &input, bool enabled)
+void Studio::setFullVideoEnabled(MediaInput &input, bool enabled)
 {
-    if (!input.decoder || input.browserFullVideoEnabled == enabled)
+    if (input.fullVideoEnabled == enabled)
         return;
-    if (auto *gate = gst_bin_get_by_name(GST_BIN(input.decoder), "browser_full_video")) {
+    auto *owner = input.web ? input.decoder : input.nativeFileVideo ? input.bin : nullptr;
+    if (!owner)
+        return;
+    if (auto *gate = gst_bin_get_by_name(GST_BIN(owner), input.web ? "browser_full_video" : "file_full_video")) {
         g_object_set(gate, "drop", !enabled, nullptr);
         gst_object_unref(gate);
-        input.browserFullVideoEnabled = enabled;
-        if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_BROWSER_FULL_VIDEO"))
-            qInfo().noquote() << "Browser full-size video" << (enabled ? "enabled" : "idle") << "for input" << input.slot;
+        input.fullVideoEnabled = enabled;
+        if (qEnvironmentVariableIsSet(input.web ? "LIVEFORGE_TRACE_BROWSER_FULL_VIDEO" : "LIVEFORGE_TRACE_FILE_FULL_VIDEO"))
+            qInfo().noquote() << (input.web ? "Browser" : "File") << "full-size video"
+                              << (enabled ? "enabled" : "idle") << "for input" << input.slot;
     }
 }
 
@@ -955,7 +987,7 @@ void Studio::openWebInput(MediaInput &input)
 {
     input.state = tr("Error");
     input.browserFrame = {};
-    input.browserFullVideoEnabled = true;
+    input.fullVideoEnabled = true;
     if (!htmlAvailable()) {
         input.loadError = tr("Browser sources require Edge or Chrome/Chromium and the Python browser runtime.");
         if (input.bin)
@@ -1052,7 +1084,7 @@ void Studio::openWebInput(MediaInput &input)
         if (!input.decoder)
             return;
         if (fullVideoOnDemand)
-            setBrowserFullVideo(input, browserNeedsFullVideo(input));
+            setFullVideoEnabled(input, needsFullVideo(input));
         auto canvas = std::make_unique<QImage>(image);
         auto *buffer = gst_buffer_new_wrapped_full(GST_MEMORY_FLAG_READONLY,
             const_cast<uchar *>(canvas->constBits()), canvas->sizeInBytes(), 0, canvas->sizeInBytes(),
@@ -1799,6 +1831,8 @@ void Studio::pollMediaInputs()
 {
     for (auto &entry : mediaInputs_) {
         const bool changed = pollMediaInput(*entry);
+        if (entry->nativeFileVideo && entry->bin && entry->decoder)
+            setFullVideoEnabled(*entry, needsFullVideo(*entry));
         if (!entry->replacement) {
             if (changed)
                 emit mediaInputsChanged();

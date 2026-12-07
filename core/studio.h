@@ -795,7 +795,8 @@ private:
         bool audioOnly = false;
         QString audioDevice;
         QImage browserFrame;
-        bool browserFullVideoEnabled = true;
+        bool fullVideoEnabled = true;
+        bool nativeFileVideo = false;
         bool web = false;
         bool network = false;
         QElapsedTimer networkTimer;
@@ -881,8 +882,10 @@ private:
     bool omitFullBrowserTransportForProductionTest_ = false;
     static bool useNativeBrowserCanvas();
     static bool useCompactBrowserCanvas();
-    bool browserNeedsFullVideo(const MediaInput &input) const;
-    void setBrowserFullVideo(MediaInput &input, bool enabled);
+    static bool useCompactFileCanvas();
+    bool useNativeFileVideo(const MediaInput &input) const;
+    bool needsFullVideo(const MediaInput &input) const;
+    void setFullVideoEnabled(MediaInput &input, bool enabled);
     CanvasFeed canvasFeed(int slot) const;
     bool ensureInputTap(int slot);
     void refreshInputCanvases();

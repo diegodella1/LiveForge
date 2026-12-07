@@ -155,12 +155,14 @@ jobs:
         run: |
           set -o pipefail
           ffmpeg -v error -f lavfi \
-            -i 'color=c=blue:s=640x360:r=30,drawbox=x=320:y=0:w=320:h=360:color=lime:t=fill' \
+            -i "color=c=blue:s=640x360:r=30,drawbox=x=320:y=0:w=320:h=360:color=lime:t=fill,drawbox=x=0:y=0:w=320:h=360:color=yellow:t=fill:enable='gte(t,10)'" \
             -t 15 -c:v libx264 -preset ultrafast -pix_fmt yuv420p build/canvas-file.mp4
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+          LIVEFORGE_TRACE_FILE_FULL_VIDEO=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
             timeout 60s build/liveforge --input-canvas-test build/file-canvas \
             --bank-file "$PWD/build/canvas-file.mp4" 2>&1 | tee build/file-canvas.log
           grep -Fx 'Canvas file layers at 640x360: 1' build/file-canvas.log
+          grep -Eq '^File full-size video idle for input [0-9]+$' build/file-canvas.log
+          grep -Eq '^File full-size video enabled for input [0-9]+$' build/file-canvas.log
       - name: Run simultaneous Program and ISO recording with RTMP and SRT
         if: ${{ inputs.workload == 'outputs' || inputs.workload == 'outputs-shared-aac' }}
         env:
@@ -180,6 +182,7 @@ jobs:
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
           LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
           LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
+          LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
         run: |
           set -o pipefail
           lscpu > build/production-cpu.txt
@@ -209,6 +212,7 @@ jobs:
           LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS: '0'
           LIVEFORGE_TEST_COMPACT_FILE_CANVAS: '0'
           LIVEFORGE_TEST_ALWAYS_FULL_BROWSER_VIDEO: '1'
+          LIVEFORGE_TEST_ALWAYS_FULL_FILE_VIDEO: '1'
         run: |
           set -o pipefail
           lscpu > build/production-cpu.txt
@@ -281,6 +285,7 @@ jobs:
           LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS: '0'
           LIVEFORGE_TEST_COMPACT_FILE_CANVAS: '0'
           LIVEFORGE_TEST_ALWAYS_FULL_BROWSER_VIDEO: '1'
+          LIVEFORGE_TEST_ALWAYS_FULL_FILE_VIDEO: '1'
         run: |
           set -o pipefail
           lscpu > build/production-cpu.txt

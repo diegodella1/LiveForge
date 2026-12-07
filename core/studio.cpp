@@ -1227,8 +1227,7 @@ void Studio::select(int index)
         auto *input = mediaInput(index);
         if (!input || !input->bin || input->audioOnly)
             return;
-        if (input->web)
-            setBrowserFullVideo(*input, true);
+        setFullVideoEnabled(*input, true);
         const auto &link = input->links[1];
         g_object_set(link.target, "active-pad", link.pad, nullptr);
     } else {
@@ -6657,11 +6656,16 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         graph = QStringLiteral("appsrc name=program_video_in format=time is-live=true block=false emit-signals=false "
                                "max-bytes=0 ");
     } else {
+        const auto *input = mediaInput(output.source);
+        const bool nativeFileIso = input && input->nativeFileVideo;
         graph = directClipIso
             ? QStringLiteral("appsrc name=iso_video_in format=time is-live=true block=false emit-signals=false "
                              "max-bytes=0 max-buffers=8 leaky-type=downstream ! %1 ").arg(LiveForgeMedia::videoCaps(videoRate_))
-            : QStringLiteral("intervideosrc name=iso_video_in channel=%1 ! %2 ").arg(isoChannel, LiveForgeMedia::videoCaps(videoRate_));
-        if (profile.width != frameWidth || profile.height != frameHeight) {
+            : QStringLiteral("intervideosrc name=iso_video_in channel=%1 ! %2 ")
+                .arg(isoChannel, nativeFileIso ? LiveForgeMedia::nativeVideoCaps(videoRate_) : LiveForgeMedia::videoCaps(videoRate_));
+        if (nativeFileIso) {
+            graph += QStringLiteral("! videoscale add-borders=true ! %1 ").arg(LiveForgeMedia::videoCaps(videoRate_, profile.width, profile.height));
+        } else if (profile.width != frameWidth || profile.height != frameHeight) {
             graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ")
                          .arg(profile.width).arg(profile.height);
         }
