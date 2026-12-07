@@ -82,7 +82,7 @@ Windows bundles Qt, GStreamer plugins and Python. Edge or Chrome is required for
 
 ## Build from source
 
-Install a C++20 toolchain, CMake 3.22+, Ninja, Qt 6.4+ with Core/Concurrent/Gui/Network/Quick/QuickControls2, GStreamer development packages for core, app, audio, video and pbutils, and libebur128 1.2.6 or later. Recording and streaming require plugins from the Base, Good, Bad, Ugly and libav sets.
+Install a C++20 toolchain, CMake 3.22+, Ninja, Qt 6.4+ with Core/Concurrent/Gui/Network/Quick/QuickControls2/WebSockets, GStreamer development packages for core, app, audio, video and pbutils, and libebur128 1.2.6 or later. Recording and streaming require plugins from the Base, Good, Bad, Ugly and libav sets.
 
 ```sh
 cmake --preset release
