@@ -158,7 +158,8 @@ def verify_clip_transport(binary, directory):
         "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,1.4,1.6)'",
         "-t", "9", "-c:v", "libx264", "-c:a", "aac", str(with_audio))
     run("ffmpeg", "-v", "error", "-i", str(with_audio), "-an", "-c:v", "copy", str(video_only))
-    env = dict(recording_environment(), LIVEFORGE_TEST_DIRECT_CLIP_ISO="1")
+    env = recording_environment()
+    env.pop("LIVEFORGE_TEST_DIRECT_CLIP_ISO", None)
     report = {}
     for clip, has_audio in ((with_audio, True), (video_only, False)):
         recording = directory / f"iso-{clip.stem}.mkv"

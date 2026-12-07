@@ -29,6 +29,13 @@ inline QString nativeVideoCaps(int fps)
     return QStringLiteral("video/x-raw,format=I420,framerate=%1/1,colorimetry=bt709").arg(fps);
 }
 
+inline bool useDecoderClipIsoTimestamps()
+{
+    bool overridden = false;
+    const int setting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_DIRECT_CLIP_ISO", &overridden);
+    return !overridden || setting == 1;
+}
+
 inline QString alphaVideoCaps(int fps, int width = 1920, int height = 1080)
 {
     return QStringLiteral("video/x-raw,format=BGRA,width=%1,height=%2,framerate=%3/1,pixel-aspect-ratio=1/1")

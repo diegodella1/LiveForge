@@ -1,5 +1,6 @@
 #include "automation_script.h"
 #include "production_checks.h"
+#include "core/media_caps.h"
 #include "core/portable_project.h"
 #include "core/studio.h"
 #include "core/video_delay.h"
@@ -3542,7 +3543,7 @@ int main(int argc, char **argv)
             }
         } else if (!browserScenario && !audioScenario) {
             const bool prewarmIsoClip = parser.isSet(clip) && !libraryScenario && keepIso && isoWithAudio
-                && qEnvironmentVariableIntValue("LIVEFORGE_TEST_DIRECT_CLIP_ISO") == 1;
+                && LiveForgeMedia::useDecoderClipIsoTimestamps();
             if (prewarmIsoClip) {
                 studio.loadClip(QUrl::fromLocalFile(parser.value(clip)));
                 studio.playClip(false);
