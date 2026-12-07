@@ -4,7 +4,7 @@ Updated for the 0.36.0 development source. The final product is an installable r
 
 ## Current checkpoint
 
-The latest verified 0.36.0 installers are from `e564ce2`. Both platform suites and packaging checks passed, and the local packages and inventories match the manifest checksums. Ubuntu CI met the short Production cadence and A/V targets with eight sources and five simultaneous outputs using compact source transports. Production acceptance with the default configuration remains open. Channel evidence comes from the analyzed 8 h 40 min rehearsal. Acceptance on the reference desktops, physical devices and authorized guest accounts remains open, and the product owner deferred the LiveForge license decision. [Development checkpoint](docs/progress.md) [M6 evidence](docs/plan-continuidad-m6.md)
+The latest verified 0.36.0 installers are from `4455d83`. Both platform suites and packaging checks passed, and the local packages and inventories match the manifest checksums. Ubuntu CI met the short Production cadence and A/V targets with eight sources and five simultaneous outputs using compact source transports. Production acceptance with the default configuration remains open. Channel evidence comes from the analyzed 8 h 40 min rehearsal. Acceptance on the reference desktops, physical devices and authorized guest accounts remains open, and the product owner deferred the LiveForge license decision. [Development checkpoint](docs/progress.md) [M6 evidence](docs/plan-continuidad-m6.md)
 
 | Area | Available for testing | Remaining work |
 | --- | --- | --- |
