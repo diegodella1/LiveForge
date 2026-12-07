@@ -12,7 +12,7 @@ The validation source exposes Program as a 720p30 PipeWire camera on Linux and r
 
 The remote panel can send Program and Preview tally to a selected MIDI output and import or export controller profiles. The software test covers held controls, reconnect feedback and profile validation. The package from `e564ce2` also passed the local Ubuntu 24.04 install, recording, upgrade and uninstall checks. Physical controller acceptance remains open. [MIDI controls](operations.md#remote-control)
 
-The M6 plan uses the analyzed 8 h 40 min Channel recording and a one-minute Production rehearsal with eight sources and five simultaneous outputs. Production still needs to meet the minimum measured rate of 59.5 fps and the A/V limit of ±40 ms. Windows 11 desktop, physical devices, real-provider calls and the LiveForge license decision remain open. [Continuation plan](plan-continuidad-m6.md)
+The M6 plan uses the analyzed 8 h 40 min Channel recording and a one-minute Production rehearsal with eight sources and five simultaneous outputs. Two Ubuntu CI rehearsals with compact source transports measured 60.00 fps and absolute A/V offsets up to 15.15 ms at 1080p. Production acceptance with the default configuration and on the reference desktops remains open, along with physical devices, real-provider calls and the LiveForge license decision. [Production reports](https://github.com/diegodella1/LiveForge/actions/runs/47912787667/artifacts/16101464414) [Continuation plan](plan-continuidad-m6.md)
 
 ## Earlier increments
 
