@@ -13,7 +13,19 @@ from verify_av import run
 from verify_input_audio import levels
 
 
-def receiver_command(port, target, nginx):
+def receiver_command(port, target, nginx, mediamtx):
+    if mediamtx:
+        config = target.with_suffix(".yml")
+        config.write_text(json.dumps({
+            "rtmp": True, "rtmpAddress": f"127.0.0.1:{port}",
+            "rtsp": False, "hls": False, "webrtc": False, "srt": False, "moq": False,
+            "paths": {f"live/{target.stem}": {
+                "source": "publisher", "record": True,
+                "recordPath": (target.parent / "%path" / "%s-%f").as_posix(),
+                "recordPartDuration": "100ms", "recordDeleteAfter": "0s",
+            }},
+        }), encoding="utf-8")
+        return [str(mediamtx.resolve()), str(config)]
     if not nginx:
         return [
             "ffmpeg", "-hide_banner", "-nostdin", "-listen", "1",
@@ -54,10 +66,22 @@ rtmp {{
 
 
 @contextmanager
-def receiver(port, target, nginx):
-    command = receiver_command(port, target, nginx)
-    with target.with_suffix(".log").open("wb") as log, subprocess.Popen(command, stderr=log) as process:
+def receiver(port, target, nginx, mediamtx=None):
+    command = receiver_command(port, target, nginx, mediamtx)
+    with target.with_suffix(".log").open("wb") as log, subprocess.Popen(
+        command, stdout=log if mediamtx else None, stderr=log
+    ) as process:
         try:
+            if mediamtx:
+                deadline = time.monotonic() + 5
+                while True:
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                            break
+                    except OSError:
+                        if process.poll() is not None or time.monotonic() >= deadline:
+                            raise RuntimeError(f"MediaMTX did not start. See {target.with_suffix('.log')}")
+                        time.sleep(0.1)
             yield process
         finally:
             if process.poll() is None:
@@ -68,9 +92,18 @@ def receiver(port, target, nginx):
                     process.kill()
 
 
-def wait_media(target, sender, receiver_process):
+def recorded_file(target, mediamtx):
+    if mediamtx:
+        return next(target.parent.glob(f"live/{target.stem}/*.mp4"), target.with_suffix(".mp4"))
+    return target
+
+
+def wait_media(target, sender, receiver_process, mediamtx=None):
     deadline = time.monotonic() + 9
-    while not target.exists() or target.stat().st_size < 20_000:
+    while True:
+        capture = recorded_file(target, mediamtx)
+        if capture.exists() and capture.stat().st_size >= 20_000:
+            return
         if time.monotonic() > deadline or sender.poll() is not None or receiver_process.poll() is not None:
             log = target.with_suffix(".log")
             details = log.read_text(errors="replace")[-1500:] if log.exists() else ""
@@ -78,7 +111,7 @@ def wait_media(target, sender, receiver_process):
         time.sleep(0.1)
 
 
-def verify(binary, directory, cancel, nginx=None):
+def verify(binary, directory, cancel, nginx=None, mediamtx=None):
     directory.mkdir(parents=True, exist_ok=False)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -96,28 +129,30 @@ def verify(binary, directory, cancel, nginx=None):
         "-t", "30", str(tone))
     sender = None
     try:
-        with receiver(port, original, nginx) as first:
+        with receiver(port, original, nginx, mediamtx) as first:
             time.sleep(0.5)
             sender = subprocess.Popen([
                 str(binary.resolve()), "--smoke", "12", "--record", str(directory / "session.mkv"),
                 "--local-rtmp", endpoint, "--rtmp-aux-tone", str(tone),
                 "--cancel-stream-retry" if cancel else "--expect-stream-recovery",
             ], env=env)
-            wait_media(original, sender, first)
+            wait_media(original, sender, first, mediamtx)
             # The first keyframe can reach the byte threshold before both tracks are established.
             time.sleep(1.2)
         time.sleep(1.6)
-        with receiver(port, resumed, nginx) as second:
+        with receiver(port, resumed, nginx, mediamtx) as second:
             if not cancel:
-                wait_media(resumed, sender, second)
+                wait_media(resumed, sender, second, mediamtx)
             if sender.wait(timeout=22) != 0:
                 raise RuntimeError("Sender did not complete the retry scenario while recording")
-            if cancel and (second.poll() is not None or resumed.exists()):
+            if cancel and (second.poll() is not None or recorded_file(resumed, mediamtx).exists()):
                 raise RuntimeError("The destination received a connection after retry cancellation")
     finally:
         if sender and sender.poll() is None:
             sender.kill()
             sender.wait()
+    original = recorded_file(original, mediamtx)
+    resumed = recorded_file(resumed, mediamtx)
     recording = directory / "session-00000.mkv"
     for media in [original, recording] + ([] if cancel else [resumed]):
         run("ffmpeg", "-v", "error", "-xerror", "-i", str(media), "-fps_mode", "passthrough",
@@ -148,6 +183,8 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--cancel", action="store_true")
-    parser.add_argument("--nginx-module", type=Path, help="Use an installed Nginx RTMP module as the receiver.")
+    receivers = parser.add_mutually_exclusive_group()
+    receivers.add_argument("--nginx-module", type=Path, help="Use an installed Nginx RTMP module as the receiver.")
+    receivers.add_argument("--mediamtx", type=Path, help="Use a local MediaMTX executable as the receiver.")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve(), args.cancel, args.nginx_module)
+    verify(args.binary, args.directory.resolve(), args.cancel, args.nginx_module, args.mediamtx)
