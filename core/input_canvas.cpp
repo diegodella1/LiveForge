@@ -232,9 +232,7 @@ void Studio::disconnectInputCanvas(int slot) {
 
 bool Studio::useNativeBrowserCanvas()
 {
-    bool configured = false;
-    const auto value = qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS", &configured);
-    return !configured || value == 1;
+    return qEnvironmentVariableIntValue("LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS") == 1;
 }
 
 Studio::CanvasFeed Studio::canvasFeed(int slot) const
