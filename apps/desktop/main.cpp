@@ -1,3 +1,4 @@
+#include "automation_script.h"
 #include "production_checks.h"
 #include "core/portable_project.h"
 #include "core/studio.h"
@@ -1629,6 +1630,8 @@ static bool probeSourceChanges(Studio &studio, const QStringList &files, const Q
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && qstrcmp(argv[1], LiveForgeAutomation::workerArgument) == 0)
+        return LiveForgeAutomation::runScriptWorker();
     QGuiApplication app(argc, argv);
     std::unique_ptr<StartupScreen> splash;
     if (argc == 1 || app.arguments().contains(QStringLiteral("--project")) || app.arguments().contains(QStringLiteral("--loading-snapshot"))) {

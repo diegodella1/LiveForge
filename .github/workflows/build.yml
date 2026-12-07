@@ -205,6 +205,7 @@ jobs:
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --pdf-input-test build/installed-pdf
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --input-canvas-test build/installed-canvas
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --input-camera-test build/installed-camera
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 /usr/bin/liveforge --remote-control-test
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
           python3 tools/verify_legacy_input.py /usr/bin/liveforge build/installed-legacy-input
           python3 packaging/installer_sbom.py dist/*.deb dist/ubuntu-x64.spdx.json

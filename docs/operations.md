@@ -352,6 +352,31 @@ Send `startMacro` to the authenticated `/v1/action` endpoint with 1–32 steps a
 
 Macro `cut` and `fade` require the ID of the intended Preview source and fail if Preview changes. Use source IDs from `GET /v1/state`. `pause` accepts 1–5,000 ms, and `blackout` accepts a boolean `enabled` value. The state response includes `macroState` and the zero-based `macroStep` index. A macro ends with `completed`, `failed`, `timedOut` or `cancelled`. Send `{"action":"cancelMacro"}` to cancel pending steps. Locking remote controls or stopping the service also cancels pending steps. A transition already started finishes normally.
 
+### Restricted automation scripts
+
+Send `startScript` to the same authenticated endpoint to select macro steps based on the current studio state. For example, this script takes Black if Color Bars is on Program and the studio is out of blackout.
+
+```json
+{
+  "action": "startScript",
+  "timeoutMs": 5000,
+  "script": [
+    {"if": {"program": "builtin:0"}, "then": [
+      {"if": {"blackedOut": false}, "then": [
+        {"action": "preview", "id": "builtin:1"},
+        {"action": "cut", "id": "builtin:1"}
+      ]}
+    ]}
+  ]
+}
+```
+
+Each `if` accepts either a `program` source ID or a `blackedOut` boolean, a `then` array, and an optional `else` array. Conditions use the state captured when LiveForge accepts the request. Scripts can contain up to eight nested condition levels and 128 entries across all branches. The selected sequence can contain up to 32 macro steps. An empty selection completes without an action. The grammar consists of these conditions and the macro steps documented above.
+
+HTTP `202` means LiveForge accepted the script for compilation. Poll `GET /v1/state` for `macroState`. The state starts at `compiling` and changes to `running` when the first action is ready to execute. If any branch contains an invalid instruction, the script ends in `failed` before executing a step. Scripts and macros share one execution slot and the same cancellation controls. Each request has its own overall `timeoutMs` budget, including compilation for scripts.
+
+On Windows and Linux, a separate process evaluates conditions and validates every branch. It receives the script and the two snapshot values and returns the selected steps to the studio. The process has a one-second CPU budget, a 512 MiB memory cap and a two-second elapsed deadline for compilation. The memory cap applies to committed memory on Windows and address space on Linux. The studio revalidates the steps before executing them through the macro runner. [Windows job limits](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information) [Linux resource limits](https://man7.org/linux/man-pages/man2/setrlimit.2.html)
+
 ### Stream Deck with Bitfocus Companion
 
 Run Companion on the LiveForge computer for loopback control. Start the service from **Tools → Remote control…** and copy the displayed address and access code. If Companion runs on another computer, start the LAN HTTPS service and use an address whose certificate Companion trusts.

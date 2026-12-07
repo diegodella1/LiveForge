@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QElapsedTimer>
 #include <QJsonArray>
+#include <QProcess>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -44,6 +45,8 @@ private:
     bool performAction(const QJsonObject &command);
     bool drawTelestrator(const QJsonObject &command);
     bool startMacro(const QJsonObject &command);
+    bool startScript(const QJsonObject &command);
+    bool macroActive() const;
     void advanceMacro();
     void finishMacro(const QString &status);
 
@@ -52,6 +55,8 @@ private:
     QByteArray token_;
     QJsonArray macroSteps_;
     QTimer macroTimer_;
+    QTimer scriptTimer_;
+    QProcess scriptWorker_;
     QElapsedTimer macroElapsed_;
     QString macroState_ = QStringLiteral("idle");
     qsizetype macroStep_ = 0;

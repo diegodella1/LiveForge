@@ -159,7 +159,8 @@ bool verifyRemoteControls(Studio &studio)
     client.setProxy(QNetworkProxy::NoProxy);
     const QUrl base(service.addresses().front());
     const auto request = [&](const QByteArray &body, bool authorized, int expected,
-                             const char *field = nullptr, const QJsonValue &value = {}, const char *path = nullptr) {
+                             const char *field = nullptr, const QJsonValue &value = {}, const char *path = nullptr,
+                             bool reportMismatch = true) {
         QNetworkRequest message(base.resolved(QUrl(path ? path : body.isEmpty() ? "v1/state" : "v1/action")));
         message.setTransferTimeout(3000);
         message.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
@@ -171,7 +172,8 @@ bool verifyRemoteControls(Studio &studio)
         const auto response = QJsonDocument::fromJson(reply->readAll()).object();
         reply->deleteLater();
         if (!finished || status != expected || (field && response.value(QLatin1String(field)) != value)) {
-            qWarning() << "Remote control response" << status << "expected" << expected << "field" << field;
+            if (reportMismatch)
+                qWarning() << "Remote control response" << status << "expected" << expected << "field" << field;
             return false;
         }
         return true;
@@ -234,6 +236,55 @@ bool verifyRemoteControls(Studio &studio)
     if (!wait([&] { return studio.program() == 0 && !studio.transitioning(); }, 3000))
         return false;
     qInfo("PASS remote macro validation, pause, Program condition, timeout and cancellation");
+
+    const auto macroStateIs = [&](const QString &expected) {
+        const bool reached = wait([&] { return request({}, true, 200, "macroState", expected, nullptr, false); }, 4000);
+        if (!reached)
+            qWarning() << "Remote script did not reach" << expected;
+        return reached;
+    };
+    const QByteArray script = R"({"action":"startScript","timeoutMs":3000,"script":[
+        {"if":{"program":"builtin:0"},"then":[
+            {"if":{"blackedOut":false},"then":[{"action":"preview","id":"builtin:1"},{"action":"cut","id":"builtin:1"}]}
+        ],"else":[{"action":"blackout","enabled":true}]}]})";
+    if (!request(script, false, 401))
+        return false;
+    service.setLocked(true);
+    if (!request(script, true, 409, "locked", true))
+        return false;
+    service.setLocked(false);
+    if (!request(script, true, 202) || !macroStateIs("completed") || studio.program() != 1 || studio.blackedOut())
+        return false;
+
+    const QByteArray invalidScript = R"({"action":"startScript","timeoutMs":3000,"script":[
+        {"if":{"program":"builtin:1"},"then":[{"action":"blackout","enabled":true}],
+        "else":[{"action":"nextClip","id":"builtin:0"}]}]})";
+    const QByteArray noOpScript = R"({"action":"startScript","timeoutMs":3000,"script":[
+        {"if":{"program":"builtin:0"},"then":[{"action":"blackout","enabled":true}]}]})";
+    if (!request(invalidScript, true, 202) || !macroStateIs("failed") || studio.blackedOut()
+        || !request(noOpScript, true, 202) || !macroStateIs("completed") || studio.blackedOut())
+        return false;
+
+    const QByteArray scriptWithPause = R"({"action":"startScript","timeoutMs":3000,"script":[
+        {"action":"preview","id":"builtin:0"},{"action":"pause","milliseconds":500},
+        {"action":"blackout","enabled":true}]})";
+    if (!request(scriptWithPause, true, 202) || !wait([&] { return studio.preview() == 0; }, 3000)
+        || !request(pausedMacro, true, 409))
+        return false;
+    service.setLocked(true);
+    if (!macroStateIs("cancelled"))
+        return false;
+    service.setLocked(false);
+    hold(600);
+    const QByteArray waitingScript = R"({"action":"startScript","timeoutMs":150,"script":[
+        {"action":"waitForProgram","id":"builtin:0"},{"action":"blackout","enabled":true}]})";
+    if (studio.blackedOut() || !request(waitingScript, true, 202) || !macroStateIs("timedOut") || studio.blackedOut())
+        return false;
+    qInfo("PASS isolated remote scripts, nested conditions, validation, lock cancellation and deadline");
+    studio.select(0);
+    studio.take(0);
+    if (!wait([&] { return studio.program() == 0 && !studio.transitioning(); }, 3000))
+        return false;
 
     const QByteArray stroke = R"({"action":"drawTelestrator","points":[[0.25,0.5],[0.75,0.5]],"thickness":24,"color":"#00ff00"})";
     const QByteArray clear = R"({"action":"clearTelestrator"})";

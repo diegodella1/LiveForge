@@ -1,6 +1,8 @@
 #include "remote_control.h"
+#include "automation_script.h"
 #include "core/studio.h"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QColor>
 #include <QHash>
@@ -21,6 +23,12 @@
 namespace {
 constexpr qsizetype maxHeader = 8192;
 constexpr qsizetype maxBody = 4096;
+
+int macroTimeout(const QJsonObject &command)
+{
+    const int timeout = command.value("timeoutMs").toInt(-1);
+    return timeout >= 100 && timeout <= 30000 ? timeout : -1;
+}
 
 void reply(QTcpSocket &socket, const QByteArray &status, const QByteArray &type = "text/plain",
            const QByteArray &body = {})
@@ -75,8 +83,54 @@ RemoteControl::RemoteControl(Studio &studio) : studio_(studio)
     macroTimer_.setSingleShot(true);
     macroTimer_.setTimerType(Qt::PreciseTimer);
     connect(&macroTimer_, &QTimer::timeout, this, &RemoteControl::advanceMacro);
+
+    // The worker needs the executable and its libraries, but does not need the
+    // studio environment or access tokens. Qt retains the Windows system paths.
+    QProcessEnvironment environment;
+    environment.insert("LANG", "C");
+    scriptWorker_.setProcessEnvironment(environment);
+    scriptWorker_.setStandardErrorFile(QProcess::nullDevice());
+    scriptTimer_.setSingleShot(true);
+    scriptTimer_.setTimerType(Qt::PreciseTimer);
+    connect(&scriptTimer_, &QTimer::timeout, this, [this] { finishMacro(QStringLiteral("timedOut")); });
+    connect(&scriptWorker_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (macroState_ == "compiling" && (error == QProcess::FailedToStart || error == QProcess::WriteError))
+            finishMacro(QStringLiteral("failed"));
+    });
+    connect(&scriptWorker_, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
+        const auto payload = scriptWorker_.readAllStandardOutput();
+        if (macroState_ != "compiling")
+            return;
+        if (macroElapsed_.elapsed() >= std::min(macroTimeoutMs_, LiveForgeAutomation::workerTimeoutMs)) {
+            finishMacro(QStringLiteral("timedOut"));
+            return;
+        }
+        if (status != QProcess::NormalExit || exitCode != 0 || payload.size() > LiveForgeAutomation::workerMessageLimit) {
+            finishMacro(QStringLiteral("failed"));
+            return;
+        }
+        const auto plan = QJsonDocument::fromJson(payload);
+        if (!plan.isArray() || !LiveForgeAutomation::validMacroSteps(plan.array())) {
+            finishMacro(QStringLiteral("failed"));
+            return;
+        }
+        scriptTimer_.stop();
+        macroSteps_ = plan.array();
+        if (macroSteps_.isEmpty()) {
+            finishMacro(QStringLiteral("completed"));
+            return;
+        }
+        macroState_ = QStringLiteral("running");
+        macroTimer_.start(0);
+    });
 }
-RemoteControl::~RemoteControl() = default;
+
+RemoteControl::~RemoteControl()
+{
+    scriptWorker_.disconnect(this);
+    if (scriptWorker_.state() != QProcess::NotRunning)
+        scriptWorker_.kill();
+}
 
 bool RemoteControl::running() const { return server_ && server_->isListening(); }
 QString RemoteControl::token() const { return QString::fromLatin1(token_); }
@@ -84,7 +138,7 @@ QString RemoteControl::token() const { return QString::fromLatin1(token_); }
 void RemoteControl::setLocked(bool locked)
 {
     locked_ = locked;
-    if (locked_ && !macroSteps_.isEmpty())
+    if (locked_ && macroActive())
         finishMacro(QStringLiteral("cancelled"));
 }
 
@@ -149,7 +203,7 @@ void RemoteControl::stop()
 {
     if (!server_)
         return;
-    if (!macroSteps_.isEmpty())
+    if (macroActive())
         finishMacro(QStringLiteral("cancelled"));
     server_.reset();
     token_.clear();
@@ -254,8 +308,10 @@ void RemoteControl::readRequest(QTcpSocket &socket, QByteArray &request)
         bool ok = false;
         if (action == "startMacro") {
             ok = startMacro(command);
+        } else if (action == "startScript") {
+            ok = startScript(command);
         } else if (action == "cancelMacro") {
-            ok = command.size() == 1 && !macroSteps_.isEmpty();
+            ok = command.size() == 1 && macroActive();
             if (ok)
                 finishMacro(QStringLiteral("cancelled"));
         } else {
@@ -265,7 +321,7 @@ void RemoteControl::readRequest(QTcpSocket &socket, QByteArray &request)
             respond("409 Conflict", "application/json", state());
             return;
         }
-        respond("200 OK", "application/json", state());
+        respond(action == "startScript" ? "202 Accepted" : "200 OK", "application/json", state());
     } else {
         respond("404 Not Found");
     }
@@ -318,22 +374,10 @@ int RemoteControl::sourceSlot(const QString &id) const
 bool RemoteControl::startMacro(const QJsonObject &command)
 {
     const auto steps = command.value("steps").toArray();
-    const int timeout = command.value("timeoutMs").toInt(-1);
-    if (locked_ || !macroSteps_.isEmpty() || command.size() != 3
-        || steps.isEmpty() || steps.size() > 32 || timeout < 100 || timeout > 30000)
+    const int timeout = macroTimeout(command);
+    if (locked_ || macroActive() || command.size() != 3 || timeout < 0
+        || steps.isEmpty() || !LiveForgeAutomation::validMacroSteps(steps))
         return false;
-    for (const auto &value : steps) {
-        const auto step = value.toObject();
-        const auto action = step.value("action").toString();
-        const auto id = step.value("id").toString();
-        const int delay = step.value("milliseconds").toInt(-1);
-        const bool sourceAction = action == "preview" || action == "cut" || action == "fade" || action == "waitForProgram";
-        const bool valid = step.size() == 2 && ((action == "pause" && delay >= 1 && delay <= 5000)
-            || (sourceAction && !id.isEmpty() && id.size() <= 128)
-            || (action == "blackout" && step.value("enabled").isBool()));
-        if (!valid)
-            return false;
-    }
     macroSteps_ = steps;
     macroTimeoutMs_ = timeout;
     macroStep_ = 0;
@@ -343,11 +387,53 @@ bool RemoteControl::startMacro(const QJsonObject &command)
     return true;
 }
 
+bool RemoteControl::startScript(const QJsonObject &command)
+{
+    const auto script = command.value("script").toArray();
+    const int timeout = macroTimeout(command);
+    if (locked_ || macroActive() || scriptWorker_.state() != QProcess::NotRunning
+        || command.size() != 3 || timeout < 0 || script.isEmpty())
+        return false;
+
+    QString program;
+    for (const auto &value : inputs()) {
+        const auto input = value.toObject();
+        if (input.value("slot").toInt(-1) == studio_.program()) {
+            program = input.value("id").toString();
+            break;
+        }
+    }
+    const auto payload = QJsonDocument(QJsonObject{{"script", script}, {"program", program},
+        {"blackedOut", studio_.blackedOut()}}).toJson(QJsonDocument::Compact);
+    if (payload.size() > LiveForgeAutomation::workerMessageLimit)
+        return false;
+
+    macroStep_ = 0;
+    macroState_ = QStringLiteral("compiling");
+    macroTimeoutMs_ = timeout;
+    macroElapsed_.start();
+    scriptTimer_.start(std::min(timeout, LiveForgeAutomation::workerTimeoutMs));
+    scriptWorker_.start(QCoreApplication::applicationFilePath(), {LiveForgeAutomation::workerArgument});
+    if (scriptWorker_.write(payload) != payload.size())
+        finishMacro(QStringLiteral("failed"));
+    scriptWorker_.closeWriteChannel();
+    return true;
+}
+
+bool RemoteControl::macroActive() const
+{
+    return macroState_ == "compiling" || !macroSteps_.isEmpty();
+}
+
 void RemoteControl::finishMacro(const QString &status)
 {
-    macroTimer_.stop();
-    macroSteps_ = {};
+    const bool compiling = macroState_ == "compiling";
     macroState_ = status;
+    macroTimer_.stop();
+    scriptTimer_.stop();
+    macroSteps_ = {};
+    if (compiling && scriptWorker_.state() != QProcess::NotRunning)
+        scriptWorker_.kill();
 }
 
 void RemoteControl::advanceMacro()
