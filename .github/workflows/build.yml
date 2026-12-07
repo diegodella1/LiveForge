@@ -5,16 +5,19 @@ permissions:
 jobs:
   ubuntu:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     outputs:
       portable-project: ${{ steps.portable-project-artifact.outcome }}
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and media runtimes
-        timeout-minutes: 6
+        timeout-minutes: 12
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
+          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+            sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources
+          fi
           sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
           sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y file gdb ninja-build qt6-base-dev qt6-declarative-dev qt6-pdf-dev \
             qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
