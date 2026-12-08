@@ -24,7 +24,8 @@ from verify_sync import match_events, ordered_video_packet_metrics, video_packet
 
 PRODUCTION_SECONDS = 8 * 3600
 PRODUCTION_MIN_OBSERVED_FPS = 59.5
-AV_SAMPLE_SECONDS = 8
+# Leave room for two four-second pulses after excluding the window edges.
+AV_SAMPLE_SECONDS = 9
 AV_PULSE_PERIOD = 4
 AV_LIMIT_MS = 40
 
@@ -238,7 +239,8 @@ def production_av_alignment(segments):
 def check_production_av(alignment):
     assert alignment["matched_pulses"], "No matched flash/beep pulses in the sampled captures"
     incomplete = [name for name, sample in alignment["samples"].items()
-                  if not sample["audio_minus_video_ms"] or sample["unmatched_video_seconds"]
+                  if len(sample["audio_minus_video_ms"]) < (2 if sample["sample_seconds"] >= AV_SAMPLE_SECONDS else 1)
+                  or sample["unmatched_video_seconds"]
                   or sample["unmatched_audio_seconds"]]
     assert not incomplete, f"Missing flash/beep pulses in {len(incomplete)} capture samples"
     assert alignment["absolute_offset_max_ms"] <= AV_LIMIT_MS, (
