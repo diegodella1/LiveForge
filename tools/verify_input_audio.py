@@ -2,6 +2,7 @@
 """Measure independent audio levels and follow-video in a Program recording."""
 import argparse
 from array import array
+from itertools import groupby
 import json
 import math
 import os
@@ -38,6 +39,22 @@ def tone_levels(pcm, frequencies):
     samples = array("h", pcm)
     assert len(samples) == 9600, len(samples)
     return [amplitude for amplitude, _ in tone_spectrum(samples, frequencies)]
+
+
+def measure_audio_continuity(path, start, end):
+    # Fill gaps on the packet clock before looking for quiet blocks in a continuous tone.
+    source = run("ffmpeg", "-v", "error", "-i", str(path), "-vn", "-af",
+                 f"aresample=48000:async=1:first_pts=0,atrim=start={start}:end={end}", "-ac", "1",
+                 "-f", "s16le", "-", stdout=subprocess.PIPE).stdout
+    samples = array("h", source)
+    block_size = 480
+    block_count = len(samples) // block_size
+    rms_limit = 256
+    quiet = (sum(sample * sample for sample in samples[offset:offset + block_size]) <= block_size * rms_limit**2
+             for offset in range(0, block_count * block_size, block_size))
+    runs = [sum(1 for _ in blocks) for is_quiet, blocks in groupby(quiet) if is_quiet]
+    return {"window_start_seconds": start, "measured_ms": block_count * 10,
+            "quiet_ms": sum(runs) * 10, "longest_quiet_ms": max(runs, default=0) * 10}
 
 
 def tone_spectrum(samples, frequencies):

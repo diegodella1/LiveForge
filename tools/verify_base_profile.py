@@ -15,6 +15,7 @@ import subprocess
 import time
 
 from verify_av import run
+from verify_input_audio import measure_audio_continuity
 from verify_playlist import media_environment
 from verify_rtmp_reconnect import receiver as rtmp_receiver
 from verify_scene import frame, sample
@@ -504,6 +505,20 @@ def analyze_production_outputs(directory, seconds, system, streams, measure_av=F
             validation_errors[name] = str(error)
             if name not in report["outputs"]:
                 report["outputs"][name] = partial_production_timing(segments, measure_av)
+        if segments and name in ("program-a", "srt"):
+            # Compare the same continuous Program mix before and after SRT transport.
+            # Keep this measurement even when the picture or A/V pulse checks fail.
+            segment = segments[0]
+            continuity = {"file": segment.name}
+            try:
+                end = min(segment_duration(segment) - 0.5, 60.5)
+                if end > 0.5:
+                    continuity.update(measure_audio_continuity(segment, 0.5, end))
+                else:
+                    continuity["error"] = "The capture did not cover the audio observation window."
+            except (OSError, subprocess.SubprocessError, ValueError) as error:
+                continuity["error"] = str(error)
+            report["outputs"][name]["audio_continuity"] = continuity
     if validation_errors:
         report["validation_errors"] = validation_errors
     path = directory / "production-report.json"

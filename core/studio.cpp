@@ -1081,16 +1081,20 @@ bool Studio::start()
         report(tr("Media engine unavailable. %1").arg(error));
         return false;
     }
+    const auto setMixerLatency = [this](const char *name, int milliseconds) {
+        if (milliseconds <= 0 || milliseconds > 200)
+            return;
+        auto *mixer = element(pipeline_, name);
+        g_object_set(mixer, "latency", GstClockTime(milliseconds) * GST_MSECOND, nullptr);
+        gst_object_unref(mixer);
+    };
+    setMixerLatency("audio_mix", qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_AUDIO_MIX_MS"));
     // Give Aux 1 time to receive audio blocks delayed by other live sources.
     constexpr int defaultAuxMixerLatency = 20;
     bool overrideAuxMixerLatency = false;
     const int requestedAuxMixerLatency = qEnvironmentVariableIntValue("LIVEFORGE_TEST_AUX_AUDIO_MIX_MS", &overrideAuxMixerLatency);
     const int auxMixerLatency = overrideAuxMixerLatency ? requestedAuxMixerLatency : defaultAuxMixerLatency;
-    if (auxMixerLatency > 0 && auxMixerLatency <= 200) {
-        auto *mixer = element(pipeline_, "aux_mix");
-        g_object_set(mixer, "latency", GstClockTime(auxMixerLatency) * GST_MSECOND, nullptr);
-        gst_object_unref(mixer);
-    }
+    setMixerLatency("aux_mix", auxMixerLatency);
     cacheBuiltInAudioProcessors();
     auto *bus = gst_element_get_bus(pipeline_);
     // The studio polls this bus for latency changes, errors and meter readings.
