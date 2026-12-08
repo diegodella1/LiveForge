@@ -49,7 +49,7 @@ if (!(Test-Path (Join-Path $menu 'LiveForge.lnk'))) {
 $work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'liveforge-installed')
 $testPath = $env:Path
 if ($MediaTools) {
-    $testPython = (Get-Command python.exe -CommandType Application).Source
+    $testPython = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
 }
 $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
 $env:QT_QPA_PLATFORM = 'windows'
