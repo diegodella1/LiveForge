@@ -47,6 +47,10 @@ on:
         description: Compare RTMP audio pacing with a fixed Program format on the same Windows runner
         type: boolean
         default: false
+      compare_ubuntu_program_crop:
+        description: Compare Program crop frame dropping in one-minute runs on the same Ubuntu runner
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: [.github/workflows/sustained-sync.yml, CMakeLists.txt]
@@ -195,13 +199,27 @@ jobs:
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
           LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
           LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '0' }}
+          LIVEFORGE_COMPARE_UBUNTU_PROGRAM_CROP: ${{ inputs.compare_ubuntu_program_crop && '1' || '0' }}
           LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
           LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
         run: |
           set -o pipefail
           lscpu > build/production-cpu.txt
-          python3 -u tools/verify_base_profile.py build/liveforge build/production-profile \
-            --production --seconds 60 --measure-av 2>&1 | tee build/production-profile.log
+          profiles=("$LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF")
+          if [[ "$LIVEFORGE_COMPARE_UBUNTU_PROGRAM_CROP" == '1' ]]; then
+            profiles=(0 1)
+          fi
+          failed=0
+          for crop in "${profiles[@]}"; do
+            directory=build/production-profile
+            if (( ${#profiles[@]} > 1 )); then
+              directory="build/production-profile-crop-$crop"
+            fi
+            LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF="$crop" \
+              python3 -u tools/verify_base_profile.py build/liveforge "$directory" \
+              --production --seconds 60 --measure-av 2>&1 | tee "$directory.log" || failed=1
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.workload == 'production' }}
         with:
@@ -211,13 +229,11 @@ jobs:
             build/base-browser.log
             build/browser-canvas.log
             build/file-canvas.log
-            build/production-profile.log
-            build/production-profile/*.log
-            build/production-profile/*.json
-            build/production-profile/*.dot
-            build/production-profile/production-program.png
-            build/production-profile/production-preview.png
-            build/production-profile/production-canvas.png
+            build/production-profile*.log
+            build/production-profile*/*.log
+            build/production-profile*/*.json
+            build/production-profile*/*.dot
+            build/production-profile*/*.png
       - name: Compare compositor, canvas, Program crop or AAC settings on the same runner
         if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-program-format","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale"]'), inputs.workload) }}
         env:
