@@ -2242,7 +2242,8 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
         const auto current = entry();
         startupStates.append(current.value("state").toString() + " " + current.value("error").toString());
     });
-    const bool connected = waitFor(receiving, 16000);
+    const bool rtmp = address.scheme() == "rtmp" || address.scheme() == "rtmps";
+    const bool connected = waitFor(receiving, rtmp ? 26000 : 16000);
     QObject::disconnect(status);
     if (!connected) {
         qWarning().noquote() << "Network source did not start:" << entry().value("state").toString() << studio.notice();

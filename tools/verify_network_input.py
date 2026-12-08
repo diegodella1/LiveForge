@@ -180,7 +180,7 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
             command.append("--network-retry-limit-test")
         program = subprocess.Popen(command, env=env, stderr=output)
         cleanup.callback(stop, program)
-        wait_for_line(program, log, "Network Program recording", 32)
+        wait_for_line(program, log, "Network Program recording", 45 if protocol == "rtmp" else 32)
         time.sleep(2)
         for process in first:
             stop(process)

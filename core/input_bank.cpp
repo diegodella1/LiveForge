@@ -717,7 +717,6 @@ void Studio::openMediaInput(MediaInput &input)
     // An RTMP playback endpoint is already a live stream. The URI decoder's
     // automatic network buffering can wait indefinitely on a low-bitrate feed.
     const auto decoder = QString::fromLatin1(rtmp ? LiveForgeMedia::rtmpDecoder : LiveForgeMedia::decoder);
-    const bool splitRtmp = rtmp && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_SPLIT_DECODERS") == 1;
     const auto audioSink = QByteArray("bank_audio_out_") + QByteArray::number(input.slot);
     const auto audioDelivery = QStringLiteral("bank_audio_delivery_%1").arg(input.slot);
     const auto pictureChannel = channel(input.channelToken, 'v');
@@ -728,13 +727,11 @@ void Studio::openMediaInput(MediaInput &input)
     // A byte-limited queue can hold nearly a second of small frames. Bound the
     // clocked picture branch so the parallel ISO queue keeps those frames in order.
     const auto pictureQueue = input.nativeFileVideo ? QStringLiteral("queue max-size-buffers=2") : QStringLiteral("queue");
-    const auto pictureClock = rtmp && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_PICTURE_UNCLOCKED") == 1
-        ? QStringLiteral(" sync=false") : QString{};
     videoOutput += QStringLiteral(
         "videorate ! %1 ! tee name=video_output "
-        "video_output. ! %3 ! intervideosink name=picture channel=%2%4 "
+        "video_output. ! %3 ! intervideosink name=picture channel=%2 "
         "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false ")
-        .arg(pictureCaps, pictureChannel, pictureQueue, pictureClock);
+        .arg(pictureCaps, pictureChannel, pictureQueue);
     if (url.isLocalFile() && !input.audioOnly && useCompactFileCanvas()) {
         const auto compactOutput = QStringLiteral(
             "videoscale add-borders=true ! videorate ! %1 ! intervideosink %3channel=%2 async=false ")
@@ -753,30 +750,17 @@ void Studio::openMediaInput(MediaInput &input)
         }
     }
     const auto ndiDecoder = QStringLiteral("ndisrc name=ndi_input ! ndisrcdemux name=decoder ");
-    const auto videoPad = splitRtmp ? QStringLiteral("rtmp_video_decoder.")
-                                   : ndi ? QStringLiteral("decoder.video") : QStringLiteral("decoder.");
-    const auto audioPad = splitRtmp ? QStringLiteral("rtmp_audio_decoder.")
-                                   : ndi ? QStringLiteral("decoder.audio") : QStringLiteral("decoder.");
+    const auto videoPad = ndi ? QStringLiteral("decoder.video") : QStringLiteral("decoder.");
+    const auto audioPad = ndi ? QStringLiteral("decoder.audio") : QStringLiteral("decoder.");
     const auto audioOutput = QStringLiteral(
         "! audio/x-raw ! audioconvert ! audioresample ! %1 %2! tee name=audio_output "
         "audio_output. ! queue name=%5 ! interaudiosink name=%3 channel=%4 async=false "
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(QString::fromLatin1(LiveForgeMedia::audio), sourceAudioPeriodStage(), QString::fromLatin1(audioSink),
           channel(input.channelToken, 'a'), audioDelivery);
-    auto graph = ndi ? ndiDecoder : decoder + QStringLiteral(" name=decoder caps=\"video/x-raw; audio/x-raw\" ");
-    if (splitRtmp) {
-        // Each track can start decoding as soon as the live demuxer finds it.
-        auto trackDecoder = QStringLiteral("decodebin");
-#if defined(Q_OS_WIN)
-        trackDecoder += QStringLiteral(" force-sw-decoders=true");
-#endif
-        graph = QStringLiteral("rtmp2src name=rtmp_input ! flvdemux name=rtmp_demux "
-                                "queue name=rtmp_video ! %1 name=rtmp_video_decoder caps=video/x-raw "
-                                "queue name=rtmp_audio ! %1 name=rtmp_audio_decoder caps=audio/x-raw ")
-                    .arg(trackDecoder);
-    }
-    graph += QStringLiteral("%1 ! queue ! video/x-raw ! videoconvert ! %2%3%4 ! queue ")
-                 .arg(videoPad, QString::fromLatin1(mpegDeinterlacingStage(url)), videoOutput, audioPad) + audioOutput;
+    auto graph = (ndi ? ndiDecoder : decoder + QStringLiteral(" name=decoder caps=\"video/x-raw; audio/x-raw\" "))
+        + QStringLiteral("%1 ! queue ! video/x-raw ! videoconvert ! %2%3%4 ! queue ")
+              .arg(videoPad, QString::fromLatin1(mpegDeinterlacingStage(url)), videoOutput, audioPad) + audioOutput;
 
     if (input.audioOnly) {
         const auto audioDecoder = ndi ? ndiDecoder : decoder + QStringLiteral(" name=decoder caps=audio/x-raw ");
@@ -877,23 +861,6 @@ void Studio::openMediaInput(MediaInput &input)
         gst_base_src_set_live(GST_BASE_SRC(source), TRUE);
         g_object_set(source, "location", uri.constData(), nullptr);
         gst_object_unref(source);
-        if (splitRtmp) {
-            auto *demux = gst_bin_get_by_name(GST_BIN(input.decoder), "rtmp_demux");
-            g_signal_connect(demux, "pad-added", G_CALLBACK(+[](GstElement *, GstPad *pad, gpointer graph) {
-                const auto *name = GST_PAD_NAME(pad);
-                const auto *branch = g_str_has_prefix(name, "video") ? "rtmp_video"
-                                   : g_str_has_prefix(name, "audio") ? "rtmp_audio" : nullptr;
-                if (!branch)
-                    return;
-                auto *queue = gst_bin_get_by_name(GST_BIN(graph), branch);
-                auto *sink = gst_element_get_static_pad(queue, "sink");
-                if (!gst_pad_is_linked(sink))
-                    gst_pad_link(pad, sink);
-                gst_object_unref(sink);
-                gst_object_unref(queue);
-            }), input.decoder);
-            gst_object_unref(demux);
-        }
     } else if (reader) {
         g_object_set(reader, "uri", uri.constData(), nullptr);
     }
@@ -2178,6 +2145,24 @@ bool Studio::pollMediaInput(MediaInput &input)
         finishMediaItem(input);
     if (input.network) {
         const auto last = input.lastNetworkPicture.load(std::memory_order_acquire);
+        const auto frameAge = last ? gst_util_get_timestamp() - last : GST_CLOCK_TIME_NONE;
+        const auto pictureStats = [&input] {
+            auto *picture = gst_bin_get_by_name(GST_BIN(input.decoder), "picture");
+            auto *stats = gst_base_sink_get_stats(GST_BASE_SINK(picture));
+            guint64 rendered = 0, dropped = 0;
+            gst_structure_get_uint64(stats, "rendered", &rendered);
+            gst_structure_get_uint64(stats, "dropped", &dropped);
+            gst_structure_free(stats);
+            gst_object_unref(picture);
+            return std::pair{rendered, dropped};
+        };
+        static const bool requireRtmpPicture = qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_RENDERED_READY") == 1;
+        bool waitingForRtmpPicture = false;
+        if (requireRtmpPicture && last && input.decoder && input.state == tr("Connecting")) {
+            const auto scheme = mediaUrl(input).scheme();
+            if (scheme == "rtmp" || scheme == "rtmps")
+                waitingForRtmpPicture = pictureStats().first == 0;
+        }
         static const bool traceRtmpPicture = qEnvironmentVariableIntValue("LIVEFORGE_TRACE_RTMP_PICTURE") == 1;
         if (traceRtmpPicture && input.decoder && input.networkTimer.isValid()) {
             const auto bucket = guint(input.networkTimer.elapsed() / 500) + 1;
@@ -2192,21 +2177,15 @@ bool Studio::pollMediaInput(MediaInput &input)
                         gst_structure_get_uint64(transport, "in-bytes-total", &bytes);
                         gst_structure_free(transport);
                     }
-                    auto *picture = gst_bin_get_by_name(GST_BIN(input.decoder), "picture");
-                    auto *stats = gst_base_sink_get_stats(GST_BASE_SINK(picture));
-                    guint64 rendered = 0, dropped = 0;
-                    gst_structure_get_uint64(stats, "rendered", &rendered);
-                    gst_structure_get_uint64(stats, "dropped", &dropped);
-                    const auto age = last ? qint64((gst_util_get_timestamp() - last) / GST_MSECOND) : -1;
-                    qInfo() << "RTMP input picture" << (bucket - 1) * 500 << "ms; bytes" << bytes
+                    const auto [rendered, dropped] = pictureStats();
+                    const auto age = last ? qint64(frameAge / GST_MSECOND) : -1;
+                    qInfo() << "RTMP input picture" << (bucket - 1) * 500 << "ms, bytes" << bytes
                             << "rendered" << rendered << "dropped" << dropped << "last buffer age" << age;
-                    gst_structure_free(stats);
-                    gst_object_unref(picture);
                     gst_object_unref(source);
                 }
             }
         }
-        const bool timedOut = last ? gst_util_get_timestamp() - last > 5 * GST_SECOND
+        const bool timedOut = last ? frameAge > (waitingForRtmpPicture ? GST_SECOND : 5 * GST_SECOND)
                                    : input.networkTimer.hasExpired(12000);
         if (input.bin && (input.state == tr("Error") || input.state == tr("Ended") || timedOut)) {
             input.omt.reset();
@@ -2215,7 +2194,7 @@ bool Studio::pollMediaInput(MediaInput &input)
             scheduleNetworkRetry(input);
             if (!transitioning())
                 updateMediaMix(1);
-        } else if (input.decoder && last && input.state == tr("Connecting")) {
+        } else if (input.decoder && last && !waitingForRtmpPicture && input.state == tr("Connecting")) {
             input.state = tr("Receiving");
             input.networkReceivingSince = last;
         } else if (input.networkRetries > 0 && input.networkReceivingSince
