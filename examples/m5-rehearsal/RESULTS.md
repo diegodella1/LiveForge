@@ -12,6 +12,8 @@
 | Trim, missing clip skip, and fallback | | |
 | Scheduled start and Hold starts | | |
 | JSON update, invalid edit, and CSV | | |
+| HTTP title feed, nested fields, and last valid title | | |
+| Local HTML scoreboard Preview, take, data isolation, and reset | | |
 | Remote panel and tally | | |
 | MIDI binding, feedback, and reconnect | | |
 | Remote macro | | |

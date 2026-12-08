@@ -1,6 +1,6 @@
 # LiveForge M5 test kit
 
-Use the `v0.36.0-m6.3` prerelease on Windows 11 or Ubuntu 24.04 (x64). Choose `LiveForge-0.36.0-windows-x64-setup.exe` for Windows or `liveforge_0.36.0_amd64.deb` for Ubuntu. The release includes `SHA256SUMS` for both installers. [Verified installers](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.3)
+Use the installers from the same prerelease as this kit. Choose `LiveForge-0.36.0-windows-x64-setup.exe` for Windows 11 x64 or `liveforge_0.36.0_amd64.deb` for Ubuntu 24.04 x64. The release includes `SHA256SUMS` for both installers. [Verified installers](https://github.com/diegodella1/LiveForge/releases)
 
 Extract the entire kit into a writable folder. Open `Channel-rehearsal.lfproject` from LiveForge’s **Project** menu. The schedule opens disarmed. The project includes two short clips, a green fallback slate and sample title data. The middle clip is intentionally missing. Keep the supplied files together and use a fresh extracted copy for each platform.
 
@@ -11,6 +11,14 @@ Extract the entire kit into a writable folder. Open `Channel-rehearsal.lfproject
 3. **Live schedule and hold.** In a fresh copy, use **Schedule… → Edit start…** to move the Hard start to a time a minute or two ahead in your timezone. Leave the Soft start unchanged. Set a lateness window that allows time to release the hold, enable **Arm schedule**, enable **Hold starts** and save. Check that Program stays unchanged through the start time. Release **Hold starts** within the lateness window and check that Opening starts once. Disarm and save after the check.
 4. **Local title data.** Open **Graphics → Overlay channels…**, select channel 1 and preview and take the title. Check for `Title loaded from local JSON`. Keep **Update title on air** enabled under **Data…**. Change `detail` in `title.json`, wait for the new text, then save invalid JSON and check that the previous valid text stays visible. Restore valid JSON or use **Data…** to select `title.csv` and check for `Title loaded from local CSV`.
 5. **Remote panel and tally.** Open **Tools → Remote control…**, start the loopback service and open the displayed address in a local browser. Enter the access code, select the color bars or fallback slate as Preview, and use **Cut**. Confirm that the browser and desktop agree on Program and Preview. Reopen the panel and check that it shows the current tally. If you have a MIDI controller and a browser with Web MIDI, use **Enable MIDI** and **Learn** to bind a button, test feedback, then unplug and reconnect the controller to check that tally returns. Stop the remote service when finished.
+
+### Optional HTTP title feed check
+
+With Python 3 available, open a terminal in the extracted kit. Run `python3 -m http.server 8765 --bind 127.0.0.1` on Ubuntu or `py -3 -m http.server 8765 --bind 127.0.0.1` on Windows. In the title's **Data…** controls, choose **Link feed…**, enter `http://127.0.0.1:8765/nested-title.json`, select **JSON**, and enter `/game/home` and `/game/status` as the headline and detail fields. Preview and take the title. Check that the title reads `Home 3` and `First half`. Edit those values in `nested-title.json` and check that the title refreshes. Stop the server with Ctrl+C and confirm the last valid title stays visible.
+
+### Local HTML scoreboard
+
+Add `scoreboard.html` through **Add input… → Local HTML…**, select it for Preview, and open **Interact with page**. Choose **Load JSON…** and select `scoreboard.json`. Check that Preview displays North 4, South 3 and `Final`. Take that source to Program. Edit `homeScore` in `scoreboard.json`, prepare a second copy of the HTML source with the edited data, and check that only Preview updates before the take. Use **Clear data** on the spare copy to check that the template defaults return.
 
 ### Optional macro check
 
@@ -24,4 +32,4 @@ Use a second copy for any case that edits the playlist or arms the schedule. Kee
 
 ## Results
 
-Fill in [RESULTS.md](RESULTS.md) with the platform, build and observations. Add the model of a MIDI controller if you used one. Record any failure steps and include a screenshot or short recording if available. The remaining M5 work includes PTZ, unattended source recovery and event triggers, HTTP/HTML graphics data, broader rundown events, and physical tally qualification. [Requirements tracker](https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/requirements.csv)
+Fill in [RESULTS.md](RESULTS.md) with the platform, build and observations. Add the model of a MIDI controller if you used one. Record any failure steps and include a screenshot or short recording if available. The remaining M5 work includes PTZ, unattended source recovery and event triggers, broader rundown events, and physical tally qualification. [Requirements tracker](https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/requirements.csv)
