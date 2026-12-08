@@ -1220,6 +1220,7 @@ private:
     void closeVirtualCamera();
     void pollVirtualCamera();
     friend bool verifyDeckLinkOutput(Studio &studio);
+    friend bool verifyScreenCapture(Studio &studio, const QString &recording);
     bool startMonitor(int slot, bool afterFader, bool probe);
     GstElement *monitorTap(int slot, bool afterFader) const;
     void closeMonitor(const QString &state);

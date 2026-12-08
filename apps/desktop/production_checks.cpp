@@ -22,6 +22,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QUuid>
 #include <QWebSocket>
 #include <QXmlStreamReader>
 #include <QtEndian>
@@ -94,6 +95,76 @@ double peak(const std::vector<float> &v, int channel) {
     for (size_t i = 48000; i < v.size(); i += 2) p = std::max(p, double(std::abs(v[i + channel])));
     return p;
 }
+}
+
+bool verifyScreenCapture(Studio &studio, const QString &recording)
+{
+    const auto step = [&studio](bool success, const char *label) {
+        qInfo().noquote() << (success ? "PASS" : "FAIL") << label << studio.notice();
+        return success;
+    };
+    const int slot = studio.nextMediaSlot();
+    if (slot < 0 || !QDir{}.mkpath(QFileInfo(recording).absolutePath()))
+        return false;
+    auto source = std::make_unique<Studio::MediaInput>();
+    source->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    source->slot = slot;
+    source->name = QStringLiteral("Screen capture fixture");
+    source->screen = true;
+    auto &input = *source;
+    studio.mediaInputs_.push_back(std::move(source));
+    if (!step(studio.setMediaInputLoaded(slot, true), "load screen input"))
+        return false;
+
+    const auto startCapture = [&](const QString &pattern) {
+        const auto graph = QStringLiteral("videotestsrc is-live=true pattern=%1 ! capsfilter caps=video/x-raw,width=640,height=360,framerate=24/1")
+                               .arg(pattern);
+        if (!studio.openScreenDecoder(input, graph))
+            return false;
+        studio.startScreenDecoder(input);
+        return wait([&] { return input.state == QStringLiteral("Sharing screen"); }, 5000);
+    };
+    QColor preview, program;
+    QObject observer;
+    QObject::connect(&studio, &Studio::monitorFrame, &observer, [&](bool live, const QImage &frame) {
+        if (!frame.isNull())
+            (live ? program : preview) = frame.pixelColor(frame.width() / 2, frame.height() / 2);
+    });
+    if (!step(startCapture(QStringLiteral("blue")), "capture fixed 24 fps source"))
+        return false;
+    studio.select(slot);
+    if (!step(wait([&] { return preview.blue() > 200 && preview.green() < 55; }, 5000), "screen picture in Preview"))
+        return false;
+    studio.take(false);
+    if (!step(wait([&] { return program.blue() > 200 && program.green() < 55; }, 5000), "screen picture in Program"))
+        return false;
+    studio.recordTo(QUrl::fromLocalFile(QFileInfo(recording).absoluteFilePath()));
+    if (!step(wait([&] { return studio.recordState() == QStringLiteral("Recording"); }, 5000), "start Program recording"))
+        return false;
+
+    hold(400);
+    const auto id = input.id;
+    auto *denied = g_error_new_literal(GST_RESOURCE_ERROR, GST_RESOURCE_ERROR_NOT_AUTHORIZED,
+                                       "Screen capture permission was revoked");
+    gst_element_post_message(input.decoder, gst_message_new_error(GST_OBJECT(input.decoder), denied, nullptr));
+    g_error_free(denied);
+    const bool stopped = wait([&] {
+        return !input.decoder && input.state == QStringLiteral("Choose screen") && input.loadError.contains(QStringLiteral("revoked"))
+            && program.isValid() && std::max({program.red(), program.green(), program.blue()}) < 24;
+    }, 5000);
+    if (stopped)
+        hold(400);
+    const bool recovered = stopped && startCapture(QStringLiteral("green")) && wait([&] {
+        return program.green() > 200 && program.blue() < 55;
+    }, 5000);
+    const bool sameRecording = studio.recordState() == QStringLiteral("Recording") && studio.program() == slot && input.id == id;
+    if (recovered)
+        hold(400);
+    studio.stopRecording();
+    const bool finalized = wait([&] { return studio.recordState() == QStringLiteral("Idle"); }, 7000);
+    const bool lost = step(stopped, "screen loss shows a placeholder and allows capture selection");
+    const bool resumed = step(recovered && sameRecording, "restore the same screen input during Program recording");
+    return step(finalized, "finalize the recording") && lost && resumed;
 }
 
 bool verifyClipIsoTransport(Studio &studio, const QString &media, const QString &recording)

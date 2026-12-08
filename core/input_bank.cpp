@@ -1503,11 +1503,13 @@ void Studio::shareDesktopTarget(const QString &inputId, const QString &targetId)
 
 bool Studio::openScreenDecoder(MediaInput &input, const QString &source)
 {
+    // Capture devices can have a fixed or variable frame rate. Normalize the
+    // pictures after capture, where the driver does not have to match Program.
     const auto graph = QStringLiteral(
-        "%1 ! video/x-raw,framerate=%4/1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+        "%1 ! video/x-raw ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
         "! videoconvert ! videoscale add-borders=true ! videorate ! %2 "
         "! intervideosink name=picture channel=%3 sync=false async=false"
-    ).arg(source, LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'), QString::number(videoRate_));
+    ).arg(source, LiveForgeMedia::videoCaps(videoRate_), channel(input.channelToken, 'v'));
     input.loadError.clear();
     GError *error = nullptr;
     input.decoder = gst_parse_launch(graph.toUtf8().constData(), &error);

@@ -98,6 +98,8 @@ jobs:
           check hls-input python3 tools/verify_network_input.py build/liveforge build/hls-input-check --hls
           check rtmp-input python3 tools/verify_network_input.py build/liveforge build/rtmp-input-check --rtmp \
             --rtmp-server-module /usr/lib/nginx/modules/ngx_rtmp_module.so
+          check screen-capture env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            build/liveforge --video-rate 60 --screen-capture-test build/screen-capture-check/program.mkv
           check scene python3 tools/verify_scene.py build/liveforge build/scene-check --trace-hang
           check dual-scene python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
           check media-library python3 tools/verify_media_library.py build/liveforge build/media-library-check
@@ -507,6 +509,11 @@ jobs:
           GST_DEBUG_NO_COLOR: '1'
           GST_DEBUG_FILE: build/guest-returns-gst.log
         run: python tools/verify_guest_returns.py build/liveforge.exe build/guest-returns-check
+      - name: Verify screen capture loss and recovery during Program recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            build/liveforge.exe --video-rate 60 --screen-capture-test build/screen-capture-check/program.mkv
       - name: Verify transitions
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_stinger.py build/liveforge.exe build/transition-check

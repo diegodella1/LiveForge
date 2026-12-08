@@ -266,6 +266,8 @@ Sharing the opaque output planes of the Program mixer increased Windows cadence 
 
 With the longer sampling windows, the default Ubuntu build met the one-minute requirements. Every output measured at least 59.801 fps and matched at least four pulses. Maximum A/V offset was 21.65 ms, with zero quiet audio in Program A and SRT. The same build on a Windows AMD Family 25 Model 1 runner measured 39.13–39.43 fps, a maximum A/V offset of 82.17 ms, and 3,540 ms of quiet audio in both Program A and SRT. The Windows full-workload check remains open. [Ubuntu strict Production run](https://github.com/diegodella1/LiveForge/actions/runs/48118742295) [Windows strict Production run](https://github.com/diegodella1/LiveForge/actions/runs/48118749449)
 
+The one-minute Program compositor comparison used A420 and direct AYUV on the same runner for each platform. Ubuntu passed both trials at 59.87 and 59.95 fps, with maximum A/V offsets of 19.79 and 9.77 ms. Windows reached 58.63–58.82 fps on A420 and 57.93–58.03 fps on AYUV. Both Windows trials matched at least four pulses per output and stayed within 35 ms of A/V offset. Program A and SRT recorded zero quiet 10 ms audio blocks in all four trials. LiveForge keeps the A420 default. [Program compositor comparison](https://github.com/diegodella1/LiveForge/actions/runs/48124939204)
+
 ## Streaming audio selection
 
 The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. The RTMP sender also delivered Aux 7 before and after a local receiver restart. The decoded network captures isolated the Aux 7 tone from the 440 Hz Program pilot. Recorder A isolated the Program pilot and finalized an 11.38-second recording during the RTMP reconnect test. Both RTMP captures and the local recording decoded successfully with increasing audio and video packet timestamps. Cancelling the RTMP retry prevented a second connection and finalized an 11.48-second Program recording.
@@ -576,6 +578,8 @@ The development build covers a small portion of P0. Complete source lifecycle an
 - In short six-output loopback tests, all four recorders measured 30.05 to 30.07 fps and closed after RTMP was stopped. The all-1080p case measured a stop-to-last-video gap of roughly 105 ms on both Program recordings and 0.8 to 2.1 ms on the ISOs. With secondary outputs set to 720p, the gap was roughly 116 ms on the Program recordings and 4.9 to 11.3 ms on the ISOs. Both tests reported zero estimated gaps between encoded frames. The combined load still needs a sustained test.
 
 ## M6 guest screen-share audio and reconnection
+
+The local screen capture check took a fixed 24 fps source to Preview and Program in a 60 fps studio. A simulated loss of capture permission displayed a black placeholder and made the capture picker available again. Reselecting the source recovered the picture on the same input during the same recording. The 1920 × 1080 H.264 file confirmed all three picture phases at a nominal 60 fps. Capture permissions in the actual desktop picker and meeting clients still require a live rehearsal.
 
 The local four-return fixture passed with a separate screen-share audio input excluded from its owner's return. It added and cleared a different share exclusion with the return running. Removing an excluded input stopped the affected returns while the others and Program kept running. [Guest return controls](operations.md#guest-returns)
 

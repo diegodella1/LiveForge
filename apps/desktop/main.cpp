@@ -2715,6 +2715,8 @@ int main(int argc, char **argv)
     const QCommandLineOption titleDataFeedTest("title-data-feed-test", "Verify HTTP title data and project restoration.");
     parser.addOption(titleDataFeedTest);
     const QCommandLineOption deckLinkTest("decklink-output-test", "Verify DeckLink output transport with software receivers.");
+    const QCommandLineOption screenCaptureTest("screen-capture-test", "Verify the screen capture bridge and recovery using a synthetic source.", "recording");
+    parser.addOption(screenCaptureTest);
     const QCommandLineOption ndiOutputTest("ndi-output-test", "Exercise an NDI Program sender and simulate an output failure.", "sender name");
     const QCommandLineOption ndiInternalRouteTest("ndi-internal-route-test", "Publish an internal route during the NDI sender test.");
     const QCommandLineOption virtualCameraProbe("virtual-camera-probe",
@@ -3239,6 +3241,8 @@ int main(int argc, char **argv)
         studio.watchInput(-1);
         return 0;
     }
+    if (parser.isSet(screenCaptureTest))
+        return verifyScreenCapture(studio, parser.value(screenCaptureTest)) ? 0 : 46;
     if (parser.isSet(inputCanvasTest)) {
         const QDir dir(parser.value(inputCanvasTest));
         QDir{}.mkpath(dir.absolutePath());
