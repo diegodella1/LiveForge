@@ -4,8 +4,6 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 
 ## Unreleased
 
-- Four project-saved internal routes bind a picture to a stereo audio bus and can be published through SRT or NDI. SRT destinations using the same internal route share its encoder.
-- SRT can send a Multiview picture with live Preview and Program and the project's assigned input cells.
 - Rundowns can combine clips, supported transitions, overlay takes and hides, source and master audio changes, and waits. Inspect a dry run, edit future cues during playback and resume a saved cursor after restart.
 - ONVIF camera controls accept HTTP Digest challenges with SHA-256 or legacy MD5.
 - Camera PTZ controls for ONVIF UsernameToken and Sony-framed VISCA over UDP, with position, jog speed, preset confirmation and configurable Program movement inhibition.
@@ -19,6 +17,12 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 - Added a local Program telestrator with selectable stroke color and width, eraser, clear and an independent live tally. Hiding the layer preserves its drawing for the current project session.
 - Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
 - Windows and Ubuntu validation installers include SPDX inventories with package hashes and source revisions. See the [M6 validation plan](docs/plan-continuidad-m6.md) for the exact tested builds, open profile checks and hardware acceptance.
+
+## 0.36.0 M6.16 prerelease
+
+- Four project-saved internal routes bind a picture to a stereo audio bus and can be published through SRT or optional NDI. SRT destinations using the same internal route share its encoder.
+- SRT can send a Multiview picture with live Preview and Program and the project's assigned input cells.
+- Windows and Ubuntu installers and the camera-free M5 kit are available with SHA-256 checksums. [M6.16 downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.16) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48063849477)
 
 ## 0.36.0 M6.15 prerelease
 

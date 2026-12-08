@@ -2,7 +2,7 @@
 
 ## M5 rehearsal without hardware
 
-The published M6.15 Windows and Ubuntu packages are ready for the software rehearsal. Extract the kit and follow its README for the Channel, Mixed Cue and PTZ projects. Use a fresh copy for each schedule test so previous decisions do not affect the run. [M6.15 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.15) [Camera-free kit](https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m6.15/LiveForge-M5-camera-free-test-kit.zip)
+The published M6.16 Windows and Ubuntu packages are ready for the software rehearsal. Extract the kit and follow its README for the Channel, Mixed Cue and PTZ projects. Use a fresh copy for each schedule test so previous decisions do not affect the run. [M6.16 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.16) [Camera-free kit](https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m6.16/LiveForge-M5-camera-free-test-kit.zip)
 
 | Workflow | Software verification |
 | --- | --- |
@@ -185,6 +185,8 @@ Packet hashes matched all 109 overlapping encoded video packets from the two Oma
 The Omarchy panel probe captured the route editor with the saved Multiview picture and Aux 7 selection. The Ubuntu 24.04 offscreen window probe saved only the main window on both `4f4fc37` and `a0a36f9`. The Ubuntu desktop route editor still needs visual qualification.
 
 Both platforms passed the saved-route check on `a0a36f9`. The same Ubuntu run sampled black on the direct Scene A SRT receiver and failed RTSP recovery. Its RTSP monitor showed the replacement picture and the decoder reported activity, while the source audio meter stayed silent. The saved Program file contained the initial 750 Hz tone and the black interruption. It contained no recovered 1,200 Hz tone in the captured interval. The preceding `9ba1bd1` passed both platform suites. Ubuntu CI now retains the SRT receiver captures when a check fails. [Newer candidate diagnostics](https://github.com/diegodella1/LiveForge/actions/runs/48064891544) [Previous passing suites](https://github.com/diegodella1/LiveForge/actions/runs/48063849477)
+
+The published `9ba1bd1` Ubuntu DEB also ran offline in Ubuntu 24.04. Analysis of its captures confirmed all four pictures and buses, live Multiview changes, the shared route and the remaining feed after its peer disconnected. The Program timeline finalized. Local captures are in `build/local/m6.16-installed-ubuntu.ZdYlDx/proof/routes/`. [Published packages](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.16) [Follow-up validation for the project-switch editor fix](https://github.com/diegodella1/LiveForge/actions/runs/48070312718)
 
 ## Streaming audio selection
 
