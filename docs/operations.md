@@ -153,6 +153,8 @@ Use **Add input… → Local HTML…** to open a template or an existing widget.
 
 Open **Interact with page** for a local HTML source and choose **Load JSON…**. Select a file containing a JSON object up to 64 KiB. The new page prepares off air and replaces the Preview source when it has a picture. Take the result to Program or use an overlay channel. To update a graphic that is already live, prepare a second copy with the revised file and take that copy when ready. **Clear data** restores the template defaults. Invalid files leave the existing graphic in place.
 
+On the validation branch, **Reload** prepares changes to the HTML off air and keeps the existing Preview picture until the updated page is ready. Reload uses the source's saved JSON snapshot. Use **Load JSON…** to replace those values.
+
 The scoreboard accepts this shape.
 
 ```json

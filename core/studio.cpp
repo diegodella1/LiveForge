@@ -721,7 +721,7 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
             emit rundownChanged();
     });
     rundownTimer_.setInterval(250);
-    connect(&rundownTimer_, &QTimer::timeout, this, &Studio::pollRundown);
+    connect(&rundownTimer_, &QTimer::timeout, this, [this] { pollRundown(QDateTime::currentDateTimeUtc()); });
     connect(this, &Studio::playlistChanged, this, &Studio::probeNextPlaylistDuration);
     connect(this, &Studio::playlistChanged, this, &Studio::playlistDurationsChanged);
     connect(&playlistDurationProbe_, &QFutureWatcher<qint64>::finished, this, [this] {

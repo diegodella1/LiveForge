@@ -1878,8 +1878,14 @@ bool Studio::loadWebInputData(const QString &id, const QUrl &file)
 
 void Studio::reloadWebInput(int slot)
 {
-    if (const auto *input = mediaInput(slot); input && input->web && input->loaded)
-        relinkMediaInput(slot, mediaUrl(*input));
+    const auto *input = mediaInput(slot);
+    if (!input || !input->web || !input->loaded)
+        return;
+    const auto page = mediaUrl(*input);
+    if (page.isLocalFile())
+        stageMediaReplacement(input->id, page, input->webData);
+    else
+        relinkMediaInput(slot, page);
 }
 
 void Studio::renameMediaInput(int slot, const QString &name)

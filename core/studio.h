@@ -1241,7 +1241,8 @@ private:
     bool lockRundownExecution();
     bool saveRundownExecution(const Rundown::Execution &next);
     bool checkpointPlaylistTake(bool resumeCurrent = false);
-    void pollRundown();
+    void pollRundown(const QDateTime &now);
+    friend bool verifyRundownClockJump(Studio &studio, const QUrl &project);
     void prepareScheduledCue(const QDateTime &now);
     void prepareNextPlaylistClip();
     void preparePlaylistClip(int index);

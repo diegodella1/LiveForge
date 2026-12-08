@@ -16,6 +16,7 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 - Preview and Program expose a histogram, luma waveform and vectorscope. Video tally follows visible inputs through nested scenes and live overlays.
 - Added original local HTML templates for a lower third, ticker, clock and scoreboard.
 - Local HTML inputs can prepare per-source JSON snapshots in Preview. The scoreboard reads its values from the snapshot, and projects store the prepared values using schema 20.
+- Reloading an off-air local HTML input keeps its existing picture until the updated page has rendered with the saved JSON data.
 - Added a local Program telestrator with selectable stroke color and width, eraser, clear and an independent live tally. Hiding the layer preserves its drawing for the current project session.
 - Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
 - Windows and Ubuntu validation installers include SPDX inventories with package hashes and source revisions. See the [M6 validation plan](docs/plan-continuidad-m6.md) for the exact tested builds, open profile checks and hardware acceptance.

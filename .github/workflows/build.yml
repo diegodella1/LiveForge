@@ -387,6 +387,10 @@ jobs:
       - name: Verify authenticated loopback controller requests
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 build/liveforge.exe --remote-control-test
+      - name: Verify MIDI learning, feedback and profiles without hardware
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        shell: pwsh
+        run: node tools/verify_midi_panel.js
       - name: Verify DeckLink output transport without hardware
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |

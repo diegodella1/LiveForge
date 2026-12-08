@@ -301,9 +301,8 @@ void Studio::prepareScheduledCue(const QDateTime &now)
         emit rundownChanged();
 }
 
-void Studio::pollRundown()
+void Studio::pollRundown(const QDateTime &now)
 {
-    const auto now = QDateTime::currentDateTimeUtc();
     if (!pipeline_ || !rundownArmed_ || !rundownSaved() || rundownHeld_ || rundownExecutionPath_.isEmpty()) {
         prepareScheduledCue(now);
         return;

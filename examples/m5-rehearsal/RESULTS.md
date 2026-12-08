@@ -16,7 +16,7 @@
 | Hold starts on project open and resume | | |
 | JSON update, invalid edit, and CSV | | |
 | HTTP title feed, nested fields, and last valid title | | |
-| Local HTML scoreboard Preview, take, data isolation, and reset | | |
+| Local HTML scoreboard Preview, take, off-air reload, data isolation, and reset | | |
 | Remote panel and tally | | |
 | TSL loopback tally, simultaneous Program and Preview, and service interruption | | |
 | MIDI binding, feedback, and reconnect | | |

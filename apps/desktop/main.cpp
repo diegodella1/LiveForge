@@ -1174,6 +1174,63 @@ static bool probeRundownClock()
         && Rundown::resolve("2026-11-01 01:30:00", "Invalid/Zone", 0).error == CivilError::Invalid;
 }
 
+bool verifyRundownClockJump(Studio &studio, const QUrl &project)
+{
+    if (!probeRundownClock() || !studio.setPlaylistCue(-1, {{"type", "take"}, {"target", "0"}, {"durationMs", 0}}))
+        return false;
+    studio.setPlaylistRestoreProgram(false);
+    studio.select(1);
+    studio.take(false);
+    if (!waitFor([&] { return studio.program() == 1 && !studio.transitioning(); }, 1500))
+        return false;
+
+    // Keep all starts far from the wall clock so only the supplied times can reach them.
+    const auto base = QDateTime::currentDateTimeUtc().addSecs(600);
+    const auto add = [&](int seconds, int lateWindow) {
+        return studio.addRundownStart(0, base.addSecs(seconds).toString("yyyy-MM-dd HH:mm:ss"),
+                                     "UTC", 0, true, lateWindow).isEmpty();
+    };
+    if (!add(10, 2) || !add(20, 30) || !add(50, 30))
+        return false;
+    studio.setRundownArmed(true);
+    studio.saveProject(project);
+    if (!studio.rundownSaved())
+        return false;
+
+    int takes = 0;
+    QObject signalsContext;
+    QObject::connect(&studio, &Studio::programTakeCompleted, &signalsContext, [&](bool) {
+        if (studio.program() == 0)
+            ++takes;
+    });
+    const auto state = [&](int index) { return studio.rundownStarts().at(index).toMap().value("state").toString(); };
+    studio.pollRundown(base);
+    if (studio.playlistRunning() || takes != 0 || state(0) != "Pending")
+        return false;
+
+    studio.pollRundown(base.addSecs(25));
+    if (!waitFor([&] { return takes == 1 && !studio.playlistRunning(); }, 2000)
+        || state(0) != "Missed" || state(1) != "Started" || state(2) != "Pending")
+        return false;
+
+    studio.select(1);
+    studio.take(false);
+    if (!waitFor([&] { return studio.program() == 1 && !studio.transitioning(); }, 1500))
+        return false;
+    for (int seconds : {5, 11, 21, 25}) {
+        studio.pollRundown(base.addSecs(seconds));
+        if (studio.playlistRunning() || studio.program() != 1 || takes != 1
+            || state(0) != "Missed" || state(1) != "Started" || state(2) != "Pending")
+            return false;
+    }
+
+    studio.pollRundown(base.addSecs(52));
+    if (!waitFor([&] { return takes == 2 && !studio.playlistRunning(); }, 2000) || state(2) != "Started")
+        return false;
+    qInfo("PASS forward clock jump honors late windows and backward clock jump preserves confirmed rundown decisions");
+    return true;
+}
+
 static bool probeRundownCueEditor(Studio &studio, QObject &root)
 {
     const int programBefore = studio.program();
@@ -1317,6 +1374,14 @@ static bool probeWebGraphicsData(Studio &studio)
     if (!waitFor([&] { return matches(studio.browserFrame(first), {60, 60}, Qt::white); }, 3000)
         || !pixel(second, Qt::blue) || studio.loadWebInputData(firstId, path("invalid.json")))
         return failure("subframe isolation, source isolation or invalid data");
+    if (!write("child.html", R"HTML(<!doctype html><script>
+           document.documentElement.style.background = window.liveforge ? 'black' : 'yellow';
+        </script>)HTML"))
+        return failure("Preview reload fixture");
+    studio.reloadWebInput(first);
+    if (!waitFor([&] { return matches(studio.browserFrame(first), {60, 60}, Qt::yellow) && pixel(first, Qt::green); }, 12000)
+        || !pixel(second, Qt::blue) || !matches(studio.browserFrame(second), {60, 60}, Qt::white))
+        return failure("Preview reload with retained data and independent source");
 
     QImage program;
     QObject frames;
@@ -1337,7 +1402,7 @@ static bool probeWebGraphicsData(Studio &studio)
         || studio.program() == first || studio.program() == second
         || !studio.loadWebInputData(secondId, {}) || !waitFor([&] { return pixel(second, Qt::blue); }, 12000))
         return failure("project reopen or clearing data");
-    qInfo("PASS local HTML data isolation, literal strings, Preview updates, Program promotion and project restore");
+    qInfo("PASS local HTML data isolation, literal strings, Preview reload, Program promotion and project restore");
     return true;
 }
 
@@ -2799,6 +2864,8 @@ int main(int argc, char **argv)
         if (parser.value(playlistProject).isEmpty())
             return 2;
         const auto scenario = parser.value(rundownTest);
+        if (scenario == "clock-jump")
+            return started && verifyRundownClockJump(studio, project) ? 0 : 11;
         if (scenario == "channel-prepare") {
             if (!prepareChannelProfile(studio, project, parser.values(playlistClip),
                                        parser.value(libraryImage), parser.value(overlay)))

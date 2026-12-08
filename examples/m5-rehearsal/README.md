@@ -36,6 +36,8 @@ With Python 3 available, open a terminal in the extracted kit. Run `python3 -m h
 
 Add `scoreboard.html` through **Add input… → Local HTML…**, select it for Preview, and open **Interact with page**. Choose **Load JSON…** and select `scoreboard.json`. Check that Preview displays North 4, South 3 and `Final`. Take that source to Program. Edit `homeScore` in `scoreboard.json`, prepare a second copy of the HTML source with the edited data, and check that only Preview updates before the take. Use **Clear data** on the spare copy to check that the template defaults return.
 
+While the spare copy is in Preview, load the revised JSON again. In `scoreboard.html`, change the definition of `.period` from `background: #a6e8ca` to `background: #ffc766`. Click **Reload** for the spare copy. Check that its period label changes color with the revised score still visible. Check that the copy on Program keeps its existing color and score.
+
 ### Optional macro check
 
 With the loopback remote service running, send `remote-macro.json` from the extracted folder. Substitute the address and code displayed in LiveForge. Use `curl.exe` on Windows and `curl` on Ubuntu. Check that Color Bars land on Program and the panel reflects the change.

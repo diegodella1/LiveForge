@@ -28,6 +28,14 @@ def verify(binary, directory, runtime_path=None, qt_platform="offscreen"):
     directory.mkdir(parents=True, exist_ok=False)
     project = directory / "scheduled.lfproject"
     journal = project.with_suffix(".lfproject.rundown")
+    clock_project = directory / "clock-jump.lfproject"
+    run(str(binary.resolve()), "--rundown-test", "clock-jump", "--playlist-project", str(clock_project),
+        env=environment, timeout=15)
+    clock_starts = json.loads(clock_project.read_text(encoding="utf-8"))["rundown"]["starts"]
+    clock_journal = json.loads(clock_project.with_suffix(".lfproject.rundown").read_text(encoding="utf-8"))
+    expected_decisions = {start["id"]: result for start, result in
+                          zip(clock_starts, ("missed", "started", "started"), strict=True)}
+    assert clock_journal["decided"] == expected_decisions and clock_journal["nextClip"] == "", clock_journal
     first = fixture(directory, "red", sound=True, duration="15")
     second = fixture(directory, "blue", sound=True, duration="2.8")
     run(str(binary.resolve()), "--rundown-test", "events-editor", env=environment, timeout=15)
