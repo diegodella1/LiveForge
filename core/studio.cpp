@@ -1141,6 +1141,37 @@ bool Studio::start()
     programCanvasQosDrops_ = 0;
     programCanvasConvertQosDrops_ = 0;
 
+    if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_QOS_MARGIN") == 1) {
+        auto *tap = element(pipeline_, "program_video_tap");
+        auto *pad = gst_element_get_static_pad(tap, "sink");
+        const auto frame = int(gst_util_uint64_scale_round(1, GST_SECOND, videoRate_));
+        // Keep the sink deadline. Give upstream a frame of room on moderate
+        // lateness so feedback does not abandon frames that the sink can use.
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_UPSTREAM,
+            +[](GstPad *, GstPadProbeInfo *info, gpointer data) {
+                auto *event = GST_PAD_PROBE_INFO_EVENT(info);
+                if (GST_EVENT_TYPE(event) != GST_EVENT_QOS)
+                    return GST_PAD_PROBE_OK;
+                GstQOSType type;
+                gdouble proportion;
+                GstClockTimeDiff lateness;
+                GstClockTime timestamp;
+                gst_event_parse_qos(event, &type, &proportion, &lateness, &timestamp);
+                const auto frame = GstClockTimeDiff(GPOINTER_TO_INT(data));
+                if (type == GST_QOS_TYPE_THROTTLE || lateness <= 0 || lateness > 2 * frame
+                    || !GST_CLOCK_TIME_IS_VALID(timestamp))
+                    return GST_PAD_PROBE_OK;
+                auto *adjusted = gst_event_new_qos(type, proportion, std::max<GstClockTimeDiff>(0, lateness - frame), timestamp);
+                gst_event_set_seqnum(adjusted, gst_event_get_seqnum(event));
+                GST_PAD_PROBE_INFO_DATA(info) = adjusted;
+                gst_event_unref(event);
+                return GST_PAD_PROBE_OK;
+            }, GINT_TO_POINTER(frame), nullptr);
+        gst_object_unref(pad);
+        gst_object_unref(tap);
+        qInfo() << "Program upstream QoS margin enabled";
+    }
+
     for (int slot = 0; slot < sceneSource; ++slot) {
         // Each feed already emits fixed studio caps. Editing a downstream
         // scene must not renegotiate the shared source across all consumers.
