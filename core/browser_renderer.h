@@ -18,7 +18,8 @@ public:
 
     static bool available();
     static constexpr QSize frameSize{960, 540};
-    void start(const QUrl &page);
+    static constexpr int graphicsDataLimit = 64 * 1024;
+    void start(const QUrl &page, const QByteArray &graphicsData = {});
     void stop(bool wait = false);
     void input(const QVariantMap &event);
 

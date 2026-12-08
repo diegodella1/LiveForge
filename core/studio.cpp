@@ -244,6 +244,7 @@ constexpr int videoDelayProjectVersion = 16;
 constexpr int documentProjectVersion = 17;
 constexpr int canvasFinishProjectVersion = 18;
 constexpr int inputCameraProjectVersion = 19;
+constexpr int webDataProjectVersion = 20;
 constexpr int lumaKeyMode = 3;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = LiveForgeMedia::aacBitsPerSecond;
@@ -4965,6 +4966,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     QJsonArray inputs;
     bool inputDelayUsed = false;
     bool documentsUsed = false;
+    bool webDataUsed = false;
     for (const auto &input : mediaInputs_) {
         const auto address = mediaUrl(*input);
         QJsonObject entry{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
@@ -4982,6 +4984,10 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         }
         if (input->screen)
             entry.insert("showCursor", input->screenCursor);
+        if (!input->webData.isEmpty()) {
+            entry.insert("webData", QJsonDocument::fromJson(input->webData).object());
+            webDataUsed = true;
+        }
         if (input->videoDelayMs > 0) {
             entry.insert("videoDelayMs", input->videoDelayMs);
             inputDelayUsed = true;
@@ -5074,6 +5080,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (documentsUsed) projectVersion = documentProjectVersion;
     if (CanvasFinish::anyEnabled(inputCanvases_)) projectVersion = canvasFinishProjectVersion;
     if (usesInputCamera(inputCanvases_)) projectVersion = inputCameraProjectVersion;
+    if (webDataUsed) projectVersion = webDataProjectVersion;
     const bool storesRundown = projectVersion >= rundownProjectVersion;
     for (const auto &entry : playlist_) {
         const auto path = relative(entry.path);
@@ -5309,7 +5316,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= inputCameraProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= webDataProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -5371,7 +5378,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > inputCameraProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > webDataProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -5527,6 +5534,17 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         input->screenCursor = item.value("showCursor").toBool(true);
         if (!screen)
             input->path = capture || network || (input->web && isRemotePage(QUrl(path))) ? path : projectFolder.absoluteFilePath(path);
+        if (const auto data = item.value("webData"); !data.isUndefined()) {
+            if (projectVersion < webDataProjectVersion || !input->web || isRemotePage(QUrl(path)) || !data.isObject()) {
+                report(tr("Invalid graphics data for input %1.").arg(name));
+                return false;
+            }
+            input->webData = QJsonDocument(data.toObject()).toJson(QJsonDocument::Compact);
+            if (input->webData.size() > BrowserRenderer::graphicsDataLimit) {
+                report(tr("Graphics data for input %1 exceeds 64 KiB.").arg(name));
+                return false;
+            }
+        }
         input->image = kind.isUndefined() ? isImageFile(path) : kind.toString() == "image";
         if (const auto value = item.value("documentPage"); !value.isUndefined()) {
             input->documentPage = value.toInt(-1);

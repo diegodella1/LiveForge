@@ -10,6 +10,7 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 - The studio can start at 1080p60 with `--video-rate 60`. Verification reports measure actual cadence and gaps under the selected workload.
 - Preview and Program expose a histogram, luma waveform and vectorscope. Video tally follows visible inputs through nested scenes and live overlays.
 - Added original local HTML templates for a lower third, ticker, clock and scoreboard.
+- Local HTML inputs can prepare per-source JSON snapshots in Preview. The scoreboard reads its values from the snapshot, and projects store the prepared values using schema 20.
 - Added a local Program telestrator with selectable stroke color and width, eraser, clear and an independent live tally. Hiding the layer preserves its drawing for the current project session.
 - Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
 - Windows and Ubuntu validation installers include SPDX inventories with package hashes and source revisions. See the [M6 validation plan](docs/plan-continuidad-m6.md) for the exact tested builds, open profile checks and hardware acceptance.

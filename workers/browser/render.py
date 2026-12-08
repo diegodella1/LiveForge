@@ -228,13 +228,39 @@ def wait_for_windows_devtools(endpoint, process, stopped):
     return None
 
 
-def render(page, executable=None):
+def graphics_data_script(target_url, payload):
+    return f"""
+        (() => {{
+            if (window !== window.top || location.href !== {json.dumps(target_url)}) return;
+            const data = JSON.parse({json.dumps(payload)});
+            const pending = [data];
+            while (pending.length) {{
+                const node = pending.pop();
+                for (const value of Object.values(node)) {{
+                    if (value !== null && typeof value === 'object') pending.push(value);
+                }}
+                Object.freeze(node);
+            }}
+            Object.defineProperty(window, 'liveforge', {{value: Object.freeze({{data}})}});
+        }})();
+    """
+
+
+def render(page, executable=None, read_graphics_data=False):
     chromium = executable or shutil.which("chromium") or shutil.which("google-chrome")
     if not chromium:
         raise RuntimeError("Install Chromium to load an HTML graphic")
     remote = urlsplit(page).scheme == "https"
     root = None if remote else Path(page).resolve(strict=True).parent
     target_url = page if remote else Path(page).resolve(strict=True).as_uri()
+    payload = None
+    if read_graphics_data:
+        if remote:
+            raise RuntimeError("Graphics data is available only to a local HTML source")
+        line = sys.stdin.buffer.readline(64 * 1024 + 2)
+        if not line.endswith(b"\n") or len(line) > 64 * 1024 + 1:
+            raise RuntimeError("Invalid graphics data length")
+        payload = line[:-1].decode("utf-8")
     with (https_proxy() if remote else nullcontext("http://127.0.0.1:9")) as proxy, \
             tempfile.TemporaryDirectory(prefix="liveforge-browser-", ignore_cleanup_errors=True) as profile:
         args = [
@@ -284,6 +310,10 @@ def render(page, executable=None):
                 })["sessionId"]
                 browser.call("Page.enable", session=session)
                 browser.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]}, session)
+                if payload is not None:
+                    browser.call("Page.addScriptToEvaluateOnNewDocument", {
+                        "source": graphics_data_script(target_url, payload),
+                    }, session)
                 browser.call("Emulation.setDeviceMetricsOverride", {
                     "width": 960, "height": 540, "deviceScaleFactor": 1, "mobile": False,
                 }, session)
@@ -369,7 +399,7 @@ def interrupt(_signal, _frame):
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, interrupt)
     try:
-        render(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)
+        render(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None, sys.argv[3:] == ["--graphics-data"])
     except BrokenPipeError:
         os._exit(0)
     except KeyboardInterrupt:

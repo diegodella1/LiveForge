@@ -830,6 +830,89 @@ static bool probeTitleDataDialog(Studio &studio, QObject &root)
     return true;
 }
 
+static bool probeWebGraphicsData(Studio &studio)
+{
+    const QTemporaryDir directory;
+    const auto failure = [&studio](const char *step) {
+        qWarning().noquote() << "HTML graphics data check failed at" << step << studio.notice();
+        for (const auto &entry : studio.mediaInputs()) {
+            const auto input = entry.toMap();
+            const auto frame = studio.browserFrame(input.value("slot").toInt());
+            qWarning() << input.value("state") << input.value("error") << input.value("replacing")
+                       << (frame.isNull() ? QColor{} : frame.pixelColor(480, 270));
+        }
+        return false;
+    };
+    const auto write = [&directory](const QString &name, const QByteArray &bytes) {
+        QFile file(directory.filePath(name));
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    const auto path = [&directory](const QString &name) { return QUrl::fromLocalFile(directory.filePath(name)); };
+    const auto matches = [](const QImage &image, const QPoint &point, const QColor &expected) {
+        if (!image.rect().contains(point))
+            return false;
+        const auto pixel = image.pixelColor(point);
+        return std::abs(pixel.red() - expected.red()) < 20 && std::abs(pixel.green() - expected.green()) < 20
+            && std::abs(pixel.blue() - expected.blue()) < 20;
+    };
+    if (!directory.isValid() || !write("graphic.html", R"HTML(<!doctype html><meta charset="utf-8">
+        <style>html{background:#0000ff}iframe{position:absolute;top:0;left:0;width:120px;height:120px;border:0}</style>
+        <iframe src="child.html"></iframe><script>
+        const data = window.liveforge?.data;
+        if (data) {
+            const safe = Object.isFrozen(window.liveforge) && Object.isFrozen(data) && Object.isFrozen(data.score)
+                && data.marker.includes('window.unexpected') && !window.unexpected;
+            document.documentElement.style.background = safe ? data.score.color : 'black';
+        }
+        </script>)HTML") || !write("child.html", R"HTML(<!doctype html><script>
+           document.documentElement.style.background = window.liveforge ? 'black' : 'white';
+        </script>)HTML")
+        || !write("first.json", R"({"score":{"color":"#00ff00"},"marker":"\");window.unexpected=1;//"})")
+        || !write("second.json", R"({"score":{"color":"#ff0000"},"marker":"</script>window.unexpected=1"})")
+        || !write("invalid.json", "{broken"))
+        return failure("fixture creation");
+
+    const int first = studio.addMediaInput(path("graphic.html"));
+    const int second = studio.addMediaInput(path("graphic.html"));
+    const auto rows = studio.mediaInputs();
+    if (first < 0 || second < 0 || rows.size() != 2)
+        return failure("input creation");
+    const auto firstId = rows.at(0).toMap().value("id").toString();
+    const auto secondId = rows.at(1).toMap().value("id").toString();
+    const auto pixel = [&](int slot, const QColor &color) { return matches(studio.browserFrame(slot), {480, 270}, color); };
+    studio.select(first);
+    if (!waitFor([&] { return pixel(first, Qt::blue) && pixel(second, Qt::blue); }, 28000))
+        return failure("initial frames");
+    if (!studio.loadWebInputData(firstId, path("first.json"))
+        || !waitFor([&] { return studio.preview() == first && pixel(first, Qt::green); }, 12000))
+        return failure("first Preview update");
+    if (!waitFor([&] { return matches(studio.browserFrame(first), {60, 60}, Qt::white); }, 3000)
+        || !pixel(second, Qt::blue) || studio.loadWebInputData(firstId, path("invalid.json")))
+        return failure("subframe isolation, source isolation or invalid data");
+
+    QImage program;
+    QObject frames;
+    QObject::connect(&studio, &Studio::monitorFrame, &frames, [&program](bool live, const QImage &image) {
+        if (live) program = image;
+    });
+    studio.take();
+    const auto programIsGreen = [&] { return matches(program, program.rect().center(), Qt::green); };
+    if (!waitFor(programIsGreen, 5000) || studio.loadWebInputData(firstId, path("second.json"))
+        || !studio.loadWebInputData(secondId, path("second.json"))
+        || !waitFor([&] { return pixel(second, Qt::red); }, 12000) || !programIsGreen())
+        return failure("Program promotion or second source update");
+
+    const auto project = path("graphics.lfproject");
+    studio.saveProject(project);
+    studio.openProject(project);
+    if (!waitFor([&] { return pixel(first, Qt::green) && pixel(second, Qt::red); }, 28000)
+        || studio.program() == first || studio.program() == second
+        || !studio.loadWebInputData(secondId, {}) || !waitFor([&] { return pixel(second, Qt::blue); }, 12000))
+        return failure("project reopen or clearing data");
+    qInfo("PASS local HTML data isolation, literal strings, Preview updates, Program promotion and project restore");
+    return true;
+}
+
 static bool prepareRundownProbe(Studio &studio, const QUrl &project, const QStringList &files)
 {
     if (files.size() != 2 || !probeRundownClock())
@@ -1823,7 +1906,8 @@ int main(int argc, char **argv)
     const QCommandLineOption inputTransportTest("input-transport-test", "Verify input transport, take restart and media lists.", "directory");
     parser.addOption(inputTransportTest);
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
-    parser.addOptions({mixerControlsTest, browserInteractionTest});
+    const QCommandLineOption webGraphicsDataTest("web-graphics-data-test", "Verify isolated JSON snapshots and safe HTML graphic promotion.");
+    parser.addOptions({mixerControlsTest, browserInteractionTest, webGraphicsDataTest});
     const QCommandLineOption panelsTest("panels-test", "Verify independent non-modal operator windows.", "directory");
     const QCommandLineOption inputViewerGuidesTest("input-viewer-guides-test", "Verify safe-area guides in the input viewer.");
     parser.addOptions({panelsTest, inputViewerGuidesTest});
@@ -2658,6 +2742,8 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "PASS five audio channels, master persistence, audio-only routing, framing and removal\n");
         return 0;
     }
+    if (parser.isSet(webGraphicsDataTest))
+        return probeWebGraphicsData(studio) ? 0 : 34;
     if (parser.isSet(browserInteractionTest)) {
         QElapsedTimer startup;
         startup.start();

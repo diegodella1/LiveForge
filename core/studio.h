@@ -321,6 +321,7 @@ public:
     Q_INVOKABLE bool acceptsNetworkAddress(const QUrl &url) const { return isNetworkStream(url); }
     Q_INVOKABLE bool canEditScene(int slot) const;
     Q_INVOKABLE void reloadWebInput(int slot);
+    Q_INVOKABLE bool loadWebInputData(const QString &id, const QUrl &file);
     Q_INVOKABLE bool setMediaInputLoaded(int slot, bool load);
     Q_INVOKABLE int duplicateMediaInput(int slot);
     Q_INVOKABLE void relinkMediaInput(int slot, const QUrl &url);
@@ -817,6 +818,7 @@ private:
         bool audioOnly = false;
         QString audioDevice;
         QImage browserFrame;
+        QByteArray webData;
         bool fullVideoEnabled = true;
         bool nativeFileVideo = false;
         bool web = false;
@@ -949,6 +951,7 @@ private:
     bool publishStill(MediaInput &input, const QImage &image, bool complete);
     void renderDocumentPage(MediaInput &input, int page);
     void openWebInput(MediaInput &input);
+    bool stageMediaReplacement(const QString &id, const QUrl &url, const QByteArray &webData);
     void openOmtInput(MediaInput &input);
     bool openScreenDecoder(MediaInput &input, const QString &source);
     void startScreenDecoder(MediaInput &input);

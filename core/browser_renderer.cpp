@@ -90,7 +90,7 @@ bool BrowserRenderer::available()
     return !pythonExecutable().isEmpty() && !browserExecutable().isEmpty();
 }
 
-void BrowserRenderer::start(const QUrl &page)
+void BrowserRenderer::start(const QUrl &page, const QByteArray &graphicsData)
 {
     stop();
     QFile script(QStringLiteral(":/workers/browser/render.py"));
@@ -120,9 +120,14 @@ void BrowserRenderer::start(const QUrl &page)
         fail(error.isEmpty() ? tr("The browser renderer stopped.") : error);
     });
     watchdog_.start(30000);
-    process_->start(pythonExecutable(),
-        {QStringLiteral("-u"), QStringLiteral("-c"), QString::fromUtf8(script.readAll()),
-         page.isLocalFile() ? page.toLocalFile() : QString::fromUtf8(page.toEncoded()), browserExecutable()});
+    QStringList arguments{QStringLiteral("-u"), QStringLiteral("-c"), QString::fromUtf8(script.readAll()),
+                          page.isLocalFile() ? page.toLocalFile() : QString::fromUtf8(page.toEncoded()), browserExecutable()};
+    if (page.isLocalFile() && !graphicsData.isEmpty()) {
+        arguments.append(QStringLiteral("--graphics-data"));
+        auto *process = process_;
+        connect(process, &QProcess::started, this, [process, graphicsData] { process->write(graphicsData + '\n'); });
+    }
+    process_->start(pythonExecutable(), arguments);
 }
 
 void BrowserRenderer::stop(bool wait)

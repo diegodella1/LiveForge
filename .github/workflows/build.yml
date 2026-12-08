@@ -114,6 +114,14 @@ jobs:
           check telestrator python3 tools/verify_overlays.py build/liveforge build/telestrator-check --telestrator-only
           check project-history env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
           exit "$failed"
+      - name: Verify local HTML graphics data and Preview promotion
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          browser=$(command -v google-chrome-stable)
+          browser_path=$(mktemp -d "${RUNNER_TEMP}/liveforge-browser.XXXXXX")
+          ln -s "$(readlink -f "$browser")" "$browser_path/chromium"
+          PATH="$browser_path:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            build/liveforge --web-graphics-data-test
       - name: Verify and export the Ubuntu portable project fixture
         id: portable-project
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -383,6 +391,9 @@ jobs:
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --title-data-feed-test
       - name: Verify Windows browser startup while Chromium publishes its address
         run: python -m unittest tools.test_browser_start
+      - name: Verify local HTML graphics data and Preview promotion
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --web-graphics-data-test
       - name: Verify independent Program recorders and sink failure isolation
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record

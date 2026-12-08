@@ -145,9 +145,21 @@ Copy a template into the folder for your show before editing it. On Ubuntu, the 
 | [Lower third](../assets/lower-third.html) | Replace the name. The line below it displays the computer's local time. |
 | [Ticker](../assets/ticker.html) | Edit the text in `notice`. The ticker repeats it continuously. |
 | [Clock](../assets/clock.html) | The clock follows the computer's local time in 24-hour format. Set a `timeZone` in `Intl.DateTimeFormat` to use another zone. |
-| [Scoreboard](../assets/scoreboard.html) | Edit the two team names, scores and period in the markup. |
+| [Scoreboard](../assets/scoreboard.html) | Load team names, scores and the period from JSON, or edit the defaults in the markup. |
 
 Use **Add input… → Local HTML…** to open a template or an existing widget. Keep a local widget's CSS, scripts and images in its own folder, preserving relative paths. For a hosted widget, use **Web page…** with its public HTTPS URL. Check the graphic in Preview, then take it on an overlay channel. To change a live template, prepare a separate copy in Preview and take the replacement when ready.
+
+### Data for local HTML graphics
+
+Open **Interact with page** for a local HTML source and choose **Load JSON…**. Select a file containing a JSON object up to 64 KiB. The new page prepares off air and replaces the Preview source when it has a picture. Take the result to Program or use an overlay channel. To update a graphic that is already live, prepare a second copy with the revised file and take that copy when ready. **Clear data** restores the template defaults. Invalid files leave the existing graphic in place.
+
+The scoreboard accepts this shape.
+
+```json
+{"home":"North","away":"South","homeScore":2,"awayScore":1,"period":"Second half"}
+```
+
+A local widget can read `window.liveforge?.data` when its script starts. The data is read-only and available to the source's main document. Use `textContent` for text fields. Each source keeps its own snapshot. Save the project to retain those values, and load the file again when its contents change. Portable project exports include the saved values.
 
 ## Cameras, screen capture and network inputs
 

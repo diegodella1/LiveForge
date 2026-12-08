@@ -14,8 +14,17 @@
   .period { display: grid; place-items: center; padding: 0 14px; background: #a6e8ca; color: #12261d; }
 </style>
 <aside aria-label="Match scoreboard">
-  <section aria-label="Home"><span>North</span><strong>2</strong></section>
-  <section aria-label="Away"><span>South</span><strong>1</strong></section>
-  <span class="period">Second half</span>
+  <section aria-label="Home"><span id="home">North</span><strong id="homeScore">2</strong></section>
+  <section aria-label="Away"><span id="away">South</span><strong id="awayScore">1</strong></section>
+  <span class="period" id="period">Second half</span>
 </aside>
+<script>
+  const data = window.liveforge?.data;
+  for (const key of ["home", "away", "homeScore", "awayScore", "period"]) {
+    const value = data?.[key];
+    if (typeof value === "string" || typeof value === "number") {
+      document.getElementById(key).textContent = value;
+    }
+  }
+</script>
 </html>

@@ -5217,6 +5217,14 @@ ApplicationWindow {
         }
     }
 
+    FileDialog {
+        id: browserDataFile
+        title: "Load graphics data"
+        nameFilters: ["JSON data (*.json)"]
+        property string inputId: ""
+        onAccepted: studio.loadWebInputData(inputId, selectedFile)
+    }
+
     ToolPanel {
         id: browserPanel
         objectName: "liveforgeBrowserInteraction"
@@ -5255,6 +5263,21 @@ ApplicationWindow {
                     onActivated: browserPanel.send({ type: "zoom", value: [0.5, 0.75, 1, 1.25, 1.5, 2, 3][currentIndex] })
                 }
                 ActionButton { text: "Reload"; enabled: !!browserPanel.input; onClicked: { pageZoom.currentIndex = 2; studio.reloadWebInput(browserPanel.slot) } }
+                ActionButton {
+                    text: "Load JSON…"
+                    visible: browserPanel.input?.localHtml ?? false
+                    enabled: !browserPanel.input?.replacing
+                    onClicked: {
+                        browserDataFile.inputId = browserPanel.input.id
+                        browserDataFile.open()
+                    }
+                }
+                ActionButton {
+                    text: "Clear data"
+                    visible: browserPanel.input?.hasWebData ?? false
+                    enabled: !browserPanel.input?.replacing
+                    onClicked: studio.loadWebInputData(browserPanel.input.id, "")
+                }
                 ActionButton { text: "Frame output…"; onClicked: { framingPanel.slot = browserPanel.slot; framingPanel.open() } }
                 Item { Layout.fillWidth: true }
             }

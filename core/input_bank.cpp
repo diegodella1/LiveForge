@@ -7,8 +7,10 @@
 #include <QSet>
 #include <QUrlQuery>
 
+#include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QJsonDocument>
 #include <QPainter>
 #include <QUuid>
 #if defined(LIVEFORGE_QT_PDF)
@@ -423,6 +425,8 @@ QVariantList Studio::mediaInputsMatching(const QString &query) const
                                   {"state", input->state}, {"error", input->loadError},
                                   {"replacing", bool(input->replacement)}, {"path", input->path},
                                   {"image", input->image}, {"web", input->web}, {"screen", input->screen},
+                                  {"localHtml", input->web && mediaUrl(*input).isLocalFile()},
+                                  {"hasWebData", !input->webData.isEmpty()},
                                   {"network", input->network},
                                   {"receivedNetworkAudio", input->receivedNetworkAudio.load(std::memory_order_acquire)},
                                   {"audioOnly", input->audioOnly}, {"audioCapture", !input->audioDevice.isEmpty()},
@@ -1159,7 +1163,7 @@ void Studio::openWebInput(MediaInput &input)
             }
         }
     });
-    input.browser->start(mediaUrl(input));
+    input.browser->start(mediaUrl(input), input.webData);
 }
 
 bool Studio::omtAvailable() const
@@ -1566,6 +1570,7 @@ int Studio::duplicateMediaInput(int slot)
         copy->loop = input->loop;
         copy->videoDelayMs = input->videoDelayMs;
         copy->documentPage = input->documentPage;
+        copy->webData = input->webData;
         copy->files = input->files;
         copy->imageSeconds = input->imageSeconds;
         copy->sequenceKind = input->sequenceKind;
@@ -1613,6 +1618,8 @@ void Studio::relinkMediaInput(int slot, const QUrl &url)
     }
     if (!isPdfFile(input->path) || !isPdfFile(file.filePath()))
         input->documentPage = 0;
+    if (input->web && url != mediaUrl(*input))
+        input->webData.clear();
     input->path = remote ? QString::fromUtf8(url.toEncoded()) : file.absoluteFilePath();
     report({});
     if (input->loaded) {
@@ -1625,6 +1632,11 @@ void Studio::relinkMediaInput(int slot, const QUrl &url)
 }
 
 bool Studio::changeMediaSource(const QString &id, const QUrl &url)
+{
+    return stageMediaReplacement(id, url, {});
+}
+
+bool Studio::stageMediaReplacement(const QString &id, const QUrl &url, const QByteArray &webData)
 {
     const auto found = std::find_if(mediaInputs_.begin(), mediaInputs_.end(),
                                     [&id](const auto &entry) { return entry->id == id; });
@@ -1649,6 +1661,7 @@ bool Studio::changeMediaSource(const QString &id, const QUrl &url)
     auto next = std::make_unique<MediaInput>();
     if (!setMediaLocation(*next, url, input.network && isNetworkStream(url)))
         return false;
+    next->webData = webData;
     next->slot = input.slot;
     next->id = input.id;
     next->name = input.name;
@@ -1677,6 +1690,37 @@ bool Studio::changeMediaSource(const QString &id, const QUrl &url)
     report({});
     emit mediaInputsChanged();
     return true;
+}
+
+bool Studio::loadWebInputData(const QString &id, const QUrl &file)
+{
+    const auto found = std::find_if(mediaInputs_.cbegin(), mediaInputs_.cend(),
+                                    [&id](const auto &input) { return input->id == id; });
+    if (found == mediaInputs_.cend() || !(*found)->web || !mediaUrl(**found).isLocalFile()) {
+        report(tr("Choose a local HTML source."));
+        return false;
+    }
+    const auto page = mediaUrl(**found);
+    if (file.isEmpty())
+        return stageMediaReplacement(id, page, {});
+
+    QFile data(file.toLocalFile());
+    if (!file.isLocalFile() || !QFileInfo(data).isFile() || !data.open(QIODevice::ReadOnly)) {
+        report(tr("Could not read the graphics data file."));
+        return false;
+    }
+    const auto raw = data.read(BrowserRenderer::graphicsDataLimit + 1);
+    const auto document = QJsonDocument::fromJson(raw);
+    if (raw.size() > BrowserRenderer::graphicsDataLimit || !document.isObject()) {
+        report(tr("Choose a JSON object no larger than 64 KiB."));
+        return false;
+    }
+    const auto compact = document.toJson(QJsonDocument::Compact);
+    if (compact.size() > BrowserRenderer::graphicsDataLimit) {
+        report(tr("Choose a JSON object no larger than 64 KiB."));
+        return false;
+    }
+    return stageMediaReplacement(id, page, compact);
 }
 
 void Studio::reloadWebInput(int slot)
