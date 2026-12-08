@@ -319,13 +319,17 @@ void ProgramRelay::forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime 
     if (route.videoCounts)
         route.videoCounts->encodedAtTap.fetch_add(1, std::memory_order_relaxed);
     // Bound each destination independently. After a gap, resume on a keyframe with headers.
-    if (gst_app_src_get_current_level_buffers(route.video) >= videoQueueLimit) {
+    const bool delta = GST_BUFFER_FLAG_IS_SET(buffer, GST_BUFFER_FLAG_DELTA_UNIT);
+    const auto queued = gst_app_src_get_current_level_buffers(route.video);
+    if (queued >= videoQueueLimit) {
         route.needsKeyframe = true;
+        if (!delta)
+            route.requestedKeyframe = false;
         return;
     }
-    if (route.needsKeyframe && GST_BUFFER_FLAG_IS_SET(buffer, GST_BUFFER_FLAG_DELTA_UNIT)) {
-        // Request a keyframe only once the shared stream has passed the destination's start time.
-        if (!GST_CLOCK_TIME_IS_VALID(route.firstVideoPts) && !route.requestedKeyframe) {
+    if (route.needsKeyframe && delta) {
+        // Leave room for the recovery keyframe before asking the shared encoder for it.
+        if (!route.requestedKeyframe && queued < videoQueueLimit / 2) {
             encoders_[route.profile].requestKeyframe = true;
             route.requestedKeyframe = true;
         }
@@ -346,8 +350,10 @@ void ProgramRelay::forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime 
         }
         route.lastVideoPts = pts;
         route.needsKeyframe = false;
+        route.requestedKeyframe = false;
     } else {
         route.needsKeyframe = true;
+        route.requestedKeyframe = false;
     }
 }
 
