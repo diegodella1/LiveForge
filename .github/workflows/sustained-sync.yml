@@ -12,7 +12,7 @@ on:
         description: Program, Aux and ISO sync, Clip audio, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, aux-sync, audio-delay, clip-audio, clip-iso, clip-iso-ubuntu, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, srt-internal-audio-priority, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-canvas-a420, production-canvas-share-yuv, production-rtmp-video-queue, production-compact-browser-a420, production-program-audio-margin, production-av-audio-priority, production-freeze-bars, production-decoder-workers, production-program-share-yuv, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, network-windows, omt, installed-windows]
+        options: [sync, bank-sync, aux-sync, audio-delay, clip-audio, clip-iso, clip-iso-ubuntu, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, srt-internal-audio-priority, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-canvas-a420, production-canvas-share-yuv, production-rtmp-video-queue, production-compact-browser-a420, production-program-audio-margin, production-av-audio-priority, production-freeze-bars, production-idle-scenes, production-decoder-workers, production-program-share-yuv, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, network-windows, omt, installed-windows]
       installer_run:
         description: Installer workflow run ID for the Windows installed-app retest
         type: string
@@ -101,6 +101,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.workload != 'omt'
       && inputs.workload != 'rtmp-reconnect' && inputs.workload != 'srt-internal-audio-priority'
       && inputs.workload != 'production-windows' && inputs.workload != 'production-av-audio-priority'
+      && inputs.workload != 'production-idle-scenes'
       && inputs.workload != 'installed-windows' && inputs.workload != 'network-windows'
       && inputs.workload != 'clip-audio' && inputs.workload != 'clip-iso'
       && (inputs.workload != 'audio-delay' || !inputs.direct_clip_iso))
@@ -732,7 +733,7 @@ jobs:
     name: ${{ inputs.workload == 'base' && 'windows-base' || startsWith(inputs.workload, 'production-') && 'windows-production' || inputs.workload == 'aux-sync' && 'windows-aux-sync' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'network-windows' && 'windows-network-input' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || inputs.workload == 'output-regression' && 'windows-output-regression' || 'windows-audio-delay' }}
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "network-windows", "srt-internal-audio-priority", "production-windows", "production-canvas-convert", "production-canvas-prescale", "production-canvas-a420", "production-canvas-share-yuv", "production-rtmp-video-queue", "production-compact-browser-a420", "production-program-audio-margin", "production-av-audio-priority", "production-freeze-bars", "production-decoder-workers", "production-program-share-yuv"]'), inputs.workload)
+      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "network-windows", "srt-internal-audio-priority", "production-windows", "production-canvas-convert", "production-canvas-prescale", "production-canvas-a420", "production-canvas-share-yuv", "production-rtmp-video-queue", "production-compact-browser-a420", "production-program-audio-margin", "production-av-audio-priority", "production-freeze-bars", "production-idle-scenes", "production-decoder-workers", "production-program-share-yuv"]'), inputs.workload)
     runs-on: windows-2025
     timeout-minutes: ${{ inputs.workload == 'base' && (inputs.minutes == '120' && 155 || 55) || inputs.workload == 'srt-internal-audio-priority' && 22 || 15 }}
     defaults:
@@ -1106,6 +1107,10 @@ jobs:
             profiles=(::0 ::1)
             toggle=LIVEFORGE_TEST_FREEZE_BARS
             variant_label=freeze-bars
+          elif [[ "$WORKLOAD" == production-idle-scenes ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_SUSPEND_IDLE_SCENE_CLOCKS
+            variant_label=idle-scenes
           elif [[ "$WORKLOAD" == production-program-share-yuv ]]; then
             profiles=(::0 ::1)
             toggle=LIVEFORGE_TEST_PROGRAM_SHARE_YUV
@@ -1148,6 +1153,9 @@ jobs:
               if [[ "$variant" == 1 ]]; then
                 grep -Fx 'Canvas reads compact browser layers in A420' "$directory/liveforge.log" || failed=1
               fi
+            fi
+            if [[ "$WORKLOAD" == production-idle-scenes && "$variant" == 1 ]]; then
+              grep -Fx 'Idle scene clocks suspend when their scenes have no consumers' "$directory/liveforge.log" || failed=1
             fi
             if [[ "$WORKLOAD" == production-windows ]]; then
               grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1

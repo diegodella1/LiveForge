@@ -1040,9 +1040,15 @@ bool Studio::start()
             }
         }
     }
+    const bool suspendIdleSceneClocks = qEnvironmentVariableIntValue("LIVEFORGE_TEST_SUSPEND_IDLE_SCENE_CLOCKS") == 1;
+    if (suspendIdleSceneClocks)
+        qInfo() << "Idle scene clocks suspend when their scenes have no consumers";
     for (int scene = 0; scene < int(sceneSlots.size()); ++scene) {
         const QString mixer = QStringLiteral("scene_mixer_%1").arg(scene);
         const QString output = QStringLiteral("scene_video_%1").arg(scene);
+        const auto clockGate = suspendIdleSceneClocks
+            ? QStringLiteral("! valve name=scene_clock_%1 drop=true drop-mode=forward-sticky-events ").arg(scene)
+            : QString{};
         for (int branch = 0; branch < sceneBranchCount; ++branch) {
             const auto selector = sceneInputName(scene, branch);
             const auto chroma = chromaAvailable_
@@ -1061,7 +1067,7 @@ bool Studio::start()
         // A live black clock input drives each scene from the first timestamp it receives,
         // including scenes enabled after the engine has already been running.
         graph += QStringLiteral(
-            "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=16,height=16,framerate=%7/1 "
+            "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=16,height=16,framerate=%7/1 %8"
             "! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! %1.sink_4 "
             "compositor name=%1 background=black start-time-selection=first ignore-inactive-pads=true "
             "! valve name=%3_gate drop=true drop-mode=transform-to-gap "
@@ -1070,7 +1076,7 @@ bool Studio::start()
             "%3. ! queue max-size-buffers=3 leaky=downstream ! videocrop name=mix_crop_%6 ! mix.sink_%4 "
             "%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%5 "
         ).arg(mixer, video, output, QString::number(sceneMixPad(scene)),
-              QString::number(sceneSource + scene), QString::number(sceneSlots[scene]), QString::number(videoRate_));
+              QString::number(sceneSource + scene), QString::number(sceneSlots[scene]), QString::number(videoRate_), clockGate);
         graph += thumbnailBranch(output, QString::number(sceneSlots[scene]));
     }
     for (const auto &branch : {QStringLiteral("program"), QStringLiteral("preview_video")}) {
@@ -2489,6 +2495,11 @@ void Studio::updateSceneActivity(bool refresh)
         auto *output = element(pipeline_, outputName.constData());
         g_object_set(output, "drop", !active, nullptr);
         gst_object_unref(output);
+        const auto clockName = QByteArray("scene_clock_") + QByteArray::number(index);
+        if (auto *clock = element(pipeline_, clockName.constData())) {
+            g_object_set(clock, "drop", !active, nullptr);
+            gst_object_unref(clock);
+        }
         for (int branch = 0; branch < sceneBranchCount; ++branch) {
             const auto layer = entry.layerAt(branch);
             const bool enabled = active && layer.source >= 0 && layer.visible && layer.opacity > 0;
