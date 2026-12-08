@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | Playlist and schedule dry runs | | |
 | Trim, missing clip skip, and fallback | | |
+| Video fallback after saving and reopening | | |
 | Scheduled start and Hold starts | | |
 | JSON update, invalid edit, and CSV | | |
 | HTTP title feed, nested fields, and last valid title | | |
