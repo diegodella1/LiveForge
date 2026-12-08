@@ -271,7 +271,7 @@ jobs:
           if-no-files-found: error
   windows:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 25
     outputs:
       installer: ${{ steps.installer-artifact.outcome }}
     defaults:
