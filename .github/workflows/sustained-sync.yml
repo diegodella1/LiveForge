@@ -26,6 +26,10 @@ on:
         type: choice
         default: '20'
         options: ['20', '50']
+      reverse_program_audio_comparison:
+        description: Run the 20 ms Program mixer trial before the control
+        type: boolean
+        default: false
       direct_clip_iso:
         description: Preserve decoder timestamps in the Windows audio-delay ISO
         type: boolean
@@ -351,6 +355,7 @@ jobs:
         if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-program-format","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale","production-canvas-a420","production-compact-browser-a420","production-program-audio-margin","production-freeze-bars","production-decoder-workers"]'), inputs.workload) }}
         env:
           WORKLOAD: ${{ inputs.workload }}
+          REVERSE_PROGRAM_AUDIO_COMPARISON: ${{ inputs.reverse_program_audio_comparison && '1' || '0' }}
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
           LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS: '0'
           LIVEFORGE_TEST_COMPACT_FILE_CANVAS: '0'
@@ -412,6 +417,9 @@ jobs:
             fi
             if [[ "$WORKLOAD" == production-program-audio-margin ]]; then
               values=(0 20)
+              if [[ "$REVERSE_PROGRAM_AUDIO_COMPARISON" == '1' ]]; then
+                values=(20 0)
+              fi
             fi
           fi
           failed=0
@@ -888,6 +896,7 @@ jobs:
         if: ${{ startsWith(inputs.workload, 'production-') }}
         env:
           WORKLOAD: ${{ inputs.workload }}
+          REVERSE_PROGRAM_AUDIO_COMPARISON: ${{ inputs.reverse_program_audio_comparison && '1' || '0' }}
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '' }}
           LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
           LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '' }}
@@ -913,6 +922,9 @@ jobs:
             export LIVEFORGE_TEST_CANVAS_A420=1
           elif [[ "$WORKLOAD" == production-program-audio-margin ]]; then
             profiles=(::0 ::20)
+            if [[ "$REVERSE_PROGRAM_AUDIO_COMPARISON" == '1' ]]; then
+              profiles=(::20 ::0)
+            fi
             toggle=LIVEFORGE_TEST_PROGRAM_AUDIO_MIX_MS
             variant_label=program-audio-margin
           elif [[ "$WORKLOAD" == production-freeze-bars ]]; then
