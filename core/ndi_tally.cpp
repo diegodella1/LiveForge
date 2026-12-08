@@ -4,6 +4,7 @@
 #if defined(LIVEFORGE_NDI_TALLY)
 #include <QDir>
 #include <QLibrary>
+#include <QStringList>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -15,26 +16,33 @@ using namespace std::chrono_literals;
 const NDIlib_v6 *LiveForgeMedia::loadNdiRuntime(QLibrary &library)
 {
     library.setLoadHints(QLibrary::PreventUnloadHint);
-    for (const int version : {6, 5}) {
-        const auto directory = qEnvironmentVariable(version == 6 ? "NDI_RUNTIME_DIR_V6" : "NDI_RUNTIME_DIR_V5");
-        if (!directory.isEmpty() && QDir::isAbsolutePath(directory)) {
-#if defined(Q_OS_WIN)
-            library.setFileName(QDir(directory).filePath(QStringLiteral(NDILIB_LIBRARY_NAME)));
+#if defined(Q_OS_LINUX)
+    const QStringList names{QStringLiteral("libndi.so.6"), QStringLiteral("libndi.so.5")};
 #else
-            library.setFileNameAndVersion(QDir(directory).filePath(QStringLiteral("ndi")), version);
+    const QStringList names{QStringLiteral(NDILIB_LIBRARY_NAME)};
 #endif
-        } else {
-#if defined(Q_OS_WIN)
-            continue;
-#else
-            library.setFileNameAndVersion(QStringLiteral("ndi"), version);
-#endif
+    QStringList candidates;
+    // Match the GStreamer NDI plugin's directory precedence so both receivers use the same runtime.
+    for (const auto *variable : {"NDI_RUNTIME_DIR_V6", "NDI_RUNTIME_DIR_V5"}) {
+        const QDir directory(qEnvironmentVariable(variable));
+        if (directory.isAbsolute()) {
+            for (const auto &name : names)
+                candidates.append(directory.filePath(name));
         }
+    }
+#if !defined(Q_OS_WIN)
+    candidates.append(names);
+#endif
+    candidates.removeDuplicates();
+    for (const auto &path : candidates) {
+        library.setFileName(path);
         if (!library.load())
             continue;
         // The v5 table contains every entry needed by tally, including receiver creation.
-        const auto symbol = library.resolve(version == 6 ? "NDIlib_v6_load" : "NDIlib_v5_load");
-        if (symbol) {
+        for (const auto *entry : {"NDIlib_v6_load", "NDIlib_v5_load"}) {
+            const auto symbol = library.resolve(entry);
+            if (!symbol)
+                continue;
             const auto *api = reinterpret_cast<const NDIlib_v6 *(*)()>(symbol)();
             if (api && api->initialize && api->recv_create_v3 && api->recv_set_tally && api->recv_destroy
                 && api->initialize())

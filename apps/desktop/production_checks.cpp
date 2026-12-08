@@ -232,15 +232,15 @@ bool verifyClipIsoTransport(Studio &studio, const QString &media, const QString 
 bool verifyNdiTally(Studio &studio)
 {
 #if defined(LIVEFORGE_NDI_TALLY)
-    if (!studio.ndiAvailable()) {
-        qWarning("NDI tally requires the optional GStreamer NDI input plugin.");
-        return false;
-    }
     QLibrary library;
     const auto *api = LiveForgeMedia::loadNdiRuntime(library);
     if (!api || !api->send_create || !api->send_destroy || !api->send_get_source_name
         || !api->send_send_video_v2 || !api->send_send_audio_v2 || !api->send_get_tally) {
         qWarning("NDI tally requires a separately installed NDI runtime with sender and receiver support.");
+        return false;
+    }
+    if (!studio.ndiAvailable()) {
+        qWarning("NDI tally requires the optional GStreamer NDI input plugin.");
         return false;
     }
     const auto name = QStringLiteral("LiveForge tally check %1").arg(QUuid::createUuid().toString(QUuid::Id128)).toUtf8();

@@ -7126,6 +7126,13 @@ QVariantList Studio::runtimeChecks() const
     components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
     components("ndi-input", tr("NDI input plugins"), false, {"ndisrc", "ndisrcdemux"});
     components("ndi-output", tr("NDI output plugins"), false, {"ndisinkcombiner", "ndisink"});
+#if defined(LIVEFORGE_NDI_TALLY)
+    checks.append(QVariantMap{{"id", "ndi-tally"}, {"name", tr("Native NDI tally adapter")}, {"available", true},
+                              {"required", false}, {"detail", tr("Built in. Requires the NDI runtime and input plugins.")}});
+#else
+    checks.append(QVariantMap{{"id", "ndi-tally"}, {"name", tr("Native NDI tally adapter")}, {"available", false},
+                              {"required", false}, {"detail", tr("Requires a build with the NDI SDK headers.")}});
+#endif
     components("http", tr("HTTP media input"), false, {"souphttpsrc"});
     components("hls", tr("HLS input"), false, {"souphttpsrc", "hlsdemux", "tsdemux"});
     components("mpeg-program-stream", tr("MPEG-2 / AC-3 file input"), false,
