@@ -4,16 +4,14 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 
 ## Unreleased
 
-- Program and ISO recorders can save additional stereo audio buses as separate 24-bit PCM tracks in each Matroska segment. The recording timeline identifies the tracks, buses, and ISO source.
+- The Preview scene inspector can show the selected layer’s alpha matte and reduce green or blue spill on that layer.
+- The mixer reads gain-reduction meters from cached audio processors during project reload.
 - Rundowns can combine clips, supported transitions, overlay takes and hides, source and master audio changes, and waits. Inspect a dry run, edit future cues during playback and resume a saved cursor after restart.
 - ONVIF camera controls accept HTTP Digest challenges with SHA-256 or legacy MD5.
 - Camera PTZ controls for ONVIF UsernameToken and Sony-framed VISCA over UDP, with position, jog speed, preset confirmation and configurable Program movement inhibition.
 - Schedule dry runs show local and UTC start times, conflicts, clip trims and fallback actions. Schedule recovery retains confirmed decisions and resumes from the saved clip cursor.
 - Playlist playback skips clips that stop delivering video for seven seconds. A preloaded local video can serve as the fallback and resumes when taken to Program.
-- Four independently controlled SRT outputs show per-route connection and traffic metrics. Each RTMP or SRT route can select its own audio bus. Up to five RTMP and SRT outputs can run together.
 - The **Network stream…** input accepts RTSP over TCP, SRT, RTMP/RTMPS playback, HTTP media and HLS playlists.
-- With the optional GStreamer NDI plugin and NDI runtime, **Network stream…** can discover and receive named NDI sources or connect to a direct NDI endpoint.
-- The optional NDI Program output in **Stream** publishes a named sender with stereo audio from Program or a selected Aux bus.
 - The studio can start at 1080p60 with `--video-rate 60`. Verification reports measure actual cadence and gaps under the selected workload.
 - Preview and Program expose a histogram, luma waveform and vectorscope. Video tally follows visible inputs through nested scenes and live overlays.
 - Added original local HTML templates for a lower third, ticker, clock and scoreboard.
@@ -21,6 +19,13 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 - Added a local Program telestrator with selectable stroke color and width, eraser, clear and an independent live tally. Hiding the layer preserves its drawing for the current project session.
 - Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
 - Windows and Ubuntu validation installers include SPDX inventories with package hashes and source revisions. See the [M6 validation plan](docs/plan-continuidad-m6.md) for the exact tested builds, open profile checks and hardware acceptance.
+
+## 0.36.0 M6.13 prerelease
+
+- Program and ISO recorders can save additional stereo audio buses as separate 24-bit PCM tracks in each Matroska segment. The recording timeline identifies the tracks, buses, and ISO source.
+- Four independently controlled SRT outputs expose connection and traffic metrics per route. Each RTMP or SRT route can select its own audio bus. Up to five RTMP and SRT outputs can run together.
+- With the optional GStreamer NDI plugins and vendor runtime, LiveForge can receive a named or directly addressed NDI source and send Program picture with stereo audio from Program or a selected Aux bus.
+- The camera-free M5 kit covers mixed rundown cues, simulated ONVIF and Sony VISCA, and loopback TSL tally. Windows and Ubuntu CI verified the exact installers for recording, upgrade and removal. [M6.13 installers and kit](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.13) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48022425091)
 
 ## 0.36.0 M6.12 prerelease
 
