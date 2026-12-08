@@ -375,8 +375,7 @@ void Studio::applyInputCanvas(int slot) {
         };
         const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
         const auto outputCaps = LiveForgeMedia::videoCaps(videoRate_);
-        const auto mixCaps = planarCanvas
-            ? QString(outputCaps).replace(QStringLiteral("format=I420"), QStringLiteral("format=A420")) : alphaCaps;
+        const auto mixCaps = planarCanvas ? LiveForgeMedia::planarAlphaVideoCaps(videoRate_) : alphaCaps;
         if (planarCanvas)
             qInfo() << "Canvas mixes layers in A420";
         QString graph = QStringLiteral("queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
@@ -386,12 +385,17 @@ void Studio::applyInputCanvas(int slot) {
         const auto *canvasInput = mediaInput(slot);
         const bool keepsAlpha = canvasInput && canvasInput->hasAlpha();
         const bool queueBeforeConversion = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_EARLY_QUEUE") == 1;
+        const bool planarBrowserFeed = qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_BROWSER_A420") == 1;
+        if (planarBrowserFeed && compactBrowserCount)
+            qInfo() << "Canvas reads compact browser layers in A420";
         for (int i = 1; i < layers.size(); ++i) {
             const int source = layers[i].toMap().value("source").toInt();
             const auto *input = mediaInput(source);
             const auto size = feedSizes[i];
             const auto layerCaps = LiveForgeMedia::alphaVideoCaps(videoRate_, size.width(), size.height());
-            const auto inputCaps = input && input->hasAlpha() ? layerCaps
+            const auto inputCaps = planarBrowserFeed && feeds[i] == CanvasFeed::CompactBrowser
+                ? LiveForgeMedia::planarAlphaVideoCaps(videoRate_, size.width(), size.height())
+                : input && input->hasAlpha() ? layerCaps
                 : LiveForgeMedia::videoCaps(videoRate_, size.width(), size.height());
             const auto queue = QStringLiteral(" ! queue name=cv%1_l%2 max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream")
                 .arg(slot).arg(i);

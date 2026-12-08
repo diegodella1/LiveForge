@@ -54,6 +54,11 @@ inline QString alphaVideoCaps(int fps, int width = 1920, int height = 1080)
         .arg(width).arg(height).arg(fps);
 }
 
+inline QString planarAlphaVideoCaps(int fps, int width = 1920, int height = 1080)
+{
+    return videoCaps(fps, width, height).replace(QStringLiteral("format=I420"), QStringLiteral("format=A420"));
+}
+
 inline constexpr auto audio = "audio/x-raw,rate=48000,channels=2,layout=interleaved";
 inline constexpr auto h264Caps = "video/x-h264,stream-format=byte-stream,alignment=au";
 

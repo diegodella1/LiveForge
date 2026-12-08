@@ -1148,10 +1148,14 @@ void Studio::openWebInput(MediaInput &input)
         }
         if (compactFeed) {
             // Resize each captured browser frame before intervideosrc repeats it at the engine rate.
-            const auto caps = LiveForgeMedia::alphaVideoCaps(videoRate_, compactBrowserCanvasSize.width(),
-                                                            compactBrowserCanvasSize.height());
-            graph += branch + QStringLiteral(" ! videoscale ! %1 ! intervideosink channel=%2 sync=false async=false ")
-                .arg(caps, input.compactBrowserCanvasChannel());
+            const int width = compactBrowserCanvasSize.width();
+            const int height = compactBrowserCanvasSize.height();
+            const auto caps = LiveForgeMedia::alphaVideoCaps(videoRate_, width, height);
+            const auto planarConversion = qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_BROWSER_A420") == 1
+                ? QStringLiteral(" ! videoconvert ! ") + LiveForgeMedia::planarAlphaVideoCaps(videoRate_, width, height)
+                : QString{};
+            graph += branch + QStringLiteral(" ! videoscale ! %1%2 ! intervideosink channel=%3 sync=false async=false ")
+                .arg(caps, planarConversion, input.compactBrowserCanvasChannel());
         }
         graph += branch;
     }
