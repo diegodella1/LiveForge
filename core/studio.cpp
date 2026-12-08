@@ -777,7 +777,10 @@ bool Studio::start()
     const auto overlayVideo = LiveForgeMedia::alphaVideoCaps(videoRate_);
     const auto telestratorVideo = LiveForgeMedia::alphaVideoCaps(videoRate_, telestratorSize.width(), telestratorSize.height());
     // A planar alpha format lets the compositor accept transparent overlays while keeping Program in YUV.
-    const auto programMixCaps = qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_A420") == 1
+    bool overrideProgramFormat = false;
+    const int programFormat = qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_A420", &overrideProgramFormat);
+    const bool planarProgram = overrideProgramFormat ? programFormat == 1 : videoRate_ == 60;
+    const auto programMixCaps = planarProgram
         ? QString(video).replace(QStringLiteral("format=I420"), QStringLiteral("format=A420")) + QStringLiteral(" ! ")
         : QString{};
     clockedClipProgramAudio_ = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO") == 1;
@@ -7072,7 +7075,9 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     const int route = programRoute(output);
     const auto &profile = ::recordingProfiles[output.recordingProfile];
     const bool pcm = recording && profile.mezzanine;
-    const bool paceRtmpAudio = stream && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO") == 1;
+    bool overrideRtmpPacing = false;
+    const int rtmpPacing = qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO", &overrideRtmpPacing);
+    const bool paceRtmpAudio = stream && (overrideRtmpPacing ? rtmpPacing == 1 : videoRate_ == 60);
     bool compareAac = false;
     const int sharedAacSetting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_SHARED_AAC", &compareAac);
     const bool sharedAac = route >= 0 && !pcm && (paceRtmpAudio || !compareAac || sharedAacSetting == 1);
@@ -7221,6 +7226,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         gst_object_unref(parser);
     }
     if (stream && qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_RTMP")) {
+        qInfo() << "RTMP destination" << streamIndex + 1 << "paces audio to video:" << paceRtmpAudio;
         stream->videoStats = std::make_shared<RtmpVideoStats>();
         using StatsRef = std::shared_ptr<RtmpVideoStats>;
         const auto freeStats = +[](gpointer data) { delete static_cast<StatsRef *>(data); };

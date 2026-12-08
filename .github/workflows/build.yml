@@ -521,6 +521,7 @@ jobs:
             build/rundown-check/*.timeline.json
             build/rundown-check/rehearsal.png
             build/legacy-input/*.log
+            build/legacy-input/*.mkv
             build/dual-record/*.timeline.json
             build/input-audio-gst.log
             build/guest-returns-gst.log

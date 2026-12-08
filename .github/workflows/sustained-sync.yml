@@ -197,9 +197,9 @@ jobs:
       - name: Check the full Production workload and A/V sync for one minute
         if: ${{ inputs.workload == 'production' }}
         env:
-          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '' }}
           LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
-          LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '0' }}
+          LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '' }}
           LIVEFORGE_COMPARE_UBUNTU_PROGRAM_CROP: ${{ inputs.compare_ubuntu_program_crop && '1' || '0' }}
           LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
           LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
@@ -219,6 +219,13 @@ jobs:
             LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF="$crop" \
               python3 -u tools/verify_base_profile.py build/liveforge "$directory" \
               --production --seconds 60 --measure-av 2>&1 | tee "$directory.log" || failed=1
+            if [[ -z "$LIVEFORGE_TEST_PROGRAM_A420" ]]; then
+              grep -Fx 'Production flash format program-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ -z "$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO" ]]; then
+              grep -Fx 'RTMP destination 1 paces audio to video: true' "$directory/liveforge.log" || failed=1
+              grep -Fx 'RTMP destination 2 paces audio to video: true' "$directory/liveforge.log" || failed=1
+            fi
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
@@ -551,9 +558,9 @@ jobs:
       - name: Check the Windows Production workload and A/V sync for one minute
         if: ${{ inputs.workload == 'production-windows' }}
         env:
-          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '' }}
           LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
-          LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '0' }}
+          LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '' }}
           LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS: ${{ inputs.compare_windows_program_formats && '1' || '0' }}
           LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING: ${{ inputs.compare_windows_rtmp_pacing && '1' || '0' }}
           LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
@@ -569,11 +576,18 @@ jobs:
           failed=0
           for profile in "${profiles[@]}"; do
             IFS=: read -r format paced_audio <<< "$profile"
-            directory="build/production-profile-$format-$paced_audio"
+            directory="build/production-profile-${format:-default}-${paced_audio:-default}"
             LIVEFORGE_TEST_PROGRAM_A420="$format" LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO="$paced_audio" \
               python -u tools/verify_base_profile.py build/liveforge.exe "$directory" \
               --production --seconds 60 --measure-av --mediamtx build/ingest-service/mediamtx.exe \
               2>&1 | tee "$directory.log" || failed=1
+            if [[ -z "$format" ]]; then
+              grep -Fx 'Production flash format program-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ -z "$paced_audio" ]]; then
+              grep -Fx 'RTMP destination 1 paces audio to video: true' "$directory/liveforge.log" || failed=1
+              grep -Fx 'RTMP destination 2 paces audio to video: true' "$directory/liveforge.log" || failed=1
+            fi
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
