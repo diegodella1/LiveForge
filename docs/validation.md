@@ -272,6 +272,8 @@ The updated default build passed the one-minute cadence and A/V checks on an Int
 
 The local recording split after about 2.3 seconds. The Production verifier now checks audio continuity across segment boundaries and requires coverage of the observation window. The updated check measured one quiet 10 ms block in the complete Program A recording and one in the SRT capture. It measured zero quiet blocks in a five-segment tone fixture and detected 480 ms of quiet audio in a later segment of the interruption fixture. A recording that ended after the first segment failed the coverage check.
 
+Using the revised verifier, Program A and SRT each delivered 60 seconds with zero quiet 10 ms blocks on both hosted platforms. The Windows AMD Family 25 Model 17 runner matched five pulses on each output with up to 35.98 ms of offset, and cadence fell between 58.89 and 59.07 fps. The Ubuntu Xeon Platinum 8573C runner measured 41.70–41.73 fps, matched one pulse per output with up to 121.75 ms of offset, and showed frozen browser graphics in the sampling window. The cadence and sync qualification still depends on the host. [Ubuntu full audio coverage](https://github.com/diegodella1/LiveForge/actions/runs/48129007145) [Windows full audio coverage](https://github.com/diegodella1/LiveForge/actions/runs/48129008119)
+
 The same-runner Windows comparison on an Intel Family 6 Model 106 host tested sharing YUV planes in Program and the canvas together. The default measured 19.55–19.66 fps, up to 155.29 ms of A/V offset and 10,280 ms of quiet SRT audio. The combined trial measured 20.05–20.20 fps, missed expected A/V pulses and measured 6,930 ms of quiet SRT audio. The default remains in use. [Windows shared-plane comparison](https://github.com/diegodella1/LiveForge/actions/runs/48127363974)
 
 ## Streaming audio selection
@@ -606,6 +608,8 @@ On Windows, separate decoding also shortened the initial wait. The sink dropped 
 The local clocked readiness trial showed 45 of 45 opening frames, with 15.06 ms of opening A/V offset and 32.06 ms after reconnect. The Windows trial also showed 45 of 45 opening frames, with 1.13 ms of opening offset and 22.63 ms after recovery. Its two controls showed 15 and 12 opening frames. Guest audio passed the continuous check in all three Windows trials. Windows now requires a rendered RTMP frame before marking the input as receiving. [Windows readiness comparison](https://github.com/diegodella1/LiveForge/actions/runs/48122026125)
 
 Both retests using the Windows default showed 45 of 45 opening frames and kept Program recording and the isolated guest return running during reconnect. The worst A/V offset was 36.96 ms at opening and 5.71 ms after recovery. The same run passed the SRT input reconnect and continuous guest audio checks. [Windows default reconnect retests](https://github.com/diegodella1/LiveForge/actions/runs/48123422699)
+
+The later Windows installer suite again recorded all 45 opening frames, with a 46.58 ms opening A/V offset. The fixture now starts the synthetic tone on a 30 fps picture boundary. Direct source measurement reduced the fixture's own offset from −15.94 ms to +0.73 ms. With the aligned fixture, both local trials kept the guest return active and showed all 45 opening frames. One trial measured 44.15 ms at opening. The other measured 33.44 ms at opening and 18.27 ms after reconnect. The 40 ms limit remains in place. [Windows installer suite](https://github.com/diegodella1/LiveForge/actions/runs/48126611751/job/147691208081)
 
 ## Installer component inventory
 

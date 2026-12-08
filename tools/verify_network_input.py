@@ -73,8 +73,9 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
             video = f"color={color}:size=640x360:rate=30"
             audio = f"sine=frequency={frequency}:sample_rate=48000"
             if protocol == "rtmp":
-                # The 3x Studio upscale places this flash within the A/V probe crop.
-                pulse = "lt(mod(t+0.75,1),0.18)"
+                # Start the tone on a 30 fps picture boundary. The 3x Studio
+                # upscale places the flash within the A/V probe crop.
+                pulse = "lt(mod(t+0.5,1),0.18)"
                 video += f",drawbox=x=6:y=6:w=20:h=12:c=white:t=fill:enable='{pulse}'"
                 audio = (f"aevalsrc=0.125*sin(2*PI*{frequency}*t)+0.4*sin(2*PI*3000*t)*'{pulse}'"
                          ":s=48000")
