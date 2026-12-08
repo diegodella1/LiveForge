@@ -833,6 +833,8 @@ jobs:
             build/guest-*.log
             build/guest-*/*.log
             build/guest-*/*.timeline.json
+            build/guest-*/program-00000.mkv
+            build/guest-*/program.mkv.guest.pcm
       - name: Record and stream the Windows Base workload
         if: ${{ inputs.workload == 'base' }}
         env:

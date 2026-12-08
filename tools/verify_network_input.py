@@ -66,8 +66,11 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
         extension = "mp4" if protocol == "rtsp" else "ts"
         for color, frequency in tones.items():
             fixture[color] = directory / f"{color}.{extension}"
+            # Give each RTMP publisher one continuous timeline. A source loop
+            # adds a separate discontinuity to the planned disconnect.
+            seconds = "60" if protocol == "rtmp" else "3"
             run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=640x360:rate=30",
-                "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000", "-t", "3",
+                "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000", "-t", seconds,
                 "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-c:a", "aac", str(fixture[color]))
 
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if protocol == "srt" else socket.SOCK_STREAM) as probe:
@@ -121,7 +124,10 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
             output = cleanup.enter_context(sender_log.open("wb"))
             pattern = {"magenta": "solid-color foreground-color=0xffff00ff",
                        "cyan": "solid-color foreground-color=0xff00ffff"}
-            source = ["ffmpeg", "-v", "warning", "-nostdin", "-stream_loop", "-1", "-re"]
+            source = ["ffmpeg", "-v", "warning", "-nostdin"]
+            if protocol != "rtmp":
+                source += ["-stream_loop", "-1"]
+            source.append("-re")
             if standalone_rtsp:
                 command = [sys.executable, "-c", RTSP_SERVER, str(port), pattern[color], str(tones[color])]
             else:
