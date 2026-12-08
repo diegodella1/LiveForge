@@ -12,11 +12,13 @@
 | Trim, missing clip skip, and fallback | | |
 | Video fallback after saving and reopening | | |
 | Scheduled start and Hold starts | | |
+| Hold starts on project open and resume | | |
 | JSON update, invalid edit, and CSV | | |
 | HTTP title feed, nested fields, and last valid title | | |
 | Local HTML scoreboard Preview, take, data isolation, and reset | | |
 | Remote panel and tally | | |
 | MIDI binding, feedback, and reconnect | | |
 | Remote macro | | |
+| Program-change macro trigger | | |
 
 For each failure, record the steps, expected result and observed result. Include a screenshot or short recording if available. Keep access codes and account credentials out of this file and any attachments.

@@ -1,0 +1,7 @@
+{
+  "action": "armMacroTrigger",
+  "id": "rehearsal-blackout",
+  "event": {"type": "programChanged", "id": "builtin:0"},
+  "timeoutMs": 4000,
+  "steps": [{"action": "blackout", "enabled": true}]
+}

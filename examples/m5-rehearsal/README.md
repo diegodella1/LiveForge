@@ -16,6 +16,10 @@ Extract the entire kit into a writable folder. Open `Channel-rehearsal.lfproject
 
 In a fresh project copy, remove Resume from the global playlist and add `media/03-resume.mp4` to the input library through **Add input… → Video files…**. In **Tools → Playlist…**, select that library video as **Fallback source**. Save, close and reopen the project. Wait for the blue fallback to load, then select Opening and choose **Play on Program**. Check that red Opening plays its trimmed segment, the unreadable item is skipped, and the blue fallback then plays on Program.
 
+### Hold the schedule on project open
+
+In a fresh copy, set a Hard start one minute ahead with a two-minute lateness window. Enable **Arm schedule** and **Hold starts when this project opens**, then save, close and reopen the project before the due time. Check that **Hold starts** is selected and Program stays still after the due time. Clear **Hold starts** within the lateness window and confirm that Opening starts once. Disarm and save when finished.
+
 ### Optional HTTP title feed check
 
 With Python 3 available, open a terminal in the extracted kit. Run `python3 -m http.server 8765 --bind 127.0.0.1` on Ubuntu or `py -3 -m http.server 8765 --bind 127.0.0.1` on Windows. In the title's **Data…** controls, choose **Link feed…**, enter `http://127.0.0.1:8765/nested-title.json`, select **JSON**, and enter `/game/home` and `/game/status` as the headline and detail fields. Preview and take the title. Check that the title reads `Home 3` and `First half`. Edit those values in `nested-title.json` and check that the title refreshes. Stop the server with Ctrl+C and confirm the last valid title stays visible.
@@ -32,8 +36,12 @@ With the loopback remote service running, send `remote-macro.json` from the extr
 curl --fail-with-body -H "Authorization: Bearer ACCESS_CODE" -H "Content-Type: application/json" --data-binary "@remote-macro.json" "LOOPBACK_ADDRESS/v1/action"
 ```
 
+### Optional macro trigger check
+
+Start the loopback remote service and reuse the preceding command with `@remote-trigger.json`. At the switcher, take Black, select Color Bars, and press **Cut** manually. The switcher should take Color Bars and activate **Fade to black**. Stop the remote service to clear the rule, then restore Program with **Fade to black**.
+
 Use a second copy for any case that edits the playlist or arms the schedule. Keep the access code private and leave streaming, recording and external destinations stopped during the rehearsal. [Operations manual](https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/operations.md)
 
 ## Results
 
-Fill in [RESULTS.md](RESULTS.md) with the platform, build and observations. Add the model of a MIDI controller if you used one. Record any failure steps and include a screenshot or short recording if available. The remaining M5 work includes PTZ, unattended source recovery and event triggers, broader rundown events, and physical tally qualification. [Requirements tracker](https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/requirements.csv)
+Fill in [RESULTS.md](RESULTS.md) with the platform, build and observations. Add the model of a MIDI controller if you used one. Record any failure steps and include a screenshot or short recording if available. The remaining M5 work includes PTZ integration, broader rundown events, and operator qualification of unattended recovery, triggers and physical tally. [Requirements tracker](https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/requirements.csv)
