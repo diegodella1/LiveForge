@@ -373,8 +373,6 @@ void Studio::applyInputCanvas(int slot) {
             "! valve name=base_gate drop-mode=transform-to-gap "
             "! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0%1 ! mixer.sink_0 ").arg(shadowBox(0));
         const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
-        const auto *canvasInput = mediaInput(slot);
-        const bool keepsAlpha = canvasInput && canvasInput->hasAlpha();
         const bool queueBeforeConversion = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_EARLY_QUEUE") == 1;
         for (int i = 1; i < layers.size(); ++i) {
             const int source = layers[i].toMap().value("source").toInt();
@@ -402,14 +400,12 @@ void Studio::applyInputCanvas(int slot) {
             : QString{};
         const auto conversionQos = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_CONVERT_QOS_OFF") == 1
             ? QStringLiteral("qos=false ") : QString{};
-        const auto mixerCaps = !keepsAlpha && qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_A420") == 1
-            ? QString(alphaCaps).replace(QStringLiteral("format=BGRA"), QStringLiteral("format=A420"))
-            : alphaCaps;
         // A canvas can be attached to an already running Studio. Start with the
         // first input timestamp so it does not render from the start of the show.
         graph += QStringLiteral("compositor name=mixer background=transparent force-live=true start-time-selection=first ignore-inactive-pads=true "
                                 "! %1 %2! videoconvert name=canvas_convert %3! %4 ! identity name=canvas_end")
-            .arg(mixerCaps, outputQueue, conversionQos, keepsAlpha ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
+            .arg(alphaCaps, outputQueue, conversionQos,
+                 mediaInput(slot) && mediaInput(slot)->hasAlpha() ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
         GError *error = nullptr;
         canvas = gst_parse_bin_from_description(graph.toUtf8().constData(), TRUE, &error);
         if (error || !canvas) {

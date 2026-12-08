@@ -43,10 +43,6 @@ on:
         description: Compare BGRA and A420 in two one-minute Windows runs on the same runner
         type: boolean
         default: false
-      compare_windows_canvas_formats:
-        description: Compare the opaque input canvas mixer formats on one Windows runner
-        type: boolean
-        default: false
       compare_windows_rtmp_pacing:
         description: Compare RTMP audio pacing with a fixed Program format on the same Windows runner
         type: boolean
@@ -566,29 +562,22 @@ jobs:
           LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
           LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '' }}
           LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS: ${{ inputs.compare_windows_program_formats && '1' || '0' }}
-          LIVEFORGE_COMPARE_WINDOWS_CANVAS_FORMATS: ${{ inputs.compare_windows_canvas_formats && '1' || '0' }}
           LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING: ${{ inputs.compare_windows_rtmp_pacing && '1' || '0' }}
           LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
           LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
         run: |
           set -o pipefail
-          profiles=("$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO:0")
-          if [[ "$LIVEFORGE_COMPARE_WINDOWS_CANVAS_FORMATS" == '1' ]]; then
-            profiles=("$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO:0" "$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO:1")
-          elif [[ "$LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS" == '1' ]]; then
-            profiles=("0:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO:0" "1:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO:0")
+          profiles=("$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
+          if [[ "$LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS" == '1' ]]; then
+            profiles=("0:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO" "1:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
           elif [[ "$LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING" == '1' ]]; then
-            profiles=("$LIVEFORGE_TEST_PROGRAM_A420:0:0" "$LIVEFORGE_TEST_PROGRAM_A420:1:0")
+            profiles=("$LIVEFORGE_TEST_PROGRAM_A420:0" "$LIVEFORGE_TEST_PROGRAM_A420:1")
           fi
           failed=0
           for profile in "${profiles[@]}"; do
-            IFS=: read -r format paced_audio canvas_format <<< "$profile"
+            IFS=: read -r format paced_audio <<< "$profile"
             directory="build/production-profile-${format:-default}-${paced_audio:-default}"
-            if [[ "$LIVEFORGE_COMPARE_WINDOWS_CANVAS_FORMATS" == '1' ]]; then
-              directory="$directory-canvas-$canvas_format"
-            fi
             LIVEFORGE_TEST_PROGRAM_A420="$format" LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO="$paced_audio" \
-              LIVEFORGE_TEST_CANVAS_A420="$canvas_format" \
               python -u tools/verify_base_profile.py build/liveforge.exe "$directory" \
               --production --seconds 60 --measure-av --mediamtx build/ingest-service/mediamtx.exe \
               2>&1 | tee "$directory.log" || failed=1
@@ -598,13 +587,6 @@ jobs:
             if [[ -z "$paced_audio" ]]; then
               grep -Fx 'RTMP destination 1 paces audio to video: true' "$directory/liveforge.log" || failed=1
               grep -Fx 'RTMP destination 2 paces audio to video: true' "$directory/liveforge.log" || failed=1
-            fi
-            if [[ "$LIVEFORGE_COMPARE_WINDOWS_CANVAS_FORMATS" == '1' ]]; then
-              expected_canvas_format=BGRA
-              if [[ "$canvas_format" == '1' ]]; then
-                expected_canvas_format=A420
-              fi
-              grep -Fx "Production flash format canvas-mix-output $expected_canvas_format 1920 1080" "$directory/liveforge.log" || failed=1
             fi
           done
           exit "$failed"
