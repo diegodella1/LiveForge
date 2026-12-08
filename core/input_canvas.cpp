@@ -258,6 +258,20 @@ bool Studio::useCompactBrowserCanvas()
     return useNativeBrowserCanvas() && (!overridden || setting == 1);
 }
 
+bool Studio::usePlanarCanvas() const
+{
+    bool overridden = false;
+    const int setting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_A420", &overridden);
+    return overridden ? setting == 1 : videoRate_ == 60;
+}
+
+bool Studio::usePlanarCompactBrowserCanvas() const
+{
+    bool overridden = false;
+    const int setting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_BROWSER_A420", &overridden);
+    return overridden ? setting == 1 : usePlanarCanvas();
+}
+
 Studio::CanvasFeed Studio::canvasFeed(int slot) const
 {
     const auto *input = mediaInput(slot);
@@ -291,7 +305,7 @@ void Studio::applyInputCanvas(int slot) {
     if (layers.isEmpty()) return;
     const bool prescale = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_PRESCALE") == 1;
     const bool compactBrowserFeed = useCompactBrowserCanvas();
-    bool planarCanvas = !prescale && qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_A420") == 1;
+    bool planarCanvas = !prescale && usePlanarCanvas();
     const auto camera = inputCameraMoves_.value(slot);
     const double maxCameraZoom = std::max({100.0, camera.pose.zoom, camera.to.zoom,
         layers.first().toMap().value("cameraZoom", 100).toDouble()});
@@ -385,7 +399,7 @@ void Studio::applyInputCanvas(int slot) {
         const auto *canvasInput = mediaInput(slot);
         const bool keepsAlpha = canvasInput && canvasInput->hasAlpha();
         const bool queueBeforeConversion = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_EARLY_QUEUE") == 1;
-        const bool planarBrowserFeed = qEnvironmentVariableIntValue("LIVEFORGE_TEST_COMPACT_BROWSER_A420") == 1;
+        const bool planarBrowserFeed = usePlanarCompactBrowserCanvas();
         if (planarBrowserFeed && compactBrowserCount)
             qInfo() << "Canvas reads compact browser layers in A420";
         for (int i = 1; i < layers.size(); ++i) {

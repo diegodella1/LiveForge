@@ -331,6 +331,8 @@ jobs:
             if [[ -z "$LIVEFORGE_TEST_PROGRAM_A420" ]]; then
               grep -Fx 'Production flash format program-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
             fi
+            grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
+            grep -Fx 'Canvas reads compact browser layers in A420' "$directory/liveforge.log" || failed=1
             if [[ -z "$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO" ]]; then
               grep -Fx 'RTMP destination 1 paces audio to video: true' "$directory/liveforge.log" || failed=1
               grep -Fx 'RTMP destination 2 paces audio to video: true' "$directory/liveforge.log" || failed=1
@@ -397,7 +399,9 @@ jobs:
               production-canvas-output) toggle=LIVEFORGE_TEST_CANVAS_OUTPUT_QUEUE ;;
               production-canvas-convert) toggle=LIVEFORGE_TEST_CANVAS_CONVERT_QOS_OFF ;;
               production-canvas-prescale) toggle=LIVEFORGE_TEST_CANVAS_PRESCALE ;;
-              production-canvas-a420) toggle=LIVEFORGE_TEST_CANVAS_A420 ;;
+              production-canvas-a420)
+                toggle=LIVEFORGE_TEST_CANVAS_A420
+                export LIVEFORGE_TEST_COMPACT_BROWSER_A420=0 ;;
               production-compact-browser-a420)
                 toggle=LIVEFORGE_TEST_COMPACT_BROWSER_A420
                 export LIVEFORGE_TEST_CANVAS_A420=1 ;;
@@ -915,6 +919,7 @@ jobs:
             profiles=(::0 ::1)
             toggle=LIVEFORGE_TEST_CANVAS_A420
             variant_label=canvas-a420
+            export LIVEFORGE_TEST_COMPACT_BROWSER_A420=0
           elif [[ "$WORKLOAD" == production-compact-browser-a420 ]]; then
             profiles=(::0 ::1)
             toggle=LIVEFORGE_TEST_COMPACT_BROWSER_A420
@@ -960,6 +965,10 @@ jobs:
               if [[ "$variant" == 1 ]]; then
                 grep -Fx 'Canvas reads compact browser layers in A420' "$directory/liveforge.log" || failed=1
               fi
+            fi
+            if [[ "$WORKLOAD" == production-windows ]]; then
+              grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
+              grep -Fx 'Canvas reads compact browser layers in A420' "$directory/liveforge.log" || failed=1
             fi
             if [[ -z "$format" ]]; then
               grep -Fx 'Production flash format program-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1

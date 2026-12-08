@@ -987,6 +987,8 @@ private:
     bool clockedClipProgramAudio_ = false;
     static bool useNativeBrowserCanvas();
     static bool useCompactBrowserCanvas();
+    bool usePlanarCanvas() const;
+    bool usePlanarCompactBrowserCanvas() const;
     static bool useCompactFileCanvas();
     bool useNativeFileVideo(const MediaInput &input) const;
     bool needsFullVideo(const MediaInput &input) const;
