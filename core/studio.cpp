@@ -919,15 +919,10 @@ bool Studio::start()
     bool overrideProgramFormat = false;
     const int programFormat = qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_A420", &overrideProgramFormat);
     const bool planarProgram = overrideProgramFormat ? programFormat == 1 : videoRate_ == 60;
-    // The compositor can blend AYUV directly. Compare one final conversion to
-    // I420 with negotiating A420 and letting the compositor convert internally.
-    const bool directProgramAyuv = planarProgram && qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_AYUV") == 1;
     const auto programMixCaps = planarProgram
-        ? QString(video).replace(QStringLiteral("format=I420"),
-            directProgramAyuv ? QStringLiteral("format=AYUV") : QStringLiteral("format=A420")) + QStringLiteral(" ! ")
+        ? QString(video).replace(QStringLiteral("format=I420"), QStringLiteral("format=A420")) + QStringLiteral(" ! ")
         : QString{};
-    const bool shareProgramPlanes = planarProgram && !directProgramAyuv
-        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_SHARE_YUV") == 1
+    const bool shareProgramPlanes = planarProgram && qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_SHARE_YUV") == 1
         && registerCanvasAlphaStrip();
     const auto programConversion = programMixCaps
         + (shareProgramPlanes ? QStringLiteral("lfcanvasalphastrip") : QStringLiteral("videoconvert"));
