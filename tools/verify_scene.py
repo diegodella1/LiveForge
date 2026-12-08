@@ -34,15 +34,25 @@ def verify_chroma_phases(recording):
     assert raw and len(raw) % frame_bytes == 0, "Missing or incomplete chroma probe frames"
     red, blue, green, yellow = ((True, False, False), (False, False, True),
                                 (False, True, False), (True, True, False))
-    expected = [("green key", (yellow, red, blue)), ("blue key", (green, red, yellow)),
-                ("key disabled", (green, red, blue))]
+    expected = [
+        ("green key", (yellow, red, blue), (False, False)),
+        ("green despill", (yellow, red, blue), (True, False)),
+        ("blue despill", (green, red, yellow), (False, True)),
+        ("key disabled", (green, red, blue), (False, False)),
+    ]
 
     def classify(image):
         pixels = [sample(image, x, 80) for x in (60, 160, 260)]
-        for name, pattern in expected:
+        green_patch = sample(image, 136, 30)
+        blue_patch = sample(image, 184, 30)
+        for name, pattern, despill in expected:
             if all(all(value > 180 if bright else value < 32 for value, bright in zip(rgb, color))
                    for rgb, color in zip(pixels, pattern)):
-                return name
+                excess = (green_patch[1] - max(green_patch[0], green_patch[2]),
+                          blue_patch[2] - max(blue_patch[0], blue_patch[1]))
+                if all(-12 <= value <= 12 if suppressed else value > 16
+                       for value, suppressed in zip(excess, despill)) and min(green_patch[0], blue_patch[0]) > 150:
+                    return name
         return None
 
     views = memoryview(raw)
@@ -51,13 +61,13 @@ def verify_chroma_phases(recording):
     # Cue processing and recording can start on different wall-clock frames.
     # Count actual encoded frames in each phase without duplicating dropped frames.
     groups = iter(sequence)
-    for name, _ in expected:
+    for name, _, _ in expected:
         count = next((count for phase, count in groups if phase == name and count >= 3), None)
         assert count is not None, f"Missing sustained {name} in {recording}: {sequence}"
         print(f"PASS recorded {name}: {count} consecutive frames", flush=True)
 
 
-def verify(binary, directory, nested_only=False, collect_hang=False):
+def verify(binary, directory, nested_only=False, collect_hang=False, chroma_only=False):
     directory.mkdir(parents=True, exist_ok=False)
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
@@ -65,6 +75,9 @@ def verify(binary, directory, nested_only=False, collect_hang=False):
     env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     if nested_only:
         verify_nested_scene(binary, directory, env)
+        return
+    if chroma_only:
+        verify_chroma(binary, directory, env, collect_hang)
         return
     clip = directory / "inset.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=640x360:r=30",
@@ -147,9 +160,14 @@ def verify_scene_effects(binary, directory, env, collect_hang):
     assert saved["schemaVersion"] == 5 and saved["scenes"][0]["colors"][2]["saturation"] == 0, saved
     print("PASS color correction and alpha preservation, bypass undo, project reload and Program protection")
 
+    verify_chroma(binary, directory, env, collect_hang)
+
+
+def verify_chroma(binary, directory, env, collect_hang):
     plate = directory / "chroma.mp4"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=lime:s=640x360:r=30",
-        "-vf", "drawbox=x=320:y=0:w=320:h=360:color=blue:t=fill,drawbox=x=220:y=80:w=200:h=200:color=red:t=fill",
+        "-vf", "drawbox=x=320:y=0:w=320:h=360:color=blue:t=fill,drawbox=x=220:y=80:w=200:h=200:color=red:t=fill,"
+        "drawbox=x=240:y=24:w=70:h=76:color=0xb0d345:t=fill,drawbox=x=330:y=24:w=70:h=76:color=0xb64ccd:t=fill",
         "-c:v", "libx264", "-t", "12", str(plate))
     background = directory / "yellow.png"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=yellow:s=640x360", "-frames:v", "1", str(background))
@@ -174,17 +192,19 @@ def verify_scene_effects(binary, directory, env, collect_hang):
     recording = directory / "chroma-program-00000.mkv"
     verify_chroma_phases(recording)
     saved = json.loads(chroma_project.read_text())
-    assert saved["schemaVersion"] == 6 and saved["scenes"][0]["chroma"][2] == {
-        "mode": 1, "angle": 28, "noiseRadius": 4, "darkSensitivity": 96, "lightSensitivity": 104
+    assert saved["schemaVersion"] == 24 and saved["scenes"][0]["chroma"][2] == {
+        "mode": 1, "angle": 28, "noiseRadius": 4, "darkSensitivity": 96, "lightSensitivity": 104, "despill": 100,
     }, saved
-    print("PASS green and blue chroma keys, project reload, Program protection and key disable")
+    print("PASS green and blue chroma keys and despill, project reload, Program protection and key disable")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--nested-only", action="store_true", help="Run only the three-level Program recording.")
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument("--nested-only", action="store_true", help="Run only the three-level Program recording.")
+    subset.add_argument("--chroma-only", action="store_true", help="Run only the chroma key and despill recording.")
     parser.add_argument("--trace-hang", action="store_true", help="Collect a GDB backtrace through sudo if chroma hangs.")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve(), args.nested_only, args.trace_hang)
+    verify(args.binary, args.directory.resolve(), args.nested_only, args.trace_hang, args.chroma_only)

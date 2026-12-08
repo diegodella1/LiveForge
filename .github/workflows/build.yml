@@ -466,6 +466,9 @@ jobs:
       - name: Verify transitions
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_stinger.py build/liveforge.exe build/transition-check
+      - name: Verify recorded chroma key and despill
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_scene.py build/liveforge.exe build/chroma-check --chroma-only
       - name: Verify nested scene recording
         id: nested-scene
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -599,6 +602,9 @@ jobs:
             build/input-audio-check/aux-*.mkv
             build/input-audio-check/*.timeline.json
             build/iso-audio-gst.log
+            build/chroma-check/chroma.log
+            build/chroma-check/chroma-program*.mkv
+            build/chroma-check/chroma.lfproject
             build/iso-check/*.timeline.json
             build/iso-check/*-audio-*.mkv
             build/iso-check/isolated-video-*.mkv

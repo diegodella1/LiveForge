@@ -312,6 +312,7 @@ public:
     Q_INVOKABLE void adjustLayerColor(int layer, int brightness, int contrast, int saturation, int hue, bool bypass);
     Q_INVOKABLE void adjustLayerChroma(int layer, int mode, int angle);
     Q_INVOKABLE void tuneLayerChroma(int layer, int noiseRadius, int darkSensitivity, int lightSensitivity);
+    Q_INVOKABLE void setLayerDespill(int layer, int amount);
     Q_INVOKABLE void swapLayers();
     Q_INVOKABLE void beginSceneEdit();
     Q_INVOKABLE void endSceneEdit();
@@ -648,12 +649,13 @@ private:
         int noiseRadius = 2;
         int darkSensitivity = 100;
         int lightSensitivity = 100;
+        int despill = 0;
         bool valid() const
         {
             return mode >= 0 && mode <= 3 && angle >= 0 && angle <= 90
                 && noiseRadius >= 0 && noiseRadius <= 64
                 && darkSensitivity >= 0 && darkSensitivity <= 128
-                && lightSensitivity >= 0 && lightSensitivity <= 128;
+                && lightSensitivity >= 0 && lightSensitivity <= 128 && despill >= 0 && despill <= 100;
         }
         QVariantMap values() const;
         bool operator==(const LayerChroma &) const = default;
@@ -1407,7 +1409,7 @@ private:
     bool playlistRestoreProgram_ = false;
     bool chromaAvailable_ = false;
     bool deinterlaceAvailable_ = false;
-    std::array<std::array<std::atomic_uint, sceneBranchCount>, sceneSlots.size()> lumaKeys_{};
+    std::array<std::array<std::atomic_uint, sceneBranchCount>, sceneSlots.size()> layerKeyEffects_{};
     std::atomic_bool clipClockCorrection_{true};
     QString playlistFallbackId_;
     int playlistPreviousSource_ = -1;

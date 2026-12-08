@@ -3870,7 +3870,8 @@ ApplicationWindow {
                     model: [
                         { key: "noiseRadius", name: "Noise radius", maximum: 64 },
                         { key: "darkSensitivity", name: "Dark sensitivity", maximum: 128 },
-                        { key: "lightSensitivity", name: "Light sensitivity", maximum: 128 }
+                        { key: "lightSensitivity", name: "Light sensitivity", maximum: 128 },
+                        { key: "despill", name: "Despill", maximum: 100 }
                     ]
                     delegate: ColumnLayout {
                         id: chromaAdjustment
@@ -3886,7 +3887,10 @@ ApplicationWindow {
                                 color: window.dim
                             }
                             Item { Layout.fillWidth: true }
-                            Label { text: String(chromaSlider.value); color: window.dim }
+                            Label {
+                                text: String(chromaSlider.value) + (chromaAdjustment.modelData.key === "despill" ? "%" : "")
+                                color: window.dim
+                            }
                         }
                         Slider {
                             id: chromaSlider
@@ -3894,10 +3898,14 @@ ApplicationWindow {
                             from: 0
                             to: chromaAdjustment.modelData.maximum
                             stepSize: 1
-                            value: sceneInspector.chromaSettings[chromaAdjustment.modelData.key]
+                            value: sceneInspector.chromaSettings[chromaAdjustment.modelData.key] || 0
                             Accessible.name: chromaAdjustment.modelData.name
                             onPressedChanged: pressed ? studio.beginSceneEdit() : studio.endSceneEdit()
                             onMoved: {
+                                if (chromaAdjustment.modelData.key === "despill") {
+                                    studio.setLayerDespill(sceneInspector.selectedLayer, Math.round(value))
+                                    return
+                                }
                                 const key = Object.assign({}, sceneInspector.chromaSettings,
                                                           {[chromaAdjustment.modelData.key]: Math.round(value)})
                                 studio.tuneLayerChroma(sceneInspector.selectedLayer, key.noiseRadius,

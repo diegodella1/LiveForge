@@ -203,7 +203,7 @@ Use **Safe areas** to show or hide the 90% action and 80% title guides in the ed
 - Drag the outline/corner for position/scale. Use alignment controls to center or align edges.
 - **Crop and rotate** exposes edge cropping and 90° rotations. **Reset transform** resets those properties.
 - **Color** adjusts brightness, contrast, saturation and hue. Bypass preserves settings; Reset restores defaults.
-- **Chroma/Key** supports green, blue and luma modes where the GStreamer `alpha` plugin is available. Tolerance, noise radius, dark/light sensitivity and luma threshold/softness adjust the matte.
+- **Chroma/Key** supports green, blue and luma modes where the GStreamer `alpha` plugin is available. Tolerance, noise radius, dark/light sensitivity and luma threshold/softness adjust the matte. For a green or blue key, turn up **Despill** to reduce that color on the visible subject without changing matte transparency. Adjust it in Preview. A nonzero setting saves in project schema 24.
 - Arrow keys move the focused outline; **+**/**−** scale it; **Shift** increases the step.
 - **Undo/Redo** applies to scene editing, with each drag grouped as one change. History is session-local; final composition persists.
 - Scene-source choices insert complete nested scenes. Cycles are blocked, and one shared audio source contributes only once to Program through Follow video.
@@ -369,7 +369,7 @@ Unsaved changes are copied locally every five seconds. On startup, restore a rec
 
 Use **Tools → Export studio profile…** to back up both camera assignments, their audio inputs, the monitoring output, and shortcut bindings in a `.lfprofile` file. On the receiving studio, choose **Tools → Import studio profile…**. Take affected cameras off Program and stop their ISO recordings before changing their assignments. Stop audio monitoring before changing its output. If LiveForge cannot match a device on the receiving system, the import lists its saved name so you can assign the replacement. A missing camera with a saved device ID retains its slot for reconnection. The profile controls device assignments and shortcuts independently of the project file.
 
-Project format additions include playlist trims (2), scheduling (3), fallback stills (4), scene color (5), chroma (6), luma key (7), input video delay (16), PDF document pages (17), local HTML data (20), video fallback (21), startup hold and network retry policies (22), and mixed rundown cues (23). Open projects with a build supporting their features.
+Project format additions include playlist trims (2), scheduling (3), fallback stills (4), scene color (5), chroma (6), luma key (7), input video delay (16), PDF document pages (17), local HTML data (20), video fallback (21), startup hold and network retry policies (22), mixed rundown cues (23), and chroma despill (24). Open projects with a build supporting their features.
 
 ## Remote control
 

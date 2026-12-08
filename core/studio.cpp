@@ -250,9 +250,14 @@ constexpr int webDataProjectVersion = 20;
 constexpr int videoFallbackProjectVersion = 21;
 constexpr int channelRecoveryProjectVersion = 22;
 constexpr int rundownCueProjectVersion = 23;
+constexpr int despillProjectVersion = 24;
 constexpr auto clipPictureTimeKey = "liveforge-clip-picture-time";
 constexpr auto playlistPictureTimeout = 7 * GST_SECOND;
 constexpr int lumaKeyMode = 3;
+constexpr unsigned keyEffectLuma = 1u << 16;
+constexpr unsigned keyEffectGreen = 2u << 16;
+constexpr unsigned keyEffectBlue = 3u << 16;
+constexpr unsigned keyEffectMode = 0xffff0000u;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = LiveForgeMedia::aacBitsPerSecond;
 constexpr int mezzaninePcmBps = 48000 * 2 * 24;
@@ -293,7 +298,7 @@ GstBusSyncReply prioritizeAudioTransport(GstBus *, GstMessage *message, gpointer
 }
 #endif
 
-GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
+GstPadProbeReturn applyLayerKeyEffect(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
 {
     const auto parameters = static_cast<std::atomic_uint *>(data)->load(std::memory_order_relaxed);
     if (parameters == 0)
@@ -302,7 +307,9 @@ GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
     if (!caps)
         return GST_PAD_PROBE_OK;
     GstVideoInfo info;
-    const bool supported = gst_video_info_from_caps(&info, caps) && GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_AYUV;
+    const auto effect = parameters & keyEffectMode;
+    const auto format = effect == keyEffectLuma ? GST_VIDEO_FORMAT_AYUV : GST_VIDEO_FORMAT_BGRA;
+    const bool supported = gst_video_info_from_caps(&info, caps) && GST_VIDEO_INFO_FORMAT(&info) == format;
     gst_caps_unref(caps);
     if (!supported)
         return GST_PAD_PROBE_OK;
@@ -314,6 +321,23 @@ GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
     GstVideoFrame frame;
     if (!gst_video_frame_map(&frame, &info, buffer, GST_MAP_READWRITE))
         return GST_PAD_PROBE_OK;
+    auto *row = static_cast<guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
+    const auto stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
+    if (effect != keyEffectLuma) {
+        const int channel = effect == keyEffectGreen ? 1 : 0;
+        const int neighbor = 1 - channel;
+        const int amount = parameters & 0xffu;
+        for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(&frame); ++y, row += stride) {
+            auto *pixel = row;
+            for (int x = 0; x < GST_VIDEO_FRAME_WIDTH(&frame); ++x, pixel += 4) {
+                const int excess = pixel[channel] - std::max(pixel[neighbor], pixel[2]);
+                if (excess > 0 && pixel[3] != 0)
+                    pixel[channel] -= (excess * amount + 50) / 100;
+            }
+        }
+        gst_video_frame_unmap(&frame);
+        return GST_PAD_PROBE_OK;
+    }
     const int cutoff = (parameters >> 8) & 0xffu;
     const int softness = parameters & 0xffu;
     const bool limited = info.colorimetry.range == GST_VIDEO_COLOR_RANGE_16_235;
@@ -324,8 +348,6 @@ GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
                                            : std::clamp((luma - cutoff) * 255 / softness, 0, 255);
         matte[value] = guint8(coverage);
     }
-    auto *row = static_cast<guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
-    const auto stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
     for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(&frame); ++y, row += stride) {
         auto *pixel = row;
         for (int x = 0; x < GST_VIDEO_FRAME_WIDTH(&frame); ++x, pixel += 4)
@@ -1072,12 +1094,12 @@ bool Studio::start()
     if (chromaAvailable_) {
         for (int scene = 0; scene < int(sceneSlots.size()); ++scene) {
             for (int branch = 0; branch < sceneBranchCount; ++branch) {
-                auto &key = lumaKeys_[scene][branch];
+                auto &key = layerKeyEffects_[scene][branch];
                 key.store(0, std::memory_order_relaxed);
                 const auto name = sceneInputName(scene, branch).toLatin1() + "_matte";
                 auto *filter = element(pipeline_, name.constData());
                 auto *pad = gst_element_get_static_pad(filter, "src");
-                gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keyLuma, &key, nullptr);
+                gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, applyLayerKeyEffect, &key, nullptr);
                 gst_object_unref(pad);
                 gst_object_unref(filter);
             }
@@ -2093,8 +2115,11 @@ QVariantList Studio::layerChroma() const
 
 QVariantMap Studio::LayerChroma::values() const
 {
-    return {{"mode", mode}, {"angle", angle}, {"noiseRadius", noiseRadius},
-            {"darkSensitivity", darkSensitivity}, {"lightSensitivity", lightSensitivity}};
+    QVariantMap result{{"mode", mode}, {"angle", angle}, {"noiseRadius", noiseRadius},
+                       {"darkSensitivity", darkSensitivity}, {"lightSensitivity", lightSensitivity}};
+    if (despill)
+        result.insert(QStringLiteral("despill"), despill);
+    return result;
 }
 
 void Studio::adjustLayerChroma(int layer, int mode, int angle)
@@ -2123,6 +2148,20 @@ void Studio::tuneLayerChroma(int layer, int noiseRadius, int darkSensitivity, in
     key.noiseRadius = noiseRadius;
     key.darkSensitivity = darkSensitivity;
     key.lightSensitivity = lightSensitivity;
+    if (key.valid())
+        applySceneEdit(layout);
+}
+
+void Studio::setLayerDespill(int layer, int amount)
+{
+    if (!sceneEditable() || layer < 0 || layer >= sceneBranchCount || !chromaAvailable_)
+        return;
+    SceneLayout layout = scenes_[sceneEditorIndex_];
+    auto &key = layout.chroma[layer];
+    const auto *input = mediaInput(layout.layerAt(layer).source);
+    if ((key.mode != 1 && key.mode != 2) || (input && input->hasAlpha()))
+        return;
+    key.despill = amount;
     if (key.valid())
         applySceneEdit(layout);
 }
@@ -2503,9 +2542,13 @@ bool Studio::applyScene(int index, bool geometryOnly)
         auto *filter = element(pipeline_, (name + "_key").constData());
         const bool useLuma = settings.mode == lumaKeyMode;
         const int nextMethod = useLuma ? 0 : settings.mode;
-        const unsigned parameters = useLuma ? (0x10000u | (unsigned(settings.angle * 255 / 90) << 8)
-                                                | unsigned(settings.noiseRadius)) : 0;
-        const auto previous = lumaKeys_[index][branch].exchange(parameters, std::memory_order_relaxed);
+        const bool useDespill = settings.despill && (settings.mode == 1 || settings.mode == 2);
+        unsigned parameters = 0;
+        if (useLuma)
+            parameters = keyEffectLuma | (unsigned(settings.angle * 255 / 90) << 8) | unsigned(settings.noiseRadius);
+        else if (useDespill)
+            parameters = (settings.mode == 1 ? keyEffectGreen : keyEffectBlue) | unsigned(settings.despill);
+        const auto previous = layerKeyEffects_[index][branch].exchange(parameters, std::memory_order_relaxed);
         int method = 0;
         float angle = 0, noiseRadius = 0;
         guint darkSensitivity = 0, lightSensitivity = 0;
@@ -2521,10 +2564,13 @@ bool Studio::applyScene(int index, bool geometryOnly)
             g_object_set(filter, "white-sensitivity", guint(settings.lightSensitivity), nullptr);
         if (method != nextMethod)
             g_object_set(filter, "method", nextMethod, nullptr);
-        if (bool(previous) != useLuma) {
+        const auto previousEffect = previous & keyEffectMode;
+        if ((previousEffect == keyEffectLuma) != useLuma)
             g_object_set(filter, "prefer-passthrough", gboolean(!useLuma), nullptr);
+        if ((previousEffect == keyEffectLuma) != useLuma || (previousEffect >= keyEffectGreen) != useDespill) {
             auto *matte = element(pipeline_, (name + "_matte").constData());
-            auto *caps = useLuma ? gst_caps_from_string("video/x-raw,format=AYUV") : gst_caps_new_any();
+            auto *caps = useLuma ? gst_caps_from_string("video/x-raw,format=AYUV")
+                : useDespill ? gst_caps_from_string("video/x-raw,format=BGRA") : gst_caps_new_any();
             g_object_set(matte, "caps", caps, nullptr);
             gst_caps_unref(caps);
             gst_object_unref(matte);
@@ -5459,6 +5505,11 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         projectVersion = channelRecoveryProjectVersion;
     if (std::any_of(playlist_.cbegin(), playlist_.cend(), [](const auto &entry) { return entry.cue.has_value(); }))
         projectVersion = rundownCueProjectVersion;
+    if (std::any_of(scenes_.cbegin(), scenes_.cend(), [](const auto &scene) {
+        return !scene.id.isEmpty() && std::any_of(scene.chroma.cbegin(), scene.chroma.cend(),
+            [](const auto &key) { return key.despill != 0; });
+    }))
+        projectVersion = despillProjectVersion;
     const bool storesRundown = projectVersion >= rundownProjectVersion;
     for (const auto &entry : playlist_) {
         if (entry.cue) {
@@ -5701,7 +5752,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= rundownCueProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= despillProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -5766,7 +5817,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > rundownCueProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > despillProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -6244,8 +6295,10 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
                 const auto fields = keys[index].toObject();
                 const LayerChroma key{fields.value("mode").toInt(-1), fields.value("angle").toInt(-1),
                                       fields.value("noiseRadius").toInt(2), fields.value("darkSensitivity").toInt(100),
-                                      fields.value("lightSensitivity").toInt(100)};
-                if (!key.valid() || (key.mode == lumaKeyMode && projectVersion < lumaProjectVersion))
+                                      fields.value("lightSensitivity").toInt(100),
+                                      fields.contains("despill") ? fields.value("despill").toInt(-1) : 0};
+                if (!key.valid() || (key.mode == lumaKeyMode && projectVersion < lumaProjectVersion)
+                    || (key.despill && projectVersion < despillProjectVersion))
                     return false;
                 entry.chroma[index] = key;
             }

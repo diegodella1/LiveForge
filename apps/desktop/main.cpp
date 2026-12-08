@@ -1690,6 +1690,13 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     if (studio.preview() != sceneSlot || studio.layerChroma() != chroma
         || chroma[2].toMap().value("mode").toInt() != 1)
         return false;
+    studio.setLayerDespill(2, 100);
+    studio.saveProject(local(project));
+    studio.setLayerDespill(2, 0);
+    studio.openProject(local(project));
+    if (studio.layerChroma()[2].toMap().value("despill").toInt() != 100)
+        return false;
+    studio.setLayerDespill(2, 0);
     QColor backdrop, subject, unkeyed;
     const auto previewFrame = QObject::connect(&studio, &Studio::monitorFrame, &studio,
         [&](bool program, const QImage &frame) {
@@ -1716,8 +1723,17 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
         return false;
     studio.take();
     studio.adjustLayerChroma(2, 0, 28);
+    studio.setLayerDespill(2, 100);
     const bool locked = studio.program() == sceneSlot && studio.layerChroma() == chroma;
-    waitFor([] { return false; }, 2400);
+    waitFor([] { return false; }, 1600);
+    qInfo("Chroma probe: suppressing green spill");
+    studio.select(1);
+    studio.take();
+    studio.editScene(0);
+    studio.setLayerDespill(2, 100);
+    waitFor([] { return false; }, 250);
+    studio.take();
+    waitFor([] { return false; }, 1400);
     qInfo("Chroma probe: switching to the blue key");
     studio.select(1);
     studio.take();
