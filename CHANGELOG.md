@@ -19,6 +19,12 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 - Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
 - Windows and Ubuntu validation installers include SPDX inventories with package hashes and source revisions. See the [M6 validation plan](docs/plan-continuidad-m6.md) for the exact tested builds, open profile checks and hardware acceptance.
 
+## 0.36.0 M6.12 prerelease
+
+- Rounded masks over opaque video blend onto black before conversion. Transparent layers retain alpha.
+- Finalized recording timelines use the next segment's confirmed opening time when a rollover reports a stale close time.
+- Verified recorded MPEG-2 and AC-3 playback in the Windows installation, including top-field-first and bottom-field-first material. [M6.12 installers and test kit](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.12)
+
 ## 0.36.0
 
 - Input cards expose overlay buttons 1–8, active/pending tally and a preferred channel. `O` toggles the preferred channel; number keys act only on the focused card. Takes preserve the underlying Preview/Program selections.
