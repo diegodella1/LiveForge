@@ -1722,15 +1722,20 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
             unkeyed = frame.pixelColor(frame.width() * 13 / 16, y);
             greenFringe = frame.pixelColor(frame.width() * 136 / 320, frame.height() / 6);
         });
-    const bool keyed = waitFor([&] {
+    const auto waitForPreview = [&](const char *phase, auto predicate) {
+        if (waitFor(predicate, 5000))
+            return true;
+        qWarning() << "Chroma Preview" << phase << backdrop << subject << unkeyed << greenFringe
+                   << studio.sourceState() << studio.layerChroma().value(2);
+        return false;
+    };
+    if (!waitForPreview("restored green key", [&] {
         return studio.sourceState() == "Clip playing" && backdrop.red() > 180 && backdrop.green() > 180
             && backdrop.blue() < 32 && subject.red() > 180 && subject.green() < 32 && subject.blue() < 32
             && unkeyed.red() < 32 && unkeyed.green() < 32 && unkeyed.blue() > 180;
-    }, 5000);
-    if (!keyed) {
-        qWarning() << "Chroma Preview did not show the restored composition" << backdrop << subject << unkeyed;
+    }))
         return false;
-    }
+    studio.playClip(false);
     qInfo("Chroma probe: recording the green key");
     studio.recordTo(local(recording));
     if (!waitFor([&] { return studio.recordState() == "Recording"; }, 4500))
@@ -1745,7 +1750,9 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     studio.take();
     studio.editScene(0);
     studio.setLayerDespill(2, 100);
-    if (!waitFor([&] { return greenFringe.red() > 150 && std::abs(greenFringe.green() - greenFringe.red()) <= 12; }, 5000))
+    if (!waitForPreview("green despill", [&] {
+        return greenFringe.red() > 150 && std::abs(greenFringe.green() - greenFringe.red()) <= 12;
+    }))
         return false;
     studio.take();
     waitFor([] { return false; }, 1400);
@@ -1756,10 +1763,10 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     studio.tuneLayerChroma(2, 2, 100, 100);
     studio.adjustLayerChroma(2, 2, 28);
     const bool blueSelected = studio.layerChroma()[2].toMap().value("mode").toInt() == 2;
-    if (!waitFor([&] {
+    if (!waitForPreview("blue key", [&] {
         return backdrop.red() < 35 && backdrop.green() > 180 && backdrop.blue() < 35
             && unkeyed.red() > 180 && unkeyed.green() > 180 && unkeyed.blue() < 35;
-    }, 5000))
+    }))
         return false;
     studio.take();
     waitFor([] { return false; }, 1800);
@@ -1768,10 +1775,10 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     studio.take();
     studio.editScene(0);
     studio.adjustLayerChroma(2, 0, 28);
-    if (!waitFor([&] {
+    if (!waitForPreview("key disabled", [&] {
         return backdrop.red() < 35 && backdrop.green() > 180 && backdrop.blue() < 35
             && unkeyed.red() < 35 && unkeyed.green() < 35 && unkeyed.blue() > 180;
-    }, 5000))
+    }))
         return false;
     studio.take();
     waitFor([] { return false; }, 1800);

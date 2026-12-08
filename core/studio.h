@@ -810,6 +810,8 @@ private:
     static QString extraAuxiliaryBranches(const QString &tap, const QString &prefix, bool inMediaBin = false);
     void applyInputAudio(int slot);
     GstElement *audioProcessor(int slot) const;
+    void cacheBuiltInAudioProcessors();
+    void clearBuiltInAudioProcessors();
     void applyAudioProcessing(int slot);
     GstElement *audioBusProcessor(int bus) const;
     void applyAudioBusChannelMatrix(int bus);
@@ -817,6 +819,7 @@ private:
     PluginAudio::Host audioPlugin_;
 #endif
     QVariantMap masterProcessing_ = AudioProcessing::defaults();
+    QHash<int, GstElement *> builtInAudioProcessors_;
     double audioFollowGain(int slot, bool follow, double amount) const;
     void updateLevel(GstMessage *message, const GstStructure *data);
     bool startGuestReturn(int route, int exclude, GstDevice *device, const QString &probePath);
@@ -911,6 +914,7 @@ private:
         GstElement *gain = nullptr;
         GstElement *audioTrim = nullptr;
         GstElement *audioMeter = nullptr;
+        GstElement *audioProcessor = nullptr;
         GstElement *auxiliaryGain = nullptr;
         InputAudio audio;
         std::unique_ptr<BrowserRenderer> browser;

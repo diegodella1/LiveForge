@@ -610,10 +610,9 @@ bool Studio::attachMediaInput(MediaInput &input)
     auto *delay = gst_bin_get_by_name(GST_BIN(bin), "input_video_delay");
     g_object_set(delay, "delay-ms", input.videoDelayMs, nullptr);
     gst_object_unref(delay);
-    auto *processor = gst_bin_get_by_name(GST_BIN(bin), "input_processor");
-    AudioProcessing::configure(processor, input.audio.processing);
-    AudioProcessing::setChannelMatrix(processor, input.audio.channelMatrix);
-    gst_object_unref(processor);
+    input.audioProcessor = gst_bin_get_by_name(GST_BIN(bin), "input_processor");
+    AudioProcessing::configure(input.audioProcessor, input.audio.processing);
+    AudioProcessing::setChannelMatrix(input.audioProcessor, input.audio.channelMatrix);
     if (mediaInput(input.slot) == &input)
         applyInputFraming(input.slot);
     for (size_t i = 0; i < input.links.size(); ++i) {
@@ -1333,6 +1332,7 @@ void Studio::detachMediaInput(MediaInput &input)
         gst_object_unref(input.audioTrim);
     if (input.audioMeter)
         gst_object_unref(input.audioMeter);
+    gst_clear_object(&input.audioProcessor);
     if (input.auxiliaryGain)
         gst_object_unref(input.auxiliaryGain);
     gst_bin_remove(GST_BIN(pipeline_), input.bin);

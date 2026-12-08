@@ -1,10 +1,24 @@
 # Development validation
 
+## M5 rehearsal without hardware
+
+The published M6.13 Windows and Ubuntu packages are ready for the software rehearsal. Extract the kit and follow its README for the Channel, Mixed Cue and PTZ projects. Use a fresh copy for each schedule test so previous decisions do not affect the run. [M6.13 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.13) [Camera-free kit](https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m6.13/LiveForge-M5-camera-free-test-kit.zip)
+
+| Workflow | Software verification |
+| --- | --- |
+| PTZ | ONVIF and Sony VISCA position, jog, Stop, preset storage and recall, and Program movement protection. Additional loopback checks cover ONVIF authentication and recovery from a lost VISCA Stop response. |
+| Events and scheduling | Dry runs, transition and overlay cues, gain changes, waits, future-cue edits, Hard and Soft priority, startup hold, missing-media fallback and restart without replaying confirmed cues. |
+| Remote control and graphics | Authenticated browser controls, macros and event triggers, TSL tally over UDP loopback, simulated MIDI feedback and reconnect, and local or HTTP title data and HTML graphics. |
+
+The 8 h 40 min Channel recording supplies the long-run evidence. A short recorded rehearsal verifies the final fallback and clearing of the rundown cursor. End-to-end A/V drift was unmeasured in the long recording. Physical PTZ models, MIDI surfaces, tally receivers, and native NDI tally need separate interoperability checks. [Channel evidence](plan-continuidad-m6.md#agenda-y-recuperación) [Windows and Ubuntu release verification](https://github.com/diegodella1/LiveForge/actions/runs/48022425091) [Camera-free operator steps](../examples/m5-rehearsal/README.md)
+
 ## Chroma spill reduction
 
 `python3 tools/verify_scene.py LIVEFORGE OUTPUT_DIRECTORY --chroma-only` records a pair of color-contaminated foreground patches over a yellow backdrop. The local run verified 29 consecutive green-key frames with the original colors, 23 with green spill suppressed, 13 with blue spill suppressed, and 54 with the key disabled. The backdrop remained visible through keyed pixels, the red subject stayed red, and each setting affected only the selected color. The probe also reopened a legacy chroma project, restored the despill amount from schema 24 and checked that the on-air scene rejected a key edit. [Scene controls](operations.md#scene-editing-in-preview)
 
 The same check opens the scene inspector and samples black, white and intermediate alpha in the green, blue and soft luma matte views. It verifies that selecting an unkeyed layer clears the display and that taking the keyed scene hides the matte while Program shows the colored backdrop and subject. The local UI probe passed with an ordinary project and saved a workspace screenshot. [Matte controls](operations.md#scene-editing-in-preview)
+
+A looping Clip project could stall on open when the mixer meter read tried to search the rebuilding GStreamer pipeline. The meter now reads processors retained when the pipeline or input is created. The same looping project reopened and passed the matte view, layer selection and Program output checks.
 
 ## Multitrack recording
 

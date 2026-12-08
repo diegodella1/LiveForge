@@ -2,15 +2,31 @@
 
 GstElement *Studio::audioProcessor(int slot) const
 {
-    if (!pipeline_) return nullptr;
-    if (const auto *input = mediaInput(slot))
-        return input->bin ? gst_bin_get_by_name(GST_BIN(input->bin), "input_processor") : nullptr;
-    QByteArray name;
-    if (slot == -100) name = "master_processor";
-    else if (slot == microphoneAudioSlot) name = "mic_processor";
-    else if (slot == 2) name = "clip_processor";
-    else if (slot == 3 || slot == 4) name = "camera_processor_" + QByteArray::number(slot - 3);
-    return name.isEmpty() ? nullptr : gst_bin_get_by_name(GST_BIN(pipeline_), name.constData());
+    if (!pipeline_)
+        return nullptr;
+    const auto *input = mediaInput(slot);
+    auto *processor = input ? input->audioProcessor : builtInAudioProcessors_.value(slot);
+    return processor ? GST_ELEMENT(gst_object_ref(processor)) : nullptr;
+}
+
+void Studio::cacheBuiltInAudioProcessors()
+{
+    clearBuiltInAudioProcessors();
+    const std::array processors{std::pair{-100, "master_processor"},
+        std::pair{microphoneAudioSlot, "mic_processor"}, std::pair{2, "clip_processor"},
+        std::pair{3, "camera_processor_0"}, std::pair{4, "camera_processor_1"}};
+    // QML reads the atomic reduction meters while streaming and during project reload.
+    for (const auto &[slot, name] : processors) {
+        if (auto *processor = gst_bin_get_by_name(GST_BIN(pipeline_), name))
+            builtInAudioProcessors_.insert(slot, processor);
+    }
+}
+
+void Studio::clearBuiltInAudioProcessors()
+{
+    for (auto *processor : builtInAudioProcessors_)
+        gst_object_unref(processor);
+    builtInAudioProcessors_.clear();
 }
 
 void Studio::applyAudioProcessing(int slot)

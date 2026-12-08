@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inspect the recorded composition and verify the on-air editing lock."""
 import argparse
+from array import array
 from itertools import groupby
 import json
 import os
@@ -8,7 +9,7 @@ from pathlib import Path
 import subprocess
 
 from verify_av import run, trace_hang
-from verify_input_audio import levels
+from verify_input_audio import levels, recording_pcm, tone_levels, tone_spectrum
 
 
 def frame(file, seconds):
@@ -125,8 +126,15 @@ def verify_nested_scene(binary, directory, env):
         assert r > 220 and g < 25 and b > 220, (description, x, y, r, g, b)
     assert max(sample(recorded, 160, 90)) < 15, "The nested PiP covered the center of Program"
     original, = levels(nested_clip, 1, (750,))
-    mixed, = levels(recording, 1, (750,), align_to_recording=True)
-    assert 0.7 < mixed / original < 1.4, (original, mixed)
+    pcm = recording_pcm(recording, 1, align_to_recording=True)
+    mixed, = tone_levels(pcm, (750,))
+    if not 0.7 < mixed / original < 1.4:
+        samples = array("h", pcm)
+        print(f"Nested Program 750 Hz amplitude {mixed:.1f}, source {original:.1f}")
+        for first in range(0, len(samples), 960):
+            amplitude, phase = tone_spectrum(samples[first:first + 960], (750,))[0]
+            print(f"  {1 + first / 48000:.3f}s, amplitude {amplitude:.0f}, phase {phase:+.1f} degrees")
+        raise AssertionError("Nested Program audio differs from a single copy of the clip")
     saved = json.loads(nested_project.read_text())
     child, middle, parent = saved["scenes"]
     assert middle["scene"]["insetSceneId"] == child["id"], saved

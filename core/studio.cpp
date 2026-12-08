@@ -845,6 +845,7 @@ Studio::~Studio()
     clearMediaInputs();
     BrowserRenderer::finishRetiredWorkers();
     clearNestedSceneLinks();
+    clearBuiltInAudioProcessors();
     release(pipeline_);
     for (auto *device : devices_)
         gst_object_unref(device);
@@ -1054,6 +1055,7 @@ bool Studio::start()
         report(tr("Media engine unavailable. %1").arg(error));
         return false;
     }
+    cacheBuiltInAudioProcessors();
     auto *bus = gst_element_get_bus(pipeline_);
     // The studio polls this bus for latency changes, errors and meter readings.
     // A project reload can post thousands of child state changes before that poll.
@@ -8717,6 +8719,7 @@ void Studio::tick()
             clearMediaInputs();
             clearNestedSceneLinks();
             closeStinger();
+            clearBuiltInAudioProcessors();
             release(pipeline_);
             emit fatalError();
             return;
