@@ -29,8 +29,9 @@ def receiver_command(port, target, nginx, mediamtx):
     if not nginx:
         return [
             "ffmpeg", "-hide_banner", "-nostdin", "-listen", "1",
+            "-analyzeduration", "500000", "-probesize", "32768",
             "-i", f"rtmp://127.0.0.1:{port}/live/{target.stem}",
-            "-c", "copy", "-flush_packets", "1", str(target),
+            "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-flush_packets", "1", str(target),
         ]
     config = target.with_suffix(".conf")
     identity = "user root root;" if os.geteuid() == 0 else ""
