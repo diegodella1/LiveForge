@@ -14,6 +14,10 @@ The local telestrator check opened the panel from the Graphics menu and captured
 
 Windows CI at `6ed1ffa` passed the same Program recording drawing check. [Windows result](https://github.com/diegodella1/LiveForge/actions/runs/47592335347/job/145901345439)
 
+## Installed HTML graphics
+
+`python3 tools/verify_installed_graphics.py LIVEFORGE GRAPHICS_DIRECTORY OUTPUT_DIRECTORY` records the installed lower third, ticker, clock and scoreboard over a synthetic magenta clip. The verifier checks that the expected graphic is visible, the background stays visible at five points outside it, and the lower third, ticker and clock change over time while the scoreboard remains steady. Use a new output directory. Each platform's clean-install CI job retains its measurements, recordings and app logs. Windows selects the native Qt platform and keeps the FFmpeg tools off the application PATH. [HTML graphics controls](operations.md#html-graphics-templates)
+
 ## Legacy file playback
 
 The software playback path took a synthetic unencrypted 720×480 MPEG-2/AC-3 VOB from Clip to Program. The saved Program showed the expected magenta picture and the 750 Hz tone at second four. The same probe passed with the `7cebfb6` DEB extracted in Ubuntu 24.04. The Windows installer now stages the MPEG Program Stream demuxer and checks for the playback components. Optical devices, disc menus and chapter navigation still require dedicated validation. Local evidence is in `build/local/m6-legacy-vob/` and `build/local/m6-legacy-ubuntu-package/`. [Ubuntu fixture package](https://github.com/diegodella1/LiveForge/actions/runs/47590087158/artifacts/15962133404) [GStreamer file demuxer](https://gstreamer.freedesktop.org/documentation/mpegpsdemux/index.html) [MSYS2 package contents](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-gst-plugins-bad)

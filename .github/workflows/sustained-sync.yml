@@ -522,6 +522,9 @@ jobs:
             ${{ runner.temp }}/liveforge-installed/installed-legacy/*.log
             ${{ runner.temp }}/liveforge-installed/installed-legacy/*.mkv
             ${{ runner.temp }}/liveforge-installed/installed-opaque-canvas/layer-finish-failure.png
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/*.log
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/*-00000.mkv
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/report.json
           if-no-files-found: ignore
 
   windows-audio-delay:

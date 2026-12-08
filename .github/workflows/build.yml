@@ -122,8 +122,9 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           browser=$(command -v google-chrome-stable)
-          browser_path=$(mktemp -d "${RUNNER_TEMP}/liveforge-browser.XXXXXX")
-          ln -s "$(readlink -f "$browser")" "$browser_path/chromium"
+          browser_path="$PWD/build/browser-tools"
+          mkdir -p "$browser_path"
+          ln -sf "$(readlink -f "$browser")" "$browser_path/chromium"
           PATH="$browser_path:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
             build/liveforge --web-graphics-data-test
       - name: Verify and export the Ubuntu portable project fixture
@@ -244,6 +245,8 @@ jobs:
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
           python3 tools/verify_lv2.py /usr/bin/liveforge build/installed-lv2
           python3 tools/verify_legacy_input.py /usr/bin/liveforge build/installed-legacy-input
+          PATH="$PWD/build/browser-tools:$PATH" python3 tools/verify_installed_graphics.py \
+            /usr/bin/liveforge /usr/share/liveforge/graphics build/installed-graphics
           python3 packaging/installer_sbom.py dist/*.deb dist/ubuntu-x64.spdx.json
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --project-history build/installed.lfproject
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --project-portability-test
@@ -275,6 +278,15 @@ jobs:
           test -s build/upgrade/migrated.png
           sudo apt-get purge -y liveforge
           sha256sum -c build/upgrade/project.sha256
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.clean-install.outcome != 'skipped' }}
+        with:
+          name: ubuntu-installed-graphics
+          path: |
+            build/installed-graphics/*.log
+            build/installed-graphics/*-00000.mkv
+            build/installed-graphics/report.json
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.upgrade.outcome == 'success' }}
         with:
@@ -629,6 +641,9 @@ jobs:
             ${{ runner.temp }}/liveforge-installed/installed-legacy/*.log
             ${{ runner.temp }}/liveforge-installed/installed-legacy/*.mkv
             ${{ runner.temp }}/liveforge-installed/installed-opaque-canvas/layer-finish-failure.png
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/*.log
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/*-00000.mkv
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/report.json
           if-no-files-found: ignore
   verify-release-manifest:
     needs: [ubuntu, windows, verify-windows-installer]
