@@ -253,6 +253,7 @@ jobs:
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --title-data-feed-test
           PATH="$PWD/build/browser-tools:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
             /usr/bin/liveforge --web-graphics-data-test
+          python3 tools/verify_rundown.py /usr/bin/liveforge build/installed-rundown
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
           python3 tools/verify_lv2.py /usr/bin/liveforge build/installed-lv2
           python3 tools/verify_legacy_input.py /usr/bin/liveforge build/installed-legacy-input
@@ -668,6 +669,7 @@ jobs:
             ${{ runner.temp }}/liveforge-installed/installed-graphics/*-00000.mkv
             ${{ runner.temp }}/liveforge-installed/installed-graphics/report.json
             ${{ runner.temp }}/liveforge-installed/installed-m5-*.log
+            ${{ runner.temp }}/liveforge-installed/installed-rundown/*.rundown
           if-no-files-found: ignore
   verify-release-manifest:
     needs: [ubuntu, windows, verify-windows-installer]

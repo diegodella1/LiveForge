@@ -545,6 +545,7 @@ jobs:
             ${{ runner.temp }}/liveforge-installed/installed-graphics/*-00000.mkv
             ${{ runner.temp }}/liveforge-installed/installed-graphics/report.json
             ${{ runner.temp }}/liveforge-installed/installed-m5-*.log
+            ${{ runner.temp }}/liveforge-installed/installed-rundown/*.rundown
           if-no-files-found: ignore
 
   windows-audio-delay:
