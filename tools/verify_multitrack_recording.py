@@ -83,16 +83,16 @@ def report_loop_silence(directory):
     (directory / "loop-silence.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
-def verify(binary, directory, fps, measure_audio_loops=False):
+def verify(binary, directory, fps, measure_audio_loops=False, source_audio_format="wav"):
     directory.mkdir(parents=True, exist_ok=False)
     clip = directory / "fixture.mp4"
     tone(clip, "red", 770, seconds=25)
     inputs = []
     for frequency in (620, 1250):
-        wave = directory / f"bus-{frequency}.wav"
+        audio_file = directory / f"bus-{frequency}.{source_audio_format}"
         run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000",
-            "-t", "2", str(wave))
-        inputs += ["--bank-file", str(wave)]
+            "-t", "2", str(audio_file))
+        inputs += ["--bank-file", str(audio_file)]
     trace = directory / "native.log"
     with trace.open("wb") as log:
         result = subprocess.run([str(binary), "--multitrack-record-test", str(directory), "--clip", str(clip),
@@ -132,5 +132,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--video-rate", type=int, choices=(30, 60), default=30)
     parser.add_argument("--measure-audio-loops", action="store_true")
+    parser.add_argument("--source-audio-format", choices=("wav", "flac", "mp3", "ogg", "m4a"), default="wav")
     args = parser.parse_args()
-    verify(args.binary.resolve(), args.directory.resolve(), args.video_rate, args.measure_audio_loops)
+    verify(args.binary.resolve(), args.directory.resolve(), args.video_rate,
+           args.measure_audio_loops, args.source_audio_format)

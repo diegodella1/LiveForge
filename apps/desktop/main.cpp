@@ -3276,7 +3276,15 @@ int main(int argc, char **argv)
         const auto pausedAudio = transport(audio).value("positionMs").toLongLong();
         hold(300);
         TRANSPORT_CHECK(std::abs(transport(audio).value("positionMs").toLongLong() - pausedAudio) < 70);
+        TRANSPORT_CHECK(studio.seekInput(audio, 300));
+        TRANSPORT_CHECK(waitFor([&] {
+            const auto position = transport(audio).value("positionMs").toLongLong();
+            return state(audio) == "Paused" && std::abs(position - 300) < 70;
+        }, 1500));
         studio.playInput(audio, true);
+        hold(1550);
+        TRANSPORT_CHECK(waitFor([&] { return transport(audio).value("playing").toBool()
+            && studio.audioLevels().value(QString::number(audio)).toDouble() > .01; }, 1500));
         studio.setInputLoop(audio, false);
         TRANSPORT_CHECK(waitFor([&] { return state(audio) == "Ended"; }, 4000));
         studio.stopInput(audio);

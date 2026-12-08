@@ -694,8 +694,13 @@ void Studio::openMediaInput(MediaInput &input)
         return;
     }
     const auto url = mediaUrl(input);
+    bool overrideAudioLoop = false;
+    const int audioLoopMode = qEnvironmentVariableIntValue("LIVEFORGE_TEST_AUDIO_FILE_SEGMENTS", &overrideAudioLoop);
+    const auto extension = QFileInfo(url.toLocalFile()).suffix().toLower();
+    // PCM WAV and FLAC can loop without rebuilding the decoder.
+    const bool useAudioSegments = overrideAudioLoop ? audioLoopMode == 1 : extension == "wav" || extension == "flac";
     input.audioLoopPreroll = input.audioOnly && url.isLocalFile() && input.files.isEmpty()
-        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_AUDIO_FILE_SEGMENTS") == 1;
+        && useAudioSegments;
     if (url.scheme() == "omt") {
         openOmtInput(input);
         return;

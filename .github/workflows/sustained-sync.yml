@@ -29,6 +29,11 @@ on:
         description: Compare the audio file loop paths during output-regression
         type: boolean
         default: false
+      audio_file_loop_format:
+        description: Audio fixture format for the file loop comparison
+        type: choice
+        default: wav
+        options: [wav, flac, mp3, ogg, m4a]
       extra_rtmp:
         description: Additional RTMP destinations for the simultaneous output exercise
         type: choice
@@ -139,13 +144,14 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'output-regression' && inputs.compare_audio_file_loops }}
         env:
           VIDEO_RATE: ${{ inputs.video_rate }}
+          AUDIO_FORMAT: ${{ inputs.audio_file_loop_format }}
         run: |
           failed=0
           for trial in 1 2; do
             for route in 0 1; do
               LIVEFORGE_TEST_AUDIO_FILE_SEGMENTS="$route" python3 -u tools/verify_multitrack_recording.py \
                 build/liveforge "build/audio-file-loops/$route-$trial" --video-rate "$VIDEO_RATE" \
-                --measure-audio-loops || failed=1
+                --measure-audio-loops --source-audio-format "$AUDIO_FORMAT" || failed=1
             done
           done
           exit "$failed"
@@ -642,13 +648,14 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'output-regression' && inputs.compare_audio_file_loops }}
         env:
           VIDEO_RATE: ${{ inputs.video_rate }}
+          AUDIO_FORMAT: ${{ inputs.audio_file_loop_format }}
         run: |
           failed=0
           for trial in 1 2; do
             for route in 0 1; do
               LIVEFORGE_TEST_AUDIO_FILE_SEGMENTS="$route" python -u tools/verify_multitrack_recording.py \
                 build/liveforge.exe "build/audio-file-loops/$route-$trial" --video-rate "$VIDEO_RATE" \
-                --measure-audio-loops || failed=1
+                --measure-audio-loops --source-audio-format "$AUDIO_FORMAT" || failed=1
             done
           done
           exit "$failed"
