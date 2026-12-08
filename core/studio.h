@@ -1400,6 +1400,7 @@ private:
     bool monitorFeedsActive_ = false;
     QHash<int, QDeadlineTimer> thumbnailRequests_;
     std::atomic<quint64> mixedProgramFrames_{0};
+    QHash<QString, std::shared_ptr<std::atomic<quint64>>> productionStageFrames_;
     quint64 programMixerQosDrops_ = 0;
     QByteArray observedProgramCrop_;
     quint64 programCropQosDrops_ = 0;

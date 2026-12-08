@@ -493,21 +493,24 @@ struct VideoMarker {
     const char *label;
     const char *stage;
     QPointF position;
+    std::shared_ptr<std::atomic<quint64>> frames;
     GstVideoInfo video{};
     int lastBright = -1;
     bool describeFormat = true;
 };
 
-void watchVideoMarker(GstElement *bin, const char *elementName, const char *padName,
-                      const char *label, const char *stage, QPointF position)
+std::shared_ptr<std::atomic<quint64>> watchVideoMarker(GstElement *bin, const char *elementName, const char *padName,
+                                                     const char *label, const char *stage, QPointF position,
+                                                     bool countFrames = false)
 {
     auto *node = element(bin, elementName);
     if (!node)
-        return;
+        return {};
     auto *pad = gst_element_get_static_pad(node, padName);
     gst_object_unref(node);
     if (!pad)
-        return;
+        return {};
+    const auto frames = countFrames ? std::make_shared<std::atomic<quint64>>(0) : nullptr;
     gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
         +[](GstPad *pad, GstPadProbeInfo *probe, gpointer data) {
             auto &marker = *static_cast<VideoMarker *>(data);
@@ -521,6 +524,8 @@ void watchVideoMarker(GstElement *bin, const char *elementName, const char *padN
                 }
                 return GST_PAD_PROBE_OK;
             }
+            if (marker.frames)
+                marker.frames->fetch_add(1, std::memory_order_relaxed);
             if (!marker.video.finfo) {
                 auto *caps = gst_pad_get_current_caps(pad);
                 if (!caps)
@@ -558,8 +563,9 @@ void watchVideoMarker(GstElement *bin, const char *elementName, const char *padN
                         << "monotonic_ms" << qint64(gst_util_get_timestamp() / GST_MSECOND);
             }
             return GST_PAD_PROBE_OK;
-        }, new VideoMarker{label, stage, position}, +[](gpointer data) { delete static_cast<VideoMarker *>(data); });
+        }, new VideoMarker{label, stage, position, frames}, +[](gpointer data) { delete static_cast<VideoMarker *>(data); });
     gst_object_unref(pad);
+    return frames;
 }
 
 std::pair<GstPad *, gulong> forwardIsoSource(GstElement *source, const char *sinkName,
@@ -1131,6 +1137,7 @@ bool Studio::start()
     observedProgramCrop_.clear();
     programCropQosDrops_ = 0;
     observedProgramCanvas_.clear();
+    productionStageFrames_.clear();
     programCanvasQosDrops_ = 0;
     programCanvasConvertQosDrops_ = 0;
 
@@ -1280,8 +1287,10 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
     const auto *input = mediaInput(sourceSlot);
     if (!input || !input->decoder || !input->bin)
         return;
-    const auto watch = [](GstElement *bin, const char *name, const char *pad, const char *stage, QPointF position) {
-        watchVideoMarker(bin, name, pad, "Production", stage, position);
+    productionStageFrames_.clear();
+    const auto watch = [this](GstElement *bin, const char *name, const char *pad, const char *stage, QPointF position) {
+        if (auto count = watchVideoMarker(bin, name, pad, "Production", stage, position, true))
+            productionStageFrames_.insert(QString::fromLatin1(stage), std::move(count));
     };
     // Both sync fixtures put the white marker inside the first canvas tile.
     const QPointF sourceMarker(.0875, .12);
@@ -1343,12 +1352,15 @@ QVariantMap Studio::programFrameStats() const
     gst_structure_get_uint64(stats, "dropped", &dropped);
     gst_structure_free(stats);
     gst_object_unref(tap);
-    return {{"mixed", qulonglong(mixedProgramFrames_.load(std::memory_order_relaxed))},
+    QVariantMap counters{{"mixed", qulonglong(mixedProgramFrames_.load(std::memory_order_relaxed))},
             {"mix_qos_dropped", qulonglong(programMixerQosDrops_)},
             {"crop_qos_dropped", qulonglong(programCropQosDrops_)},
             {"canvas_qos_dropped", qulonglong(programCanvasQosDrops_)},
             {"canvas_convert_qos_dropped", qulonglong(programCanvasConvertQosDrops_)},
             {"tap_rendered", qulonglong(rendered)}, {"tap_dropped", qulonglong(dropped)}};
+    for (auto it = productionStageFrames_.cbegin(); it != productionStageFrames_.cend(); ++it)
+        counters.insert(it.key(), qulonglong(it.value()->load(std::memory_order_relaxed)));
+    return counters;
 }
 
 void Studio::report(const QString &notice)

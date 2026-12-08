@@ -569,8 +569,10 @@ void Studio::applyInputCanvas(int slot) {
     if (newCanvas) {
         const int workers = qEnvironmentVariableIntValue("LIVEFORGE_CANVAS_BLEND_THREADS");
         if (workers > 0 && workers <= 64
-            && g_object_class_find_property(G_OBJECT_GET_CLASS(mixer), "max-threads"))
+            && g_object_class_find_property(G_OBJECT_GET_CLASS(mixer), "max-threads")) {
             g_object_set(mixer, "max-threads", guint(workers), nullptr);
+            qInfo() << "Canvas compositor workers:" << workers;
+        }
     }
     QList<CanvasLayerGeometry> geometry;
     const auto pose = camera.pose;
