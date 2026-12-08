@@ -250,7 +250,15 @@ The Program tone stayed audible during all three quiet Aux 1 blocks in the remai
 
 The local build passed multitrack rollover on repeat. Both attempts measured zero quiet intervals in the Aux 1 and Aux 7 loop samples. In the first attempt, the final Aux 7 packet ended 314 ms after the last Program picture and exceeded the 300 ms bound. The repeat measured 237 ms. [Audio priority comparison](https://github.com/diegodella1/LiveForge/actions/runs/48144708006)
 
+The Ubuntu job measured zero quiet intervals before AAC and after SRT reconnect with both file-audio paths. Both multitrack runs passed. The default SRT run showed black in the initial Scene A picture sample, while the timestamped run passed the route and picture checks. [Ubuntu route results](https://github.com/diegodella1/LiveForge/actions/runs/48144708006/job/147755459725)
+
+Windows passed the default, timestamped and timestamped with priority route trials. Each had zero quiet intervals in the PCM recording and replacement SRT window. The logs confirmed that Windows raised the Aux 1 delivery worker priority in the last trial. Since the controls also passed, this run did not establish a benefit from the priority override. [Windows priority results](https://github.com/diegodella1/LiveForge/actions/runs/48144708006/job/147755460357)
+
 ## Full 1080p60 Production comparison
+
+The default one-minute Ubuntu run at `900a655` passed all five outputs at 59.868 fps. It matched at least four flash and tone pairs per output, with a maximum A/V offset of 4.35 ms across the outputs. Program A and SRT measured zero quiet audio over 59.49 and 59.31 seconds, respectively, across their recorded segments. The runner reported four logical CPUs on an Intel Xeon 6975P-C. [Ubuntu full workload](https://github.com/diegodella1/LiveForge/actions/runs/48144779432)
+
+The default Windows run at the same revision delivered 23.914–24.093 fps across its five outputs, with a maximum A/V offset of 58.77 ms. Program A and SRT measured 13,670 and 13,970 ms of quiet audio, respectively. On the four-logical-CPU AMD Family 25 Model 1 runner, the Program A encoder received 1,514 frames and produced 1,513. This places the main cadence loss before encoding in this run. [Windows full workload](https://github.com/diegodella1/LiveForge/actions/runs/48144777957)
 
 In the one-minute comparison, Ubuntu passed with automatic local-file decoder threading at 60.00 fps across all five outputs and a maximum A/V offset of 2.9 ms. With one decoder worker per file it passed at 59.93 fps and 10.29 ms. On Windows, the automatic setting delivered 48.49 to 48.75 fps with offsets up to 155.02 ms. The one-worker setting delivered 47.00 to 47.31 fps with no matched A/V pulses. Automatic decoder threading remains the default. [Ubuntu and Windows reports](https://github.com/diegodella1/LiveForge/actions/runs/48089968137)
 
