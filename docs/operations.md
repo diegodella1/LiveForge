@@ -172,7 +172,7 @@ A local widget can read `window.liveforge?.data` when its script starts. The dat
 
 **Network stream…** accepts RTSP over TCP, SRT, RTMP(S) playback URLs from an ingest service, and HTTP(S) media. Enter the playlist URL for an HLS source. Use the browser-source dialog for HTTPS pages you want to render. Wait for **Receiving**, check Preview and the audio meter, then take the input. Source loss produces black and **Reconnecting** while the receiver retries. SRT modes are expressed in the URL as in `srt://host:7001?mode=rendezvous&localport=7002`. The project keeps the media URL.
 
-In validation builds after M6.6, select a network source in the library to set **Connection recovery**. **Keep retrying** is the default. Choose **Manual only**, or allow one, two or three automatic attempts spaced at least three seconds apart. When the limit is reached, the source shows **Disconnected**. Click **Retry now** to try again without replacing the input or taking it off Program. Five seconds of restored media resets the retry budget. Save the project to keep the policy.
+In M6.7 and later, select a network source in the library to set **Connection recovery**. **Keep retrying** is the default. Choose **Manual only**, or allow one, two or three automatic attempts spaced at least three seconds apart. When the limit is reached, the source shows **Disconnected**. Click **Retry now** to try again without replacing the input or taking it off Program. Five seconds of restored media resets the retry budget. Save the project to keep the policy.
 
 An optional OMT receiver accepts an explicit address such as `omt://host:6400` from **Network stream…**. It supplies video and the first two audio channels to the studio. Extract the receiver bundle for your platform and keep the executable and SDK libraries together. Put that directory on the executable search path used by LiveForge. Ubuntu also requires the Avahi service. To build the receiver from source, configure CMake with `-DLIVEFORGE_OMT_SDK_DIR=/path/to/sdk` pointing to the directory containing `libomt.h` and the platform library, then build the `liveforge-omt-receive` target. [OMT SDK build instructions](https://github.com/openmediatransport/libomt#readme)
 
@@ -331,7 +331,7 @@ In **Schedule… → Dry run…**, review starts by their stored UTC times. At t
 
 When playback is stopped, a scheduled first clip may preload up to four seconds before its start. Preparation keeps audio/video off Program. A Hard start can reuse a matching prepared clip.
 
-Enable **Arm schedule** and save to authorize execution. Opening that armed project can resume valid schedules and continue from the next saved clip. In validation builds after M6.6, enable **Hold starts when this project opens** to keep an armed schedule on hold at startup. Clear **Hold starts** when ready to continue from the saved cue. `liveforge --project /path/to/show.lfproject` opens it at startup. Save As copies and previous revisions open disarmed.
+Enable **Arm schedule** and save to authorize execution. Opening that armed project can resume valid schedules and continue from the next saved clip. In M6.7 and later, enable **Hold starts when this project opens** to keep an armed schedule on hold at startup. Clear **Hold starts** when ready to continue from the saved cue. `liveforge --project /path/to/show.lfproject` opens it at startup. Save As copies and previous revisions open disarmed.
 
 The `.rundown` file beside the project records consumed starts and the next clip. Progress is saved before the take; an interruption between saving and output resumes at the following clip. Keep project and execution record together.
 
@@ -392,7 +392,7 @@ Macro `cut` and `fade` require the ID of the intended Preview source and fail if
 
 ### Macro triggers
 
-Validation builds after M6.6 accept `armMacroTrigger` on the authenticated `/v1/action` endpoint. Each rule has an operator-chosen `id`, an `event`, the same `steps` and `timeoutMs` as a macro, and an optional `debounceMs` from 100 to 60,000. The default debounce is 250 ms. This example cancels blackout when a clip played by the global playlist reaches its end.
+M6.7 and later accept `armMacroTrigger` on the authenticated `/v1/action` endpoint. Each rule has an operator-chosen `id`, an `event`, the same `steps` and `timeoutMs` as a macro, and an optional `debounceMs` from 100 to 60,000. The default debounce is 250 ms. This example cancels blackout when a clip played by the global playlist reaches its end.
 
 ```json
 {
@@ -459,7 +459,7 @@ Use the same header with `GET /v1/state` to look up `inputs[].id` for project so
 
 ## Installation
 
-Download the package for your operating system. M6.6 provides matching Windows x64 and Ubuntu 24.04 x64 installers built from `3e7fd14`. Both passed installation, recording, upgrade and uninstall checks in CI. The same release provides the M5 practice kit with video fallback and local HTML scoreboard exercises. [M6.6 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.6)
+Download the package for your operating system. M6.7 provides matching Windows x64 and Ubuntu 24.04 x64 installers built from `943fc95`. Both passed installation, recording, upgrade and uninstall checks in CI. The same release provides the M5 practice kit with video fallback, startup hold, macro triggers and a local HTML scoreboard. [M6.7 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.7)
 
 The `release-manifest` CI artifact is generated after both platform suites and installer checks pass. It contains `release-manifest.json` with the source revision and workflow run, plus `SHA256SUMS` for both installers and their SPDX inventories. To verify all four downloads, place them beside `SHA256SUMS` and run `sha256sum --check SHA256SUMS`. On Windows, use `Get-FileHash -Algorithm SHA256` and compare each installed package download with the matching entry.
 
