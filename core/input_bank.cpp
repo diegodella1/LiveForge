@@ -730,11 +730,12 @@ void Studio::openMediaInput(MediaInput &input)
 
     if (input.audioOnly) {
         graph = QStringLiteral(
-            "%1 ! audioconvert name=audio_convert ! audioresample ! %2 "
-            "! interaudiosink name=picture channel=%3 async=false")
+            "%1 ! audioconvert name=audio_convert ! audioresample ! %2 %3"
+            "! interaudiosink name=picture channel=%4 async=false")
             .arg(input.audioDevice.isEmpty() ? QStringLiteral("%1 name=decoder caps=audio/x-raw decoder. ! queue").arg(decoder)
                                              : QStringLiteral("identity name=capture_in"),
-                 QString::fromLatin1(LiveForgeMedia::audio), channel(input.channelToken, 'a'));
+                 QString::fromLatin1(LiveForgeMedia::audio), url.isLocalFile() ? sourceAudioPeriodStage() : QString{},
+                 channel(input.channelToken, 'a'));
     }
 
     GError *error = nullptr;
