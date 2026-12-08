@@ -90,6 +90,7 @@ jobs:
           check concurrent-streams python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
           check srt-outputs python3 tools/verify_srt_routes.py build/liveforge build/srt-output-check
           check srt-video-sources python3 tools/verify_srt_routes.py build/liveforge build/srt-video-check --video-sources
+          check srt-internal-routes python3 tools/verify_srt_routes.py build/liveforge build/srt-internal-check --internal-routes
           check srt-input python3 tools/verify_network_input.py build/liveforge build/srt-input-check
           check rtsp-input python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
           check http-input python3 tools/verify_network_input.py build/liveforge build/http-input-check --http --limit-retries
@@ -173,6 +174,9 @@ jobs:
             build/srt-video-check/*.log
             build/srt-video-check/*.out
             build/srt-video-check/report.json
+            build/srt-internal-check/*.log
+            build/srt-internal-check/*.out
+            build/srt-internal-check/report.json
             build/rtsp-input-check/program-*.mkv
             build/http-input-check/*.log
             build/http-input-check/*.timeline.json
@@ -416,6 +420,9 @@ jobs:
       - name: Verify selectable pictures and audio buses on SRT outputs
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_srt_routes.py build/liveforge.exe build/srt-video-check --video-sources
+      - name: Verify saved internal routes and two SRT publishers sharing one video feed
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_srt_routes.py build/liveforge.exe build/srt-internal-check --internal-routes
       - name: Verify HTTP input and reconnection while recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_network_input.py build/liveforge.exe build/http-input-check --http --limit-retries
@@ -565,6 +572,9 @@ jobs:
             build/srt-video-check/*.log
             build/srt-video-check/*.out
             build/srt-video-check/report.json
+            build/srt-internal-check/*.log
+            build/srt-internal-check/*.out
+            build/srt-internal-check/report.json
             build/scene-guides.png
             build/input-canvas/layer-finish-failure.png
             build/input-canvas/*studio-error.dot

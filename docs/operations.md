@@ -312,6 +312,12 @@ Program recordings also count raw video at the Program tap, pushes accepted by t
 
 ## Streaming
 
+### Internal routes
+
+Open **Stream → Internal routes…** and choose one of the four routes. Give it a name, choose a picture and a stereo bus, then click **Apply**. Save the project to keep the definitions. The picture can follow Program or Preview, use Multiview, or stay assigned to a loaded input or scene. To edit a route that is publishing, stop its publishers first.
+
+Choose the named route as the video source in **SRT outputs…**, or as the source in **NDI output…**. Both publishers use the picture and audio bus from the definition. Two SRT destinations using the same internal route share its H.264 encoder and keep separate connection states and metrics. On Linux, **Tools → Start virtual camera** publishes Program to apps through PipeWire.
+
 Development builds support four RTMP/RTMPS destination slots and four SRT output slots, with up to five RTMP and SRT outputs active together. RTMP carries Program video. Choose **Audio bus** for each destination before starting it. Program audio is the default. RTMP reconnects reuse the bus selected for that destination.
 
 Open **Stream → Streaming settings and status…** and choose **Destination**. Enter **Server URL** and **Stream key** separately, or enter a complete publish URL with an empty key field. Each draft stays in session memory. The reveal control lets the operator inspect the selected key.

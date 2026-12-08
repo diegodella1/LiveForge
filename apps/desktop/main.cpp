@@ -347,7 +347,8 @@ static bool waitFor(const auto &condition, int timeout)
     return condition();
 }
 
-bool verifyNdiOutput(Studio &studio, const QString &name, const QUrl &recording, const QUrl &auxiliary)
+bool verifyNdiOutput(Studio &studio, const QString &name, const QUrl &recording, const QUrl &auxiliary,
+                     bool internalRoute)
 {
     if (!studio.ndiOutputAvailable() || !recording.isLocalFile())
         return false;
@@ -366,11 +367,24 @@ bool verifyNdiOutput(Studio &studio, const QString &name, const QUrl &recording,
     studio.setTone(true);
     studio.select(0);
     studio.take(false);
+    const QTemporaryDir fixtures;
+    const int route = internalRoute ? 2 : -1;
+    if (internalRoute) {
+        QImage picture(640, 360, QImage::Format_RGB32);
+        picture.fill(Qt::green);
+        const auto file = fixtures.filePath("ndi-route.png");
+        const int input = fixtures.isValid() && picture.save(file) ? studio.addMediaInput(QUrl::fromLocalFile(file)) : -1;
+        if (input < 0 || !studio.configureInternalRoute(route, "Rehearsal NDI", studio.mediaInput(input)->id, bus))
+            return false;
+    }
     studio.recordTo(recording);
     if (!waitFor([&] { return studio.recordState() == "Recording"; }, 5000))
         return false;
-    studio.startNdiOutput(name, bus);
+    studio.startNdiOutput(name, internalRoute ? 0 : bus, route);
     if (!waitFor([&] { return studio.ndiOutput_ && !studio.ndiOpening_.isValid(); }, 6000))
+        return false;
+    if (internalRoute && (!studio.internalRouteInUse(route)
+        || studio.configureInternalRoute(route, "", QStringLiteral("program"), 0)))
         return false;
     waitFor([] { return false; }, 2200);
     if (!studio.ndiOutput_)
@@ -381,6 +395,9 @@ bool verifyNdiOutput(Studio &studio, const QString &name, const QUrl &recording,
     g_error_free(error);
     if (!waitFor([&] { return studio.ndiOutputState().isEmpty(); }, 2000)
         || !studio.notice().contains(QLatin1String("simulated NDI output fault")) || studio.recordState() != "Recording")
+        return false;
+    if (internalRoute && (studio.internalRouteInUse(route)
+        || !studio.configureInternalRoute(route, "", QStringLiteral("program"), 0)))
         return false;
     waitFor([] { return false; }, 1800);
     studio.stopRecording();
@@ -914,7 +931,7 @@ static bool verifyMultitrackRecording(Studio &studio, const QString &directory, 
 }
 
 bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &recording,
-                     const QStringList &tones, bool routedVideo)
+                     const QStringList &tones, bool routedVideo, bool internalRoutes)
 {
     const std::array<int, 4> buses{0, 1, 2, 7};
     if (!studio.srtAvailable() || recording.isEmpty() || ports.size() != int(buses.size()) || tones.size() != 3)
@@ -973,6 +990,27 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
         videoSources[3] = studio.scenes_[0].id;
         studio.select(cyan);
     }
+    if (internalRoutes) {
+        for (int index = 0; index < int(buses.size()); ++index) {
+            if (!studio.configureInternalRoute(index, QStringLiteral("Rehearsal %1").arg(index + 1),
+                                              videoSources[index], buses[index]))
+                return fail("configure the four internal routes");
+        }
+        const auto savedRoutes = studio.internalRoutes();
+        const auto project = QUrl::fromLocalFile(QFileInfo(recording).absoluteDir().filePath("internal-routes.lfproject"));
+        studio.saveProject(project);
+        if (!studio.configureInternalRoute(0, "Changed", QStringLiteral("preview"), 7))
+            return fail("change a route before the project is reopened");
+        studio.openProject(project);
+        if (!studio.hasProject() || studio.internalRoutes() != savedRoutes
+            || studio.configureInternalRoute(0, "", QStringLiteral("route:2"), 0)
+            || studio.configureInternalRoute(0, "", QStringLiteral("program"), 99))
+            return fail("restore route definitions and reject invalid settings");
+        studio.select(0);
+        studio.take(false);
+        studio.select(cyan);
+        studio.setTone(true);
+    }
     for (int index = 1; index < int(buses.size()); ++index) {
         const int slot = studio.addAudioInput(QUrl::fromLocalFile(tones[index - 1]));
         if (slot < 0)
@@ -985,12 +1023,15 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
             return fail("audio fixture never played");
     }
     studio.recordTo(QUrl::fromLocalFile(recording));
-    const auto start = [&](int index) {
+    const auto routeKey = [&](int index) {
+        return internalRoutes ? QStringLiteral("route:%1").arg(index + 1) : videoSources[index];
+    };
+    const auto start = [&](int index, int definition) {
         studio.startSrtDestination(index, endpoints[index] + QStringLiteral("?latency=120"),
-                                   QStringLiteral("listener"), buses[index], videoSources[index]);
+                                   QStringLiteral("listener"), internalRoutes ? 0 : buses[index], routeKey(definition));
     };
     for (int index = 0; index < int(buses.size()); ++index)
-        start(index);
+        start(index, index);
     if (!waitFor([&] {
             const auto routes = studio.srtDestinations();
             if (studio.recordState() != "Recording" || routes.size() != int(buses.size()))
@@ -998,13 +1039,15 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
             for (int index = 0; index < routes.size(); ++index) {
                 const auto item = routes[index].toMap();
                 if (item.value("state") != "Waiting" || item.value("audioBus") != buses[index]
-                    || item.value("videoSource") != videoSources[index]
-                    || item.value("sharedVideoEncoder").toBool() != (videoSources[index] == "program"))
+                    || item.value("videoSource") != routeKey(index)
+                    || item.value("sharedVideoEncoder").toBool() != (internalRoutes || videoSources[index] == "program"))
                     return false;
             }
             return true;
         }, 10000))
         return fail("four routes waiting");
+    if (internalRoutes && studio.configureInternalRoute(2, "", QStringLiteral("program"), 0))
+        return fail("protect a published internal route from changes");
     marker("SRT_ROUTES_READY");
     std::array<bool, 4> bitrateSeen{};
     if (!waitFor([&] {
@@ -1027,7 +1070,7 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
     if (!waitFor([&] { return status(1).value("state") == "Waiting"; }, 10000))
         return fail("receiver disconnected");
     auto &failedRoute = studio.srtDestinations_[1];
-    auto *pipeline = routedVideo ? failedRoute.videoTap : failedRoute.output.pipeline;
+    auto *pipeline = routedVideo ? studio.routedVideoTaps_[failedRoute.videoTap].bin : failedRoute.output.pipeline;
     auto *error = g_error_new_literal(GST_RESOURCE_ERROR, GST_RESOURCE_ERROR_WRITE, "simulated SRT output fault");
     gst_element_post_message(pipeline, gst_message_new_error(GST_OBJECT(pipeline), error, nullptr));
     g_error_free(error);
@@ -1044,9 +1087,11 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
         studio.select(green);
         studio.setMultiviewSources({videoSources[2], videoSources[3], {}, translucent});
         videoSources[1] = QStringLiteral("multiview");
+        if (internalRoutes && !studio.configureInternalRoute(1, "Rehearsal 2", videoSources[1], buses[1]))
+            return fail("edit the internal route after its previous publisher stops");
     }
-    start(1);
-    if (!waitFor([&] { return status(1).value("state") == "Waiting" && status(1).value("videoSource") == videoSources[1]; }, 10000))
+    start(1, 1);
+    if (!waitFor([&] { return status(1).value("state") == "Waiting" && status(1).value("videoSource") == routeKey(1); }, 10000))
         return fail("restart on the same address");
     marker("SRT_ROUTE_RESTARTED");
     if (!waitFor([&] { return status(1).value("state") == "Sending"; }, 9000))
@@ -1069,6 +1114,29 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
         }, 22000))
         return fail("receivers disconnected");
     marker("SRT_RECEIVERS_DISCONNECTED");
+    if (internalRoutes) {
+        for (int index : {0, 2, 3})
+            studio.stopSrtDestination(index);
+        if (!waitFor([&] { return status(0).value("state") == "Idle"; }, 5000))
+            return fail("stop the old receiver before sharing the internal route");
+        start(0, 1);
+        const int tap = studio.srtDestinations_[1].videoTap;
+        if (!waitFor([&] { return status(0).value("state") == "Waiting"; }, 6000)
+            || tap < 0 || studio.srtDestinations_[0].videoTap != tap || studio.routedVideoTaps_[tap].users != 2)
+            return fail("share one internal picture tap between two listeners");
+        marker("SRT_SHARED_ROUTES_READY");
+        if (!waitFor([&] { return status(0).value("state") == "Sending" && status(1).value("state") == "Sending"; }, 9500)
+            || !waitFor([&] { return status(1).value("state") == "Waiting"; }, 8000))
+            return fail("receive from both publishers of the internal route");
+        const auto before = status(0).value("bytes").toLongLong();
+        studio.stopSrtDestination(1);
+        if (studio.routedVideoTaps_[tap].users != 1
+            || !waitFor([&] { return status(0).value("bytes").toLongLong() > before; }, 2500)
+            || studio.recordState() != "Recording")
+            return fail("continue the remaining publisher after the other stops");
+        if (!waitFor([&] { return status(0).value("state") == "Waiting"; }, 9000))
+            return fail("remaining receiver disconnected");
+    }
     for (int index = 0; index < int(buses.size()); ++index)
         studio.stopSrtDestination(index);
     if (studio.multiviewOutput_)
@@ -2552,6 +2620,7 @@ int main(int argc, char **argv)
     const QCommandLineOption srtListenerTest("srt-listener-test", "Verify loopback listeners while Program records.", "port");
     const QCommandLineOption srtRoutesTest("srt-routes-test", "Verify four parallel loopback senders and isolate a sender failure.", "port");
     const QCommandLineOption srtVideoSourcesTest("srt-video-sources-test", "Choose distinct pictures in the parallel SRT test.");
+    const QCommandLineOption srtInternalRoutesTest("srt-internal-routes-test", "Publish the saved internal routes in the parallel SRT test.");
     const QCommandLineOption multitrackRecordTest("multitrack-record-test", "Verify bus and source track routing through recording rollover.", "directory");
     const QCommandLineOption clip("clip", "Optional local video for the smoke or input canvas test.", "path");
     const QCommandLineOption disconnect("expect-stream-loss", "Require loopback receiver failure during the smoke test.");
@@ -2608,6 +2677,7 @@ int main(int argc, char **argv)
     parser.addOption(titleDataFeedTest);
     const QCommandLineOption deckLinkTest("decklink-output-test", "Verify DeckLink output transport with software receivers.");
     const QCommandLineOption ndiOutputTest("ndi-output-test", "Exercise an NDI Program sender and simulate an output failure.", "sender name");
+    const QCommandLineOption ndiInternalRouteTest("ndi-internal-route-test", "Publish an internal route during the NDI sender test.");
     const QCommandLineOption virtualCameraProbe("virtual-camera-probe",
         "Expose Program color bars on the virtual camera for a software receiver.", "seconds");
     const QCommandLineOption virtualAudioProbe("virtual-audio-probe",
@@ -2615,7 +2685,7 @@ int main(int argc, char **argv)
     const QCommandLineOption videoDelayTest("video-delay-test", "Verify input video delay with a bank file and save its project.", "project");
     const QCommandLineOption pdfInputTest("pdf-input-test", "Verify native PDF page changes and project restoration.", "directory");
     parser.addOptions({inputCanvasTest, inputCameraTest, streamStatusTest, remoteControlTest, deckLinkTest, videoDelayTest, pdfInputTest});
-    parser.addOptions({virtualCameraProbe, virtualAudioProbe, ndiOutputTest});
+    parser.addOptions({virtualCameraProbe, virtualAudioProbe, ndiOutputTest, ndiInternalRouteTest});
     const QCommandLineOption inputTransportTest("input-transport-test", "Verify input transport, take restart and media lists.", "directory");
     parser.addOption(inputTransportTest);
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
@@ -2678,6 +2748,7 @@ int main(int argc, char **argv)
     parser.addOption(srtListenerTest);
     parser.addOption(srtRoutesTest);
     parser.addOption(srtVideoSourcesTest);
+    parser.addOption(srtInternalRoutesTest);
     parser.addOption(multitrackRecordTest);
     const QCommandLineOption productionAudioTest("production-audio-test", "Measure production audio DSP and record a processing sequence.", "directory");
     parser.addOption(productionAudioTest);
@@ -2775,7 +2846,8 @@ int main(int argc, char **argv)
         return started && verifyDeckLinkOutput(studio) ? 0 : 1;
     if (parser.isSet(ndiOutputTest))
         return started && verifyNdiOutput(studio, parser.value(ndiOutputTest), QUrl::fromLocalFile(parser.value(recording)),
-                                          parser.isSet(bankFile) ? QUrl::fromLocalFile(parser.value(bankFile)) : QUrl{}) ? 0 : 1;
+                                          parser.isSet(bankFile) ? QUrl::fromLocalFile(parser.value(bankFile)) : QUrl{},
+                                          parser.isSet(ndiInternalRouteTest)) ? 0 : 1;
     if (parser.isSet(virtualCameraProbe)) {
         bool valid = false;
         const auto seconds = parser.value(virtualCameraProbe).toInt(&valid);
@@ -2868,7 +2940,8 @@ int main(int argc, char **argv)
         return probeSrtListener(studio, parser.value(srtListenerTest).toInt(), parser.value(recording), parser.value(bankFile)) ? 0 : 11;
     if (parser.isSet(srtRoutesTest))
         return started && verifySrtRoutes(studio, parser.values(srtRoutesTest), parser.value(recording),
-            parser.values(bankFile), parser.isSet(srtVideoSourcesTest)) ? 0 : 11;
+            parser.values(bankFile), parser.isSet(srtVideoSourcesTest) || parser.isSet(srtInternalRoutesTest),
+            parser.isSet(srtInternalRoutesTest)) ? 0 : 11;
     if (parser.isSet(multitrackRecordTest))
         return started && verifyMultitrackRecording(studio, parser.value(multitrackRecordTest),
                                                      parser.value(clip), parser.values(bankFile)) ? 0 : 11;
@@ -4913,7 +4986,7 @@ int main(int argc, char **argv)
         }
         for (const auto &name : {"liveforgeMediaLibrary", "liveforgeAudioMixer", "liveforgeAudioBusManager", "liveforgeBusDeviceOutputs", "liveforgePlaylist", "liveforgeOverlayDesk",
                                  "liveforgeInputFraming", "liveforgeBrowserInteraction", "liveforgeInputList", "liveforgeInputCanvas",
-                                 "liveforgeStreamSettings", "liveforgeSrtOutputs", "liveforgeAudioProcessing"}) {
+                                 "liveforgeStreamSettings", "liveforgeInternalRoutes", "liveforgeSrtOutputs", "liveforgeAudioProcessing"}) {
             auto *panel = root->findChild<QQuickWindow *>(QString::fromLatin1(name));
             if (!panel || panel->modality() != Qt::NonModal || !QMetaObject::invokeMethod(panel, "open"))
                 return 28;

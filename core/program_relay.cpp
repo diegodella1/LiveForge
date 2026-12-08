@@ -66,10 +66,10 @@ void ProgramRelay::attach(GstElement *program)
 
 void ProgramRelay::attachVideoRoute(int slot, GstAppSink *sink)
 {
-    g_object_set_data(G_OBJECT(sink), "liveforge-srt-video-route", GINT_TO_POINTER(slot));
+    g_object_set_data(G_OBJECT(sink), "liveforge-video-route", GINT_TO_POINTER(slot));
     GstAppSinkCallbacks callbacks{};
     callbacks.new_sample = +[](GstAppSink *tap, gpointer data) {
-        const auto route = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(tap), "liveforge-srt-video-route"));
+        const auto route = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(tap), "liveforge-video-route"));
         return static_cast<ProgramRelay *>(data)->forward(tap, Track::RawVideo, route);
     };
     gst_app_sink_set_callbacks(sink, &callbacks, this, nullptr);
@@ -230,7 +230,7 @@ void ProgramRelay::stop(int slot, bool drain)
 }
 
 void ProgramRelay::startRaw(RawDestination destination, GstAppSrc *video, GstAppSrc *audio,
-                            GstClockTime origin, GstClockTime audioDelay, int audioBus)
+                            GstClockTime origin, GstClockTime audioDelay, int audioBus, int routedVideo)
 {
     stopRaw(destination);
     std::lock_guard lock(mutex_);
@@ -239,6 +239,7 @@ void ProgramRelay::startRaw(RawDestination destination, GstAppSrc *video, GstApp
     route.origin = origin;
     route.audioDelay = audioDelay;
     route.audioBus = audioBus;
+    route.rawPicture = routedVideo;
     if (audio) {
         route.audio = GST_APP_SRC(gst_object_ref(audio));
         route.audioQueueLimit = gst_app_src_get_max_buffers(audio);
@@ -470,20 +471,18 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int index)
         if (GST_CLOCK_TIME_IS_VALID(pts)) {
             std::lock_guard lock(mutex_);
             if (track == Track::RawVideo) {
-                if (index < 0) {
-                    for (auto &route : rawRoutes_) {
-                        if (!route.video || pts < route.origin)
-                            continue;
-                        const auto pushed = gst_app_src_push_buffer(route.video, withRunningTime(buffer, pts, dts, route.origin));
-                        if (route.audio && pushed == GST_FLOW_OK && !GST_CLOCK_TIME_IS_VALID(route.firstVideoPts)) {
-                            route.firstVideoPts = pts;
-                            flushPendingAudio(route, GST_CLOCK_TIME_NONE);
-                        }
+                for (auto &route : rawRoutes_) {
+                    if (!route.video || route.rawPicture != index || pts < route.origin)
+                        continue;
+                    const auto pushed = gst_app_src_push_buffer(route.video, withRunningTime(buffer, pts, dts, route.origin));
+                    if (route.audio && pushed == GST_FLOW_OK && !GST_CLOCK_TIME_IS_VALID(route.firstVideoPts)) {
+                        route.firstVideoPts = pts;
+                        flushPendingAudio(route, GST_CLOCK_TIME_NONE);
                     }
                 }
                 const int first = index < 0 ? 0 : programEncoderCount + index;
                 const int end = index < 0 ? programEncoderCount : first + 1;
-                std::array<bool, programEncoderCount + LiveForgeMedia::srtDestinationCount> accepted{};
+                std::array<bool, programEncoderCount + LiveForgeMedia::routedPictureCount> accepted{};
                 for (int encoderIndex = first; encoderIndex < end; ++encoderIndex) {
                     const auto &encoder = encoders_[encoderIndex];
                     if (!encoder.input || !GST_CLOCK_TIME_IS_VALID(encoder.startPts) || pts < encoder.startPts)

@@ -7,6 +7,8 @@ namespace LiveForgeMedia {
 inline constexpr int auxiliaryBusCount = 7;
 inline constexpr int rtmpDestinationCount = 4;
 inline constexpr int srtDestinationCount = 4;
+inline constexpr int internalRouteCount = 4;
+inline constexpr int routedPictureCount = srtDestinationCount + internalRouteCount;
 inline constexpr int networkDestinationLimit = 5;
 inline constexpr int isolatedRecorderCount = 4;
 inline constexpr int recordingDestinationCount = 2 + isolatedRecorderCount;

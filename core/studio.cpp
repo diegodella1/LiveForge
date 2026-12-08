@@ -251,6 +251,7 @@ constexpr int videoFallbackProjectVersion = 21;
 constexpr int channelRecoveryProjectVersion = 22;
 constexpr int rundownCueProjectVersion = 23;
 constexpr int despillProjectVersion = 24;
+constexpr int internalRoutesProjectVersion = 25;
 constexpr auto clipPictureTimeKey = "liveforge-clip-picture-time";
 constexpr auto playlistPictureTimeout = 7 * GST_SECOND;
 constexpr int lumaKeyMode = 3;
@@ -695,6 +696,8 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
     for (const auto changed : {&Studio::multiviewSourcesChanged, &Studio::sceneCatalogChanged, &Studio::mediaInputsChanged}) {
         connect(this, changed, this, [this] { multiviewOutputDirty_ = multiviewOutput_ != nullptr; });
     }
+    for (const auto changed : {&Studio::builtInInputNamesChanged, &Studio::sceneCatalogChanged, &Studio::mediaInputsChanged})
+        connect(this, changed, this, &Studio::internalRoutesChanged);
     transportTimer_.setInterval(250);
     connect(&transportTimer_, &QTimer::timeout, this, &Studio::transportChanged);
     transportTimer_.start();
@@ -1772,8 +1775,8 @@ void Studio::removeScene(int slot)
     const int index = sceneIndex(slot);
     if (index < 0 || scenes_[index].id.isEmpty() || sceneOrder_.size() == 1 || !pipeline_)
         return;
-    if (routedSrtUses(slot)) {
-        report(tr("Stop the SRT route using this scene before removing it."));
+    if (routedVideoUses(slot)) {
+        report(tr("Stop the output using this scene before removing it."));
         return;
     }
     if (sourceOnAir(slot) || transitioning()) {
@@ -2443,7 +2446,7 @@ void Studio::updateSceneActivity(bool refresh)
         const auto slot = sceneSlots[index];
         const bool active = !entry.id.isEmpty()
             && (usesSource(preview_, slot) || sourceOnAir(slot) || usesSource(inputViewerSlot_, slot)
-                || routedSrtUses(slot) || multiviewUses(slot));
+                || routedVideoUses(slot) || multiviewUses(slot));
         if (!refresh && active == entry.active)
             continue;
         entry.active = active;
@@ -5639,6 +5642,11 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
             [](const auto &key) { return key.despill != 0; });
     }))
         projectVersion = despillProjectVersion;
+    const bool customInternalRoutes = std::any_of(internalRoutes_.cbegin(), internalRoutes_.cend(), [](const auto &route) {
+        return route != InternalRoute{};
+    });
+    if (customInternalRoutes)
+        projectVersion = internalRoutesProjectVersion;
     const bool storesRundown = projectVersion >= rundownProjectVersion;
     for (const auto &entry : playlist_) {
         if (entry.cue) {
@@ -5719,6 +5727,12 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         project.insert("overlayData", overlayData);
     if (!multiviewSources_.isEmpty())
         project.insert("multiviewSources", QJsonArray::fromStringList(multiviewSources_));
+    if (customInternalRoutes) {
+        QJsonArray routes;
+        for (const auto &route : internalRoutes_)
+            routes.append(QJsonObject{{"name", route.name}, {"source", route.source}, {"audioBus", route.audioBus}});
+        project.insert("internalRoutes", routes);
+    }
     if (playlistRestoreProgram_)
         project.insert("playlistRestoreProgram", true);
     if (hasFallback)
@@ -5881,7 +5895,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= despillProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= internalRoutesProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -5946,10 +5960,31 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > despillProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > internalRoutesProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
+    }
+    decltype(internalRoutes_) restoredInternalRoutes{};
+    const auto internalRoutes = project.value("internalRoutes");
+    if (projectVersion == internalRoutesProjectVersion || !internalRoutes.isUndefined()) {
+        const auto routes = internalRoutes.toArray();
+        if (projectVersion < internalRoutesProjectVersion || !internalRoutes.isArray()
+            || routes.size() != qsizetype(restoredInternalRoutes.size())) {
+            report(tr("Invalid internal routes."));
+            return false;
+        }
+        for (int index = 0; index < routes.size(); ++index) {
+            const auto definition = routes[index].toObject();
+            const auto name = definition.value("name");
+            const auto source = definition.value("source");
+            const InternalRoute route{name.toString(), source.toString(), definition.value("audioBus").toInt(-1)};
+            if (!name.isString() || !source.isString() || !validInternalRoute(route)) {
+                report(tr("Invalid internal route %1.").arg(index + 1));
+                return false;
+            }
+            restoredInternalRoutes[index] = route;
+        }
     }
     const auto assignmentsField = project.value("cameraAssignments");
     decltype(builtInInputNames_) restoredSourceNames;
@@ -6586,6 +6621,8 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         restoredMultiview.append(source.toString());
     setMultiviewSources({});
     setMultiviewSources(restoredMultiview);
+    internalRoutes_ = std::move(restoredInternalRoutes);
+    emit internalRoutesChanged();
     setMicrophone(false);
     auxiliaryExcludedSource_ = restoredExclusion;
     auxiliaryBusNames_ = restoredBusNames;
@@ -7290,6 +7327,81 @@ bool Studio::srtAvailable() const
     return true;
 }
 
+int Studio::internalRouteIndex(const QString &key)
+{
+    for (int index = 0; index < LiveForgeMedia::internalRouteCount; ++index) {
+        if (key == QStringLiteral("route:%1").arg(index + 1))
+            return index;
+    }
+    return -1;
+}
+
+bool Studio::validInternalRoute(const InternalRoute &route)
+{
+    const auto &source = route.source;
+    const bool builtin = source.size() == 9 && source.startsWith("builtin:")
+        && source.back().unicode() >= u'0' && source.back().unicode() < u'0' + sceneSource;
+    return route.name.size() <= 80 && !route.name.contains(QChar::Null) && !route.name.contains(u'\n')
+        && !route.name.contains(u'\r') && route.audioBus >= 0 && route.audioBus <= LiveForgeMedia::auxiliaryBusCount
+        && (source == "program" || source == "preview" || source == "multiview" || builtin || !QUuid(source).isNull());
+}
+
+QString Studio::internalRouteName(int index) const
+{
+    const auto &name = internalRoutes_[index].name;
+    return name.isEmpty() ? tr("Route %1").arg(index + 1) : name;
+}
+
+bool Studio::internalRouteInUse(int index) const
+{
+    return (ndiOutput_ && ndiInternalRoute_ == index)
+        || std::any_of(srtDestinations_.cbegin(), srtDestinations_.cend(), [index](const auto &destination) {
+            return destination.output.pipeline && internalRouteIndex(destination.videoSource) == index;
+        });
+}
+
+QString Studio::routedVideoName(const QString &source) const
+{
+    if (source == "program")
+        return tr("Program");
+    if (source == "preview")
+        return tr("Preview");
+    if (source == "multiview")
+        return tr("Multiview");
+    const int slot = routedVideoSlot(source);
+    return slot >= 0 ? inputName(slot) : QString{};
+}
+
+QVariantList Studio::internalRoutes() const
+{
+    QVariantList routes;
+    for (int index = 0; index < int(internalRoutes_.size()); ++index) {
+        const auto &route = internalRoutes_[index];
+        const auto picture = routedVideoName(route.source);
+        routes.append(QVariantMap{{"key", QStringLiteral("route:%1").arg(index + 1)}, {"name", internalRouteName(index)},
+                                  {"customName", route.name}, {"source", route.source}, {"picture", picture},
+                                  {"audioBus", route.audioBus}, {"available", !picture.isEmpty()},
+                                  {"publishing", internalRouteInUse(index)}});
+    }
+    return routes;
+}
+
+bool Studio::configureInternalRoute(int index, const QString &name, const QString &source, int audioBus)
+{
+    const InternalRoute route{name.trimmed(), source, audioBus};
+    if (index < 0 || index >= int(internalRoutes_.size()) || !validInternalRoute(route))
+        return false;
+    if (internalRoutes_[index] == route)
+        return true;
+    if (internalRouteInUse(index)) {
+        report(tr("Stop publishing this internal route before changing it."));
+        return false;
+    }
+    internalRoutes_[index] = route;
+    emit internalRoutesChanged();
+    return true;
+}
+
 void Studio::sendSrt(const QString &url, bool listen)
 {
     sendSrtMode(url, listen ? QStringLiteral("listener") : QString{});
@@ -7305,8 +7417,8 @@ QVariantList Studio::srtDestinations() const
     QVariantList result;
     for (const auto &destination : srtDestinations_) {
         const auto &output = destination.output;
-        const auto pictureName = destination.videoSource == "multiview" ? tr("Multiview")
-            : destination.videoSource == "preview" ? tr("Preview") : tr("Program");
+        const int route = internalRouteIndex(destination.videoSource);
+        const auto pictureName = route >= 0 ? internalRouteName(route) : routedVideoName(destination.videoSource);
         const auto frames = output.programVideoCounts
             ? output.programVideoCounts->acceptedByOutputInput.load(std::memory_order_relaxed) : 0;
         result.append(QVariantMap{{"state", output.state}, {"active", output.pipeline != nullptr},
@@ -7315,8 +7427,8 @@ QVariantList Studio::srtDestinations() const
                                   {"error", destination.error}, {"kbps", destination.kbps},
                                   {"bytes", qint64(destination.bytes)}, {"videoFrames", qint64(frames)},
                                   {"videoSource", destination.videoSource},
-                                  {"videoName", destination.videoSlot >= 0 ? inputName(destination.videoSlot) : pictureName},
-                                  {"sharedVideoEncoder", destination.videoSource == "program"},
+                                  {"videoName", pictureName},
+                                  {"sharedVideoEncoder", destination.videoSource == "program" || route >= 0},
                                   {"audioBus", output.audioBus}, {"callers", destination.callers}});
     }
     return result;
@@ -7329,7 +7441,7 @@ int Studio::activeSrtDestinations() const
     }));
 }
 
-int Studio::srtVideoSlot(const QString &source) const
+int Studio::routedVideoSlot(const QString &source) const
 {
     for (int slot = 0; slot < sceneSource; ++slot) {
         if (source == QStringLiteral("builtin:%1").arg(slot))
@@ -7346,18 +7458,18 @@ int Studio::srtVideoSlot(const QString &source) const
     return -1;
 }
 
-bool Studio::routedSrtUses(int source) const
+bool Studio::routedVideoUses(int source) const
 {
-    return std::any_of(srtDestinations_.cbegin(), srtDestinations_.cend(), [this, source](const auto &destination) {
-        return destination.videoTap && destination.videoSlot >= 0 && usesSource(destination.videoSlot, source);
+    return std::any_of(routedVideoTaps_.cbegin(), routedVideoTaps_.cend(), [this, source](const auto &tap) {
+        return tap.bin && tap.sourceSlot >= 0 && usesSource(tap.sourceSlot, source);
     });
 }
 
-void Studio::updateSrtVideoTaps()
+void Studio::updateRoutedVideoTaps()
 {
     const auto routed = [this](const QString &source) {
-        return std::any_of(srtDestinations_.cbegin(), srtDestinations_.cend(), [&](const auto &destination) {
-            return destination.videoTap && destination.videoSource == source;
+        return std::any_of(routedVideoTaps_.cbegin(), routedVideoTaps_.cend(), [&](const auto &tap) {
+            return tap.bin && tap.source == source;
         });
     };
     if (multiviewOutput_ && !routed(QStringLiteral("multiview"))) {
@@ -7395,7 +7507,7 @@ bool Studio::refreshMultiviewOutput()
         }
     } else {
         for (const auto &key : multiviewSources_)
-            cells.append(MultiviewOutputCell{srtVideoSlot(key)});
+            cells.append(MultiviewOutputCell{routedVideoSlot(key)});
     }
     for (auto &cell : cells) {
         if (cell.slot >= 0 && !ensureInputTap(cell.slot))
@@ -7516,20 +7628,27 @@ void Studio::pollMultiviewOutput()
     }
     if (!failed)
         return;
-    for (auto &destination : srtDestinations_) {
-        if (destination.videoTap && destination.videoSource == "multiview")
-            srtFailed(destination, tr("Could not render Multiview for this SRT output."));
+    for (int index = 0; index < int(routedVideoTaps_.size()); ++index) {
+        if (routedVideoTaps_[index].source == "multiview")
+            failRoutedVideoTap(index, tr("Could not render the Multiview output picture."));
     }
 }
 
-bool Studio::startSrtVideoTap(SrtDestination &destination, int index)
+bool Studio::acquireRoutedVideoTap(int index, const QString &sourceKey, int sourceSlot)
 {
-    if (destination.videoSlot >= 0 && !ensureInputTap(destination.videoSlot))
+    auto &route = routedVideoTaps_[index];
+    if (route.bin) {
+        if (route.source != sourceKey || route.sourceSlot != sourceSlot)
+            return false;
+        ++route.users;
+        return true;
+    }
+    if (sourceSlot >= 0 && !ensureInputTap(sourceSlot))
         return false;
-    const bool multiview = destination.videoSource == "multiview";
+    const bool multiview = sourceKey == "multiview";
     if (multiview && !multiviewOutput_ && !refreshMultiviewOutput())
         return false;
-    const auto channel = destination.videoSlot >= 0 ? QStringLiteral("lf-canvas-%1").arg(destination.videoSlot)
+    const auto channel = sourceSlot >= 0 ? QStringLiteral("lf-canvas-%1").arg(sourceSlot)
         : multiview ? QStringLiteral("lf-srt-multiview") : QStringLiteral("lf-srt-preview");
     // The taps mirror the live switcher, including its fallback pictures.
     // A delayed render should retain the last picture on the route.
@@ -7543,7 +7662,7 @@ bool Studio::startSrtVideoTap(SrtDestination &destination, int index)
         g_clear_error(&error);
         if (tap)
             gst_object_unref(tap);
-        updateSrtVideoTaps();
+        updateRoutedVideoTaps();
         return false;
     }
     auto *sink = GST_APP_SINK(element(tap, "srt_route_video"));
@@ -7556,22 +7675,36 @@ bool Studio::startSrtVideoTap(SrtDestination &destination, int index)
                       [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
     gst_object_unref(pad);
     gst_object_unref(source);
-    destination.videoTap = tap;
-    updateSrtVideoTaps();
+    route = {tap, sourceKey, sourceSlot, 1};
+    updateRoutedVideoTaps();
     if (gst_element_sync_state_with_parent(tap))
         return true;
-    stopSrtVideoTap(destination);
+    releaseRoutedVideoTap(index);
     return false;
 }
 
-void Studio::stopSrtVideoTap(SrtDestination &destination)
+void Studio::releaseRoutedVideoTap(int index)
 {
-    auto *tap = std::exchange(destination.videoTap, nullptr);
-    if (!tap)
+    auto &route = routedVideoTaps_[index];
+    if (--route.users > 0)
         return;
+    auto *tap = std::exchange(route, {}).bin;
     gst_element_set_state(tap, GST_STATE_NULL);
     gst_bin_remove(GST_BIN(pipeline_), tap);
-    updateSrtVideoTaps();
+    updateRoutedVideoTaps();
+}
+
+void Studio::failRoutedVideoTap(int index, const QString &reason)
+{
+    for (auto &destination : srtDestinations_) {
+        if (destination.videoTap == index)
+            srtFailed(destination, reason);
+    }
+    if (ndiVideoTap_ == index) {
+        closeNdiOutput();
+        report(reason);
+        emit outputError();
+    }
 }
 
 void Studio::startSrtDestination(int index, const QString &url, const QString &requestedMode, int audioBus,
@@ -7626,15 +7759,19 @@ void Studio::startSrtDestination(int index, const QString &url, const QString &r
             return;
         }
     }
+    const int internalRoute = internalRouteIndex(videoSource);
+    const auto picture = internalRoute >= 0 ? internalRoutes_[internalRoute].source : videoSource;
+    if (internalRoute >= 0)
+        audioBus = internalRoutes_[internalRoute].audioBus;
     if (audioBus < 0 || audioBus > LiveForgeMedia::auxiliaryBusCount) {
         reject(tr("Choose an available audio bus."));
         return;
     }
     int videoSlot = -1;
-    if (videoSource != "program" && videoSource != "preview" && videoSource != "multiview") {
-        videoSlot = srtVideoSlot(videoSource);
+    if (picture != "program" && picture != "preview" && picture != "multiview") {
+        videoSlot = routedVideoSlot(picture);
         if (videoSlot < 0) {
-            reject(tr("Choose Program, Preview, Multiview or a loaded visual source."));
+            reject(tr("Choose a route with an available video source."));
             return;
         }
     }
@@ -7648,6 +7785,8 @@ void Studio::startSrtDestination(int index, const QString &url, const QString &r
     options.addQueryItem(QStringLiteral("mode"), mode);
     target.setQuery(options);
     startOutput(destination.output, false, QString::fromUtf8(target.toEncoded()));
+    if (internalRoute >= 0)
+        emit internalRoutesChanged();
 }
 
 void Studio::startOutput(Output &output, bool recording, const QString &destination,
@@ -7967,7 +8106,11 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         if (recording || stream || srt)
             output.programVideoCounts = std::make_shared<ProgramRelay::VideoCounts>();
         const auto audioDelay = GstClockTime(programAudioDelayMs_) * GST_MSECOND;
-        const int routedVideo = srt && srt->videoSource != "program" ? srtSlot : -1;
+        const int internalRoute = srt ? internalRouteIndex(srt->videoSource) : -1;
+        const auto picture = internalRoute >= 0 ? internalRoutes_[internalRoute].source
+            : srt ? srt->videoSource : QStringLiteral("program");
+        const int routedVideo = picture == "program" ? -1
+            : internalRoute >= 0 ? LiveForgeMedia::srtDestinationCount + internalRoute : srtSlot;
         if (!relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
                           output.audioBus, output.recordingProfile, !srtListener, audioDelay, sharedAac,
                           paceRtmpAudio, output.programVideoCounts, routedVideo)) {
@@ -7984,11 +8127,12 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             emit outputError();
             return;
         }
-        if (routedVideo >= 0 && !startSrtVideoTap(*srt, routedVideo)) {
-            srtFailed(*srt);
-            srt->error = tr("The selected SRT video source could not start.");
-            report(srt->error);
-            return;
+        if (routedVideo >= 0) {
+            if (!acquireRoutedVideoTap(routedVideo, picture, srt->videoSlot)) {
+                srtFailed(*srt, tr("The selected SRT video source could not start."));
+                return;
+            }
+            srt->videoTap = routedVideo;
         }
     }
     if (stream) {
@@ -8055,8 +8199,9 @@ void Studio::releaseOutput(Output &output)
     output.isoSourceTracks = {};
     const int srtSlot = srtIndex(output);
     auto *srt = srtSlot >= 0 ? &srtDestinations_[srtSlot] : nullptr;
-    if (srt)
-        stopSrtVideoTap(*srt);
+    const bool publishedRoute = srt && output.pipeline && internalRouteIndex(srt->videoSource) >= 0;
+    if (srt && srt->videoTap >= 0)
+        releaseRoutedVideoTap(std::exchange(srt->videoTap, -1));
     const auto route = programRoute(output);
     if (route >= 0)
         relay_.stop(route, false);
@@ -8083,6 +8228,8 @@ void Studio::releaseOutput(Output &output)
     } else {
         release(output.pipeline);
     }
+    if (publishedRoute)
+        emit internalRoutesChanged();
 }
 
 void Studio::stopOutput(Output &output)
@@ -8977,15 +9124,14 @@ void Studio::tick()
         auto *item = message(pipeline_);
         if (!item) break;
         if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_ERROR) {
-            const auto routed = std::find_if(srtDestinations_.begin(), srtDestinations_.end(), [item](const auto &destination) {
+            const auto routed = std::find_if(routedVideoTaps_.cbegin(), routedVideoTaps_.cend(), [item](const auto &tap) {
                 auto *source = GST_MESSAGE_SRC(item);
-                return destination.videoTap && source
-                    && (source == GST_OBJECT(destination.videoTap)
-                        || gst_object_has_as_ancestor(source, GST_OBJECT(destination.videoTap)));
+                return tap.bin && source && (source == GST_OBJECT(tap.bin) || gst_object_has_as_ancestor(source, GST_OBJECT(tap.bin)));
             });
-            if (routed != srtDestinations_.end()) {
+            if (routed != routedVideoTaps_.cend()) {
+                const auto reason = diagnostic(item);
                 gst_message_unref(item);
-                srtFailed(*routed);
+                failRoutedVideoTap(int(routed - routedVideoTaps_.cbegin()), reason);
                 continue;
             }
             if (handleOverlayError(item)) {

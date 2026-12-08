@@ -4,6 +4,7 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 
 ## Unreleased
 
+- Four project-saved internal routes bind a picture to a stereo audio bus and can be published through SRT or NDI. SRT destinations using the same internal route share its encoder.
 - SRT can send a Multiview picture with live Preview and Program and the project's assigned input cells.
 - Rundowns can combine clips, supported transitions, overlay takes and hides, source and master audio changes, and waits. Inspect a dry run, edit future cues during playback and resume a saved cursor after restart.
 - ONVIF camera controls accept HTTP Digest challenges with SHA-256 or legacy MD5.

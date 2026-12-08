@@ -1,6 +1,8 @@
 #include "studio.h"
 
-void Studio::startNdiOutput(const QString &name, int audioBus)
+#include <utility>
+
+void Studio::startNdiOutput(const QString &name, int audioBus, int internalRoute)
 {
     if (!pipeline_ || ndiOutput_)
         return;
@@ -8,6 +10,18 @@ void Studio::startNdiOutput(const QString &name, int audioBus)
     if (senderName.isEmpty() || senderName.size() > 80 || senderName.contains(QChar::Null)
         || senderName.contains(u'\r') || senderName.contains(u'\n')) {
         report(tr("Enter a single-line NDI sender name of up to 80 characters."));
+        return;
+    }
+    if (internalRoute < -1 || internalRoute >= int(internalRoutes_.size())) {
+        report(tr("Choose an available internal route."));
+        return;
+    }
+    const auto picture = internalRoute >= 0 ? internalRoutes_[internalRoute].source : QStringLiteral("program");
+    if (internalRoute >= 0)
+        audioBus = internalRoutes_[internalRoute].audioBus;
+    const int videoSlot = routedVideoSlot(picture);
+    if (picture != "program" && picture != "preview" && picture != "multiview" && videoSlot < 0) {
+        report(tr("Choose an internal route with an available video source."));
         return;
     }
     if (audioBus < 0 || audioBus > LiveForgeMedia::auxiliaryBusCount) {
@@ -37,6 +51,14 @@ void Studio::startNdiOutput(const QString &name, int audioBus)
     auto *sender = gst_bin_get_by_name(GST_BIN(ndiOutput_), "sender");
     g_object_set(sender, "ndi-name", senderName.toUtf8().constData(), nullptr);
     gst_object_unref(sender);
+    const int tap = picture == "program" ? -1 : LiveForgeMedia::srtDestinationCount + internalRoute;
+    if (tap >= 0 && !acquireRoutedVideoTap(tap, picture, videoSlot)) {
+        closeNdiOutput();
+        report(tr("The selected NDI video source could not start."));
+        return;
+    }
+    ndiInternalRoute_ = internalRoute;
+    ndiVideoTap_ = tap;
     ndiOutputName_ = senderName;
     ndiOutputState_ = tr("Starting");
     ndiOpening_.start();
@@ -54,10 +76,12 @@ void Studio::startNdiOutput(const QString &name, int audioBus)
     const auto now = gst_element_get_current_running_time(pipeline_);
     const auto audioDelay = audioBus == 0 ? GstClockTime(programAudioDelayMs_) * GST_MSECOND : 0;
     relay_.startRaw(ProgramRelay::RawDestination::Ndi, video, audio, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
-                    audioDelay, audioBus);
+                    audioDelay, audioBus, ndiVideoTap_);
     gst_object_unref(video);
     gst_object_unref(audio);
     report(tr("Starting NDI output %1.").arg(senderName));
+    if (ndiInternalRoute_ >= 0)
+        emit internalRoutesChanged();
 }
 
 void Studio::stopNdiOutput()
@@ -73,12 +97,16 @@ void Studio::closeNdiOutput()
     if (!ndiOutput_)
         return;
     relay_.stopRaw(ProgramRelay::RawDestination::Ndi);
+    if (ndiVideoTap_ >= 0)
+        releaseRoutedVideoTap(std::exchange(ndiVideoTap_, -1));
     gst_element_set_state(ndiOutput_, GST_STATE_NULL);
     gst_object_unref(ndiOutput_);
     ndiOutput_ = nullptr;
     ndiOpening_.invalidate();
     ndiOutputName_.clear();
     ndiOutputState_.clear();
+    if (std::exchange(ndiInternalRoute_, -1) >= 0)
+        emit internalRoutesChanged();
     emit statusChanged();
 }
 

@@ -36,7 +36,7 @@ public:
     void stop(int slot, bool drain);
     enum class RawDestination { DeckLink, VirtualCamera, Ndi, Count };
     void startRaw(RawDestination destination, GstAppSrc *video, GstAppSrc *audio,
-                  GstClockTime origin, GstClockTime audioDelay, int audioBus = 0);
+                  GstClockTime origin, GstClockTime audioDelay, int audioBus = 0, int routedVideo = -1);
     void stopRaw(RawDestination destination);
     void startRecordingAudio(int slot, GstElement *destination, GstClockTime origin, int videoRoute,
                              int audioBuses, GstClockTime programDelay);
@@ -65,6 +65,7 @@ private:
         bool paceAudioWithVideo = false;
         GstClockTime lastVideoPts = GST_CLOCK_TIME_NONE;
         bool droppedPendingAudio = false;
+        int rawPicture = -1;
     };
 
     enum class Track { RawVideo, EncodedVideo, Audio, EncodedAudio };
@@ -100,6 +101,6 @@ private:
     std::array<Route, 2 + LiveForgeMedia::srtDestinationCount + LiveForgeMedia::rtmpDestinationCount> routes_{};
     std::array<RecordingAudio, LiveForgeMedia::recordingDestinationCount> recordingAudio_{};
     static constexpr int programEncoderCount = int(LiveForgeMedia::recordingProfiles.size());
-    std::array<Encoder, programEncoderCount + LiveForgeMedia::srtDestinationCount> encoders_{};
+    std::array<Encoder, programEncoderCount + LiveForgeMedia::routedPictureCount> encoders_{};
     std::array<Encoder, 1 + LiveForgeMedia::auxiliaryBusCount> audioEncoders_{};
 };

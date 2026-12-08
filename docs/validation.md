@@ -172,6 +172,12 @@ Ubuntu passed the complete SRT regression at `ceabcd0`. The Windows recordings p
 
 At `26aaa56`, both platforms passed the complete SRT and multitrack regression. On Windows the trace reached Studio, GStreamer and Qt shutdown in order, and the process exited normally. LiveForge now drains GStreamer before Windows DLL teardown. [Passing retest](https://github.com/diegodella1/LiveForge/actions/runs/48021317048)
 
+### Saved internal routes
+
+On Omarchy, `tools/verify_srt_routes.py --internal-routes` restored four named routes from a project and decoded each route's picture and saved Program, Aux 1, Aux 2 or Aux 7 audio in an independent SRT receiver. It restarted the faulted Preview publisher as Multiview, then connected two SRT destinations to the same saved Multiview route and kept receiving it after stopping one publisher. Direct picture selection and the Program-only check also passed. The concurrent portion measured 19.43 fps for the restarted Multiview route and 4.40 fps for Program on the two-core i7-5500U workstation. Both fell below the 30 fps target.
+
+A synthetic GStreamer NDI sink captured the route's green picture and 1,250 Hz Aux 7 tone without the 440 Hz Program tone. The Program recording still contained its own tone after the test injected a sender failure. Native NDI transport and throughput on reference machines remain open. The local recordings and report are in `build/local/m3-internal-publishers.KiBTAC/`. [Operator controls](operations.md#streaming)
+
 ## Streaming audio selection
 
 The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. The RTMP sender also delivered Aux 7 before and after a local receiver restart. The decoded network captures isolated the Aux 7 tone from the 440 Hz Program pilot. Recorder A isolated the Program pilot and finalized an 11.38-second recording during the RTMP reconnect test. Both RTMP captures and the local recording decoded successfully with increasing audio and video packet timestamps. Cancelling the RTMP retry prevented a second connection and finalized an 11.48-second Program recording.

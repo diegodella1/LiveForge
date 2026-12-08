@@ -100,6 +100,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList sceneCatalog READ sceneCatalog NOTIFY sceneCatalogChanged)
     Q_PROPERTY(QStringList builtInInputNames READ builtInInputNames NOTIFY builtInInputNamesChanged)
     Q_PROPERTY(QStringList multiviewSources READ multiviewSources WRITE setMultiviewSources NOTIFY multiviewSourcesChanged)
+    Q_PROPERTY(QVariantList internalRoutes READ internalRoutes NOTIFY internalRoutesChanged)
     Q_PROPERTY(QVariantList savedSceneLayouts READ savedSceneLayouts NOTIFY savedSceneLayoutsChanged)
     Q_PROPERTY(QVariantList nestedSceneSources READ nestedSceneSources NOTIFY sceneChanged)
     Q_PROPERTY(int sceneLimit READ sceneLimit CONSTANT)
@@ -490,7 +491,7 @@ public:
     Q_INVOKABLE void stopDeckLinkOutput();
     bool ndiOutputAvailable() const;
     QString ndiOutputState() const { return ndiOutputState_; }
-    Q_INVOKABLE void startNdiOutput(const QString &name, int audioBus);
+    Q_INVOKABLE void startNdiOutput(const QString &name, int audioBus, int internalRoute = -1);
     Q_INVOKABLE void stopNdiOutput();
     bool virtualCameraAvailable() const;
     bool virtualCameraActive() const { return virtualCamera_ != nullptr; }
@@ -546,6 +547,8 @@ public:
     QStringList builtInInputNames() const;
     QStringList multiviewSources() const { return multiviewSources_; }
     void setMultiviewSources(const QStringList &sources);
+    QVariantList internalRoutes() const;
+    Q_INVOKABLE bool configureInternalRoute(int index, const QString &name, const QString &source, int audioBus);
     QVariantList savedSceneLayouts() const { return savedSceneLayouts_; }
     QImage inputThumbnail(int slot);
     bool thumbnailRunning(int slot) const;
@@ -564,6 +567,7 @@ signals:
     void sceneCatalogChanged();
     void builtInInputNamesChanged();
     void multiviewSourcesChanged();
+    void internalRoutesChanged();
     void savedSceneLayoutsChanged();
     void mediaInputsChanged();
     void desktopTargetRequested(const QString &inputId, const QVariantList &targets);
@@ -1106,7 +1110,7 @@ private:
 
     struct SrtDestination {
         Output output;
-        GstElement *videoTap = nullptr;
+        int videoTap = -1;
         QString videoSource = QStringLiteral("program");
         int videoSlot = -1;
         SrtTransitionRef transition;
@@ -1121,6 +1125,19 @@ private:
         quint64 bytes = 0;
         double kbps = 0;
         int callers = 0;
+    };
+
+    struct InternalRoute {
+        QString name;
+        QString source = QStringLiteral("program");
+        int audioBus = 0;
+        bool operator==(const InternalRoute &) const = default;
+    };
+    struct RoutedVideoTap {
+        GstElement *bin = nullptr;
+        QString source;
+        int sourceSlot = -1;
+        int users = 0;
     };
 
     void tick();
@@ -1148,11 +1165,17 @@ private:
     void pollStream(RtmpDestination &stream);
     void pollSrt(SrtDestination &destination);
     void srtFailed(SrtDestination &destination, const QString &reason = {});
-    int srtVideoSlot(const QString &source) const;
-    bool startSrtVideoTap(SrtDestination &destination, int index);
-    void stopSrtVideoTap(SrtDestination &destination);
-    void updateSrtVideoTaps();
-    bool routedSrtUses(int source) const;
+    int routedVideoSlot(const QString &source) const;
+    static int internalRouteIndex(const QString &key);
+    static bool validInternalRoute(const InternalRoute &route);
+    QString internalRouteName(int index) const;
+    bool internalRouteInUse(int index) const;
+    QString routedVideoName(const QString &source) const;
+    bool acquireRoutedVideoTap(int index, const QString &source, int sourceSlot);
+    void releaseRoutedVideoTap(int index);
+    void failRoutedVideoTap(int index, const QString &reason);
+    void updateRoutedVideoTaps();
+    bool routedVideoUses(int source) const;
     bool refreshMultiviewOutput();
     void pollMultiviewOutput();
     bool multiviewUses(int source) const;
@@ -1172,9 +1195,10 @@ private:
     void pollDeckLinkOutput();
     void closeNdiOutput();
     void pollNdiOutput();
-    friend bool verifyNdiOutput(Studio &studio, const QString &name, const QUrl &recording, const QUrl &auxiliary);
+    friend bool verifyNdiOutput(Studio &studio, const QString &name, const QUrl &recording, const QUrl &auxiliary,
+                               bool internalRoute);
     friend bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &recording,
-                               const QStringList &tones, bool routedVideo);
+                               const QStringList &tones, bool routedVideo, bool internalRoutes);
     void closeVirtualCamera();
     void pollVirtualCamera();
     friend bool verifyDeckLinkOutput(Studio &studio);
@@ -1280,6 +1304,8 @@ private:
     QString deckLinkOutputState_;
     QElapsedTimer deckLinkOpening_;
     GstElement *ndiOutput_ = nullptr;
+    int ndiInternalRoute_ = -1;
+    int ndiVideoTap_ = -1;
     QString ndiOutputName_;
     QString ndiOutputState_;
     QElapsedTimer ndiOpening_;
@@ -1301,6 +1327,8 @@ private:
     std::vector<std::unique_ptr<MediaInput>> mediaInputs_;
     std::array<QString, 5> builtInInputNames_;
     QStringList multiviewSources_;
+    std::array<InternalRoute, LiveForgeMedia::internalRouteCount> internalRoutes_{};
+    std::array<RoutedVideoTap, LiveForgeMedia::routedPictureCount> routedVideoTaps_{};
     struct MultiviewOutputCell {
         int slot = -1;
         int pad = -1;

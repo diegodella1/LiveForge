@@ -401,7 +401,7 @@ bool Studio::sceneReferencesMedia(int slot) const
 bool Studio::mediaInputOnAir(const MediaInput &input) const
 {
     const bool sendingAudio = input.decoder && input.hasAudio() && !input.paused && input.state != tr("Ended");
-    return sourceOnAir(input.slot) || routedSrtUses(input.slot) || (sendingAudio && input.audio.program && !input.audio.follow
+    return sourceOnAir(input.slot) || routedVideoUses(input.slot) || (sendingAudio && input.audio.program && !input.audio.follow
         && !input.audio.muted && input.audio.gain > 0.0)
         || (sendingAudio && auxiliaryOnAir(input.slot, input.audio));
 }
@@ -1081,7 +1081,7 @@ bool Studio::needsFullVideo(const MediaInput &input) const
         || slot == preview_ || slot == program_ || (transitioning() && slot == fadeTarget_)
         || slot == inputViewerSlot_ || input.videoDelayMs || inputCanvases_.contains(QString::number(slot))
         || thumbnailRequests_.contains(slot) || overlayReferences(slot) || overlayInputLive(slot, true)
-        || routedSrtUses(slot) || multiviewUses(slot))
+        || routedVideoUses(slot) || multiviewUses(slot))
         return true;
     if (std::any_of(scenes_.cbegin(), scenes_.cend(), [slot](const auto &scene) {
         return !scene.id.isEmpty() && scene.references(slot);
@@ -1657,8 +1657,8 @@ bool Studio::setMediaInputLoaded(int slot, bool load)
             report(tr("Stop the source ISO before unloading it."));
             return false;
         }
-        if (routedSrtUses(slot)) {
-            report(tr("Stop the SRT route using this source before unloading it."));
+        if (routedVideoUses(slot)) {
+            report(tr("Stop the output using this source before unloading it."));
             return false;
         }
         if (mediaInputOnAir(*input) || sceneReferencesMedia(slot)) {
@@ -1925,8 +1925,8 @@ void Studio::removeMediaInput(int slot)
         report(tr("Stop the source ISO before deleting it."));
         return;
     }
-    if (routedSrtUses(slot)) {
-        report(tr("Stop the SRT route using this source before deleting it."));
+    if (routedVideoUses(slot)) {
+        report(tr("Stop the output using this source before deleting it."));
         return;
     }
     if (mediaInputOnAir(**found) || sceneReferencesMedia(slot) || overlayReferences(slot)) {

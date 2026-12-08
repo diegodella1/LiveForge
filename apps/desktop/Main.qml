@@ -45,6 +45,10 @@ ApplicationWindow {
     function sourceKey(input: var): string {
         return input.id || "builtin:" + input.slot
     }
+    readonly property var outputPictures: [{name: "Program", key: "program"}, {name: "Preview", key: "preview"},
+                                            {name: "Multiview", key: "multiview"}]
+        .concat(switcherSources.filter(input => !input.audioOnly && input.available !== false)
+                  .map(input => ({name: input.name, key: window.sourceKey(input)})))
 
     property int inputGroup: 0
     readonly property var inputGroups: [
@@ -2187,6 +2191,7 @@ ApplicationWindow {
                     id: streamMenu
                     y: -height - 6
                     InputChoice { text: "Streaming settings and status…"; onTriggered: streamDialog.open() }
+                    InputChoice { text: "Internal routes…"; onTriggered: internalRoutePanel.open() }
                     InputChoice {
                         text: !studio.streaming ? "Start RTMP…" : studio.streamRetryCount > 0
                               && studio.streamState !== "Sending" ? "Cancel RTMP 1 retry" : "Stop RTMP 1"
@@ -6372,14 +6377,18 @@ ApplicationWindow {
         id: ndiOutputDialog
         anchors.centerIn: parent
         width: Math.min(460, window.width - 40)
-        title: "NDI Program output"
+        title: "NDI output"
+        readonly property var routes: [{name: "Program", index: -1}].concat(studio.internalRoutes
+            .map((route, index) => ({name: route.name, index: index, available: route.available}))
+            .filter(route => route.available))
         standardButtons: Dialog.Ok | Dialog.Cancel
         onOpened: ndiOutputName.forceActiveFocus()
-        onAccepted: studio.startNdiOutput(ndiOutputName.text, ndiOutputBus.currentIndex)
+        onAccepted: studio.startNdiOutput(ndiOutputName.text, ndiOutputBus.currentIndex, ndiOutputRoute.currentValue)
         Binding {
             target: ndiOutputDialog.standardButton(Dialog.Ok)
             property: "enabled"
-            value: ndiOutputName.text.trim().length > 0 && ndiOutputBus.currentIndex >= 0
+            value: ndiOutputName.text.trim().length > 0 && ndiOutputRoute.currentIndex >= 0
+                   && (ndiOutputRoute.currentValue >= 0 || ndiOutputBus.currentIndex >= 0)
         }
         contentItem: ColumnLayout {
             Label { text: "Sender name" }
@@ -6392,6 +6401,19 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
+                Label { text: "Source" }
+                ComboBox {
+                    id: ndiOutputRoute
+                    Layout.fillWidth: true
+                    model: ndiOutputDialog.routes
+                    textRole: "name"
+                    valueRole: "index"
+                    Accessible.name: "NDI output source"
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: ndiOutputRoute.currentValue === -1
                 Label { text: "Audio bus" }
                 ComboBox {
                     id: ndiOutputBus
@@ -6399,12 +6421,6 @@ ApplicationWindow {
                     model: studio.audioBusNames
                     Accessible.name: "NDI audio bus"
                 }
-            }
-            Label {
-                Layout.fillWidth: true
-                text: "Shares Program video and the selected stereo bus on the local network."
-                wrapMode: Text.WordWrap
-                color: window.dim
             }
         }
     }
@@ -6825,6 +6841,82 @@ ApplicationWindow {
         }
     }
     ToolPanel {
+        id: internalRoutePanel
+        objectName: "liveforgeInternalRoutes"
+        width: 480; height: 350
+        title: "Internal routes"
+        property int routeIndex: 0
+        readonly property var route: studio.internalRoutes[routeIndex]
+        readonly property var pictures: window.outputPictures.some(picture => picture.key === route.source)
+            ? window.outputPictures : window.outputPictures.concat([{name: "Source unavailable", key: route.source}])
+        function loadRoute(index: int) {
+            routeIndex = index
+            routeName.text = route.customName
+            routePicture.currentIndex = pictures.findIndex(picture => picture.key === route.source)
+            routeAudio.currentIndex = route.audioBus
+        }
+        onVisibleChanged: if (visible) loadRoute(routeIndex)
+        panelContent: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                Label { text: "Route" }
+                ComboBox {
+                    Layout.fillWidth: true
+                    model: studio.internalRoutes
+                    textRole: "name"
+                    currentIndex: internalRoutePanel.routeIndex
+                    Accessible.name: "Internal route"
+                    onActivated: index => internalRoutePanel.loadRoute(index)
+                }
+            }
+            EditorField {
+                id: routeName
+                Layout.fillWidth: true
+                maximumLength: 80
+                placeholderText: "Route " + (internalRoutePanel.routeIndex + 1)
+                enabled: !internalRoutePanel.route.publishing
+                Accessible.name: "Route name"
+            }
+            RowLayout {
+                Label { text: "Video source" }
+                ComboBox {
+                    id: routePicture
+                    Layout.fillWidth: true
+                    model: internalRoutePanel.pictures
+                    textRole: "name"
+                    valueRole: "key"
+                    enabled: !internalRoutePanel.route.publishing
+                    Accessible.name: "Route video source"
+                }
+            }
+            RowLayout {
+                Label { text: "Audio bus" }
+                ComboBox {
+                    id: routeAudio
+                    Layout.fillWidth: true
+                    model: studio.audioBusNames
+                    enabled: !internalRoutePanel.route.publishing
+                    Accessible.name: "Route audio bus"
+                }
+            }
+            RowLayout {
+                ActionButton {
+                    text: "Apply"
+                    accent: true
+                    enabled: !internalRoutePanel.route.publishing && routePicture.currentIndex >= 0 && routeAudio.currentIndex >= 0
+                    onClicked: if (studio.configureInternalRoute(internalRoutePanel.routeIndex, routeName.text,
+                                                                routePicture.currentValue, routeAudio.currentIndex))
+                        internalRoutePanel.loadRoute(internalRoutePanel.routeIndex)
+                }
+                Label {
+                    visible: internalRoutePanel.route.publishing
+                    text: "Publishing"
+                    color: window.green
+                }
+            }
+        }
+    }
+    ToolPanel {
         id: srtDialog
         objectName: "liveforgeSrtOutputs"
         width: 520; height: 462
@@ -6833,10 +6925,8 @@ ApplicationWindow {
         property var drafts: []
         readonly property var route: studio.srtDestinations[destinationIndex]
         readonly property bool canConfigure: !route.active && route.state !== "Stopping" && !route.closing
-        readonly property var videoSources: [{name: "Program", key: "program"}, {name: "Preview", key: "preview"},
-                                              {name: "Multiview", key: "multiview"}]
-            .concat(window.switcherSources.filter(input => !input.audioOnly && input.available !== false)
-                    .map(input => ({name: input.name, key: window.sourceKey(input)})))
+        readonly property var videoSources: window.outputPictures.concat(studio.internalRoutes.filter(route => route.available))
+        readonly property var selectedInternalRoute: studio.internalRoutes.find(route => route.key === srtVideoSource.currentValue)
         function selectDestination(index) {
             drafts[destinationIndex] = { mode: srtMode.currentIndex, bus: srtAudioBus.currentIndex,
                                         video: srtVideoSource.currentValue }
@@ -6898,9 +6988,14 @@ ApplicationWindow {
                 ComboBox {
                     id: srtAudioBus
                     Layout.fillWidth: true
+                    visible: !srtDialog.selectedInternalRoute
                     enabled: srtDialog.canConfigure
                     model: studio.audioBusNames
                     Accessible.name: "SRT audio bus"
+                }
+                Label {
+                    visible: !!srtDialog.selectedInternalRoute
+                    text: srtDialog.selectedInternalRoute ? studio.audioBusNames[srtDialog.selectedInternalRoute.audioBus] : ""
                 }
             }
             RowLayout {

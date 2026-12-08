@@ -88,8 +88,9 @@ def verify_capture(path, bus, second, picture=None):
     return dict(zip(FREQUENCIES, amplitudes))
 
 
-def verify(binary, directory, routed_video=False):
+def verify(binary, directory, routed_video=False, internal_routes=False):
     directory.mkdir(parents=True, exist_ok=False)
+    routed_video = routed_video or internal_routes
     paths = []
     for frequency in FREQUENCIES[1:]:
         tone = directory / f"tone-{frequency}.wav"
@@ -104,7 +105,9 @@ def verify(binary, directory, routed_video=False):
             probe.bind(("127.0.0.1", 0))
         ports = [probe.getsockname()[1] for probe in sockets]
     command = [str(binary), "--record", str(directory / "program.mkv"), *paths]
-    if routed_video:
+    if internal_routes:
+        command.append("--srt-internal-routes-test")
+    elif routed_video:
         command.append("--srt-video-sources-test")
     for port in ports:
         command += ["--srt-routes-test", str(port)]
@@ -127,13 +130,21 @@ def verify(binary, directory, routed_video=False):
             active.callback(kill_if_running, process)
             return target, process, index
 
-        wait_for_marker(status, "SRT_ROUTES_READY", sender)
+        # The internal route fixture reopens a project and rebuilds its source pipelines before listening.
+        wait_for_marker(status, "SRT_ROUTES_READY", sender, timeout=60 if internal_routes else 22)
         captures = [receive(index, f"srt-{index + 1}", 5 if index == 1 else 14) for index in range(len(ports))]
         wait_for_marker(status, "SRT_ROUTE_RESTARTED", sender)
         captures.append(receive(1, "srt-2-restarted", 10 if routed_video else 5))
         for target, process, _ in captures:
             if process.wait(timeout=24) != 0:
                 raise RuntimeError(f"Receiver failed. See {target.with_suffix('.log')}")
+        shared_captures = []
+        if internal_routes:
+            wait_for_marker(status, "SRT_SHARED_ROUTES_READY", sender)
+            shared_captures = [receive(0, "internal-route-surviving", 8), receive(1, "internal-route-shared", 4)]
+            for target, process, _ in shared_captures:
+                if process.wait(timeout=24) != 0:
+                    raise RuntimeError(f"Shared route receiver failed. See {target.with_suffix('.log')}")
         wait_for_marker(status, "SRT_ROUTES_FINALIZED", sender, timeout=35)
         try:
             exit_code = sender.wait(timeout=12)
@@ -160,6 +171,14 @@ def verify(binary, directory, routed_video=False):
             target, _, bus = capture
             report[f"{target.name}_during_multiview"] = verify_capture(target, bus, 11.0, picture)
         print("PASS Multiview layout and live changes, including transparency and overlapping routes")
+    if internal_routes:
+        for target, _, _ in shared_captures:
+            image = frame(target, 2.0, decode_from_start=True)
+            pixel = sample(image, 80, 45)
+            assert matches_color(pixel, (0, 1, 1)), (target, pixel)
+            report[target.name] = verify_capture(target, 1, 2.0, "multiview")
+        report["internal_route_after_peer_stop"] = verify_capture(shared_captures[0][0], 1, 6.0, "multiview")
+        print("PASS saved internal route choices and independent SRT publishers sharing one video feed")
     recording = directory / "program-00000.mkv"
     report["program_before"] = verify_capture(recording, 0, 3.0)
     report["program_after"] = verify_capture(recording, 0, 10.0)
@@ -180,5 +199,6 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--video-sources", action="store_true")
+    parser.add_argument("--internal-routes", action="store_true", help="Publish through saved internal routes")
     args = parser.parse_args()
-    verify(args.binary.resolve(), args.directory.resolve(), args.video_sources)
+    verify(args.binary.resolve(), args.directory.resolve(), args.video_sources, args.internal_routes)
