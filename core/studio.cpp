@@ -446,6 +446,79 @@ GstElement *element(GstElement *pipeline, const char *name)
     return gst_bin_get_by_name(GST_BIN(pipeline), name);
 }
 
+struct VideoMarker {
+    const char *label;
+    const char *stage;
+    QPointF position;
+    GstVideoInfo video{};
+    int lastBright = -1;
+    bool describeFormat = true;
+};
+
+void watchVideoMarker(GstElement *bin, const char *elementName, const char *padName,
+                      const char *label, const char *stage, QPointF position)
+{
+    auto *node = element(bin, elementName);
+    if (!node)
+        return;
+    auto *pad = gst_element_get_static_pad(node, padName);
+    gst_object_unref(node);
+    if (!pad)
+        return;
+    gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+        +[](GstPad *pad, GstPadProbeInfo *probe, gpointer data) {
+            auto &marker = *static_cast<VideoMarker *>(data);
+            if (GST_PAD_PROBE_INFO_TYPE(probe) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+                auto *event = GST_PAD_PROBE_INFO_EVENT(probe);
+                if (GST_EVENT_TYPE(event) == GST_EVENT_CAPS) {
+                    GstCaps *caps = nullptr;
+                    gst_event_parse_caps(event, &caps);
+                    gst_video_info_from_caps(&marker.video, caps);
+                    marker.describeFormat = true;
+                }
+                return GST_PAD_PROBE_OK;
+            }
+            if (!marker.video.finfo) {
+                auto *caps = gst_pad_get_current_caps(pad);
+                if (!caps)
+                    return GST_PAD_PROBE_OK;
+                const bool valid = gst_video_info_from_caps(&marker.video, caps);
+                gst_caps_unref(caps);
+                if (!valid)
+                    return GST_PAD_PROBE_OK;
+            }
+            const auto format = GST_VIDEO_INFO_FORMAT(&marker.video);
+            if (std::exchange(marker.describeFormat, false)) {
+                qInfo() << marker.label << "flash format" << marker.stage << gst_video_format_to_string(format)
+                        << GST_VIDEO_INFO_WIDTH(&marker.video) << GST_VIDEO_INFO_HEIGHT(&marker.video);
+            }
+            const bool planarLuma = format == GST_VIDEO_FORMAT_I420 || format == GST_VIDEO_FORMAT_A420;
+            if (!planarLuma && format != GST_VIDEO_FORMAT_BGRA)
+                return GST_PAD_PROBE_OK;
+            auto *buffer = GST_PAD_PROBE_INFO_BUFFER(probe);
+            GstVideoFrame frame;
+            if (!gst_video_frame_map(&frame, &marker.video, buffer, GST_MAP_READ))
+                return GST_PAD_PROBE_OK;
+            const int x = int(GST_VIDEO_FRAME_WIDTH(&frame) * marker.position.x());
+            const int y = int(GST_VIDEO_FRAME_HEIGHT(&frame) * marker.position.y());
+            const auto *row = static_cast<const uchar *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0))
+                + y * GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
+            const int level = planarLuma ? row[x]
+                : std::min({row[4 * x], row[4 * x + 1], row[4 * x + 2]});
+            gst_video_frame_unmap(&frame);
+            const int bright = level > 220;
+            if (bright != marker.lastBright) {
+                marker.lastBright = bright;
+                const auto pts = GST_BUFFER_PTS(buffer);
+                qInfo() << marker.label << "flash" << marker.stage << "bright" << bright << "level" << level
+                        << "pts_ms" << (GST_CLOCK_TIME_IS_VALID(pts) ? qint64(pts / GST_MSECOND) : -1)
+                        << "monotonic_ms" << qint64(gst_util_get_timestamp() / GST_MSECOND);
+            }
+            return GST_PAD_PROBE_OK;
+        }, new VideoMarker{label, stage, position}, +[](gpointer data) { delete static_cast<VideoMarker *>(data); });
+    gst_object_unref(pad);
+}
+
 std::pair<GstPad *, gulong> forwardIsoSource(GstElement *source, const char *sinkName,
                                            const std::shared_ptr<ClipIsoTrack> &track)
 {
@@ -984,6 +1057,12 @@ bool Studio::start()
         gst_object_unref(pad);
         gst_object_unref(source);
     }
+    if (qEnvironmentVariableIntValue("LIVEFORGE_TRACE_CLIP_ISO_VIDEO") == 1) {
+        const QPointF center(.5, .5);
+        watchVideoMarker(pipeline_, "clip_video_input_0", "src", "ISO", "clip-bridge", center);
+        watchVideoMarker(pipeline_, "mix", "sink_2", "ISO", "program-input", center);
+        watchVideoMarker(pipeline_, "program_video_tap", "sink", "ISO", "program-tap", center);
+    }
     if (chromaAvailable_) {
         for (int scene = 0; scene < int(sceneSlots.size()); ++scene) {
             for (int branch = 0; branch < sceneBranchCount; ++branch) {
@@ -1090,73 +1169,8 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
     const auto *input = mediaInput(sourceSlot);
     if (!input || !input->decoder || !input->bin)
         return;
-    struct Marker {
-        const char *stage;
-        QPointF position;
-        GstVideoInfo video{};
-        int lastBright = -1;
-        bool describeFormat = true;
-    };
-    const auto watch = [](GstElement *bin, const char *elementName, const char *padName, const char *stage, QPointF position) {
-        auto *node = element(bin, elementName);
-        if (!node)
-            return;
-        auto *pad = gst_element_get_static_pad(node, padName);
-        gst_object_unref(node);
-        if (!pad)
-            return;
-        gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
-            +[](GstPad *pad, GstPadProbeInfo *probe, gpointer data) {
-                auto &marker = *static_cast<Marker *>(data);
-                if (GST_PAD_PROBE_INFO_TYPE(probe) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
-                    auto *event = GST_PAD_PROBE_INFO_EVENT(probe);
-                    if (GST_EVENT_TYPE(event) == GST_EVENT_CAPS) {
-                        GstCaps *caps = nullptr;
-                        gst_event_parse_caps(event, &caps);
-                        gst_video_info_from_caps(&marker.video, caps);
-                        marker.describeFormat = true;
-                    }
-                    return GST_PAD_PROBE_OK;
-                }
-                if (!marker.video.finfo) {
-                    auto *caps = gst_pad_get_current_caps(pad);
-                    if (!caps)
-                        return GST_PAD_PROBE_OK;
-                    const bool valid = gst_video_info_from_caps(&marker.video, caps);
-                    gst_caps_unref(caps);
-                    if (!valid)
-                        return GST_PAD_PROBE_OK;
-                }
-                const auto format = GST_VIDEO_INFO_FORMAT(&marker.video);
-                if (std::exchange(marker.describeFormat, false)) {
-                    qInfo() << "Production flash format" << marker.stage << gst_video_format_to_string(format)
-                            << GST_VIDEO_INFO_WIDTH(&marker.video) << GST_VIDEO_INFO_HEIGHT(&marker.video);
-                }
-                const bool planarLuma = format == GST_VIDEO_FORMAT_I420 || format == GST_VIDEO_FORMAT_A420;
-                if (!planarLuma && format != GST_VIDEO_FORMAT_BGRA)
-                    return GST_PAD_PROBE_OK;
-                auto *buffer = GST_PAD_PROBE_INFO_BUFFER(probe);
-                GstVideoFrame frame;
-                if (!gst_video_frame_map(&frame, &marker.video, buffer, GST_MAP_READ))
-                    return GST_PAD_PROBE_OK;
-                const int x = int(GST_VIDEO_FRAME_WIDTH(&frame) * marker.position.x());
-                const int y = int(GST_VIDEO_FRAME_HEIGHT(&frame) * marker.position.y());
-                const auto *row = static_cast<const uchar *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0))
-                    + y * GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
-                const int level = planarLuma ? row[x]
-                    : std::min({row[4 * x], row[4 * x + 1], row[4 * x + 2]});
-                gst_video_frame_unmap(&frame);
-                const int bright = level > 220;
-                if (bright != marker.lastBright) {
-                    marker.lastBright = bright;
-                    const auto pts = GST_BUFFER_PTS(buffer);
-                    qInfo() << "Production flash" << marker.stage << "bright" << bright << "level" << level
-                            << "pts_ms" << (GST_CLOCK_TIME_IS_VALID(pts) ? qint64(pts / GST_MSECOND) : -1)
-                            << "monotonic_ms" << qint64(gst_util_get_timestamp() / GST_MSECOND);
-                }
-                return GST_PAD_PROBE_OK;
-            }, new Marker{stage, position}, +[](gpointer data) { delete static_cast<Marker *>(data); });
-        gst_object_unref(pad);
+    const auto watch = [](GstElement *bin, const char *name, const char *pad, const char *stage, QPointF position) {
+        watchVideoMarker(bin, name, pad, "Production", stage, position);
     };
     // Both sync fixtures put the white marker inside the first canvas tile.
     const QPointF sourceMarker(.0875, .12);
@@ -3695,6 +3709,8 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
         }
     }
 
+    if (lane == 0 && !standby && qEnvironmentVariableIntValue("LIVEFORGE_TRACE_CLIP_ISO_VIDEO") == 1)
+        watchVideoMarker(candidate, "clip_sink", "sink", "ISO", "clip-decoder", QPointF(.5, .5));
     auto *sink = element(candidate, "clip_sink");
     if (trimmed && !standby)
         g_object_set(sink, "show-preroll-frame", FALSE, nullptr);

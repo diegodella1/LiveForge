@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Clip audio, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, clip-audio, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, clip-audio, clip-iso, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -64,7 +64,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.workload != 'omt'
       && inputs.workload != 'rtmp-reconnect'
       && inputs.workload != 'production-windows'
-      && inputs.workload != 'clip-audio'
+      && inputs.workload != 'clip-audio' && inputs.workload != 'clip-iso'
       && (inputs.workload != 'audio-delay' || !inputs.direct_clip_iso))
       || contains(github.event.head_commit.message, '[sync-check]')
     runs-on: ubuntu-24.04
@@ -464,10 +464,10 @@ jobs:
             build/sustained-sync/clip-iso-*.mkv
 
   windows-audio-delay:
-    name: ${{ inputs.workload == 'base' && 'windows-base' || inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || 'windows-audio-delay' }}
+    name: ${{ inputs.workload == 'base' && 'windows-base' || inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || 'windows-audio-delay' }}
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["audio-delay", "base", "clip-audio", "rtmp-reconnect", "production-windows"]'), inputs.workload)
+      contains(fromJSON('["audio-delay", "base", "clip-audio", "clip-iso", "rtmp-reconnect", "production-windows"]'), inputs.workload)
     runs-on: windows-2025
     timeout-minutes: ${{ inputs.workload == 'base' && (inputs.minutes == '120' && 155 || 55) || 15 }}
     defaults:
@@ -516,6 +516,28 @@ jobs:
             build/base-profile.log
             build/base-profile/*.log
             build/base-profile/*.json
+      - name: Trace Clip video through Program and ISO recording
+        if: ${{ inputs.workload == 'clip-iso' }}
+        env:
+          LIVEFORGE_TRACE_CLIP_ISO_VIDEO: '1'
+          QT_FORCE_STDERR_LOGGING: '1'
+        run: |
+          set -o pipefail
+          mkdir -p build/clip-iso
+          failed=0
+          for trial in 1 2 3; do
+            python -u tools/verify_iso.py build/liveforge.exe "build/clip-iso/$trial" \
+              2>&1 | tee "build/clip-iso/$trial.log" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'clip-iso' }}
+        with:
+          name: windows-clip-iso-traces
+          path: |
+            build/clip-iso/*.log
+            build/clip-iso/*/*.timeline.json
+            build/clip-iso/*/*-00000.mkv
       - name: Compare nested Program audio on the same Windows runner
         if: ${{ inputs.workload == 'clip-audio' }}
         run: |
