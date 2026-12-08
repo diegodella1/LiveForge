@@ -317,7 +317,7 @@ The global **Tools → Playlist…** differs from independent input playlists: *
 
 The next clip shows Preparing, Ready or Unavailable. Ready clips use preload on transition. Editing the upcoming item/trim rebuilds its preload. **Return to Program** restores the previously live source on normal completion; use black if that source is unavailable or depends on the playlist clip.
 
-**Fallback still** selects a loaded, receiving library image. If the list exhausts after failure, the still remains on Program until the next take. Normal completion uses the configured black/return behavior. Video fallback and broader channel retry policies remain roadmap work.
+In validation builds after M6.5, **Fallback source** accepts a loaded library image or a local video. Choosing an off-air video pauses it, and reopening the project prepares its first frame. Cue it to the desired position before arming the schedule. A playlist clip that delivers no video for seven seconds is skipped. If the playlist needs time to open the next clip or runs out of playable clips after a failure, the ready fallback goes to Program and a paused video resumes. Normal completion still follows the configured black or return behavior.
 
 ### Scheduled starts and recovery
 
@@ -347,7 +347,7 @@ Unsaved changes are copied locally every five seconds. On startup, restore a rec
 
 Use **Tools → Export studio profile…** to back up both camera assignments, their audio inputs, the monitoring output, and shortcut bindings in a `.lfprofile` file. On the receiving studio, choose **Tools → Import studio profile…**. Take affected cameras off Program and stop their ISO recordings before changing their assignments. Stop audio monitoring before changing its output. If LiveForge cannot match a device on the receiving system, the import lists its saved name so you can assign the replacement. A missing camera with a saved device ID retains its slot for reconnection. The profile controls device assignments and shortcuts independently of the project file.
 
-Project format additions include playlist trims (2), scheduling (3), fallback stills (4), scene color (5), chroma (6), luma key (7), input video delay (16) and PDF document pages (17). Open projects with a build supporting their features.
+Project format additions include playlist trims (2), scheduling (3), fallback stills (4), scene color (5), chroma (6), luma key (7), input video delay (16), PDF document pages (17), local HTML data (20) and video fallback (21). Open projects with a build supporting their features.
 
 ## Remote control
 
@@ -431,7 +431,7 @@ Use the same header with `GET /v1/state` to look up `inputs[].id` for project so
 
 ## Installation
 
-Download the package for your operating system. M6.4 provides matching Windows x64 and Ubuntu 24.04 x64 installers built from `8ef37e1`. Both passed installation, recording, upgrade and uninstall checks in CI. The same release provides the M5 practice kit. [M6.4 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.4)
+Download the package for your operating system. M6.5 provides matching Windows x64 and Ubuntu 24.04 x64 installers built from `9e25999`. Both passed installation, recording, upgrade and uninstall checks in CI. The same release provides the M5 practice kit with a local HTML scoreboard exercise. [M6.5 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.5)
 
 The `release-manifest` CI artifact is generated after both platform suites and installer checks pass. It contains `release-manifest.json` with the source revision and workflow run, plus `SHA256SUMS` for both installers and their SPDX inventories. To verify all four downloads, place them beside `SHA256SUMS` and run `sha256sum --check SHA256SUMS`. On Windows, use `Get-FileHash -Algorithm SHA256` and compare each installed package download with the matching entry.
 

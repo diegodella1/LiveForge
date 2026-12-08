@@ -421,6 +421,7 @@ public:
     Q_INVOKABLE int addAudioCapture(int device);
     Q_INVOKABLE void browserInput(int slot, const QVariantMap &event);
     QImage browserFrame(int slot) const;
+    bool interruptPlaylistPictureForTest();
     Q_INVOKABLE void setMicrophone(bool enabled);
     Q_INVOKABLE void setMicrophoneGain(double gain);
     Q_INVOKABLE void configureInputAudio(int slot, double gain, bool muted, bool follow);
@@ -826,6 +827,12 @@ private:
         QElapsedTimer networkTimer;
         bool hasAlpha() const { return image || web; }
         bool canDelayVideo() const { return !image && !audioOnly; }
+        bool canBePlaylistFallback() const {
+            return image || (!web && !screen && !network && !audioOnly && audioDevice.isEmpty() && files.isEmpty());
+        }
+        bool playlistFallbackReady() const {
+            return bin && decoder && receivedPicture.load(std::memory_order_acquire);
+        }
         int videoDelayMs = 0;
         bool screen = false;
         bool screenCursor = true;
@@ -1107,6 +1114,7 @@ private:
     void endPlaylist(int source, bool clearCheckpoint = true);
     const MediaInput *playlistFallback() const;
     int playlistFallbackSource() const;
+    int startPlaylistFallback();
     QString playlistSourceIdentity(int slot) const;
     static constexpr int rundownStartLimit = 64;
     bool rundownCanTake() const;

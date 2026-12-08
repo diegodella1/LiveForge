@@ -1013,17 +1013,19 @@ static bool probeRundownPreload(Studio &studio, const QUrl &project, const QStri
     return waitFor([&] { return studio.playlistRunning() && studio.playlistIndex() == 1 && studio.program() == 2; }, 5000);
 }
 
-static bool probeRundownFallback(Studio &studio, const QUrl &project, const QStringList &files, const QUrl &recording)
+static bool probeRundownFallback(Studio &studio, const QUrl &project, const QStringList &files, const QUrl &recording,
+                                 bool interruptPicture)
 {
     if (files.size() != 3 || recording.isEmpty() || studio.addMediaInput(QUrl::fromLocalFile(files[2])) < 0)
         return false;
     const auto fallback = studio.mediaInputs().first().toMap();
     const auto id = fallback.value("id").toString();
     const int slot = fallback.value("slot").toInt();
+    const bool videoFallback = !fallback.value("image").toBool();
     studio.setPlaylistFallbackId(id);
     studio.setPlaylistRestoreProgram(true);
     studio.appendPlaylist({QUrl::fromLocalFile(files[0]), QUrl::fromLocalFile(files[1])});
-    if (!studio.setPlaylistRange(0, 100, 1650))
+    if (!interruptPicture && !studio.setPlaylistRange(0, 100, 1650))
         return false;
     const auto due = QDateTime::currentDateTimeUtc().addSecs(4).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
     if (!studio.addRundownStart(0, due, "UTC", 0, true, 10).isEmpty())
@@ -1032,14 +1034,32 @@ static bool probeRundownFallback(Studio &studio, const QUrl &project, const QStr
     studio.saveProject(project);
     studio.setPlaylistFallbackId({});
     studio.openProject(project);
-    if (studio.playlistFallbackId() != id || !studio.rundownSaved() || studio.rehearsePlaylist(0).size() != 4)
+    if (studio.playlistFallbackId() != id || !studio.rundownSaved() || studio.rehearsePlaylist(0).size() != 4) {
+        qWarning() << "Could not restore the fallback configuration" << studio.rundownStatus() << studio.notice();
         return false;
+    }
+    const auto fallbackTransport = [&] { return studio.inputTransports().value(QString::number(slot)).toMap(); };
+    if (videoFallback && !waitFor([&] {
+            const auto input = studio.mediaInputs().value(0).toMap();
+            return input.value("playlistFallbackReady").toBool() && !fallbackTransport().value("playing").toBool();
+        }, 3000)) {
+        qWarning() << "Fallback video did not preroll" << studio.mediaInputs() << studio.notice();
+        return false;
+    }
     studio.recordTo(recording);
-    const bool played = waitFor([&] { return studio.playlistRunning() && studio.program() == 2; }, 6500)
-        && waitFor([&] { return !studio.playlistRunning() && studio.program() == slot; }, 4500);
+    const bool started = waitFor([&] { return studio.playlistRunning() && studio.program() == 2; }, 6500);
+    if (started && interruptPicture)
+        waitFor([] { return false; }, 400);
+    const bool played = started && (!interruptPicture || studio.interruptPlaylistPictureForTest())
+        && waitFor([&] { return !studio.playlistRunning() && studio.program() == slot; }, interruptPicture ? 9500 : 4500);
     waitFor([] { return false; }, 1600);
+    const bool fallbackAdvanced = !videoFallback || fallbackTransport().value("positionMs").toLongLong() > 600;
     studio.stopRecording();
-    return waitFor([&] { return studio.recordState() == "Idle"; }, 7500) && played;
+    const bool closed = waitFor([&] { return studio.recordState() == "Idle"; }, 7500);
+    if (!closed || !played || !fallbackAdvanced)
+        qWarning() << "Fallback rehearsal failed" << started << played << fallbackAdvanced << studio.program()
+                   << studio.recordState() << studio.notice();
+    return closed && played && fallbackAdvanced;
 }
 
 static bool prepareChannelProfile(Studio &studio, const QUrl &project, const QStringList &files,
@@ -2164,9 +2184,9 @@ int main(int argc, char **argv)
             return probeRundownInterruption(studio, project, parser.values(playlistClip)) ? 0 : 11;
         if (scenario == "warm")
             return probeRundownPreload(studio, project, parser.values(playlistClip)) ? 0 : 11;
-        if (scenario == "fallback")
+        if (scenario == "fallback" || scenario == "fallback-watchdog")
             return probeRundownFallback(studio, project, parser.values(playlistClip),
-                                        QUrl::fromLocalFile(parser.value(recording))) ? 0 : 11;
+                                        QUrl::fromLocalFile(parser.value(recording)), scenario == "fallback-watchdog") ? 0 : 11;
         if (scenario == "prepare") {
             if (!prepareRundownProbe(studio, project, parser.values(playlistClip)))
                 return 11;

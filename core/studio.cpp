@@ -245,6 +245,9 @@ constexpr int documentProjectVersion = 17;
 constexpr int canvasFinishProjectVersion = 18;
 constexpr int inputCameraProjectVersion = 19;
 constexpr int webDataProjectVersion = 20;
+constexpr int videoFallbackProjectVersion = 21;
+constexpr auto clipPictureTimeKey = "liveforge-clip-picture-time";
+constexpr auto playlistPictureTimeout = 7 * GST_SECOND;
 constexpr int lumaKeyMode = 3;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = LiveForgeMedia::aacBitsPerSecond;
@@ -3644,6 +3647,13 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
     if (trimmed && !standby)
         g_object_set(sink, "show-preroll-frame", FALSE, nullptr);
     auto *pad = gst_element_get_static_pad(sink, "sink");
+    auto *pictureTime = new std::atomic<GstClockTime>{GST_CLOCK_TIME_NONE};
+    g_object_set_data_full(G_OBJECT(candidate), clipPictureTimeKey, pictureTime,
+                          +[](gpointer data) { delete static_cast<std::atomic<GstClockTime> *>(data); });
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+        static_cast<std::atomic<GstClockTime> *>(data)->store(gst_util_get_timestamp(), std::memory_order_relaxed);
+        return GST_PAD_PROBE_OK;
+    }, pictureTime, nullptr);
     gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, +[](
         GstPad *pad, GstPadProbeInfo *info, gpointer) {
         if (GST_EVENT_TYPE(gst_pad_probe_info_get_event(info)) == GST_EVENT_EOS) {
@@ -3970,7 +3980,7 @@ QVariantList Studio::rehearsePlaylist(int index) const
     if (!playlistFallbackId_.isEmpty()) {
         const auto *fallback = playlistFallback();
         actions.append(QVariantMap{{"action", tr("Fallback if no clip can play")},
-                                   {"name", fallback ? fallback->name : tr("Missing still image")},
+                                   {"name", fallback ? fallback->name : tr("Missing fallback source")},
                                    {"path", fallback ? fallback->path : QString{}},
                                    {"skipped", playlistFallbackSource() < 0}});
     }
@@ -4053,7 +4063,7 @@ void Studio::setPlaylistRestoreProgram(bool restore)
 const Studio::MediaInput *Studio::playlistFallback() const
 {
     const auto found = std::find_if(mediaInputs_.cbegin(), mediaInputs_.cend(), [this](const auto &input) {
-        return input->id == playlistFallbackId_ && input->image;
+        return input->id == playlistFallbackId_ && input->canBePlaylistFallback();
     });
     return found == mediaInputs_.cend() ? nullptr : found->get();
 }
@@ -4061,8 +4071,17 @@ const Studio::MediaInput *Studio::playlistFallback() const
 int Studio::playlistFallbackSource() const
 {
     const auto *fallback = playlistFallback();
-    return fallback && fallback->bin && fallback->decoder
-        && fallback->receivedPicture.load(std::memory_order_acquire) ? fallback->slot : -1;
+    return fallback && fallback->playlistFallbackReady() ? fallback->slot : -1;
+}
+
+int Studio::startPlaylistFallback()
+{
+    const int slot = playlistFallbackSource();
+    const auto *fallback = mediaInput(slot);
+    // Keep a preloaded video on its existing lane and resume it from its cue.
+    if (fallback && !fallback->image && fallback->paused && fallback->state != tr("Ended"))
+        playInput(slot, true);
+    return slot;
 }
 
 void Studio::setPlaylistFallbackId(const QString &id)
@@ -4070,10 +4089,17 @@ void Studio::setPlaylistFallbackId(const QString &id)
     if (playlistFallbackId_ == id)
         return;
     if (!id.isEmpty() && std::none_of(mediaInputs_.cbegin(), mediaInputs_.cend(), [&id](const auto &input) {
-        return input->id == id && input->image;
+        return input->id == id && input->canBePlaylistFallback();
     }))
         return;
     playlistFallbackId_ = id;
+    const auto *fallback = playlistFallback();
+    if (fallback && !fallback->image && fallback->loaded && !mediaInputOnAir(*fallback)) {
+        if (fallback->state == tr("Ended"))
+            stopInput(fallback->slot);
+        else if (!fallback->paused)
+            playInput(fallback->slot, false);
+    }
     emit playlistChanged();
 }
 
@@ -4196,6 +4222,10 @@ void Studio::advancePlaylist()
         const QFileInfo file(entry.path);
         const bool prepared = preload_.index == next && preload_.entry == entry;
         if (prepared && preload_.state == PreloadState::Ready) {
+            // Preroll may be several seconds old when a scheduled start takes the prepared clip.
+            auto *pictureTime = static_cast<std::atomic<GstClockTime> *>(
+                g_object_get_data(G_OBJECT(preload_.pipeline), clipPictureTimeKey));
+            pictureTime->store(gst_util_get_timestamp(), std::memory_order_relaxed);
             if (gst_element_set_state(preload_.pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE) {
                 if (!checkpointPlaylistTake()) {
                     endPlaylist(blackSource, false);
@@ -4214,7 +4244,7 @@ void Studio::advancePlaylist()
             }
             clearNextPlaylistClip();
         } else if ((!prepared || preload_.state != PreloadState::Unavailable) && file.isFile() && file.isReadable()) {
-            const int fallback = playlistFailures_ > 0 ? playlistFallbackSource() : -1;
+            const int fallback = playlistFailures_ > 0 ? startPlaylistFallback() : -1;
             takePlaylistSource(fallback >= 0 ? fallback : blackSource);
             release(clip_);
             clearNextPlaylistClip();
@@ -4237,7 +4267,7 @@ void Studio::advancePlaylist()
     const bool restore = playlistRestoreProgram_ && !playlistPreviousIdentity_.isEmpty()
         && sceneSourceAvailable(previous) && !usesSource(previous, clipSource)
         && playlistSourceIdentity(previous) == playlistPreviousIdentity_;
-    const int fallback = playlistFailures_ > 0 ? playlistFallbackSource() : -1;
+    const int fallback = playlistFailures_ > 0 ? startPlaylistFallback() : -1;
     if (fallback >= 0) {
         endPlaylist(fallback);
         report(tr("Playlist stopped. Fallback on Program: %1.").arg(inputName(fallback)));
@@ -5082,6 +5112,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (CanvasFinish::anyEnabled(inputCanvases_)) projectVersion = canvasFinishProjectVersion;
     if (usesInputCamera(inputCanvases_)) projectVersion = inputCameraProjectVersion;
     if (webDataUsed) projectVersion = webDataProjectVersion;
+    if (const auto *fallback = playlistFallback(); fallback && !fallback->image)
+        projectVersion = videoFallbackProjectVersion;
     const bool storesRundown = projectVersion >= rundownProjectVersion;
     for (const auto &entry : playlist_) {
         const auto path = relative(entry.path);
@@ -5317,7 +5349,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= webDataProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= videoFallbackProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -5379,7 +5411,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > webDataProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > videoFallbackProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -5702,6 +5734,13 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     if ((projectVersion == fallbackProjectVersion || (projectVersion > fallbackProjectVersion && !fallbackValue.isUndefined()))
         && (restoredFallback.size() != 36 || QUuid(restoredFallback).isNull())) {
         report(tr("Invalid playlist fallback."));
+        return false;
+    }
+    if (!restoredFallback.isEmpty() && projectVersion < videoFallbackProjectVersion
+        && std::any_of(restoredInputs.cbegin(), restoredInputs.cend(), [&restoredFallback](const auto &input) {
+            return input->id == restoredFallback && input->canBePlaylistFallback() && !input->image;
+        })) {
+        report(tr("This project version does not support a video fallback."));
         return false;
     }
     if (projectVersion >= rundownProjectVersion) {
@@ -6082,6 +6121,8 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         applyInputFraming(slot);
     emit inputFramingChanged();
     for (auto &input : mediaInputs_) {
+        if (input->id == playlistFallbackId_ && !input->image && input->canBePlaylistFallback())
+            input->paused = true;
         if (!input->loaded) {
             input->state = mediaExists(*input) ? tr("In library") : tr("Missing");
         } else if (attachMediaInput(*input)) {
@@ -7662,6 +7703,32 @@ void Studio::pollClip()
         }
         gst_message_unref(item);
     }
+    if (!clip_ || !playlistRunning_ || playlistStarting_.isValid())
+        return;
+    const auto *pictureTime = static_cast<const std::atomic<GstClockTime> *>(
+        g_object_get_data(G_OBJECT(clip_), clipPictureTimeKey));
+    const auto last = pictureTime->load(std::memory_order_relaxed);
+    if (GST_CLOCK_TIME_IS_VALID(last) && gst_util_get_timestamp() - last >= playlistPictureTimeout) {
+        qWarning().noquote() << "Playlist clip stopped delivering video:" << QFileInfo(playlist_[playlistIndex_].path).fileName();
+        finishPlaylistClip(false);
+    }
+}
+
+bool Studio::interruptPlaylistPictureForTest()
+{
+    if (!playlistRunning_ || !clip_ || playlistStarting_.isValid())
+        return false;
+    auto *output = element(clip_, "clip_video_output");
+    auto *pad = gst_element_get_static_pad(output, "sink");
+    gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+        +[](GstPad *, GstPadProbeInfo *info, gpointer) {
+        if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_BUFFER)
+            return GST_PAD_PROBE_DROP;
+        return GST_EVENT_TYPE(gst_pad_probe_info_get_event(info)) == GST_EVENT_EOS ? GST_PAD_PROBE_DROP : GST_PAD_PROBE_OK;
+    }, nullptr, nullptr);
+    gst_object_unref(pad);
+    gst_object_unref(output);
+    return true;
 }
 
 static QImage readVideoFrame(GstSample *sample)

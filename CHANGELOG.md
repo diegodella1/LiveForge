@@ -5,6 +5,7 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 ## Unreleased
 
 - Schedule dry runs show local and UTC start times, conflicts, clip trims and fallback actions. Schedule recovery retains confirmed decisions and resumes from the saved clip cursor.
+- Playlist playback skips clips that stop delivering video for seven seconds. A preloaded local video can serve as the fallback and resumes when taken to Program.
 - Four independent RTMP/RTMPS destinations and one SRT destination can select their own audio buses. Loss and reconnection of a network source are tested while Program continues recording.
 - The **Network stream…** input accepts RTSP over TCP, SRT, RTMP/RTMPS playback, HTTP media and HLS playlists.
 - The studio can start at 1080p60 with `--video-rate 60`. Verification reports measure actual cadence and gaps under the selected workload.

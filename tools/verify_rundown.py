@@ -100,6 +100,24 @@ def verify(binary, directory):
     decision = fallback_data["rundown"]["starts"][0]["id"]
     assert recorded["nextClip"] == "" and recorded["decided"] == {decision: "started"}, recorded
 
+    watchdog = directory / "watchdog.lfproject"
+    watchdog_log = directory / "watchdog.log"
+    fallback_video = fixture(directory, "lime", sound=False, duration="8", name="fallback-video")
+    with watchdog_log.open("w", encoding="utf-8") as log:
+        run(str(binary.resolve()), "--rundown-test", "fallback-watchdog", "--playlist-project", str(watchdog),
+            "--playlist-clip", str(first), "--playlist-clip", str(directory / "missing.mp4"),
+            "--playlist-clip", str(fallback_video), "--record", str(directory / "watchdog.mkv"),
+            env=media_environment() | {"QT_FORCE_STDERR_LOGGING": "1"}, stderr=log, timeout=29)
+    assert "Playlist clip stopped delivering video:" in watchdog_log.read_text(encoding="utf-8")
+    frames = classes(directory / "watchdog-00000.mkv")
+    assert frames.count("red") >= 60 and set(frames[-10:]) == {"lime"}, frames
+    watchdog_data = json.loads(watchdog.read_text(encoding="utf-8"))
+    assert watchdog_data["schemaVersion"] == 21
+    assert watchdog_data["playlistFallbackId"] == watchdog_data["inputs"][0]["id"]
+    watchdog_journal = json.loads(watchdog.with_suffix(".lfproject.rundown").read_text(encoding="utf-8"))
+    assert watchdog_journal["nextClip"] == ""
+    assert watchdog_journal["decided"] == {watchdog_data["rundown"]["starts"][0]["id"]: "started"}
+
     revision = directory / "revision.lfproject"
     marker_path = directory / "revision.out"
     due = datetime.now(timezone.utc) + timedelta(seconds=4)
@@ -123,7 +141,7 @@ def verify(binary, directory):
             if process.poll() is None:
                 process.kill()
     assert not revision.with_suffix(".lfproject.rundown").exists()
-    print("PASS scheduling, ready cues, hard interruption, fallback, restart, no duplicate takes and external disarm")
+    print("PASS scheduling, ready cues, hard interruption, fallback, picture watchdog, restart, no duplicate takes and external disarm")
 
 
 if __name__ == "__main__":

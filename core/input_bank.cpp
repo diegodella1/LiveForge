@@ -425,6 +425,8 @@ QVariantList Studio::mediaInputsMatching(const QString &query) const
                                   {"state", input->state}, {"error", input->loadError},
                                   {"replacing", bool(input->replacement)}, {"path", input->path},
                                   {"image", input->image}, {"web", input->web}, {"screen", input->screen},
+                                  {"playlistFallback", input->canBePlaylistFallback()},
+                                  {"playlistFallbackReady", input->playlistFallbackReady()},
                                   {"localHtml", input->web && mediaUrl(*input).isLocalFile()},
                                   {"hasWebData", !input->webData.isEmpty()},
                                   {"network", input->network},

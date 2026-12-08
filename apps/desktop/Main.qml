@@ -3942,14 +3942,14 @@ ApplicationWindow {
                 && (!studio.playlistRunning || row > studio.playlistIndex)
         }
         function fallbackChoices(): var {
-            const stills = studio.mediaInputs.filter(input => input.image)
+            const sources = studio.mediaInputs.filter(input => input.playlistFallback)
             const choices = [{name: "None", id: ""}]
-            for (const input of stills) {
-                const state = input.available ? "" : " · Unavailable"
+            for (const input of sources) {
+                const state = input.playlistFallbackReady ? "" : " · Unavailable"
                 choices.push({name: input.name + state, id: input.id})
             }
-            if (studio.playlistFallbackId && !stills.some(input => input.id === studio.playlistFallbackId))
-                choices.push({name: "Missing still", id: studio.playlistFallbackId})
+            if (studio.playlistFallbackId && !sources.some(input => input.id === studio.playlistFallbackId))
+                choices.push({name: "Missing fallback", id: studio.playlistFallbackId})
             return choices
         }
         function durationLabel(ms: real): string {
@@ -4077,14 +4077,14 @@ ApplicationWindow {
                 }
             }
             RowLayout {
-                Label { text: "Fallback still" }
+                Label { text: "Fallback source" }
                 ComboBox {
                     Layout.preferredWidth: 245
                     model: playlistDialog.fallbackChoices()
                     textRole: "name"
                     valueRole: "id"
                     currentIndex: model.findIndex(choice => choice.id === studio.playlistFallbackId)
-                    Accessible.name: "Fallback still when the playlist runs out of playable clips"
+                    Accessible.name: "Fallback source when the playlist runs out of playable clips"
                     onActivated: studio.playlistFallbackId = currentValue
                 }
                 Label {
