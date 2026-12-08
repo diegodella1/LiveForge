@@ -9,10 +9,10 @@ on:
         default: '1'
         options: ['1', '30', '120']
       workload:
-        description: Program/ISO pulses, Program audio delay, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
+        description: Program/ISO pulses, Program audio delay, Clip audio, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, clip-audio, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt]
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -64,6 +64,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.workload != 'omt'
       && inputs.workload != 'rtmp-reconnect'
       && inputs.workload != 'production-windows'
+      && inputs.workload != 'clip-audio'
       && (inputs.workload != 'audio-delay' || !inputs.direct_clip_iso))
       || contains(github.event.head_commit.message, '[sync-check]')
     runs-on: ubuntu-24.04
@@ -456,8 +457,8 @@ jobs:
             build/sustained-sync/clip-iso-*.mkv
 
   windows-audio-delay:
-    name: ${{ inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || 'windows-audio-delay' }}
-    if: github.event_name == 'workflow_dispatch' && (inputs.workload == 'audio-delay' || inputs.workload == 'rtmp-reconnect' || inputs.workload == 'production-windows')
+    name: ${{ inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || 'windows-audio-delay' }}
+    if: github.event_name == 'workflow_dispatch' && (inputs.workload == 'audio-delay' || inputs.workload == 'clip-audio' || inputs.workload == 'rtmp-reconnect' || inputs.workload == 'production-windows')
     runs-on: windows-2025
     timeout-minutes: 15
     defaults:
@@ -479,6 +480,38 @@ jobs:
       - name: Compile release binary
         id: compile
         run: cmake --preset release && cmake --build --preset release
+      - name: Compare nested Program audio on the same Windows runner
+        if: ${{ inputs.workload == 'clip-audio' }}
+        run: |
+          set -o pipefail
+          mkdir -p build/clip-audio
+          failed=0
+          for trial in 1 2 3; do
+            for route in legacy clocked; do
+              directory="build/clip-audio/$route-$trial"
+              clocked=0
+              if [[ "$route" == 'clocked' ]]; then clocked=1; fi
+              if ! LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO="$clocked" \
+                python -u tools/verify_scene.py build/liveforge.exe "$directory" --nested-only \
+                  2>&1 | tee "$directory.log"; then
+                if [[ "$route" == 'clocked' ]]; then failed=1; fi
+              fi
+            done
+          done
+          LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO=1 \
+            python -u tools/verify_sync.py build/liveforge.exe build/clip-audio/sync \
+              --seconds 22 --period 7 --first-pulse 4 --compare-iso-audio --video-rate 60 \
+              2>&1 | tee build/clip-audio/sync.log || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'clip-audio' }}
+        with:
+          name: windows-clocked-clip-audio
+          path: |
+            build/clip-audio/*.log
+            build/clip-audio/*/*.log
+            build/clip-audio/*/*.json
+            build/clip-audio/*/nested-00000.mkv
       - name: Prepare the Windows loopback RTMP receiver
         if: ${{ inputs.workload == 'rtmp-reconnect' || inputs.workload == 'production-windows' }}
         run: |

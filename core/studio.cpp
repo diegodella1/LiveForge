@@ -50,9 +50,10 @@
 
 class ClipIsoTrack {
 public:
-    ClipIsoTrack(GstAppSrc *destination, GstClockTime outputBase, int videoRate)
+    ClipIsoTrack(GstAppSrc *destination, GstClockTime outputBase, int videoRate, GstClockTime presentationDelay = 0)
         : destination_(destination), outputBase_(outputBase), video_(videoRate > 0),
-          period_(video_ ? gst_util_uint64_scale_round(1, GST_SECOND, videoRate) : 10 * GST_MSECOND) {}
+          period_(video_ ? gst_util_uint64_scale_round(1, GST_SECOND, videoRate) : 10 * GST_MSECOND),
+          presentationDelay_(presentationDelay) {}
 
     ~ClipIsoTrack()
     {
@@ -78,7 +79,7 @@ public:
         if (!GST_CLOCK_TIME_IS_VALID(base) || !GST_CLOCK_TIME_IS_VALID(running)
             || running >= GST_CLOCK_TIME_NONE - base || base + running < outputBase_)
             return;
-        const auto pts = base + running - outputBase_;
+        const auto pts = base + running - outputBase_ + presentationDelay_;
         auto *caps = gst_pad_get_current_caps(pad);
         if (!caps)
             return;
@@ -200,6 +201,7 @@ private:
     const GstClockTime outputBase_;
     const bool video_;
     const GstClockTime period_;
+    const GstClockTime presentationDelay_;
     mutable std::mutex mutex_;
     GstCaps *caps_ = nullptr;
     GstBuffer *fallback_ = nullptr;
@@ -772,6 +774,16 @@ bool Studio::start()
     const auto programMixCaps = qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_A420") == 1
         ? QString(video).replace(QStringLiteral("format=I420"), QStringLiteral("format=A420")) + QStringLiteral(" ! ")
         : QString{};
+    clockedClipProgramAudio_ = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO") == 1;
+    QString clipAudioInputs;
+    for (int lane = 0; lane < 2; ++lane) {
+        const auto receive = clockedClipProgramAudio_
+            ? QStringLiteral("appsrc name=clip_audio_receive_%1 is-live=true format=time block=false emit-signals=false "
+                             "max-bytes=0 max-buffers=64 leaky-type=downstream ")
+            : QStringLiteral("interaudiosrc name=clip_audio_receive_%1 channel=lf-clip-%1-a "
+                             "latency-time=20000000 buffer-time=60000000 period-time=10000000 ");
+        clipAudioInputs += (receive + QStringLiteral("! clip_audio_lanes.sink_%1 ")).arg(lane);
+    }
     QString graph = QStringLiteral(
         "compositor name=mix background=black force-live=true ignore-inactive-pads=true "
         "! %8videoconvert ! %1 ! tee name=program "
@@ -793,10 +805,7 @@ bool Studio::start()
         "! queue max-size-time=250000000 leaky=downstream "
         "! appsink name=aux_audio_tap sync=false async=false max-buffers=25 drop=true "
         "audiotestsrc is-live=true wave=sine volume=0.1 ! %2 ! volume name=pilot mute=true ! audio_mix. "
-        "interaudiosrc name=clip_audio_receive_0 channel=lf-clip-0-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
-        "! clip_audio_lanes.sink_0 "
-        "interaudiosrc name=clip_audio_receive_1 channel=lf-clip-1-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
-        "! clip_audio_lanes.sink_1 "
+        "%9"
         "input-selector name=clip_audio_lanes sync-streams=false "
         "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=clip_processor ! level name=clip_meter interval=100000000 ! tee name=clip_tap clip_tap. ! volume name=clip_trim ! "
         "queue max-size-time=200000000 leaky=downstream ! volume name=clip_volume mute=true ! audio_mix. "
@@ -820,7 +829,7 @@ bool Studio::start()
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%5 "
     ).arg(video, audio, overlayVideo, QString::number(overlayPad), QString::number(blackoutPad),
           QString::number(gst_util_uint64_scale_round(2, GST_SECOND, videoRate_)), QString::number(videoRate_),
-          programMixCaps);
+          programMixCaps, clipAudioInputs);
     const int drawingPad = blackoutPad + int(sceneSlots.size());
     graph += QStringLiteral(
         "appsrc name=telestrator_image is-live=true format=time do-timestamp=true max-bytes=0 "
@@ -3574,6 +3583,9 @@ QString Studio::sourceAudioPeriodStage()
 GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool standby,
                             std::atomic<guint32> &sequence)
 {
+    const auto programAudioSink = clockedClipProgramAudio_
+        ? QStringLiteral("fakesink name=clip_audio_program async=false sync=true ts-offset=-120000000")
+        : QStringLiteral("interaudiosink name=clip_audio_program channel=lf-clip-%1-a async=false").arg(lane);
     QString graph = QStringLiteral(
         "%4 name=decoder caps=\"video/x-raw; audio/x-raw\" "
         "decoder. ! queue ! video/x-raw ! videoconvert ! %5videoscale add-borders=true ! videorate "
@@ -3581,9 +3593,9 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
         "clip_video_output. ! queue ! intervideosink name=clip_sink channel=lf-clip-%3-v "
         "decoder. ! queue name=clip_audio_decoded ! audio/x-raw ! audioconvert ! audioresample ! %2 %6! tee name=clip_audio_output "
         "clip_audio_output. ! queue name=clip_audio_program_delivery "
-        "! interaudiosink name=clip_audio_program channel=lf-clip-%3-a async=false "
+        "! %7 "
     ).arg(LiveForgeMedia::videoCaps(videoRate_), audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder),
-          QString::fromLatin1(mpegDeinterlacingStage(url)), sourceAudioPeriodStage());
+          QString::fromLatin1(mpegDeinterlacingStage(url)), sourceAudioPeriodStage(), programAudioSink);
     if (lane == 0 && !standby) {
         graph += QStringLiteral(
             "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-clip-iso-v async=false "
@@ -3605,6 +3617,18 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
     auto *decoder = element(candidate, "decoder");
     g_object_set(decoder, "uri", url.toEncoded().constData(), nullptr);
     gst_object_unref(decoder);
+    if (clockedClipProgramAudio_) {
+        auto *clock = gst_system_clock_obtain();
+        gst_pipeline_use_clock(GST_PIPELINE(candidate), clock);
+        gst_object_unref(clock);
+        const auto name = QByteArray("clip_audio_receive_") + QByteArray::number(lane);
+        // The Program picture still traverses the intervideo bridge and compositor.
+        constexpr GstClockTime programVideoDelay = 100 * GST_MSECOND;
+        const auto track = std::make_shared<ClipIsoTrack>(GST_APP_SRC(element(pipeline_, name.constData())),
+                                                         gst_element_get_base_time(pipeline_), 0, programVideoDelay);
+        // Pace ahead of the mixer deadline while retaining the decoder cadence.
+        gst_object_unref(forwardIsoSource(candidate, "clip_audio_program", track).first);
+    }
 
     if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_CLIP_AUDIO")) {
         struct ClipAudioTrace {

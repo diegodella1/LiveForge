@@ -911,6 +911,7 @@ private:
     static constexpr QSize compactFileCanvasSize{640, 360};
     bool omitFullFileTransportForProductionTest_ = false;
     bool omitFullBrowserTransportForProductionTest_ = false;
+    bool clockedClipProgramAudio_ = false;
     static bool useNativeBrowserCanvas();
     static bool useCompactBrowserCanvas();
     static bool useCompactFileCanvas();
