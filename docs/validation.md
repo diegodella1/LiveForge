@@ -573,6 +573,8 @@ The local four-return fixture passed with a separate screen-share audio input ex
 
 The local SRT and RTMP fixtures kept a guest's return running across an interrupted incoming stream. Program recorded the guest's first and replacement audio tones. The return continued carrying a separate reference voice and excluded both of the guest's tones. The source retained its identity and restored its picture after the restart. Zoom, Teams and Google Meet rehearsals remain open.
 
+The focused Windows run kept the unrelated reference audible in all 66 checked audio windows of each default RTMP return. Neither guest tone reached those returns. Reviewing every frame of the Program recording exposed a black picture before the original RTMP publisher was stopped. The reconnect check now measures the opening picture as well as the outage and recovery. [Windows guest reconnect comparison](https://github.com/diegodella1/LiveForge/actions/runs/48113646305)
+
 ## Installer component inventory
 
 - The 0.27 release workflow generated a separate SPDX 2.3 document for each installer and included the document hashes in the release manifest. The Ubuntu document records the installed required dependency closure. The Windows document records the MSYS2 package owners represented in the staged payload and the NSIS package used for the setup stub. [0.27.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.27.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47262288588)

@@ -184,7 +184,8 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
             raise RuntimeError(f"Program did not finalize its recording. See {log}")
 
     saved = directory / "program-00000.mkv"
-    pixels = run("ffmpeg", "-v", "error", "-i", str(saved), "-an", "-vf", "fps=3,scale=1:1",
+    sample_rate = 30 if protocol == "rtmp" else 3
+    pixels = run("ffmpeg", "-v", "error", "-i", str(saved), "-an", "-vf", f"fps={sample_rate},scale=1:1",
                  "-pix_fmt", "rgb24", "-f", "rawvideo", "-", stdout=subprocess.PIPE).stdout
     magenta = []
     black = []
@@ -196,13 +197,19 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
             black.append(i)
         if red < 45 and green > 200 and blue > 200:
             cyan.append(i)
-    assert len(magenta) >= 2 and len(cyan) >= 2, (magenta, cyan)
+    if protocol == "rtmp":
+        # The original publisher remains online for two seconds after recording
+        # starts. Check the first 1.5 seconds for a picture that stays visible.
+        opening_magenta = sum(i < 45 for i in magenta)
+        print(f"Opening RTMP picture: {opening_magenta}/45 magenta frames at 30 fps")
+        assert opening_magenta >= 36, (opening_magenta, magenta)
+    assert min(len(magenta), len(cyan)) >= 2 * sample_rate / 3, (magenta, cyan)
     outage = [i for i in black if magenta[-1] < i < cyan[0]]
     assert outage, (magenta, black, cyan)
     gap = outage[len(outage) // 2]
-    early = levels(saved, magenta[len(magenta) // 2] / 3, (tones["magenta"],), align_to_recording=True)[0]
-    missing = levels(saved, gap / 3, tuple(tones.values()), align_to_recording=True)
-    recovered = levels(saved, cyan[-1] / 3 - 0.6, (tones["cyan"],), align_to_recording=True)[0]
+    early = levels(saved, magenta[len(magenta) // 2] / sample_rate, (tones["magenta"],), align_to_recording=True)[0]
+    missing = levels(saved, gap / sample_rate, tuple(tones.values()), align_to_recording=True)
+    recovered = levels(saved, cyan[-1] / sample_rate - 0.6, (tones["cyan"],), align_to_recording=True)[0]
     assert min(early, recovered) > 400 and max(missing) < 150, (early, missing, recovered)
     print(f"PASS {protocol.upper()} input recovered video and audio without interrupting the Program recording")
     if reference.exists():

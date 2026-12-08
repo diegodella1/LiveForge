@@ -816,10 +816,10 @@ jobs:
           failed=0
           python -u tools/verify_network_input.py build/liveforge.exe build/guest-srt-default \
             2>&1 | tee build/guest-srt-default.log || failed=1
-          for trial in default no-priority default-repeat; do
+          for trial in default no-picture-deadline default-repeat; do
             (
-              if [[ "$trial" == no-priority ]]; then
-                export LIVEFORGE_TEST_BANK_AUDIO_PRIORITY=0
+              if [[ "$trial" == no-picture-deadline ]]; then
+                export LIVEFORGE_TEST_RTMP_PICTURE_LATENESS=1
               fi
               python -u tools/verify_network_input.py build/liveforge.exe "build/guest-rtmp-$trial" \
                 --rtmp --mediamtx build/ingest-service/mediamtx.exe

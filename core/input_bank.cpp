@@ -726,11 +726,13 @@ void Studio::openMediaInput(MediaInput &input)
     // A byte-limited queue can hold nearly a second of small frames. Bound the
     // clocked picture branch so the parallel ISO queue keeps those frames in order.
     const auto pictureQueue = input.nativeFileVideo ? QStringLiteral("queue max-size-buffers=2") : QStringLiteral("queue");
+    const auto pictureLateness = rtmp && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_PICTURE_LATENESS") == 1
+        ? QStringLiteral(" max-lateness=-1") : QString{};
     videoOutput += QStringLiteral(
         "videorate ! %1 ! tee name=video_output "
-        "video_output. ! %3 ! intervideosink name=picture channel=%2 "
-        "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false ")
-        .arg(pictureCaps, pictureChannel, pictureQueue);
+        "video_output. ! %3 ! intervideosink name=picture channel=%2%4 "
+        "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false%4 ")
+        .arg(pictureCaps, pictureChannel, pictureQueue, pictureLateness);
     if (url.isLocalFile() && !input.audioOnly && useCompactFileCanvas()) {
         const auto compactOutput = QStringLiteral(
             "videoscale add-borders=true ! videorate ! %1 ! intervideosink %3channel=%2 async=false ")
