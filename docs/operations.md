@@ -317,7 +317,7 @@ The global **Tools → Playlist…** differs from independent input playlists: *
 
 The next clip shows Preparing, Ready or Unavailable. Ready clips use preload on transition. Editing the upcoming item/trim rebuilds its preload. **Return to Program** restores the previously live source on normal completion; use black if that source is unavailable or depends on the playlist clip.
 
-In validation builds after M6.5, **Fallback source** accepts a loaded library image or a local video. Choosing an off-air video pauses it, and reopening the project prepares its first frame. Cue it to the desired position before arming the schedule. A playlist clip that delivers no video for seven seconds is skipped. If the playlist needs time to open the next clip or runs out of playable clips after a failure, the ready fallback goes to Program and a paused video resumes. Normal completion still follows the configured black or return behavior.
+Starting in M6.6, **Fallback source** accepts a loaded library image or a local video. Choosing an off-air video pauses it, and reopening the project prepares its first frame. Cue it to the desired position before arming the schedule. A playlist clip that delivers no video for seven seconds is skipped. If the playlist needs time to open the next clip or runs out of playable clips after a failure, the ready fallback goes to Program and a paused video resumes. Normal completion still follows the configured black or return behavior.
 
 ### Scheduled starts and recovery
 
@@ -431,7 +431,7 @@ Use the same header with `GET /v1/state` to look up `inputs[].id` for project so
 
 ## Installation
 
-Download the package for your operating system. M6.5 provides matching Windows x64 and Ubuntu 24.04 x64 installers built from `9e25999`. Both passed installation, recording, upgrade and uninstall checks in CI. The same release provides the M5 practice kit with a local HTML scoreboard exercise. [M6.5 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.5)
+Download the package for your operating system. M6.6 provides matching Windows x64 and Ubuntu 24.04 x64 installers built from `3e7fd14`. Both passed installation, recording, upgrade and uninstall checks in CI. The same release provides the M5 practice kit with video fallback and local HTML scoreboard exercises. [M6.6 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.6)
 
 The `release-manifest` CI artifact is generated after both platform suites and installer checks pass. It contains `release-manifest.json` with the source revision and workflow run, plus `SHA256SUMS` for both installers and their SPDX inventories. To verify all four downloads, place them beside `SHA256SUMS` and run `sha256sum --check SHA256SUMS`. On Windows, use `Get-FileHash -Algorithm SHA256` and compare each installed package download with the matching entry.
 
