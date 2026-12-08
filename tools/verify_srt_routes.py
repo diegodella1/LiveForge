@@ -93,8 +93,10 @@ def verify(binary, directory, routed_video=False):
     paths = []
     for frequency in FREQUENCIES[1:]:
         tone = directory / f"tone-{frequency}.wav"
+        # Keep a continuous source through the receiver restart. Decoder loop
+        # boundaries are exercised separately by the multitrack audio verifier.
         run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000",
-            "-t", "2", str(tone))
+            "-t", "120", str(tone))
         paths += ["--bank-file", str(tone)]
     with ExitStack() as reservations:
         sockets = [reservations.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) for _ in FREQUENCIES]

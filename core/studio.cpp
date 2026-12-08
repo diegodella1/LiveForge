@@ -7531,11 +7531,12 @@ bool Studio::startSrtVideoTap(SrtDestination &destination, int index)
         return false;
     const auto channel = destination.videoSlot >= 0 ? QStringLiteral("lf-canvas-%1").arg(destination.videoSlot)
         : multiview ? QStringLiteral("lf-srt-multiview") : QStringLiteral("lf-srt-preview");
-    const auto timeout = multiview ? QStringLiteral("18446744073709551615") : QStringLiteral("1000000000");
+    // The taps mirror the live switcher, including its fallback pictures.
+    // A delayed render should retain the last picture on the route.
     const auto graph = QStringLiteral(
-        "intervideosrc name=srt_route_read channel=%1 timeout=%2 ! videoconvert ! %3 "
+        "intervideosrc name=srt_route_read channel=%1 timeout=18446744073709551615 ! videoconvert ! %2 "
         "! appsink name=srt_route_video sync=false async=false max-buffers=2 drop=true")
-        .arg(channel, timeout, LiveForgeMedia::videoCaps(videoRate_));
+        .arg(channel, LiveForgeMedia::videoCaps(videoRate_));
     GError *error = nullptr;
     auto *tap = gst_parse_bin_from_description(graph.toUtf8().constData(), FALSE, &error);
     if (!tap || error || !gst_bin_add(GST_BIN(pipeline_), tap)) {
