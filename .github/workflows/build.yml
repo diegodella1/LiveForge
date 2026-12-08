@@ -199,6 +199,8 @@ jobs:
             build/scene-check/chroma.backtrace.log
             build/scene-check/chroma-program*.mkv
             build/scene-check/chroma-program.timeline.json
+            build/scene-check/layer-matte.png
+            build/scene-check/layer-matte.log
             build/recording-segments/*.timeline.json
             build/multitrack-recording/*.timeline.json
             build/multitrack-recording/native.log
@@ -605,6 +607,8 @@ jobs:
             build/chroma-check/chroma.log
             build/chroma-check/chroma-program*.mkv
             build/chroma-check/chroma.lfproject
+            build/chroma-check/layer-matte.png
+            build/chroma-check/layer-matte.log
             build/iso-check/*.timeline.json
             build/iso-check/*-audio-*.mkv
             build/iso-check/isolated-video-*.mkv

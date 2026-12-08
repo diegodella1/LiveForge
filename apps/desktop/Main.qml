@@ -3580,6 +3580,9 @@ ApplicationWindow {
         readonly property var chromaSettings: studio.layerChroma[selectedLayer]
         readonly property bool chromaSourceSupported: !studio.mediaInputs.some(input =>
             input.slot === settings.source && (input.image || input.web))
+        readonly property int matteLayer: visible && chromaMode && matteSwitch.checked && matteSwitch.enabled
+                                          ? selectedLayer : -1
+        onMatteLayerChanged: studio.setLayerMattePreview(matteLayer)
 
         function updateTransform(index, changes) {
             if (!studio.sceneEditable || studio.preview !== studio.sceneEditorSlot)
@@ -3841,6 +3844,30 @@ ApplicationWindow {
                     currentIndex: sceneInspector.chromaSettings.mode
                     enabled: studio.chromaAvailable && sceneInspector.chromaSourceSupported
                     onActivated: sceneInspector.updateChroma(currentIndex, sceneInspector.chromaSettings.angle)
+                }
+                CheckBox {
+                    id: matteSwitch
+                    objectName: "liveforgeLayerMatteSwitch"
+                    text: "Show matte"
+                    enabled: studio.chromaAvailable && studio.sceneEditable && studio.preview === studio.sceneEditorSlot
+                             && sceneInspector.chromaSourceSupported && sceneInspector.chromaSettings.mode !== 0
+                             && sceneInspector.settings.visible && sceneInspector.settings.source >= 0
+                    Accessible.description: "White is opaque, black is transparent, and gray is partially transparent."
+                }
+                VideoMonitor {
+                    id: matteDisplay
+                    objectName: "liveforgeLayerMatteMonitor"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(112, width * 9 / 16)
+                    visible: sceneInspector.matteLayer >= 0
+                    matte: true
+                    Accessible.name: "Selected layer matte"
+                    Label {
+                        anchors.centerIn: parent
+                        visible: !matteDisplay.hasPicture
+                        text: "Waiting for keyed video"
+                        color: window.dim
+                    }
                 }
                 RowLayout {
                     Layout.fillWidth: true

@@ -313,6 +313,7 @@ public:
     Q_INVOKABLE void adjustLayerChroma(int layer, int mode, int angle);
     Q_INVOKABLE void tuneLayerChroma(int layer, int noiseRadius, int darkSensitivity, int lightSensitivity);
     Q_INVOKABLE void setLayerDespill(int layer, int amount);
+    Q_INVOKABLE void setLayerMattePreview(int layer);
     Q_INVOKABLE void swapLayers();
     Q_INVOKABLE void beginSceneEdit();
     Q_INVOKABLE void endSceneEdit();
@@ -587,6 +588,7 @@ signals:
     void playlistDurationsChanged();
     void nextPlaylistStatusChanged();
     void monitorFrame(bool program, const QImage &frame);
+    void layerMatteFrame(const QImage &frame);
     void graphicPreview(const QImage &frame);
     void telestratorLiveChanged();
     void channelOverlayPreview(const QImage &frame);
@@ -1231,6 +1233,9 @@ private:
     void selectClipLane(int lane);
     void takePlaylistSource(int index);
     bool pushGraphic(const QImage &image);
+    int layerMatteRoute() const;
+    void updateLayerMattePreview();
+    void captureLayerMatte(GstPad *pad, GstBuffer *buffer, int route);
     void startBrowser(const QString &path);
     void stopBrowser();
     void browserFailed(const QString &reason);
@@ -1410,6 +1415,12 @@ private:
     bool chromaAvailable_ = false;
     bool deinterlaceAvailable_ = false;
     std::array<std::array<std::atomic_uint, sceneBranchCount>, sceneSlots.size()> layerKeyEffects_{};
+    int mattePreviewLayer_ = -1;
+    int mattePreviewRoute_ = -1;
+    quint64 mattePreviewSequence_ = 0;
+    quint64 mattePreviewTicket_ = 0;
+    std::atomic<quint64> matteCaptureRequest_{0};
+    QElapsedTimer mattePreviewInterval_;
     std::atomic_bool clipClockCorrection_{true};
     QString playlistFallbackId_;
     int playlistPreviousSource_ = -1;

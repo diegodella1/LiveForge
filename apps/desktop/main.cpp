@@ -66,6 +66,7 @@ class VideoMonitor : public QQuickPaintedItem {
     Q_PROPERTY(bool program READ program WRITE setProgram NOTIFY programChanged)
     Q_PROPERTY(bool fullResolution MEMBER fullResolution_)
     Q_PROPERTY(bool thumbnail MEMBER thumbnail_)
+    Q_PROPERTY(bool matte MEMBER matte_)
     Q_PROPERTY(Scope scope READ scope WRITE setScope NOTIFY scopeChanged)
     Q_PROPERTY(bool hasPicture READ hasPicture NOTIFY pictureChanged)
 public:
@@ -148,6 +149,16 @@ public:
         QQuickPaintedItem::componentComplete();
         auto *studio = qobject_cast<Studio *>(qmlContext(this)->contextProperty("studio").value<QObject *>());
         studio_ = studio;
+        if (studio && matte_) {
+            connect(studio, &Studio::layerMatteFrame, this, [this](const QImage &image) {
+                const bool availabilityChanged = image_.isNull() != image.isNull();
+                image_ = image;
+                if (availabilityChanged)
+                    emit pictureChanged();
+                update();
+            });
+            return;
+        }
         if (thumbnail_)
             return;
         if (studio) {
@@ -308,6 +319,7 @@ private:
     bool program_ = false;
     bool fullResolution_ = false;
     bool thumbnail_ = false;
+    bool matte_ = false;
     Scope scope_ = Picture;
     std::array<int, 64> histogramBins_{};
     QImage scopeTrace_;
@@ -1757,6 +1769,80 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     return waitFor([&] { return studio.recordState() == "Idle"; }, 7500) && locked && blueSelected;
 }
 
+static bool probeLayerMatte(Studio &studio, QQuickWindow &window, const QString &snapshot)
+{
+    auto *inspector = window.findChild<QObject *>(QStringLiteral("liveforgeSceneInspector"));
+    auto *keyButton = window.findChild<QObject *>(QStringLiteral("liveforgeLayerChromaMode"));
+    auto *toggle = window.findChild<QObject *>(QStringLiteral("liveforgeLayerMatteSwitch"));
+    auto *display = window.findChild<QObject *>(QStringLiteral("liveforgeLayerMatteMonitor"));
+    studio.editScene(0);
+    const int initialProgram = studio.program();
+    if (!inspector || !keyButton || !toggle || !display || !QMetaObject::invokeMethod(inspector, "open")
+        || !inspector->setProperty("selectedLayer", 2) || !QMetaObject::invokeMethod(keyButton, "clicked")
+        || !toggle->property("enabled").toBool())
+        return false;
+
+    QImage matte, program;
+    QObject frames;
+    QObject::connect(&studio, &Studio::layerMatteFrame, &frames, [&](const QImage &image) { matte = image; });
+    QObject::connect(&studio, &Studio::monitorFrame, &frames, [&](bool onAir, const QImage &image) {
+        if (onAir)
+            program = image;
+    });
+    const auto coverage = [&matte](int part) {
+        return matte.isNull() ? -1 : matte.pixelColor(matte.width() * part / 16, matte.height() * 4 / 9).red();
+    };
+    const auto checkMatte = [&](const char *step, auto predicate) {
+        if (waitFor(predicate, 5000))
+            return true;
+        qWarning() << "Layer matte probe:" << step << coverage(3) << coverage(8) << coverage(13)
+                   << "display visible" << display->property("visible").toBool()
+                   << "Program" << studio.program() << studio.sourceState() << studio.layerChroma().value(2);
+        return false;
+    };
+    const auto greenMatte = [&] {
+        return coverage(3) >= 0 && coverage(3) < 8 && coverage(8) > 247 && coverage(13) > 247
+            && display->property("hasPicture").toBool();
+    };
+    if (!toggle->setProperty("checked", true) || !checkMatte("green", greenMatte))
+        return false;
+    // Keep the same decoded plate while tuning each key and grabbing the workspace.
+    studio.playClip(false);
+
+    studio.tuneLayerChroma(2, 2, 100, 100);
+    studio.adjustLayerChroma(2, 2, 28);
+    if (!checkMatte("blue", [&] { return coverage(3) > 247 && coverage(8) > 247 && coverage(13) >= 0 && coverage(13) < 8; }))
+        return false;
+    studio.adjustLayerChroma(2, 3, 15);
+    studio.tuneLayerChroma(2, 64, 100, 100);
+    if (!checkMatte("luma", [&] { return coverage(3) > 247 && coverage(8) > 8 && coverage(8) < 220
+                                       && coverage(13) >= 0 && coverage(13) < 8; }))
+        return false;
+    if (!inspector->setProperty("selectedLayer", 1)
+        || !checkMatte("select unkeyed layer", [&] { return matte.isNull() && !display->property("visible").toBool(); })
+        || !inspector->setProperty("selectedLayer", 2))
+        return false;
+    studio.tuneLayerChroma(2, 4, 96, 104);
+    studio.adjustLayerChroma(2, 1, 28);
+    if (!checkMatte("reopen green", greenMatte) || studio.program() != initialProgram)
+        return false;
+    if (!snapshot.isEmpty() && !window.grabWindow().save(snapshot))
+        return false;
+
+    studio.take();
+    const bool onAir = checkMatte("on-air scene", [&] {
+        if (!matte.isNull() || display->property("visible").toBool() || program.isNull())
+            return false;
+        const auto backdrop = program.pixelColor(program.width() * 3 / 16, program.height() * 4 / 9);
+        const auto subject = program.pixelColor(program.width() / 2, program.height() * 4 / 9);
+        return backdrop.red() > 180 && backdrop.green() > 180 && backdrop.blue() < 35
+            && subject.red() > 180 && subject.green() < 35 && subject.blue() < 35;
+    });
+    if (onAir)
+        qInfo("PASS green, blue and soft luma mattes in the scene inspector, layer changes and color Program output");
+    return onAir;
+}
+
 static bool probeNestedScenes(Studio &studio, const QString &clip, const QString &project,
                               const QString &recording)
 {
@@ -2410,6 +2496,8 @@ int main(int argc, char **argv)
     const QCommandLineOption bankFile("bank-file", "Input-bank fixture used by the smoke test.", "path");
     const QCommandLineOption layerTest("layer-test", "Exercise extra layer order during the input-bank smoke test.");
     const QCommandLineOption showLayers("show-layers", "Open the layers editor for desktop UI inspection.");
+    const QCommandLineOption layerMatteTest("layer-matte-test", "Verify the scene inspector matte with the chroma test project.");
+    parser.addOption(layerMatteTest);
     const QCommandLineOption showOverlays("show-overlays", "Open the overlays editor for desktop UI inspection.");
     const QCommandLineOption showTelestrator("show-telestrator", "Open the telestrator for desktop UI inspection.");
     parser.addOption(showTelestrator);
@@ -4425,6 +4513,10 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "Could not open the project for the snapshot: %s\n", qPrintable(studio.notice()));
             return 8;
         }
+    }
+    if (parser.isSet(layerMatteTest)) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        return window && studio.hasProject() && probeLayerMatte(studio, *window, parser.value(snapshot)) ? 0 : 17;
     }
     if (parser.isSet(catalogTest)) {
         auto *root = engine.rootObjects().constFirst();

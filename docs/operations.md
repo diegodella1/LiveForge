@@ -203,7 +203,8 @@ Use **Safe areas** to show or hide the 90% action and 80% title guides in the ed
 - Drag the outline/corner for position/scale. Use alignment controls to center or align edges.
 - **Crop and rotate** exposes edge cropping and 90° rotations. **Reset transform** resets those properties.
 - **Color** adjusts brightness, contrast, saturation and hue. Bypass preserves settings; Reset restores defaults.
-- **Chroma/Key** supports green, blue and luma modes where the GStreamer `alpha` plugin is available. Tolerance, noise radius, dark/light sensitivity and luma threshold/softness adjust the matte. For a green or blue key, turn up **Despill** to reduce that color on the visible subject without changing matte transparency. Adjust it in Preview. A nonzero setting saves in project schema 24.
+- **Chroma/Key** supports green, blue and luma modes where the GStreamer `alpha` plugin is available. Tolerance, noise radius, dark/light sensitivity and luma threshold/softness adjust the matte. For a green or blue key, turn up **Despill** to reduce that color on the visible subject without changing matte transparency. A nonzero setting saves in project schema 24.
+- Select a keyed scene layer in Preview and turn on **Show matte** in **Chroma/Key**. White shows opaque pixels, black shows transparent pixels, and gray shows partial coverage. The inspector displays the key before the layer’s crop, rotation, and opacity. The view closes while the scene is on air.
 - Arrow keys move the focused outline; **+**/**−** scale it; **Shift** increases the step.
 - **Undo/Redo** applies to scene editing, with each drag grouped as one change. History is session-local; final composition persists.
 - Scene-source choices insert complete nested scenes. Cycles are blocked, and one shared audio source contributes only once to Program through Follow video.

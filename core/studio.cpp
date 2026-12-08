@@ -39,6 +39,7 @@
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/audio/audio.h>
+#include <gst/base/gstbasetransform.h>
 #include <gst/pbutils/pbutils.h>
 #include <gst/video/video.h>
 #if defined(Q_OS_WIN)
@@ -258,6 +259,9 @@ constexpr unsigned keyEffectLuma = 1u << 16;
 constexpr unsigned keyEffectGreen = 2u << 16;
 constexpr unsigned keyEffectBlue = 3u << 16;
 constexpr unsigned keyEffectMode = 0xffff0000u;
+constexpr unsigned matteRouteBits = 8;
+constexpr quint64 matteRouteMask = (1u << matteRouteBits) - 1;
+constexpr int mattePreviewIntervalMs = 100;
 constexpr int maxStreamRetries = 5;
 constexpr int outputAudioBps = LiveForgeMedia::aacBitsPerSecond;
 constexpr int mezzaninePcmBps = 48000 * 2 * 24;
@@ -308,10 +312,13 @@ GstPadProbeReturn applyLayerKeyEffect(GstPad *pad, GstPadProbeInfo *probe, gpoin
         return GST_PAD_PROBE_OK;
     GstVideoInfo info;
     const auto effect = parameters & keyEffectMode;
-    const auto format = effect == keyEffectLuma ? GST_VIDEO_FORMAT_AYUV : GST_VIDEO_FORMAT_BGRA;
-    const bool supported = gst_video_info_from_caps(&info, caps) && GST_VIDEO_INFO_FORMAT(&info) == format;
+    const bool parsed = gst_video_info_from_caps(&info, caps);
     gst_caps_unref(caps);
-    if (!supported)
+    if (!parsed)
+        return GST_PAD_PROBE_OK;
+    const auto format = GST_VIDEO_INFO_FORMAT(&info);
+    const bool rgb = format == GST_VIDEO_FORMAT_BGRA;
+    if (!rgb && (effect != keyEffectLuma || format != GST_VIDEO_FORMAT_AYUV))
         return GST_PAD_PROBE_OK;
 
     auto *buffer = gst_buffer_make_writable(GST_PAD_PROBE_INFO_BUFFER(probe));
@@ -348,10 +355,20 @@ GstPadProbeReturn applyLayerKeyEffect(GstPad *pad, GstPadProbeInfo *probe, gpoin
                                            : std::clamp((luma - cutoff) * 255 / softness, 0, 255);
         matte[value] = guint8(coverage);
     }
-    for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(&frame); ++y, row += stride) {
-        auto *pixel = row;
-        for (int x = 0; x < GST_VIDEO_FRAME_WIDTH(&frame); ++x, pixel += 4)
-            pixel[0] = guint8(int(pixel[0]) * matte[pixel[1]] / 255);
+    if (rgb) {
+        for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(&frame); ++y, row += stride) {
+            auto *pixel = row;
+            for (int x = 0; x < GST_VIDEO_FRAME_WIDTH(&frame); ++x, pixel += 4) {
+                const int luma = (19 * pixel[0] + 183 * pixel[1] + 54 * pixel[2] + 128) >> 8;
+                pixel[3] = guint8(int(pixel[3]) * matte[luma] / 255);
+            }
+        }
+    } else {
+        for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(&frame); ++y, row += stride) {
+            auto *pixel = row;
+            for (int x = 0; x < GST_VIDEO_FRAME_WIDTH(&frame); ++x, pixel += 4)
+                pixel[0] = guint8(int(pixel[0]) * matte[pixel[1]] / 255);
+        }
     }
     gst_video_frame_unmap(&frame);
     return GST_PAD_PROBE_OK;
@@ -1092,6 +1109,11 @@ bool Studio::start()
         watchVideoMarker(pipeline_, "program_video_tap", "sink", "ISO", "program-tap", center);
     }
     if (chromaAvailable_) {
+        struct LayerKeyProbe {
+            Studio *studio;
+            std::atomic_uint *key;
+            int route;
+        };
         for (int scene = 0; scene < int(sceneSlots.size()); ++scene) {
             for (int branch = 0; branch < sceneBranchCount; ++branch) {
                 auto &key = layerKeyEffects_[scene][branch];
@@ -1099,7 +1121,14 @@ bool Studio::start()
                 const auto name = sceneInputName(scene, branch).toLatin1() + "_matte";
                 auto *filter = element(pipeline_, name.constData());
                 auto *pad = gst_element_get_static_pad(filter, "src");
-                gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, applyLayerKeyEffect, &key, nullptr);
+                gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *pad, GstPadProbeInfo *info, gpointer data) {
+                    const auto &layer = *static_cast<const LayerKeyProbe *>(data);
+                    const auto result = applyLayerKeyEffect(pad, info, layer.key);
+                    if (result == GST_PAD_PROBE_OK)
+                        layer.studio->captureLayerMatte(pad, GST_PAD_PROBE_INFO_BUFFER(info), layer.route);
+                    return result;
+                }, new LayerKeyProbe{this, &key, scene * sceneBranchCount + branch},
+                   +[](gpointer data) { delete static_cast<LayerKeyProbe *>(data); });
                 gst_object_unref(pad);
                 gst_object_unref(filter);
             }
@@ -2166,6 +2195,79 @@ void Studio::setLayerDespill(int layer, int amount)
         applySceneEdit(layout);
 }
 
+void Studio::setLayerMattePreview(int layer)
+{
+    mattePreviewLayer_ = layer >= 0 && layer < sceneBranchCount ? layer : -1;
+    updateLayerMattePreview();
+}
+
+int Studio::layerMatteRoute() const
+{
+    if (mattePreviewLayer_ < 0 || !chromaAvailable_ || preview_ != sceneEditorSlot() || !sceneEditable())
+        return -1;
+    const auto &scene = scenes_[sceneEditorIndex_];
+    const auto layer = scene.layerAt(mattePreviewLayer_);
+    const auto *source = mediaInput(layer.source);
+    if (layer.source < 0 || !layer.visible || scene.chroma[mattePreviewLayer_].mode == 0
+        || (source && source->hasAlpha()))
+        return -1;
+    return sceneEditorIndex_ * sceneBranchCount + mattePreviewLayer_;
+}
+
+void Studio::updateLayerMattePreview()
+{
+    static_assert(sceneSlots.size() * sceneBranchCount <= matteRouteMask);
+    const int route = layerMatteRoute();
+    if (route != mattePreviewRoute_) {
+        mattePreviewRoute_ = route;
+        mattePreviewTicket_ = route < 0 ? 0 : (++mattePreviewSequence_ << matteRouteBits) | quint64(route + 1);
+        matteCaptureRequest_.store(0, std::memory_order_relaxed);
+        mattePreviewInterval_.invalidate();
+        emit layerMatteFrame({});
+    }
+    if (route >= 0 && (!mattePreviewInterval_.isValid() || mattePreviewInterval_.hasExpired(mattePreviewIntervalMs))) {
+        mattePreviewInterval_.start();
+        matteCaptureRequest_.store(mattePreviewTicket_, std::memory_order_relaxed);
+    }
+}
+
+void Studio::captureLayerMatte(GstPad *pad, GstBuffer *buffer, int route)
+{
+    auto ticket = matteCaptureRequest_.load(std::memory_order_relaxed);
+    if ((ticket & matteRouteMask) != quint64(route + 1)
+        || !matteCaptureRequest_.compare_exchange_strong(ticket, 0, std::memory_order_relaxed))
+        return;
+    auto *caps = gst_pad_get_current_caps(pad);
+    if (!caps)
+        return;
+    GstVideoInfo info;
+    const bool hasAlpha = gst_video_info_from_caps(&info, caps)
+        && GST_VIDEO_FORMAT_INFO_HAS_ALPHA(info.finfo)
+        && GST_VIDEO_INFO_COMP_DEPTH(&info, 3) == 8;
+    gst_caps_unref(caps);
+    GstVideoFrame source;
+    if (!hasAlpha || !gst_video_frame_map(&source, &info, buffer, GST_MAP_READ))
+        return;
+    const int sourceWidth = GST_VIDEO_FRAME_COMP_WIDTH(&source, 3);
+    const int sourceHeight = GST_VIDEO_FRAME_COMP_HEIGHT(&source, 3);
+    const auto size = QSize(sourceWidth, sourceHeight).scaled(320, 180, Qt::KeepAspectRatio);
+    QImage matte(size, QImage::Format_Grayscale8);
+    const auto *alpha = GST_VIDEO_FRAME_COMP_DATA(&source, 3);
+    const int stride = GST_VIDEO_FRAME_COMP_STRIDE(&source, 3);
+    const int pixelStride = GST_VIDEO_FRAME_COMP_PSTRIDE(&source, 3);
+    for (int y = 0; y < matte.height(); ++y) {
+        const auto *row = alpha + (y * sourceHeight / matte.height()) * stride;
+        auto *target = matte.scanLine(y);
+        for (int x = 0; x < matte.width(); ++x)
+            target[x] = row[(x * sourceWidth / matte.width()) * pixelStride];
+    }
+    gst_video_frame_unmap(&source);
+    QMetaObject::invokeMethod(this, [this, ticket, route, matte = std::move(matte)] {
+        if (ticket == mattePreviewTicket_ && route == layerMatteRoute())
+            emit layerMatteFrame(matte);
+    }, Qt::QueuedConnection);
+}
+
 QVariantList Studio::layerValues(const std::array<Layer, 2> &layers)
 {
     QVariantList values;
@@ -2569,9 +2671,11 @@ bool Studio::applyScene(int index, bool geometryOnly)
             g_object_set(filter, "prefer-passthrough", gboolean(!useLuma), nullptr);
         if ((previousEffect == keyEffectLuma) != useLuma || (previousEffect >= keyEffectGreen) != useDespill) {
             auto *matte = element(pipeline_, (name + "_matte").constData());
-            auto *caps = useLuma ? gst_caps_from_string("video/x-raw,format=AYUV")
+            // A layer with spill reduction can already be delivering BGRA.
+            auto *caps = useLuma ? gst_caps_from_string("video/x-raw,format=(string){AYUV,BGRA}")
                 : useDespill ? gst_caps_from_string("video/x-raw,format=BGRA") : gst_caps_new_any();
             g_object_set(matte, "caps", caps, nullptr);
+            gst_base_transform_reconfigure_src(GST_BASE_TRANSFORM(filter));
             gst_caps_unref(caps);
             gst_object_unref(matte);
         }
@@ -8507,6 +8611,8 @@ void Studio::pullFrame(const char *name, bool program, bool fullResolution)
 
 void Studio::tick()
 {
+    if (mattePreviewLayer_ >= 0 || mattePreviewRoute_ >= 0)
+        updateLayerMattePreview();
     if (!pipeline_) {
         pollRecording(record_);
         pollRecording(backupRecord_);

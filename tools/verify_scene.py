@@ -196,6 +196,11 @@ def verify_chroma(binary, directory, env, collect_hang):
         "mode": 1, "angle": 28, "noiseRadius": 4, "darkSensitivity": 96, "lightSensitivity": 104, "despill": 100,
     }, saved
     print("PASS green and blue chroma keys and despill, project reload, Program protection and key disable")
+    with (directory / "layer-matte.log").open("wb") as output:
+        run(str(binary.resolve()), "--project", str(chroma_project), "--layer-matte-test",
+            "--ui-snapshot", str(directory / "layer-matte.png"), env=env | {"QT_FORCE_STDERR_LOGGING": "1"},
+            stdout=output, stderr=subprocess.STDOUT, timeout=45)
+    print("PASS scene inspector matte, layer changes and color Program output")
 
 
 if __name__ == "__main__":
