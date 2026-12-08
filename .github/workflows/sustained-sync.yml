@@ -43,10 +43,6 @@ on:
         description: Compare BGRA and A420 in two one-minute Windows runs on the same runner
         type: boolean
         default: false
-      compare_windows_program_queues:
-        description: Compare six-frame and two-frame Program input queues on one Windows runner
-        type: boolean
-        default: false
       compare_windows_rtmp_pacing:
         description: Compare RTMP audio pacing with a fixed Program format on the same Windows runner
         type: boolean
@@ -566,35 +562,25 @@ jobs:
           LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
           LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '' }}
           LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS: ${{ inputs.compare_windows_program_formats && '1' || '0' }}
-          LIVEFORGE_COMPARE_WINDOWS_PROGRAM_QUEUES: ${{ inputs.compare_windows_program_queues && '1' || '0' }}
           LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING: ${{ inputs.compare_windows_rtmp_pacing && '1' || '0' }}
           LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
           LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
         run: |
           set -o pipefail
-          profiles=("$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO:")
-          if [[ "$LIVEFORGE_COMPARE_WINDOWS_PROGRAM_QUEUES" == '1' ]]; then
-            profiles=("$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO:6" "$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO:2")
-          elif [[ "$LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS" == '1' ]]; then
-            profiles=("0:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO:" "1:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO:")
+          profiles=("$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
+          if [[ "$LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS" == '1' ]]; then
+            profiles=("0:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO" "1:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
           elif [[ "$LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING" == '1' ]]; then
-            profiles=("$LIVEFORGE_TEST_PROGRAM_A420:0:" "$LIVEFORGE_TEST_PROGRAM_A420:1:")
+            profiles=("$LIVEFORGE_TEST_PROGRAM_A420:0" "$LIVEFORGE_TEST_PROGRAM_A420:1")
           fi
           failed=0
           for profile in "${profiles[@]}"; do
-            IFS=: read -r format paced_audio queue_depth <<< "$profile"
+            IFS=: read -r format paced_audio <<< "$profile"
             directory="build/production-profile-${format:-default}-${paced_audio:-default}"
-            if [[ -n "$queue_depth" ]]; then
-              directory="$directory-queue-$queue_depth"
-            fi
             LIVEFORGE_TEST_PROGRAM_A420="$format" LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO="$paced_audio" \
-              LIVEFORGE_TEST_PROGRAM_QUEUE_BUFFERS="$queue_depth" \
               python -u tools/verify_base_profile.py build/liveforge.exe "$directory" \
               --production --seconds 60 --measure-av --mediamtx build/ingest-service/mediamtx.exe \
               2>&1 | tee "$directory.log" || failed=1
-            if [[ -n "$queue_depth" ]]; then
-              grep -Fx "Production Program input queue buffers: $queue_depth" "$directory/liveforge.log" || failed=1
-            fi
             if [[ -z "$format" ]]; then
               grep -Fx 'Production flash format program-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
             fi

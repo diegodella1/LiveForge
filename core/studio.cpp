@@ -878,7 +878,7 @@ bool Studio::start()
                                 "intervideosrc channel=lf-camera-1"};
         graph += QStringLiteral(
             "%1 ! %2 ! videocrop name=source_crop_%3 ! videoscale ! %2 ! tee name=canvas_raw_%3 canvas_raw_%3. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%3 sync-streams=false ! tee name=s%3 "
-            "s%3. ! queue name=mix_queue_%3 max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! videocrop name=mix_crop_%3 ! mix.sink_%3 "
+            "s%3. ! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! videocrop name=mix_crop_%3 ! mix.sink_%3 "
             "s%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%3 "
         ).arg(feed[index], video, QString::number(index));
         graph += thumbnailBranch(QStringLiteral("s%1").arg(index), QString::number(index));
@@ -1178,16 +1178,6 @@ void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileS
         gst_object_unref(canvas);
     }
     const auto programPad = QByteArray("sink_") + QByteArray::number(canvasSlot);
-    const auto queueName = QByteArray("mix_queue_") + QByteArray::number(canvasSlot);
-    if (auto *queue = element(pipeline_, queueName.constData())) {
-        const int depth = qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_QUEUE_BUFFERS");
-        if (depth > 0 && depth <= 6)
-            g_object_set(queue, "max-size-buffers", guint(depth), nullptr);
-        guint configuredDepth = 0;
-        g_object_get(queue, "max-size-buffers", &configuredDepth, nullptr);
-        qInfo() << "Production Program input queue buffers:" << configuredDepth;
-        gst_object_unref(queue);
-    }
     observedProgramCrop_ = QByteArray("mix_crop_") + QByteArray::number(canvasSlot);
     if (auto *crop = element(pipeline_, observedProgramCrop_.constData())) {
         if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF") == 1)
