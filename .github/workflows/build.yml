@@ -427,14 +427,26 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_network_input.py build/liveforge.exe build/hls-input-check --hls
       - name: Verify independent SRT outputs and recovery while recording
+        id: srt-outputs
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-check
       - name: Verify selectable pictures and audio buses on SRT outputs
+        id: srt-pictures
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_srt_routes.py build/liveforge.exe build/srt-video-check --video-sources
       - name: Verify saved internal routes and two SRT publishers sharing one video feed
+        id: srt-internal-routes
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_srt_routes.py build/liveforge.exe build/srt-internal-check --internal-routes
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (steps.srt-outputs.outcome == 'failure' || steps.srt-pictures.outcome == 'failure' || steps.srt-internal-routes.outcome == 'failure') }}
+        with:
+          name: windows-srt-route-captures
+          path: |
+            build/srt-output-check/*.ts
+            build/srt-video-check/*.ts
+            build/srt-internal-check/*.ts
+          if-no-files-found: ignore
       - name: Verify HTTP input and reconnection while recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_network_input.py build/liveforge.exe build/http-input-check --http --limit-retries
