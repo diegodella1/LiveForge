@@ -63,9 +63,13 @@ def kill_if_running(process):
         process.kill()
 
 
-def verify_capture(path, bus, second, picture=None):
-    streams = json.loads(run("ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path),
-                             stdout=subprocess.PIPE).stdout)["streams"]
+def capture_info(path):
+    return json.loads(run("ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path),
+                          stdout=subprocess.PIPE).stdout)
+
+
+def verify_capture(path, bus, second, picture=None, *, align_audio=False):
+    streams = capture_info(path)["streams"]
     video, = [stream for stream in streams if stream["codec_type"] == "video"]
     audio, = [stream for stream in streams if stream["codec_type"] == "audio"]
     assert (video["codec_name"], video["width"], video["height"]) == ("h264", 1920, 1080), path
@@ -80,7 +84,7 @@ def verify_capture(path, bus, second, picture=None):
             for x in (40, 160, 280):
                 pixel = sample(image, x, 90)
                 assert matches_color(pixel, picture), (path, x, pixel)
-    amplitudes = levels(path, second, FREQUENCIES)
+    amplitudes = levels(path, second, FREQUENCIES, align_to_recording=align_audio)
     wanted = amplitudes[bus]
     assert wanted > 600 and max(value for index, value in enumerate(amplitudes) if index != bus) < wanted * .1, (
         path, amplitudes,
@@ -141,7 +145,7 @@ def verify(binary, directory, routed_video=False, internal_routes=False):
         shared_captures = []
         if internal_routes:
             wait_for_marker(status, "SRT_SHARED_ROUTES_READY", sender)
-            shared_captures = [receive(0, "internal-route-surviving", 8), receive(1, "internal-route-shared", 4)]
+            shared_captures = [receive(0, "internal-route-surviving", 10), receive(1, "internal-route-shared", 6)]
             for target, process, _ in shared_captures:
                 if process.wait(timeout=24) != 0:
                     raise RuntimeError(f"Shared route receiver failed. See {target.with_suffix('.log')}")
@@ -173,11 +177,19 @@ def verify(binary, directory, routed_video=False, internal_routes=False):
         print("PASS Multiview layout and live changes, including transparency and overlapping routes")
     if internal_routes:
         for target, _, _ in shared_captures:
-            image = frame(target, 2.0, decode_from_start=True)
+            info = capture_info(target)
+            video = next(stream for stream in info["streams"] if stream["codec_type"] == "video")
+            opening_delay = float(video["start_time"]) - float(info["format"]["start_time"])
+            # A rejoining receiver can see buffered audio before its first complete GOP.
+            # Bound that offset and sample both tracks on the transport clock.
+            assert 0 <= opening_delay <= 3, (target, opening_delay)
+            second = opening_delay + 1.0
+            image = frame(target, second, decode_from_start=True)
             pixel = sample(image, 80, 45)
             assert matches_color(pixel, (0, 1, 1)), (target, pixel)
-            report[target.name] = verify_capture(target, 1, 2.0, "multiview")
-        report["internal_route_after_peer_stop"] = verify_capture(shared_captures[0][0], 1, 6.0, "multiview")
+            report[target.name] = {"opening_delay_seconds": opening_delay,
+                                   "audio": verify_capture(target, 1, second, "multiview", align_audio=True)}
+        report["internal_route_after_peer_stop"] = verify_capture(shared_captures[0][0], 1, 8.0, "multiview", align_audio=True)
         print("PASS saved internal route choices and independent SRT publishers sharing one video feed")
     recording = directory / "program-00000.mkv"
     report["program_before"] = verify_capture(recording, 0, 3.0)
