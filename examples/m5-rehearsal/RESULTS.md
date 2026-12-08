@@ -18,6 +18,7 @@
 | HTTP title feed, nested fields, and last valid title | | |
 | Local HTML scoreboard Preview, take, data isolation, and reset | | |
 | Remote panel and tally | | |
+| TSL loopback tally, simultaneous Program and Preview, and service interruption | | |
 | MIDI binding, feedback, and reconnect | | |
 | Remote macro | | |
 | Program-change macro trigger | | |

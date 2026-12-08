@@ -36,6 +36,17 @@ With the loopback remote service running, send `remote-macro.json` from the extr
 curl --fail-with-body -H "Authorization: Bearer ACCESS_CODE" -H "Content-Type: application/json" --data-binary "@remote-macro.json" "LOOPBACK_ADDRESS/v1/action"
 ```
 
+### TSL tally without hardware
+
+Start the loopback service in **Tools → Remote control…** and note its port and access code. Open two terminals in the extracted kit. Run the listener in the first and the sender in the second. On Windows, use `py -3` in place of `python3`. Replace `PORT` with the remote control port and enter the access code when prompted.
+
+```text
+python3 tsl-tally.py --listen
+python3 tsl-tally.py --api-port PORT --map 0=builtin:0 --map 1=builtin:1
+```
+
+Select Color bars for Preview, then Cut. The listener should show Preview on display 0, then Program on display 0 and Preview on display 1. Select Color bars again to see both lamps on display 0. Stop the remote service and confirm that both displays go off. Stop the sender and listener with Ctrl+C. Use `--api-port PORT --list` to find IDs for other available sources.
+
 ### Optional macro trigger check
 
 Start the loopback remote service and reuse the preceding command with `@remote-trigger.json`. At the switcher, take Black, select Color Bars, and press **Cut** manually. The switcher should take Color Bars and activate **Fade to black**. Stop the remote service to clear the rule, then restore Program with **Fade to black**.

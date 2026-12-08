@@ -385,6 +385,16 @@ For remote drawing, the operator at the desk chooses **Take drawing** in the loc
 
 API clients can send `drawTelestrator` to `/v1/action` with `points` containing up to 64 `[x, y]` pairs normalized between 0 and 1, `thickness` between 2 and 80 and a `color` in `#RRGGBB` form. Use `erase: true` for an erasing stroke. Send `clearTelestrator` to clear the layer. Both actions use the same access code as the other controls and require `telestratorLive` in `/v1/state`.
 
+### TSL UMD tally
+
+The M5 kit's `tsl-tally.py` reads the authenticated loopback Remote control state and sends TSL UMD v5 display messages over UDP. Run `--api-port PORT --list` to find source IDs. Start the sender with your remote control port, the receiver's IPv4 address and UDP port, its screen index and one to sixteen `--map DISPLAY=SOURCE_ID` assignments. The access code is entered at the prompt.
+
+```text
+python3 tsl-tally.py --api-port PORT --receiver RECEIVER_IP --port 62000 --screen 0 --map 0=builtin:0 --map 1=builtin:1
+```
+
+The right lamp shows Program in red and the left lamp shows Preview in green. Both lamps can be on at once. The UTF-16LE label uses the current source name and gives Program priority for its text tally. The sender reads the state ten times per second and refreshes the receiver every two seconds. If the remote service becomes unreachable, the sender clears its lamps. If LiveForge issues a new access code after restart, restart the sender and enter the current code. Use `--listen` in a second terminal for a software rehearsal with the same bridge. [TSL UMD v5 specification](https://tslproducts.com/wp-content/uploads/Manuals/Control/tsl-umd-protocol.pdf#page=6)
+
 ### Remote macros
 
 Send `startMacro` to the authenticated `/v1/action` endpoint with 1–32 steps and an overall `timeoutMs` of 100–30,000. LiveForge validates every step before accepting the request and runs one macro at a time. The macro below previews Black, waits 250 ms, cuts to Black, then waits until Black is on Program and the transition has finished.
