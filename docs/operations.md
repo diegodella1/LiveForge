@@ -153,7 +153,7 @@ Use **Add input… → Local HTML…** to open a template or an existing widget.
 
 Open **Interact with page** for a local HTML source and choose **Load JSON…**. Select a file containing a JSON object up to 64 KiB. The new page prepares off air and replaces the Preview source when it has a picture. Take the result to Program or use an overlay channel. To update a graphic that is already live, prepare a second copy with the revised file and take that copy when ready. **Clear data** restores the template defaults. Invalid files leave the existing graphic in place.
 
-On the validation branch, **Reload** prepares changes to the HTML off air and keeps the existing Preview picture until the updated page is ready. Reload uses the source's saved JSON snapshot. Use **Load JSON…** to replace those values.
+**Reload** prepares changes to the HTML off air and keeps the existing Preview picture until the updated page is ready. Reload uses the source's saved JSON snapshot. Use **Load JSON…** to replace those values.
 
 The scoreboard accepts this shape.
 
@@ -322,7 +322,7 @@ Sending indicates media is being sent to the server. Confirm the public broadcas
 
 Open **Stream → SRT outputs…** and select a destination. Use Caller to connect to a receiver listening at `srt://host:port`, Listener to accept a receiver, or Rendezvous with the required `localport` URL parameter. Use a distinct local bind endpoint for each Listener or Rendezvous route on the same interface. **Waiting** means the listener is waiting for a receiver, including after disconnection. Each route shows its connection state, bitrate, sent bytes, video frames accepted by the output, and the number of connected callers for Listener mode. Each has its own MPEG-TS mux, socket and selected stereo AAC bus. [GStreamer SRT sender](https://gstreamer.freedesktop.org/documentation/srt/srtsink.html)
 
-On the validation branch, choose **Video source** before starting an SRT route. Program is the default and shares the Program H.264 encoder with outputs using the same profile. Preview follows the switcher’s Preview selection. A loaded input or scene stays assigned to the route across switcher changes. Preview, input and scene routes each use a dedicated encoder. Stop the route before unloading its assigned input or deleting its assigned scene.
+Choose **Video source** before starting an SRT route. Program is the default and shares the Program H.264 encoder with outputs using the same profile. Preview follows the switcher’s Preview selection. A loaded input or scene stays assigned to the route across switcher changes. Preview, input and scene routes each use a dedicated encoder. Stop the route before unloading its assigned input or deleting its assigned scene.
 
 In development builds with `ndisinkcombiner`, `ndisink`, and the optional NDI runtime, open **Stream → NDI output…** to name a Program sender and select Program audio or a stereo auxiliary bus. Open the named feed in an NDI receiver on the local network. The feed uses the studio frame rate and can run while RTMP, SRT and recording are active. Stop it from the same menu. System diagnostics lists the required output plugins. [GStreamer NDI output](https://gstreamer.freedesktop.org/documentation/ndi/ndisink.html)
 

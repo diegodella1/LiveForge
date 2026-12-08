@@ -4,8 +4,6 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 
 ## Unreleased
 
-- Single-file WAV playback retains the decoder between loops to reduce gaps around file boundaries.
-- Each SRT destination can select Program, Preview, a loaded video input or a scene, with an independent choice of audio bus.
 - Rundowns can combine clips, supported transitions, overlay takes and hides, source and master audio changes, and waits. Inspect a dry run, edit future cues during playback and resume a saved cursor after restart.
 - ONVIF camera controls accept HTTP Digest challenges with SHA-256 or legacy MD5.
 - Camera PTZ controls for ONVIF UsernameToken and Sony-framed VISCA over UDP, with position, jog speed, preset confirmation and configurable Program movement inhibition.
@@ -16,10 +14,16 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 - Preview and Program expose a histogram, luma waveform and vectorscope. Video tally follows visible inputs through nested scenes and live overlays.
 - Added original local HTML templates for a lower third, ticker, clock and scoreboard.
 - Local HTML inputs can prepare per-source JSON snapshots in Preview. The scoreboard reads its values from the snapshot, and projects store the prepared values using schema 20.
-- Reloading an off-air local HTML input keeps its existing picture until the updated page has rendered with the saved JSON data.
 - Added a local Program telestrator with selectable stroke color and width, eraser, clear and an independent live tally. Hiding the layer preserves its drawing for the current project session.
 - Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
 - Windows and Ubuntu validation installers include SPDX inventories with package hashes and source revisions. See the [M6 validation plan](docs/plan-continuidad-m6.md) for the exact tested builds, open profile checks and hardware acceptance.
+
+## 0.36.0 M6.15 prerelease
+
+- Each SRT destination can select Program, Preview, a loaded video input or a scene, with an independent choice of audio bus.
+- Reloading an off-air local HTML input keeps its existing picture until the updated page has rendered with the saved JSON data.
+- Single-file WAV playback retains the decoder between loops to reduce gaps around file boundaries.
+- The camera-free M5 tests cover clock jumps, mixed-cue recovery and simulated PTZ, tally and MIDI. [M6.15 installers and M5 kit](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.15) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48047382428)
 
 ## 0.36.0 M6.14 prerelease
 
