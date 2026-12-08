@@ -66,6 +66,22 @@ def verify(binary, directory):
     run(*command, "confirm", env=media_environment(), timeout=10)
     assert json.loads(journal.read_text(encoding="utf-8")) == after
 
+    held = directory / "held-on-open.lfproject"
+    held_data = json.loads(project.read_text(encoding="utf-8"))
+    held_data["schemaVersion"] = 22
+    held_data["rundown"]["holdOnOpen"] = True
+    held.write_text(json.dumps(held_data), encoding="utf-8")
+    held_journal = held.with_suffix(".lfproject.rundown")
+    held_journal.write_text(json.dumps(before), encoding="utf-8")
+    run(str(binary.resolve()), "--rundown-test", "resume-held", "--playlist-project", str(held),
+        "--record", str(directory / "resumed-after-hold.mkv"), env=env, timeout=22)
+    saved_hold = json.loads(held.read_text(encoding="utf-8"))
+    assert saved_hold["schemaVersion"] == 22 and saved_hold["rundown"]["holdOnOpen"] is True
+    assert json.loads(held_journal.read_text(encoding="utf-8")) == after
+    frames = classes(directory / "resumed-after-hold-00000.mkv")
+    assert frames.count("blue") >= 15 and "red" not in frames, frames
+    print("PASS held startup preserves the cursor and resumes exactly once after release", flush=True)
+
     rehearsal = directory / "rehearsal.lfproject"
     preview = json.loads(project.read_text(encoding="utf-8"))
     preview["rundown"]["armed"] = False

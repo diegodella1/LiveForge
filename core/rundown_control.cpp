@@ -119,6 +119,14 @@ void Studio::setRundownHeld(bool held)
     emit rundownChanged();
 }
 
+void Studio::setRundownHoldOnOpen(bool hold)
+{
+    if (rundownHoldOnOpen_ == hold)
+        return;
+    rundownHoldOnOpen_ = hold;
+    refreshRundownConfiguration();
+}
+
 QString Studio::addRundownStart(int index, const QString &local, const QString &zone, int occurrence,
                                bool hard, int graceSeconds, const QString &id)
 {
@@ -171,7 +179,8 @@ void Studio::refreshRundownConfiguration()
     for (const auto &start : rundownStarts_)
         starts.append(Rundown::toJson(start));
     const auto *fallback = playlistFallback();
-    const auto config = QJsonObject{{"armed", rundownArmed_}, {"starts", starts}, {"clips", clips},
+    const auto config = QJsonObject{{"armed", rundownArmed_}, {"holdOnOpen", rundownHoldOnOpen_},
+                                    {"starts", starts}, {"clips", clips},
                                     {"repeat", playlistRepeat_}, {"restoreProgram", playlistRestoreProgram_},
                                     {"fallbackId", playlistFallbackId_},
                                     {"fallbackPath", fallback ? fallback->path : QString{}},

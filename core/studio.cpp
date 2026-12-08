@@ -248,6 +248,7 @@ constexpr int canvasFinishProjectVersion = 18;
 constexpr int inputCameraProjectVersion = 19;
 constexpr int webDataProjectVersion = 20;
 constexpr int videoFallbackProjectVersion = 21;
+constexpr int channelRecoveryProjectVersion = 22;
 constexpr auto clipPictureTimeKey = "liveforge-clip-picture-time";
 constexpr auto playlistPictureTimeout = 7 * GST_SECOND;
 constexpr int lumaKeyMode = 3;
@@ -5026,6 +5027,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     bool inputDelayUsed = false;
     bool documentsUsed = false;
     bool webDataUsed = false;
+    bool customNetworkRetryUsed = false;
     for (const auto &input : mediaInputs_) {
         const auto address = mediaUrl(*input);
         QJsonObject entry{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
@@ -5040,6 +5042,10 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
             entry.insert("kind", "video");
             entry.insert("path", QStringLiteral("missing/remote-%1.mp4").arg(input->slot));
             entry.insert("name", tr("Remote source %1").arg(input->slot));
+        }
+        if (!mapAsset && input->network && input->networkRetryLimit >= 0) {
+            entry.insert("networkRetryLimit", input->networkRetryLimit);
+            customNetworkRetryUsed = true;
         }
         if (input->screen)
             entry.insert("showCursor", input->screenCursor);
@@ -5142,6 +5148,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (webDataUsed) projectVersion = webDataProjectVersion;
     if (const auto *fallback = playlistFallback(); fallback && !fallback->image)
         projectVersion = videoFallbackProjectVersion;
+    if (customNetworkRetryUsed || rundownHoldOnOpen_)
+        projectVersion = channelRecoveryProjectVersion;
     const bool storesRundown = projectVersion >= rundownProjectVersion;
     for (const auto &entry : playlist_) {
         const auto path = relative(entry.path);
@@ -5226,7 +5234,10 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         QJsonArray starts;
         for (const auto &start : rundownStarts_)
             starts.append(Rundown::toJson(start));
-        project.insert("rundown", QJsonObject{{"armed", rundownArmed_ && !disarmRundown}, {"starts", starts}});
+        QJsonObject rundown{{"armed", rundownArmed_ && !disarmRundown}, {"starts", starts}};
+        if (rundownHoldOnOpen_)
+            rundown.insert("holdOnOpen", true);
+        project.insert("rundown", rundown);
     }
     if (customBusNames)
         project.insert("auxiliaryBusNames", busNames);
@@ -5377,7 +5388,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= videoFallbackProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= channelRecoveryProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -5439,7 +5450,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > videoFallbackProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > channelRecoveryProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -5588,6 +5599,14 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         input->web = kind.toString() == "web";
         input->screen = screen;
         input->network = network;
+        if (const auto retries = item.value("networkRetryLimit"); !retries.isUndefined()) {
+            input->networkRetryLimit = retries.toInt(-1);
+            if (projectVersion < channelRecoveryProjectVersion || !network || input->networkRetryLimit < 0
+                || input->networkRetryLimit > maxNetworkRetryLimit) {
+                report(tr("Invalid retry limit for input %1.").arg(name));
+                return false;
+            }
+        }
         input->audioDevice = capture ? QUrl(path).path() : QString{};
         input->audioOnly = capture || item.value("audioOnly").toBool(isAudioFile(path));
         if (input->audioOnly)
@@ -5757,6 +5776,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     }
     QList<Rundown::Start> restoredStarts;
     bool restoredArmed = false;
+    bool restoredHoldOnOpen = false;
     const auto fallbackValue = project.value("playlistFallbackId");
     const auto restoredFallback = fallbackValue.toString();
     if ((projectVersion == fallbackProjectVersion || (projectVersion > fallbackProjectVersion && !fallbackValue.isUndefined()))
@@ -5775,7 +5795,9 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         const auto rundown = project.value("rundown").toObject();
         const auto starts = rundown.value("starts");
         const auto armed = rundown.value("armed");
-        if (!starts.isArray() || starts.toArray().size() > rundownStartLimit || !armed.isBool()) {
+        const auto holdOnOpen = rundown.value("holdOnOpen");
+        if (!starts.isArray() || starts.toArray().size() > rundownStartLimit || !armed.isBool()
+            || (!holdOnOpen.isUndefined() && (projectVersion < channelRecoveryProjectVersion || !holdOnOpen.isBool()))) {
             report(tr("Invalid saved rundown schedule."));
             return false;
         }
@@ -5791,6 +5813,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         }
         restoredArmed = armed.toBool() && allowRundown && !recover
             && !url.toLocalFile().endsWith(QStringLiteral(".previous"));
+        restoredHoldOnOpen = holdOnOpen.toBool();
     }
     SceneEntries restored{};
     const auto resolveLayer = [&](const QJsonValue &sceneIdentifier, const QJsonValue &inputIdentifier, int legacy) {
@@ -6104,7 +6127,8 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     playlistFallbackId_ = projectVersion >= fallbackProjectVersion ? restoredFallback : QString{};
     rundownStarts_ = std::move(restoredStarts);
     rundownArmed_ = restoredArmed;
-    rundownHeld_ = false;
+    rundownHoldOnOpen_ = restoredHoldOnOpen;
+    rundownHeld_ = restoredArmed && restoredHoldOnOpen;
     setPlaylistRestoreProgram(project.value("playlistRestoreProgram").toBool());
     setPlaylistRepeat(project.value("playlistRepeat").toBool());
     clipLoop_ = project.value("clipLoop").toBool();

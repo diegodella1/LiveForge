@@ -480,6 +480,31 @@ ApplicationWindow {
                         ToolTip.text: mediaPath.text
                     }
                     RowLayout {
+                        visible: !!window.selectedMedia && window.selectedMedia.network
+                        Label { text: "Connection recovery" }
+                        ComboBox {
+                            Layout.fillWidth: true
+                            textRole: "label"
+                            valueRole: "limit"
+                            model: [
+                                { label: "Keep retrying", limit: -1 },
+                                { label: "Manual only", limit: 0 },
+                                { label: "One retry", limit: 1 },
+                                { label: "Two retries", limit: 2 },
+                                { label: "Three retries", limit: 3 }
+                            ]
+                            currentIndex: indexOfValue(window.selectedMedia ? window.selectedMedia.networkRetryLimit : -1)
+                            Accessible.name: "Network input retry policy"
+                            onActivated: studio.setNetworkRetryLimit(window.selectedMedia.slot, currentValue)
+                        }
+                        ActionButton {
+                            compact: true
+                            text: "Retry now"
+                            enabled: !!window.selectedMedia && window.selectedMedia.canRetryNetwork
+                            onClicked: studio.retryNetworkInput(window.selectedMedia.slot)
+                        }
+                    }
+                    RowLayout {
                         visible: window.selectedMedia !== null
                         ActionButton {
                             objectName: "liveforgeMediaPreview"
@@ -4134,11 +4159,10 @@ ApplicationWindow {
                 color: window.dim
                 wrapMode: Text.WordWrap
             }
-            Label {
-                Layout.fillWidth: true
-                visible: studio.rundownArmed && !studio.rundownSaved
-                text: "Saved armed schedules run and resume when this project opens."
-                wrapMode: Text.WordWrap
+            CheckBox {
+                text: "Hold starts when this project opens"
+                checked: studio.rundownHoldOnOpen
+                onToggled: studio.rundownHoldOnOpen = checked
             }
             ListView {
                 id: rundownList

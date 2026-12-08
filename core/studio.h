@@ -154,6 +154,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList rundownStarts READ rundownStarts NOTIFY rundownChanged)
     Q_PROPERTY(bool rundownArmed READ rundownArmed WRITE setRundownArmed NOTIFY rundownChanged)
     Q_PROPERTY(bool rundownHeld READ rundownHeld WRITE setRundownHeld NOTIFY rundownChanged)
+    Q_PROPERTY(bool rundownHoldOnOpen READ rundownHoldOnOpen WRITE setRundownHoldOnOpen NOTIFY rundownChanged)
     Q_PROPERTY(bool rundownSaved READ rundownSaved NOTIFY rundownChanged)
     Q_PROPERTY(QString rundownStatus READ rundownStatus NOTIFY rundownChanged)
     Q_PROPERTY(bool tone READ tone NOTIFY statusChanged)
@@ -262,11 +263,13 @@ public:
     QVariantList rundownStarts() const;
     bool rundownArmed() const { return rundownArmed_; }
     bool rundownHeld() const { return rundownHeld_; }
+    bool rundownHoldOnOpen() const { return rundownHoldOnOpen_; }
     bool rundownSaved() const { return !rundownOutdated_ && !rundownSavedConfiguration_.isEmpty()
         && rundownSavedConfiguration_ == rundownConfiguration_; }
     QString rundownStatus() const;
     void setRundownArmed(bool armed);
     void setRundownHeld(bool held);
+    void setRundownHoldOnOpen(bool hold);
     bool tone() const { return tone_; }
     unsigned cameraFrames(int slot = 0) const
     {
@@ -312,6 +315,8 @@ public:
     void setProgramAudioDelay(int milliseconds);
     Q_INVOKABLE int addMediaInput(const QUrl &url, bool load = true);
     Q_INVOKABLE int addNetworkInput(const QUrl &url, bool load = true);
+    Q_INVOKABLE void setNetworkRetryLimit(int slot, int limit);
+    Q_INVOKABLE void retryNetworkInput(int slot);
     Q_INVOKABLE int addScreenInput(bool cursor = true);
     Q_INVOKABLE void shareScreenInput(int slot);
     Q_INVOKABLE void shareDesktopTarget(const QString &inputId, const QString &targetId);
@@ -802,6 +807,7 @@ private:
         int pages = 0;
     };
 
+    static constexpr int maxNetworkRetryLimit = 3;
     struct MediaInput {
         int slot = -1;
         QString id;
@@ -828,7 +834,11 @@ private:
         bool nativeFileVideo = false;
         bool web = false;
         bool network = false;
+        int networkRetryLimit = -1;
+        qint64 networkRetries = 0;
+        GstClockTime networkReceivingSince = 0;
         QElapsedTimer networkTimer;
+        bool networkRetriesRemaining() const { return networkRetryLimit < 0 || networkRetries < networkRetryLimit; }
         bool hasAlpha() const { return image || web; }
         bool canDelayVideo() const { return !image && !audioOnly; }
         bool canBePlaylistFallback() const {
@@ -957,6 +967,7 @@ private:
     bool attachMediaInput(MediaInput &input);
     void detachMediaInput(MediaInput &input);
     void openMediaInput(MediaInput &input);
+    void scheduleNetworkRetry(MediaInput &input);
     void resetInputVideoDelay(MediaInput &input);
     void openImageInput(MediaInput &input);
     bool startStillDecoder(MediaInput &input, bool replaceable);
@@ -1322,6 +1333,7 @@ private:
     QString rundownFailure_;
     QString rundownPreloadId_;
     bool rundownArmed_ = false;
+    bool rundownHoldOnOpen_ = false;
     bool rundownHeld_ = false;
     bool rundownResume_ = false;
     bool rundownTracking_ = false;

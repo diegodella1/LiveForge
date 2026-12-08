@@ -86,7 +86,7 @@ jobs:
           check concurrent-streams python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
           check srt-input python3 tools/verify_network_input.py build/liveforge build/srt-input-check
           check rtsp-input python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
-          check http-input python3 tools/verify_network_input.py build/liveforge build/http-input-check --http
+          check http-input python3 tools/verify_network_input.py build/liveforge build/http-input-check --http --limit-retries
           check hls-input python3 tools/verify_network_input.py build/liveforge build/hls-input-check --hls
           check rtmp-input python3 tools/verify_network_input.py build/liveforge build/rtmp-input-check --rtmp \
             --rtmp-server-module /usr/lib/nginx/modules/ngx_rtmp_module.so
@@ -359,7 +359,7 @@ jobs:
         run: python tools/verify_network_input.py build/liveforge.exe build/hls-input-check --hls
       - name: Verify HTTP input and reconnection while recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: python tools/verify_network_input.py build/liveforge.exe build/http-input-check --http
+        run: python tools/verify_network_input.py build/liveforge.exe build/http-input-check --http --limit-retries
       - name: Prepare the loopback RTMP and RTSP ingest service
         id: ingest-service
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}

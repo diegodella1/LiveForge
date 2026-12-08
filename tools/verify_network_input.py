@@ -55,7 +55,7 @@ def stop(process):
         process.wait(timeout=5)
 
 
-def verify(binary, directory, protocol, rtmp_server_module, mediamtx):
+def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retries=False):
     directory.mkdir(parents=True, exist_ok=False)
     tones = {"magenta": 750, "cyan": 1200}
     fixture = {}
@@ -152,14 +152,18 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx):
 
         first = sender("magenta")
         output = cleanup.enter_context(log.open("wb"))
-        program = subprocess.Popen([str(binary.resolve()), "--network-input-test", address,
-                                    "--record", str(recording)], env=env, stderr=output)
+        command = [str(binary.resolve()), "--network-input-test", address, "--record", str(recording)]
+        if limit_retries:
+            command.append("--network-retry-limit-test")
+        program = subprocess.Popen(command, env=env, stderr=output)
         cleanup.callback(stop, program)
         wait_for_line(program, log, "Network Program recording", 32)
         time.sleep(2)
         for process in first:
             stop(process)
         wait_for_line(program, log, "Network source reconnecting", 17)
+        if limit_retries:
+            wait_for_line(program, log, "Network retries exhausted", 16)
         sender("cyan")
         wait_for_line(program, log, "Network source recovered", 31)
         if program.wait(timeout=12) != 0:
@@ -187,6 +191,10 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx):
     recovered = levels(saved, cyan[-1] / 3 - 0.6, (tones["cyan"],), align_to_recording=True)[0]
     assert min(early, recovered) > 400 and max(missing) < 150, (early, missing, recovered)
     print(f"PASS {protocol.upper()} input recovered video and audio without interrupting the Program recording")
+    if limit_retries:
+        project = json.loads(Path(str(recording) + ".liveforge").read_text(encoding="utf-8"))
+        assert project["schemaVersion"] == 22 and project["inputs"][0]["networkRetryLimit"] == 1, project
+        print("PASS saved retry policy, bounded automatic attempts and manual recovery")
 
 
 if __name__ == "__main__":
@@ -201,10 +209,11 @@ if __name__ == "__main__":
     services = parser.add_mutually_exclusive_group()
     services.add_argument("--rtmp-server-module", type=Path, help="Publish to a local nginx ingest service with this RTMP module.")
     services.add_argument("--mediamtx", "--rtmp-service", type=Path, help="Publish to a local MediaMTX executable.")
+    parser.add_argument("--limit-retries", action="store_true", help="Stop after one retry, then reconnect manually.")
     parser.set_defaults(protocol="srt")
     args = parser.parse_args()
     if args.rtmp_server_module and (args.protocol != "rtmp" or not args.rtmp_server_module.is_file()):
         parser.error("The nginx fixture requires --rtmp and an existing module")
     if args.mediamtx and (args.protocol not in ("rtsp", "rtmp") or not args.mediamtx.is_file()):
         parser.error("MediaMTX requires --rtsp or --rtmp and an existing executable")
-    verify(args.binary, args.directory.resolve(), args.protocol, args.rtmp_server_module, args.mediamtx)
+    verify(args.binary, args.directory.resolve(), args.protocol, args.rtmp_server_module, args.mediamtx, args.limit_retries)

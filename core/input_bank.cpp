@@ -30,6 +30,9 @@
 
 namespace {
 
+constexpr int networkRetryDelayMs = 3000;
+constexpr GstClockTime networkStabilityPeriod = 5 * GST_SECOND;
+
 QString channel(const QString &token, char track)
 {
     return QStringLiteral("lf-input-%1-%2").arg(token).arg(QChar::fromLatin1(track));
@@ -429,7 +432,9 @@ QVariantList Studio::mediaInputsMatching(const QString &query) const
                                   {"playlistFallbackReady", input->playlistFallbackReady()},
                                   {"localHtml", input->web && mediaUrl(*input).isLocalFile()},
                                   {"hasWebData", !input->webData.isEmpty()},
-                                  {"network", input->network},
+                                  {"network", input->network}, {"networkRetryLimit", input->networkRetryLimit},
+                                  {"networkRetries", input->networkRetries},
+                                  {"canRetryNetwork", input->network && input->bin && !input->decoder && !input->replacement},
                                   {"receivedNetworkAudio", input->receivedNetworkAudio.load(std::memory_order_acquire)},
                                   {"audioOnly", input->audioOnly}, {"audioCapture", !input->audioDevice.isEmpty()},
                                   {"sequenceKind", input->sequenceKind},
@@ -653,6 +658,7 @@ void Studio::openMediaInput(MediaInput &input)
     input.receivedPicture.store(false, std::memory_order_relaxed);
     input.lastNetworkPicture.store(0, std::memory_order_relaxed);
     input.receivedNetworkAudio.store(false, std::memory_order_relaxed);
+    input.networkReceivingSince = 0;
     input.networkTimer.invalidate();
     input.loadError.clear();
     if (input.screen) {
@@ -667,6 +673,8 @@ void Studio::openMediaInput(MediaInput &input)
         openWebInput(input);
         return;
     }
+    if (input.network)
+        input.paused = false;
     if (input.image) {
         openImageInput(input);
         return;
@@ -1529,6 +1537,7 @@ bool Studio::setMediaInputLoaded(int slot, bool load)
             return false;
         }
         report({});
+        input->networkRetries = 0;
         openMediaInput(*input);
         updateMediaMix(mixAmount_);
     } else {
@@ -1556,6 +1565,30 @@ bool Studio::setMediaInputLoaded(int slot, bool load)
     return true;
 }
 
+void Studio::setNetworkRetryLimit(int slot, int limit)
+{
+    auto *input = mediaInput(slot);
+    if (!input || !input->network || input->replacement || limit < -1 || limit > maxNetworkRetryLimit
+        || input->networkRetryLimit == limit)
+        return;
+    input->networkRetryLimit = limit;
+    if (input->bin && !input->decoder)
+        scheduleNetworkRetry(*input);
+    emit mediaInputsChanged();
+}
+
+void Studio::retryNetworkInput(int slot)
+{
+    auto *input = mediaInput(slot);
+    if (!input || !input->network || !input->bin || input->decoder || input->replacement)
+        return;
+    input->networkRetries = 0;
+    openMediaInput(*input);
+    if (!transitioning())
+        updateMediaMix(1);
+    emit mediaInputsChanged();
+}
+
 int Studio::duplicateMediaInput(int slot)
 {
     const auto *input = mediaInput(slot);
@@ -1573,6 +1606,7 @@ int Studio::duplicateMediaInput(int slot)
         copy->videoDelayMs = input->videoDelayMs;
         copy->documentPage = input->documentPage;
         copy->webData = input->webData;
+        copy->networkRetryLimit = input->networkRetryLimit;
         copy->files = input->files;
         copy->imageSeconds = input->imageSeconds;
         copy->sequenceKind = input->sequenceKind;
@@ -1668,6 +1702,8 @@ bool Studio::stageMediaReplacement(const QString &id, const QUrl &url, const QBy
     next->id = input.id;
     next->name = input.name;
     next->loaded = input.loaded;
+    if (next->network && input.network)
+        next->networkRetryLimit = input.networkRetryLimit;
     if (input.audioOnly && !next->web && !next->image)
         next->audioOnly = true;
     if (next->canDelayVideo())
@@ -1812,6 +1848,17 @@ void Studio::playMediaInput(int slot, bool play)
     }
 }
 
+void Studio::scheduleNetworkRetry(MediaInput &input)
+{
+    if (input.networkRetriesRemaining()) {
+        input.networkTimer.start();
+        input.state = tr("Reconnecting");
+    } else {
+        input.networkTimer.invalidate();
+        input.state = tr("Disconnected");
+    }
+}
+
 bool Studio::pollMediaInput(MediaInput &input)
 {
     if (input.browserAudio) {
@@ -1829,12 +1876,17 @@ bool Studio::pollMediaInput(MediaInput &input)
         }
     }
     const auto previous = input.state;
-    if (input.network && !input.decoder && input.bin && input.state == tr("Reconnecting")
-        && input.networkTimer.hasExpired(3000)) {
-        openMediaInput(input);
-        if (!transitioning())
-            updateMediaMix(1);
-        return previous != input.state;
+    const auto previousRetries = input.networkRetries;
+    if (input.network && !input.decoder && input.bin) {
+        if (input.state == tr("Error")) {
+            scheduleNetworkRetry(input);
+        } else if (input.state == tr("Reconnecting") && input.networkTimer.hasExpired(networkRetryDelayMs)) {
+            ++input.networkRetries;
+            openMediaInput(input);
+            if (!transitioning())
+                updateMediaMix(1);
+        }
+        return previous != input.state || previousRetries != input.networkRetries;
     }
     if (!input.decoder)
         return false;
@@ -1908,12 +1960,16 @@ bool Studio::pollMediaInput(MediaInput &input)
         if (input.bin && (input.state == tr("Error") || input.state == tr("Ended") || timedOut)) {
             input.omt.reset();
             closeDecoder(input.decoder);
-            input.networkTimer.restart();
-            input.state = tr("Reconnecting");
+            input.receivedNetworkAudio.store(false, std::memory_order_relaxed);
+            scheduleNetworkRetry(input);
             if (!transitioning())
                 updateMediaMix(1);
         } else if (input.decoder && last && input.state == tr("Connecting")) {
             input.state = tr("Receiving");
+            input.networkReceivingSince = last;
+        } else if (input.networkRetries > 0 && input.networkReceivingSince
+                   && last - input.networkReceivingSince >= networkStabilityPeriod) {
+            input.networkRetries = 0;
         }
     }
     if (input.screen && input.screenOpening.isValid()) {
@@ -1926,7 +1982,7 @@ bool Studio::pollMediaInput(MediaInput &input)
             report(tr("The shared screen did not return a picture."));
         }
     }
-    return previous != input.state;
+    return previous != input.state || previousRetries != input.networkRetries;
 }
 
 void Studio::pollMediaInputs()

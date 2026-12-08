@@ -172,6 +172,8 @@ A local widget can read `window.liveforge?.data` when its script starts. The dat
 
 **Network stream…** accepts RTSP over TCP, SRT, RTMP(S) playback URLs from an ingest service, and HTTP(S) media. Enter the playlist URL for an HLS source. Use the browser-source dialog for HTTPS pages you want to render. Wait for **Receiving**, check Preview and the audio meter, then take the input. Source loss produces black and **Reconnecting** while the receiver retries. SRT modes are expressed in the URL as in `srt://host:7001?mode=rendezvous&localport=7002`. The project keeps the media URL.
 
+In validation builds after M6.6, select a network source in the library to set **Connection recovery**. **Keep retrying** is the default. Choose **Manual only**, or allow one, two or three automatic attempts spaced at least three seconds apart. When the limit is reached, the source shows **Disconnected**. Click **Retry now** to try again without replacing the input or taking it off Program. Five seconds of restored media resets the retry budget. Save the project to keep the policy.
+
 An optional OMT receiver accepts an explicit address such as `omt://host:6400` from **Network stream…**. It supplies video and the first two audio channels to the studio. Extract the receiver bundle for your platform and keep the executable and SDK libraries together. Put that directory on the executable search path used by LiveForge. Ubuntu also requires the Avahi service. To build the receiver from source, configure CMake with `-DLIVEFORGE_OMT_SDK_DIR=/path/to/sdk` pointing to the directory containing `libomt.h` and the platform library, then build the `liveforge-omt-receive` target. [OMT SDK build instructions](https://github.com/openmediatransport/libomt#readme)
 
 ## Scenes, Multiview and graphics
@@ -329,7 +331,7 @@ In **Schedule… → Dry run…**, review starts by their stored UTC times. At t
 
 When playback is stopped, a scheduled first clip may preload up to four seconds before its start. Preparation keeps audio/video off Program. A Hard start can reuse a matching prepared clip.
 
-Enable **Arm schedule** and save to authorize execution. Opening that armed project can resume valid schedules and continue from the next saved clip. `liveforge --project /path/to/show.lfproject` opens it at startup. Save As copies and previous revisions open disarmed.
+Enable **Arm schedule** and save to authorize execution. Opening that armed project can resume valid schedules and continue from the next saved clip. In validation builds after M6.6, enable **Hold starts when this project opens** to keep an armed schedule on hold at startup. Clear **Hold starts** when ready to continue from the saved cue. `liveforge --project /path/to/show.lfproject` opens it at startup. Save As copies and previous revisions open disarmed.
 
 The `.rundown` file beside the project records consumed starts and the next clip. Progress is saved before the take; an interruption between saving and output resumes at the following clip. Keep project and execution record together.
 
@@ -347,7 +349,7 @@ Unsaved changes are copied locally every five seconds. On startup, restore a rec
 
 Use **Tools → Export studio profile…** to back up both camera assignments, their audio inputs, the monitoring output, and shortcut bindings in a `.lfprofile` file. On the receiving studio, choose **Tools → Import studio profile…**. Take affected cameras off Program and stop their ISO recordings before changing their assignments. Stop audio monitoring before changing its output. If LiveForge cannot match a device on the receiving system, the import lists its saved name so you can assign the replacement. A missing camera with a saved device ID retains its slot for reconnection. The profile controls device assignments and shortcuts independently of the project file.
 
-Project format additions include playlist trims (2), scheduling (3), fallback stills (4), scene color (5), chroma (6), luma key (7), input video delay (16), PDF document pages (17), local HTML data (20) and video fallback (21). Open projects with a build supporting their features.
+Project format additions include playlist trims (2), scheduling (3), fallback stills (4), scene color (5), chroma (6), luma key (7), input video delay (16), PDF document pages (17), local HTML data (20), video fallback (21), and startup hold and network retry policies (22). Open projects with a build supporting their features.
 
 ## Remote control
 

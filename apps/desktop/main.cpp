@@ -1473,7 +1473,7 @@ static bool probeNestedScenes(Studio &studio, const QString &clip, const QString
     return waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
 }
 
-static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString &recording)
+static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString &recording, bool limitRetries)
 {
     if (!studio.acceptsNetworkAddress(address) || address.host() != "127.0.0.1" || recording.isEmpty())
         return false;
@@ -1499,10 +1499,13 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
         return false;
     const auto entry = [&] { return studio.mediaInputs().value(0).toMap(); };
     const auto id = entry().value("id");
+    const int limit = limitRetries ? 1 : -1;
+    studio.setNetworkRetryLimit(slot, limit);
     studio.saveProject(project);
     studio.openProject(project);
     if (entry().value("id") != id || QUrl(entry().value("path").toString()) != address
-        || !entry().value("network").toBool() || !studio.setMediaInputLoaded(slot, true))
+        || !entry().value("network").toBool() || entry().value("networkRetryLimit").toInt() != limit
+        || !studio.setMediaInputLoaded(slot, true))
         return false;
     const auto receiving = [&] { return entry().value("available").toBool(); };
     const auto sourcePeak = [&] { return studio.audioLevels().value(QString::number(slot)).toDouble(); };
@@ -1542,6 +1545,22 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
         return false;
     }
     std::fprintf(stderr, "Network source reconnecting\n");
+    if (limitRetries) {
+        const auto exhausted = [&] {
+            const auto current = entry();
+            return current.value("state") == QStringLiteral("Disconnected")
+                && current.value("networkRetries").toInt() == 1 && current.value("canRetryNetwork").toBool();
+        };
+        if (!waitFor(exhausted, 15000)) {
+            qWarning() << "Network source did not stop after the configured retry" << entry().value("state");
+            return false;
+        }
+        std::fprintf(stderr, "Network retries exhausted\n");
+        waitFor([] { return false; }, 3800);
+        if (!exhausted() || studio.program() != slot || studio.recordState() != "Recording")
+            return false;
+        studio.retryNetworkInput(slot);
+    }
     if (!waitFor(receiving, 19000) || studio.program() != slot || studio.recordState() != "Recording") {
         qWarning("Network source did not recover during Program recording");
         return false;
@@ -1939,6 +1958,7 @@ int main(int argc, char **argv)
     const QCommandLineOption nestedSceneTest("nested-scene-test", "Verify nested scenes and write the project.", "path");
     const QCommandLineOption videoTallyTest("video-tally-test", "Verify Preview and Program tally for nested and overlaid sources.");
     const QCommandLineOption networkInputTest("network-input-test", "Verify a loopback input during a sender restart.", "address");
+    const QCommandLineOption networkRetryLimitTest("network-retry-limit-test", "Verify a bounded retry and operator recovery in the loopback input test.");
     const QCommandLineOption displaySnapshot("display-snapshot", "Capture the fullscreen Program window.", "path");
     const QCommandLineOption backupRecord("record-backup", "Record a second copy of Program during the smoke test.", "path");
     const QCommandLineOption backupFailure("expect-backup-failure", "Require Recorder B failure without interrupting Recorder A.");
@@ -1974,7 +1994,7 @@ int main(int argc, char **argv)
     parser.addOptions({sourceChangeTest, showSourceChange, projectHistory, browserSource, browserProject, libraryImage, libraryTest, showLibrary, showInputMenu, showInputActions, dualSceneTest, showLayers, showOverlays, overlayTest, layerTest, bankTest, bankFile, keepBlackoutAudio, backupAux, backupFailure, backupRecord, displaySnapshot, sceneTest, sceneColorTest, sceneChromaTest, micProbe, screenProbe, iso, smoke, recording, stream, rtmpAuxTone, clip, disconnect, overlay, snapshot, cameraProbe, cameraLifecycle, cameraProject, cameraRecovery, missingCameraProject,
                        manual, audioDelay, cameraSlot, playlistClip, repeatPlaylist, playlistProject, recoverStream, cancelRetry,
                        audioMixTest, showAudioMixer, cameraAudioProbe, isoAudio, isoThroughout, secondIso, srt,
-                       monitorProbe, nestedSceneTest, networkInputTest, programHd, secondaryHd, programProfile, secondaryRecordingProfile, playlistLiveEdit,
+                       monitorProbe, nestedSceneTest, networkInputTest, networkRetryLimitTest, programHd, secondaryHd, programProfile, secondaryRecordingProfile, playlistLiveEdit,
                        overlappingOutputs, systemCheck, playlistNext, playlistTrim, playlistPreload, playlistTimingTest,
                        playlistReturn, rundownTest, startupProject,
                        showGuestReturns, guestReturnsTest, inputTilesTest, showSceneLayouts, showLumaScope, showVideoScope, videoTallyTest,
@@ -2206,8 +2226,25 @@ int main(int argc, char **argv)
             return waitFor([&] { return studio.rundownStatus().contains("changed on disk"); }, 7000)
                 && !studio.playlistRunning() && studio.program() == 1 ? 0 : 11;
         }
-        if (scenario == "resume") {
+        if (scenario == "resume" || scenario == "resume-held") {
+            const bool heldOnOpen = scenario == "resume-held";
+            if (studio.rundownHoldOnOpen() != heldOnOpen || studio.rundownHeld() != heldOnOpen)
+                return 11;
+            if (heldOnOpen) {
+                const auto journalPath = project.toLocalFile() + QStringLiteral(".rundown");
+                const auto readJournal = [&] {
+                    QFile journal(journalPath);
+                    return journal.open(QIODevice::ReadOnly) ? journal.readAll() : QByteArray{};
+                };
+                const auto before = readJournal();
+                studio.saveProject(project);
+                const bool startedEarly = waitFor([&] { return studio.playlistRunning() || studio.program() != 1; }, 450);
+                if (before.isEmpty() || readJournal() != before || startedEarly || !studio.rundownHeld())
+                    return 11;
+            }
             studio.recordTo(QUrl::fromLocalFile(parser.value(recording)));
+            if (heldOnOpen)
+                studio.setRundownHeld(false);
             if (!waitFor([&] {
                     return studio.playlistRunning() && studio.playlistIndex() == 1 && studio.program() == 2;
                 }, 5000) || !waitFor([&] { return !studio.playlistRunning(); }, 7000))
@@ -2905,7 +2942,8 @@ int main(int argc, char **argv)
         return app.exec();
     }
     if (parser.isSet(networkInputTest))
-        return probeNetworkInput(studio, QUrl(parser.value(networkInputTest)), parser.value(recording)) ? 0 : 29;
+        return probeNetworkInput(studio, QUrl(parser.value(networkInputTest)), parser.value(recording),
+                                 parser.isSet(networkRetryLimitTest)) ? 0 : 29;
     if (parser.isSet(videoTallyTest)) {
         const auto tally = [&](int slot, const QString &output) {
             return studio.videoTally().value(QString::number(slot)).toMap().value(output).toBool();
