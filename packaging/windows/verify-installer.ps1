@@ -114,19 +114,15 @@ Invoke-LiveForge '--project-history history.liveforge'
 Invoke-LiveForge '--project-portability-test'
 Invoke-LiveForge '--pdf-input-test installed-pdf'
 Invoke-LiveForge '--input-canvas-test installed-canvas'
+Invoke-LiveForge '--remote-control-test' 'installed-m5-remote-ptz'
+Invoke-LiveForge '--title-data-feed-test' 'installed-m5-title-feeds'
+Invoke-LiveForge '--web-graphics-data-test' 'installed-m5-html-data'
 if ($MediaTools) {
     $appPath = $env:Path
     $debug = $env:GST_DEBUG
     try {
         $env:Path = "$MediaTools;$testPath"
         $env:GST_DEBUG = '2'
-        $script = Join-Path $PSScriptRoot '../../tools/verify_legacy_input.py'
-        & $testPython -u $script $binary "$work/installed-legacy" --runtime-path $appPath --qt-platform windows
-        if ($LASTEXITCODE -ne 0) { throw 'Installed MPEG-2 and AC-3 playback verification failed.' }
-        $script = Join-Path $PSScriptRoot '../../tools/verify_installed_graphics.py'
-        $graphics = Join-Path (Split-Path -Parent $binary) 'graphics'
-        & $testPython -u $script $binary $graphics "$work/installed-graphics" --runtime-path $appPath --qt-platform windows
-        if ($LASTEXITCODE -ne 0) { throw 'Installed HTML graphics verification failed.' }
         $script = Join-Path $PSScriptRoot '../../tools/verify_rundown.py'
         & $testPython -u $script $binary "$work/installed-rundown" --runtime-path $appPath --qt-platform windows *> "$work/installed-m5-rundown.log"
         if ($LASTEXITCODE -ne 0) {
@@ -134,6 +130,13 @@ if ($MediaTools) {
             throw 'Installed rundown scheduling and recovery verification failed.'
         }
         Write-Host 'Verified installed rundown scheduling, fallback and restart.'
+        $script = Join-Path $PSScriptRoot '../../tools/verify_legacy_input.py'
+        & $testPython -u $script $binary "$work/installed-legacy" --runtime-path $appPath --qt-platform windows
+        if ($LASTEXITCODE -ne 0) { throw 'Installed MPEG-2 and AC-3 playback verification failed.' }
+        $script = Join-Path $PSScriptRoot '../../tools/verify_installed_graphics.py'
+        $graphics = Join-Path (Split-Path -Parent $binary) 'graphics'
+        & $testPython -u $script $binary $graphics "$work/installed-graphics" --runtime-path $appPath --qt-platform windows
+        if ($LASTEXITCODE -ne 0) { throw 'Installed HTML graphics verification failed.' }
         & (Join-Path $MediaTools 'ffmpeg.exe') -v error -f lavfi -i 'color=red:s=640x360:r=30' `
             -t 90 -threads 2 -c:v libx264 -preset ultrafast "$work/opaque-canvas-base.mp4"
         if ($LASTEXITCODE -ne 0) { throw 'Could not create the opaque canvas test video.' }
@@ -144,9 +147,6 @@ if ($MediaTools) {
     Invoke-LiveForge '--input-canvas-test installed-opaque-canvas --clip opaque-canvas-base.mp4'
 }
 Invoke-LiveForge '--input-camera-test installed-camera'
-Invoke-LiveForge '--remote-control-test' 'installed-m5-remote-ptz'
-Invoke-LiveForge '--title-data-feed-test' 'installed-m5-title-feeds'
-Invoke-LiveForge '--web-graphics-data-test' 'installed-m5-html-data'
 if ($PortableFixture) {
     Invoke-LiveForge "--read-portable-fixture `"$PortableFixture`""
     Write-Host 'Opened the Ubuntu portable project fixture in the Windows installation.'

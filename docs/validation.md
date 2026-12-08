@@ -116,6 +116,8 @@ The Windows job at `35090c2` reported live counters on four routes and restarted
 
 Ubuntu passed the complete SRT regression at `ceabcd0`. The Windows recordings passed independent checks of the picture, selected audio on all four routes, the replacement receiver and uninterrupted Program audio before and after the failure. The timeline was closed and Studio logged completion before the process exceeded its exit deadline. [Two-platform regression and captured media](https://github.com/diegodella1/LiveForge/actions/runs/48019920040)
 
+At `26aaa56`, both platforms passed the complete SRT and multitrack regression. On Windows the trace reached Studio, GStreamer and Qt shutdown in order, and the process exited normally. LiveForge now drains GStreamer before Windows DLL teardown. [Passing retest](https://github.com/diegodella1/LiveForge/actions/runs/48021317048)
+
 ## Streaming audio selection
 
 The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. The RTMP sender also delivered Aux 7 before and after a local receiver restart. The decoded network captures isolated the Aux 7 tone from the 440 Hz Program pilot. Recorder A isolated the Program pilot and finalized an 11.38-second recording during the RTMP reconnect test. Both RTMP captures and the local recording decoded successfully with increasing audio and video packet timestamps. Cancelling the RTMP retry prevented a second connection and finalized an 11.48-second Program recording.
