@@ -153,6 +153,14 @@ jobs:
           trap 'sudo umount "$volume"; rmdir "$volume"' EXIT
           python3 tools/verify_dual_record.py build/liveforge build/disk-full --full-volume "$volume"
       - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ubuntu-srt-route-captures
+          path: |
+            build/srt-video-check/*.ts
+            build/srt-internal-check/*.ts
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ubuntu-check-logs

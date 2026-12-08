@@ -184,6 +184,8 @@ Packet hashes matched all 109 overlapping encoded video packets from the two Oma
 
 The Omarchy panel probe captured the route editor with the saved Multiview picture and Aux 7 selection. The Ubuntu 24.04 offscreen window probe saved only the main window on both `4f4fc37` and `a0a36f9`. The Ubuntu desktop route editor still needs visual qualification.
 
+Both platforms passed the saved-route check on `a0a36f9`. The same Ubuntu run sampled black on the direct Scene A SRT receiver and failed RTSP recovery. Its RTSP monitor showed the replacement picture and the decoder reported activity, while the source audio meter stayed silent. The saved Program file contained the initial 750 Hz tone and the black interruption. It contained no recovered 1,200 Hz tone in the captured interval. The preceding `9ba1bd1` passed both platform suites. Ubuntu CI now retains the SRT receiver captures when a check fails. [Newer candidate diagnostics](https://github.com/diegodella1/LiveForge/actions/runs/48064891544) [Previous passing suites](https://github.com/diegodella1/LiveForge/actions/runs/48063849477)
+
 ## Streaming audio selection
 
 The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. The RTMP sender also delivered Aux 7 before and after a local receiver restart. The decoded network captures isolated the Aux 7 tone from the 440 Hz Program pilot. Recorder A isolated the Program pilot and finalized an 11.38-second recording during the RTMP reconnect test. Both RTMP captures and the local recording decoded successfully with increasing audio and video packet timestamps. Cancelling the RTMP retry prevented a second connection and finalized an 11.48-second Program recording.
