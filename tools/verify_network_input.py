@@ -192,6 +192,16 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
         if program.wait(timeout=12) != 0:
             raise RuntimeError(f"Program did not finalize its recording. See {log}")
 
+    if reference.exists():
+        mix = array("h", Path(str(recording) + ".guest.pcm").read_bytes())[::2]
+        window = 9600
+        assert len(mix) >= 4 * 48000, len(mix)
+        for start in range(48000, len(mix) - 48000 + 1, window):
+            own_original, own_reconnected, other = tone_levels(
+                mix[start:start + window].tobytes(), (*tones.values(), reference_frequency))
+            assert max(own_original, own_reconnected) < 50 and other > 400, (start, own_original, own_reconnected, other)
+        print("PASS the guest return stayed active and excluded both versions of the guest's audio across reconnect")
+
     saved = directory / "program-00000.mkv"
     sample_rate = 30 if protocol == "rtmp" else 3
     pixels = run("ffmpeg", "-v", "error", "-i", str(saved), "-an", "-vf", f"fps={sample_rate},scale=1:1",
@@ -228,15 +238,6 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
             assert not alignment["unmatched_video_seconds"] and not alignment["unmatched_audio_seconds"], (stage, alignment)
             print(f"RTMP {stage} A/V offset: {max(map(abs, offsets)):.2f} ms")
     print(f"PASS {protocol.upper()} input recovered video and audio without interrupting the Program recording")
-    if reference.exists():
-        mix = array("h", Path(str(recording) + ".guest.pcm").read_bytes())[::2]
-        window = 9600
-        assert len(mix) >= 4 * 48000, len(mix)
-        for start in (48000, len(mix) // 2, len(mix) - 48000):
-            own_original, own_reconnected, other = tone_levels(
-                mix[start:start + window].tobytes(), (*tones.values(), reference_frequency))
-            assert max(own_original, own_reconnected) < 50 and other > 400, (start, own_original, own_reconnected, other)
-        print("PASS the guest return stayed active and excluded both versions of the guest's audio across reconnect")
     if limit_retries:
         project = json.loads(Path(str(recording) + ".liveforge").read_text(encoding="utf-8"))
         assert project["schemaVersion"] == 22 and project["inputs"][0]["networkRetryLimit"] == 1, project
