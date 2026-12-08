@@ -5,11 +5,119 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <gst/app/gstappsink.h>
+#include <gst/base/gstbasetransform.h>
 #include <gst/video/video.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace {
+struct CanvasAlphaStrip {
+    GstBaseTransform parent;
+    GstVideoInfo alpha;
+    GstVideoInfo opaque;
+    bool reportedShared;
+};
+struct CanvasAlphaStripClass { GstBaseTransformClass parent; };
+
+G_DEFINE_TYPE(CanvasAlphaStrip, canvas_alpha_strip, GST_TYPE_BASE_TRANSFORM)
+
+GstFlowReturn stripCanvasAlpha(GstBaseTransform *transform, GstBuffer *input, GstBuffer **output)
+{
+    auto *strip = reinterpret_cast<CanvasAlphaStrip *>(transform);
+    const auto *meta = gst_buffer_get_video_meta(input);
+    bool sharedLayout = gst_buffer_get_size(input) >= strip->alpha.size
+        && (!meta || (meta->format == GST_VIDEO_FORMAT_A420 && meta->n_planes == 4));
+    for (guint plane = 0; plane < 3; ++plane) {
+        const auto offset = meta ? meta->offset[plane] : strip->alpha.offset[plane];
+        const auto stride = meta ? meta->stride[plane] : strip->alpha.stride[plane];
+        sharedLayout = sharedLayout && offset == strip->opaque.offset[plane] && stride == strip->opaque.stride[plane];
+    }
+    if (sharedLayout) {
+        *output = gst_buffer_copy_region(input, GST_BUFFER_COPY_MEMORY, 0, strip->opaque.size);
+        if (*output) {
+            // Keep the compositor from recycling its buffer while Program reads the shared planes.
+            gst_buffer_add_parent_buffer_meta(*output, input);
+            gst_buffer_copy_into(*output, input, GstBufferCopyFlags(GST_BUFFER_COPY_FLAGS | GST_BUFFER_COPY_TIMESTAMPS), 0, -1);
+            if (!strip->reportedShared) {
+                strip->reportedShared = true;
+                qInfo() << "Canvas shares opaque YUV output planes";
+            }
+            return GST_FLOW_OK;
+        }
+    }
+
+    // Nonstandard strides use a row copy into a canonical I420 buffer.
+    GstVideoFrame source;
+    if (!gst_video_frame_map(&source, &strip->alpha, input, GST_MAP_READ))
+        return GST_FLOW_ERROR;
+    auto *buffer = gst_buffer_new_allocate(nullptr, strip->opaque.size, nullptr);
+    GstVideoFrame destination;
+    if (!buffer || !gst_video_frame_map(&destination, &strip->opaque, buffer, GST_MAP_WRITE)) {
+        gst_clear_buffer(&buffer);
+        gst_video_frame_unmap(&source);
+        return GST_FLOW_ERROR;
+    }
+    for (guint plane = 0; plane < 3; ++plane) {
+        auto *from = static_cast<const guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(&source, plane));
+        auto *to = static_cast<guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(&destination, plane));
+        const auto width = GST_VIDEO_FRAME_COMP_WIDTH(&destination, plane);
+        const auto height = GST_VIDEO_FRAME_COMP_HEIGHT(&destination, plane);
+        for (gint row = 0; row < height; ++row)
+            std::memcpy(to + row * GST_VIDEO_FRAME_PLANE_STRIDE(&destination, plane),
+                        from + row * GST_VIDEO_FRAME_PLANE_STRIDE(&source, plane), width);
+    }
+    gst_video_frame_unmap(&destination);
+    gst_video_frame_unmap(&source);
+    gst_buffer_copy_into(buffer, input, GstBufferCopyFlags(GST_BUFFER_COPY_FLAGS | GST_BUFFER_COPY_TIMESTAMPS), 0, -1);
+    *output = buffer;
+    return GST_FLOW_OK;
+}
+
+void canvas_alpha_strip_class_init(CanvasAlphaStripClass *klass)
+{
+    static GstStaticPadTemplate sink = GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS,
+        GST_STATIC_CAPS(GST_VIDEO_CAPS_MAKE("A420")));
+    static GstStaticPadTemplate src = GST_STATIC_PAD_TEMPLATE("src", GST_PAD_SRC, GST_PAD_ALWAYS,
+        GST_STATIC_CAPS(GST_VIDEO_CAPS_MAKE("I420")));
+    auto *element = GST_ELEMENT_CLASS(klass);
+    gst_element_class_add_static_pad_template(element, &sink);
+    gst_element_class_add_static_pad_template(element, &src);
+    gst_element_class_set_static_metadata(element, "LiveForge canvas alpha strip", "Filter/Video",
+        "Shares the YUV planes of a canvas rendered over an opaque backdrop", "LiveForge");
+    auto *transform = GST_BASE_TRANSFORM_CLASS(klass);
+    transform->transform_caps = +[](GstBaseTransform *, GstPadDirection direction, GstCaps *caps, GstCaps *filter) {
+        GstCaps *output;
+        if (gst_caps_is_any(caps)) {
+            output = gst_static_caps_get(direction == GST_PAD_SINK ? &src.static_caps : &sink.static_caps);
+        } else {
+            output = gst_caps_copy(caps);
+            for (guint i = 0; i < gst_caps_get_size(output); ++i)
+                gst_structure_set(gst_caps_get_structure(output, i), "format", G_TYPE_STRING,
+                    direction == GST_PAD_SINK ? "I420" : "A420", nullptr);
+        }
+        if (!filter)
+            return output;
+        auto *filtered = gst_caps_intersect_full(filter, output, GST_CAPS_INTERSECT_FIRST);
+        gst_caps_unref(output);
+        return filtered;
+    };
+    transform->set_caps = +[](GstBaseTransform *element, GstCaps *in, GstCaps *out) -> gboolean {
+        auto *strip = reinterpret_cast<CanvasAlphaStrip *>(element);
+        return gst_video_info_from_caps(&strip->alpha, in) && gst_video_info_from_caps(&strip->opaque, out)
+            && strip->alpha.width == strip->opaque.width && strip->alpha.height == strip->opaque.height;
+    };
+    transform->prepare_output_buffer = stripCanvasAlpha;
+    transform->transform = +[](GstBaseTransform *, GstBuffer *, GstBuffer *) { return GST_FLOW_OK; };
+}
+
+void canvas_alpha_strip_init(CanvasAlphaStrip *strip)
+{
+    strip->reportedShared = false;
+    gst_base_transform_set_in_place(GST_BASE_TRANSFORM(strip), FALSE);
+    gst_base_transform_set_qos_enabled(GST_BASE_TRANSFORM(strip), TRUE);
+}
+
 QByteArray name(const char *prefix, int slot) { return QByteArray(prefix) + QByteArray::number(slot); }
 QVariantMap defaults(int source) {
     return {{"source", source}, {"x", 0.0}, {"y", 0.0}, {"scale", 100.0}, {"opacity", 100.0},
@@ -399,6 +507,13 @@ void Studio::applyInputCanvas(int slot) {
         QString graph = QStringLiteral("queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
             "! valve name=base_gate drop-mode=transform-to-gap "
             "! videoconvert ! %1 ! videocrop name=crop_0%2 ! mixer.sink_0 ").arg(baseCaps, shadowBox(0));
+        QString canvasConverter = QStringLiteral("videoconvert");
+        if (planarCanvas && !keepsAlpha && qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_SHARE_YUV") == 1) {
+            static const bool registered = gst_element_register(nullptr, "lfcanvasalphastrip", GST_RANK_NONE,
+                                                                  canvas_alpha_strip_get_type());
+            if (registered)
+                canvasConverter = QStringLiteral("lfcanvasalphastrip");
+        }
         const bool queueBeforeConversion = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_EARLY_QUEUE") == 1;
         const bool planarBrowserFeed = usePlanarCompactBrowserCanvas();
         if (planarBrowserFeed && compactBrowserCount)
@@ -437,8 +552,8 @@ void Studio::applyInputCanvas(int slot) {
         // A canvas can be attached to an already running Studio. Start with the
         // first input timestamp so it does not render from the start of the show.
         graph += QStringLiteral("compositor name=mixer background=%1 force-live=true start-time-selection=first ignore-inactive-pads=true "
-                                "! %2 %3! videoconvert name=canvas_convert %4! %5 ! identity name=canvas_end")
-            .arg(background, mixCaps, outputQueue, conversionQos, keepsAlpha ? alphaCaps : outputCaps);
+                                "! %2 %3! %4 name=canvas_convert %5! %6 ! identity name=canvas_end")
+            .arg(background, mixCaps, outputQueue, canvasConverter, conversionQos, keepsAlpha ? alphaCaps : outputCaps);
         GError *error = nullptr;
         canvas = gst_parse_bin_from_description(graph.toUtf8().constData(), TRUE, &error);
         if (error || !canvas) {
