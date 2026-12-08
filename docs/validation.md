@@ -254,6 +254,8 @@ The reverse-order pair on an AMD Family 26 Model 2 Windows runner recorded zero 
 
 Extending Windows audio delivery priority to all four audiovisual files reduced quiet SRT audio from 11,760 to 6,520 ms on the same Intel Family 6 Model 207 runner. Cadence increased from about 21.48 to 28.66 fps, and the maximum measured A/V offset increased from 32.27 to 181.54 ms. Both runs failed the full workload. The Windows default is limited to local audio-only inputs. [Full-load Windows audio priority comparison](https://github.com/diegodella1/LiveForge/actions/runs/48108171348)
 
+A separate local Chromium test kept the 960×540 page layout and captured the transparent, animated fixture at either 960×540 or 480×270. Both sizes preserved transparency and motion at about eight frames per second. The smaller capture reduced the encoded output from 16,434 to 4,872 bytes per frame. Median CPU time across three 64-frame samples at each size was 2.49 seconds at full size and 2.50 seconds at half size. LiveForge still captures at 960×540.
+
 ## Streaming audio selection
 
 The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. The RTMP sender also delivered Aux 7 before and after a local receiver restart. The decoded network captures isolated the Aux 7 tone from the 440 Hz Program pilot. Recorder A isolated the Program pilot and finalized an 11.38-second recording during the RTMP reconnect test. Both RTMP captures and the local recording decoded successfully with increasing audio and video packet timestamps. Cancelling the RTMP retry prevented a second connection and finalized an 11.48-second Program recording.

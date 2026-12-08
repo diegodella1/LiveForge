@@ -138,9 +138,9 @@ Before taking the picture live, confirm consent, names, screen-share framing, au
 
 1. In a private rehearsal with four guests, log the provider, client version, OS and source types. Keep a fallback slate ready in Preview. Have each guest speak alone while everyone else confirms they hear that voice once and hear no return of their own voice. With a shared meeting mix, use the client for the call's audio return and keep its mix out of that return.
 2. Have one guest mute and unmute and another start and stop screen sharing. Confirm the picture, names and audio remain correctly assigned. Briefly deny or revoke the selected capture permission in the rehearsal. Take the fallback, restore permission through the provider or system dialog and verify the recovered feed in Preview.
-3. Disconnect and reconnect one guest. Verify the inputs, return device assignments and any participant labels before taking the feed live again. Record whether Program and the independent returns stayed active, how long recovery took, and any echo or duplicated voice.
+3. Disconnect and reconnect one guest. Verify the inputs, return device assignments and any participant labels before taking the feed live again. Record whether Program and the independent returns stayed active, how long recovery took, and any echo or duplicated voice. For a window capture that stopped when the client closed, use **Choose screen or window…** on the existing input and select the new window.
 
-The synthetic four-guest verifier checks the LiveForge audio routing before a provider rehearsal. Real four-guest sessions, native Teams NDI ingest and Zoom SDK integration remain open. [Guest audio validation](validation.md#027-guest-return-routing)
+The synthetic four-guest verifier checks the LiveForge audio routing before a provider rehearsal. Provider rehearsals, receiving live Teams NDI feeds, and Zoom SDK integration remain open. [Guest audio validation](validation.md#027-guest-return-routing)
 
 ## Browser inputs
 
