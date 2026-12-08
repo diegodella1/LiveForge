@@ -62,6 +62,9 @@ jobs:
           check input-canvas env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 GST_DEBUG_NO_COLOR=1 \
             GST_DEBUG_DUMP_DOT_DIR=build/input-canvas \
             timeout --kill-after=5s 75s build/liveforge --input-canvas-test build/input-canvas
+          ffmpeg -v error -f lavfi -i color=red:s=640x360:r=30 -t 90 -threads 2 -c:v libx264 -preset ultrafast build/canvas-base.mp4
+          check opaque-canvas env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout --kill-after=5s 75s build/liveforge --input-canvas-test build/opaque-canvas --clip build/canvas-base.mp4
           check input-camera env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
             timeout --kill-after=5s 75s build/liveforge --input-camera-test build/input-camera
           check video-tally env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --video-tally-test
@@ -176,6 +179,7 @@ jobs:
             build/scene-guides.png
             build/input-canvas/layer-finish-failure.png
             build/input-canvas/*studio-error.dot
+            build/opaque-canvas/layer-finish-failure.png
             build/input-camera/camera-*-failure.png
             build/scope-*.png
             build/iso-check/*.timeline.json
@@ -460,8 +464,12 @@ jobs:
       - name: Verify input canvas composition and persistence
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
+          set -e
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 GST_DEBUG_NO_COLOR=1 \
             GST_DEBUG_DUMP_DOT_DIR=build/input-canvas build/liveforge.exe --input-canvas-test build/input-canvas
+          ffmpeg -v error -f lavfi -i color=red:s=640x360:r=30 -t 90 -threads 2 -c:v libx264 -preset ultrafast build/canvas-base.mp4
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            build/liveforge.exe --input-canvas-test build/opaque-canvas --clip build/canvas-base.mp4
       - name: Verify virtual camera motion and project restoration
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --input-camera-test build/input-camera
@@ -498,6 +506,7 @@ jobs:
             build/scene-guides.png
             build/input-canvas/layer-finish-failure.png
             build/input-canvas/*studio-error.dot
+            build/opaque-canvas/layer-finish-failure.png
             build/input-camera/camera-*-failure.png
             build/scope-*.png
             build/portability-diagnostics/*.dot

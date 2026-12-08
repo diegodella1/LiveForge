@@ -2030,7 +2030,7 @@ int main(int argc, char **argv)
     const QCommandLineOption rtmpAuxTone("rtmp-aux-tone", "Use this test file on Aux 7 for loopback RTMP.", "path");
     const QCommandLineOption srt("local-srt", "Optional loopback SRT receiver for the smoke test.", "url");
     const QCommandLineOption srtListenerTest("srt-listener-test", "Verify loopback listeners while Program records.", "port");
-    const QCommandLineOption clip("clip", "Optional local video for the smoke test.", "path");
+    const QCommandLineOption clip("clip", "Optional local video for the smoke or input canvas test.", "path");
     const QCommandLineOption disconnect("expect-stream-loss", "Require loopback receiver failure during the smoke test.");
     const QCommandLineOption recoverStream("expect-stream-recovery", "Require a loopback reconnect while recording continues.");
     const QCommandLineOption cancelRetry("cancel-stream-retry", "Cancel the first RTMP retry while recording continues.");
@@ -2575,7 +2575,13 @@ int main(int argc, char **argv)
         QImage red(640,360,QImage::Format_RGB32), blue(640,360,QImage::Format_RGB32);
         red.fill(Qt::red); blue.fill(Qt::blue);
         red.save(dir.filePath("red.png")); blue.save(dir.filePath("blue.png"));
-        const int base = studio.addMediaInput(QUrl::fromLocalFile(dir.filePath("red.png")));
+        const bool opaqueBase = parser.isSet(clip);
+        const auto basePath = opaqueBase ? parser.value(clip) : dir.filePath("red.png");
+        const int base = studio.addMediaInput(QUrl::fromLocalFile(basePath));
+        if (opaqueBase && base >= 0) {
+            studio.setInputLoop(base, true);
+            studio.playInput(base, true);
+        }
         if (parser.isSet(browserSource)) {
             const int browser = studio.addMediaInput(QUrl::fromLocalFile(parser.value(browserSource)));
             if (!check(base >= 0 && browser >= 0
@@ -2705,7 +2711,8 @@ int main(int argc, char **argv)
             && waitFor([&] { return pixel(500,300,Qt::red) && pixel(1300,800,Qt::blue); }, 5000),
             "restore base and retain live overlay")) return 40;
         const auto finishedLayer = [&] {
-            return pixel(1300,660,Qt::green) && pixel(1300,800,Qt::blue) && frame.pixelColor(1160,656).alpha() == 0;
+            return pixel(1300,660,Qt::green) && pixel(1300,800,Qt::blue)
+                && (opaqueBase ? pixel(1160,656,Qt::black) : frame.pixelColor(1160,656).alpha() == 0);
         };
         const bool appliedFinish = studio.editInputLayer(base, 1, {{"cornerRadius",25},{"borderWidth",8},{"borderColor","#00ff00"}});
         const bool renderedFinish = appliedFinish && waitFor(finishedLayer, 5000);
