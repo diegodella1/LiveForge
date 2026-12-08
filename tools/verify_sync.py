@@ -205,6 +205,16 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
     return analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms, iso_audio)
 
 
+def write_segment_concat(listing, segments, starts=None):
+    with listing.open("w") as concat:
+        concat.write("ffconcat version 1.0\n")
+        for index, path in enumerate(segments):
+            concat.write(f"file {path.name}\n")
+            if starts and index + 1 < len(starts):
+                # Use the recording clock interval; container duration includes audio padding.
+                concat.write(f"duration {starts[index + 1] - starts[index]:.6f}\n")
+
+
 def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms, iso_audio=False):
     segments = sorted(directory.glob("sync-*.mkv"))
     if not segments:
@@ -236,13 +246,7 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
     )
     event_origin = starts[0] if shared_timestamps else 0.0
     listing = directory / "segments.ffconcat"
-    with listing.open("w") as concat:
-        concat.write("ffconcat version 1.0\n")
-        for index, path in enumerate(segments):
-            concat.write(f"file {path.name}\n")
-            if shared_timestamps and index + 1 < len(starts):
-                # Use the recording clock interval; container duration includes audio padding.
-                concat.write(f"duration {starts[index + 1] - starts[index]:.6f}\n")
+    write_segment_concat(listing, segments, starts if shared_timestamps else None)
     source = ["-f", "concat", "-i", str(listing)]
     flashes = [event_origin + flash for flash in flash_times(white_frames(source))]
     beeps = [event_origin + time for time in beep_times(source)]

@@ -19,7 +19,7 @@ from verify_input_audio import measure_audio_continuity
 from verify_playlist import media_environment
 from verify_rtmp_reconnect import receiver as rtmp_receiver
 from verify_scene import frame, sample
-from verify_sync import match_events, ordered_video_packet_metrics, video_packet_metrics
+from verify_sync import inspect_video_packets, match_events, ordered_video_packet_metrics, video_packet_metrics, write_segment_concat
 
 
 PRODUCTION_SECONDS = 8 * 3600
@@ -478,6 +478,32 @@ def partial_production_timing(segments, measure_av=False):
     return timing
 
 
+def production_audio_continuity(segments, seconds, label):
+    capture = segments[0]
+    continuity = {"file": capture.name, "files": [segment.name for segment in segments]}
+    observation_seconds = min(seconds, 60)
+    required_ms = (observation_seconds - 1) * 1000
+    try:
+        duration = segment_duration(segments[-1])
+        if len(segments) > 1:
+            _, starts = inspect_video_packets(segments, 60)
+            shared_timestamps = all(start is not None for start in starts) and all(
+                before < after for before, after in zip(starts, starts[1:]))
+            duration += (starts[-1] - starts[0] if shared_timestamps
+                         else sum(segment_duration(segment) for segment in segments[:-1]))
+            capture = capture.with_name(f"{label}-audio.ffconcat")
+            write_segment_concat(capture, segments, starts if shared_timestamps else None)
+        end = min(duration - 0.5, observation_seconds + 0.5)
+        if end > 0.5:
+            continuity.update(measure_audio_continuity(capture, 0.5, end))
+        if continuity.get("measured_ms", 0) < required_ms:
+            continuity["error"] = f"The capture did not cover at least {required_ms} ms of the audio observation window."
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        continuity["error"] = str(error)
+    continuity["meets_target"] = "error" not in continuity and continuity.get("quiet_ms") == 0
+    return continuity
+
+
 def analyze_production_outputs(directory, seconds, system, streams, measure_av=False, run_failure=None):
     report = {"requested_seconds": seconds, **system, "outputs": {}}
     if run_failure is not None:
@@ -510,17 +536,7 @@ def analyze_production_outputs(directory, seconds, system, streams, measure_av=F
         if segments and name in ("program-a", "srt"):
             # Compare the same continuous Program mix before and after SRT transport.
             # Keep this measurement even when the picture or A/V pulse checks fail.
-            segment = segments[0]
-            continuity = {"file": segment.name}
-            try:
-                end = min(segment_duration(segment) - 0.5, 60.5)
-                if end > 0.5:
-                    continuity.update(measure_audio_continuity(segment, 0.5, end))
-                else:
-                    continuity["error"] = "The capture did not cover the audio observation window."
-            except (OSError, subprocess.SubprocessError, ValueError) as error:
-                continuity["error"] = str(error)
-            continuity["meets_target"] = continuity.get("quiet_ms") == 0 and continuity.get("measured_ms", 0) > 0
+            continuity = production_audio_continuity(segments, seconds, name)
             report["outputs"][name]["audio_continuity"] = continuity
             if not continuity["meets_target"]:
                 message = continuity.get("error") or (
