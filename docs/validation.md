@@ -593,6 +593,8 @@ On Windows, separate decoding also shortened the initial wait. The sink dropped 
 
 The local clocked readiness trial showed 45 of 45 opening frames, with 15.06 ms of opening A/V offset and 32.06 ms after reconnect. The Windows trial also showed 45 of 45 opening frames, with 1.13 ms of opening offset and 22.63 ms after recovery. Its two controls showed 15 and 12 opening frames. Guest audio passed the continuous check in all three Windows trials. Windows now requires a rendered RTMP frame before marking the input as receiving. [Windows readiness comparison](https://github.com/diegodella1/LiveForge/actions/runs/48122026125)
 
+Both retests using the Windows default showed 45 of 45 opening frames and kept Program recording and the isolated guest return running during reconnect. The worst A/V offset was 36.96 ms at opening and 5.71 ms after recovery. The same run passed the SRT input reconnect and continuous guest audio checks. [Windows default reconnect retests](https://github.com/diegodella1/LiveForge/actions/runs/48123422699)
+
 ## Installer component inventory
 
 - The 0.27 release workflow generated a separate SPDX 2.3 document for each installer and included the document hashes in the release manifest. The Ubuntu document records the installed required dependency closure. The Windows document records the MSYS2 package owners represented in the staged payload and the NSIS package used for the setup stub. [0.27.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.27.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47262288588)
