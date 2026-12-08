@@ -581,6 +581,8 @@ The focused Windows run kept the unrelated reference audible in all 66 checked a
 
 Two default Windows runs showed the expected picture for 14–15 of the first 45 frames. Accepting late frames at the decoder's clocked picture sink also showed the expected picture for 14 frames. The fault occurs before the planned disconnect. The same fixture passed 45/45 frames locally on Linux. [Windows picture deadline comparison](https://github.com/diegodella1/LiveForge/actions/runs/48115510588)
 
+One Windows trial presented all 45 opening frames when both RTMP video sinks delivered frames as they arrived. The clocked controls showed 13 and 18 frames respectively. The follow-up keeps the ISO sink clocked and measures the offset of a flash and audio pulse in the opening and recovered Program recordings. [Windows picture clock comparison](https://github.com/diegodella1/LiveForge/actions/runs/48117068431)
+
 ## Installer component inventory
 
 - The 0.27 release workflow generated a separate SPDX 2.3 document for each installer and included the document hashes in the release manifest. The Ubuntu document records the installed required dependency closure. The Windows document records the MSYS2 package owners represented in the staged payload and the NSIS package used for the setup stub. [0.27.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.27.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47262288588)

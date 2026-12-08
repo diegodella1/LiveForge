@@ -13,6 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 from verify_av import run
+from verify_base_profile import AV_LIMIT_MS, production_av_sample
 from verify_input_audio import levels, tone_levels
 from verify_rtmp_reconnect import receiver
 
@@ -69,8 +70,16 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
             # Give each RTMP publisher one continuous timeline. A source loop
             # adds a separate discontinuity to the planned disconnect.
             seconds = "60" if protocol == "rtmp" else "3"
-            run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=640x360:rate=30",
-                "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000", "-t", seconds,
+            video = f"color={color}:size=640x360:rate=30"
+            audio = f"sine=frequency={frequency}:sample_rate=48000"
+            if protocol == "rtmp":
+                # The 3x Studio upscale places this flash within the A/V probe crop.
+                pulse = "lt(mod(t+0.75,1),0.18)"
+                video += f",drawbox=x=6:y=6:w=20:h=12:c=white:t=fill:enable='{pulse}'"
+                audio = (f"aevalsrc=0.125*sin(2*PI*{frequency}*t)+0.4*sin(2*PI*3000*t)*'{pulse}'"
+                         ":s=48000")
+            run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", video,
+                "-f", "lavfi", "-i", audio, "-t", seconds,
                 "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-c:a", "aac", str(fixture[color]))
 
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM if protocol == "srt" else socket.SOCK_STREAM) as probe:
@@ -91,7 +100,7 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
-    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QT_FORCE_STDERR_LOGGING="1")
     if protocol == "rtmp":
         env.setdefault("GST_DEBUG", "2")
     with ExitStack() as cleanup:
@@ -211,6 +220,13 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
     missing = levels(saved, gap / sample_rate, tuple(tones.values()), align_to_recording=True)
     recovered = levels(saved, cyan[-1] / sample_rate - 0.6, (tones["cyan"],), align_to_recording=True)[0]
     assert min(early, recovered) > 400 and max(missing) < 150, (early, missing, recovered)
+    if protocol == "rtmp":
+        for stage, begin, duration in (("opening", 0, 1.8), ("recovered", cyan[-1] / sample_rate - 2.2, 2.2)):
+            alignment = production_av_sample(saved, begin, duration)
+            offsets = alignment["audio_minus_video_ms"]
+            assert offsets and max(map(abs, offsets)) <= AV_LIMIT_MS, (stage, alignment)
+            assert not alignment["unmatched_video_seconds"] and not alignment["unmatched_audio_seconds"], (stage, alignment)
+            print(f"RTMP {stage} A/V offset: {max(map(abs, offsets)):.2f} ms")
     print(f"PASS {protocol.upper()} input recovered video and audio without interrupting the Program recording")
     if reference.exists():
         mix = array("h", Path(str(recording) + ".guest.pcm").read_bytes())[::2]
