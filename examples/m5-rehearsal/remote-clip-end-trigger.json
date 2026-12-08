@@ -1,0 +1,7 @@
+{
+  "action": "armMacroTrigger",
+  "id": "rehearsal-clip-end",
+  "event": {"type": "clipEnd", "id": "builtin:2"},
+  "timeoutMs": 4000,
+  "steps": [{"action": "blackout", "enabled": true}]
+}

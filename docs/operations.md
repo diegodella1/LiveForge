@@ -184,6 +184,8 @@ For Sony-framed VISCA over IP, choose **VISCA over IP (Sony UDP)**, enter the ca
 
 **Block moves on Program** is enabled by default. It uses the selected input's video tally, including when the input appears in a visible scene or live overlay. Taking a moving input to Program requests Stop. Preset recall checks the same protection again when confirmed. The simulators cover ONVIF UsernameToken and HTTP Digest and Sony-framed VISCA over UDP. Physical camera qualification and other VISCA variants remain open. [ONVIF PTZ device test procedures](https://www.onvif.org/wp-content/uploads/2025/01/ONVIF_PTZ_Device_Test_Specification_24.12.pdf)
 
+The M5 rehearsal kit includes a loopback video source and both PTZ protocols for practice on the desktop. The simulator displays a green slate and reports changes through the position readout and terminal log. [PTZ rehearsal without hardware](../examples/m5-rehearsal/README.md#ptz-without-a-camera)
+
 An optional OMT receiver accepts an explicit address such as `omt://host:6400` from **Network stream…**. It supplies video and the first two audio channels to the studio. Extract the receiver bundle for your platform and keep the executable and SDK libraries together. Put that directory on the executable search path used by LiveForge. Ubuntu also requires the Avahi service. To build the receiver from source, configure CMake with `-DLIVEFORGE_OMT_SDK_DIR=/path/to/sdk` pointing to the directory containing `libomt.h` and the platform library, then build the `liveforge-omt-receive` target. [OMT SDK build instructions](https://github.com/openmediatransport/libomt#readme)
 
 ## Scenes, Multiview and graphics
@@ -335,7 +337,7 @@ Starting in M6.6, **Fallback source** accepts a loaded library image or a local 
 
 ### Scheduled starts and recovery
 
-Open **Schedule…** and choose the starting clip, local date/time and IANA zone. For repeated times choose the occurrence; nonexistent times need a different selection. Stored UTC instants remain stable when the computer's timezone changes.
+Open **Schedule…** and choose the starting cue, local date/time and IANA zone. For repeated times choose the occurrence. For nonexistent times choose a different time. Stored UTC instants remain stable when the computer's timezone changes. If the system clock moves forward, the current UTC time determines which pending starts are still in their late windows. If it moves backward, saved decisions still prevent those starts from running again.
 
 **Edit start…** modifies pending starts while preserving their identity. Save the project to update an armed schedule. Consumed starts cannot be edited. **Soft** waits for current playback; **Hard** may interrupt it. Both respect active transitions, clip ISO and **Hold starts**. Expired lateness windows become Missed; simultaneous Hard starts take priority, with list order breaking ties.
 

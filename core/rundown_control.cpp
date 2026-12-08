@@ -131,7 +131,7 @@ QString Studio::addRundownStart(int index, const QString &local, const QString &
                                bool hard, int graceSeconds, const QString &id)
 {
     if (index < 0 || index >= playlist_.size())
-        return tr("Choose the first clip for this start.");
+        return tr("Choose the first cue for this start.");
     if (id.isEmpty() && rundownStarts_.size() >= rundownStartLimit)
         return tr("The schedule can contain up to %1 entries.").arg(rundownStartLimit);
     const auto existing = std::find_if(rundownStarts_.begin(), rundownStarts_.end(),

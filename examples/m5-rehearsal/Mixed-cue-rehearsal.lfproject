@@ -90,7 +90,28 @@
   "playlistRepeat": false,
   "rundown": {
     "armed": false,
-    "starts": []
+    "starts": [
+      {
+        "id": "f13ad1cb-8087-4f71-a005-7557416a570c",
+        "clipId": "3d52f9e7-7f62-5642-bf8a-e7ae686bbd10",
+        "local": "2099-01-01 12:00:00",
+        "zone": "UTC",
+        "occurrence": 0,
+        "utc": "2099-01-01T12:00:00Z",
+        "hard": false,
+        "graceSeconds": 120
+      },
+      {
+        "id": "08e7e206-2110-4006-af3d-e0eb1fd7593b",
+        "clipId": "88e29e59-98f9-54c4-9c53-ba7e6cd006ad",
+        "local": "2099-01-01 12:00:00",
+        "zone": "UTC",
+        "occurrence": 0,
+        "utc": "2099-01-01T12:00:00Z",
+        "hard": true,
+        "graceSeconds": 120
+      }
+    ]
   },
   "overlays": [
     {

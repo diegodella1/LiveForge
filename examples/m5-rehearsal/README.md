@@ -40,9 +40,27 @@ curl --fail-with-body -H "Authorization: Bearer ACCESS_CODE" -H "Content-Type: a
 
 Start the loopback remote service and reuse the preceding command with `@remote-trigger.json`. At the switcher, take Black, select Color Bars, and press **Cut** manually. The switcher should take Color Bars and activate **Fade to black**. Stop the remote service to clear the rule, then restore Program with **Fade to black**.
 
+Use a fresh Channel project and remote session for a clip-end event. Send `@remote-clip-end-trigger.json`, open **Playlist…**, and play Opening on Program. After the trimmed red clip reaches its out point, check that **Fade to black** activates. To check a manual skip, run this in a fresh remote session and press **Next cue** during Opening. The skip leaves the rule waiting for the next natural clip end. Stop the remote service and restore Program when finished.
+
 ### Mixed rundown cues
 
-Open a fresh copy of `Mixed-cue-rehearsal.lfproject` in a build with **Tools → Playlist… → Add cue…**. In **Dry run…**, check the slide, overlay, wait, gain change, trimmed clip, overlay hide and final cut. The dry run leaves Program idle. Choose the first cue and click **Play on Program**. During the eight-second wait, select the later gain cue and change 45% to 30%. Try editing the active wait and check that its controls are disabled. Watch the title appear over the fallback slate, the clip take with the revised gain, the title disappear and the gain return to 100%. The final color bars are followed by the previous Program source. The schedule opens disarmed.
+Open a fresh copy of `Mixed-cue-rehearsal.lfproject`. In **Tools → Playlist… → Dry run…**, check the slide, overlay, wait, gain change, trimmed clip, overlay hide and final cut. The dry run leaves Program idle. Choose the first cue and click **Play on Program**. During the eight-second wait, select the later gain cue and change 45% to 30%. Try editing the active wait and check that its controls are disabled. Watch the title appear over the fallback slate, the clip take with the revised gain, the title disappear and the gain return to 100%. The final color bars are followed by the previous Program source.
+
+In a fresh copy, open **Schedule… → Dry run…**. Check that Hard starts at the slide and Soft at the wait, with Hard first for their shared UTC time. Pick the Hard start, move it a minute ahead, and keep its two-minute late window. Enable **Arm schedule** and **Hold starts when this project opens**, then save, close and reopen before the due time. Release the hold after the due time. The slide should start once and the remaining events should follow in order. Disarm and save when finished.
+
+### PTZ without a camera
+
+Use Python 3 to run the simulator in the extracted folder. It provides a loopback video slate, an ONVIF service and a Sony-framed VISCA UDP endpoint. The position readout and terminal log show the simulated motion.
+
+On Ubuntu, run `python3 ptz-simulator.py`. On Windows, run `py -3 ptz-simulator.py`.
+
+1. Open `PTZ-rehearsal.lfproject`. Wait for **Simulated PTZ camera** to show **Receiving** and the green slate to appear in Preview. Program starts on black.
+2. In **Tools → Camera PTZ…**, select **Simulated PTZ camera**. For ONVIF, use `http://127.0.0.1:8766/ptz` and profile token `rehearsal`. Leave the authentication choice at **WS-Security UsernameToken** and the credential fields empty. Keep **Block moves on Program** selected and click **Apply**.
+3. Click **Read position**, jog right, up and zoom in, and read the position again. Each coordinate should change. Check that the terminal reports each move and Stop. Use **Read presets**, store a named preset at the new position, jog away and confirm **Recall…**. Read the coordinates again to check the saved position returned.
+4. Cut the simulated input from Preview to Program and reopen **Camera PTZ…**. Check that the jog and recall buttons are disabled and the dialog shows the Program block. Select Black for Preview and Cut again to restore the controls.
+5. Switch the protocol to **VISCA over IP (Sony UDP)**, enter IPv4 address `127.0.0.1` and UDP port `52381`, and click **Apply**. Repeat the position, jog and Program checks, using **Store in selected slot** with a spare numbered preset. The camera terminal should show both VISCA motion and Stop commands.
+
+The test video lasts about four minutes per connection. Use **Retry Now** on the network input if the picture needs to reconnect. Stop the simulator with Ctrl+C when finished. For automated authentication, lost Stop and active movement cancellation checks, see the [PTZ validation log](https://github.com/diegodella1/LiveForge/actions/runs/47980690253).
 
 ### Optional PTZ camera check
 
@@ -52,4 +70,4 @@ Use a second copy for any case that edits the playlist or arms the schedule. Kee
 
 ## Results
 
-Fill in [RESULTS.md](RESULTS.md) with the platform, build and observations. Add the model of a MIDI controller if you used one. Record any failure steps and include a screenshot or short recording if available. Remaining M5 acceptance includes physical PTZ, MIDI and tally, plus operator qualification of unattended recovery and triggers. [Requirements tracker](https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/requirements.csv)
+Fill in [RESULTS.md](RESULTS.md) with the platform, build and observations. Add the model of a MIDI controller or camera if you used one. Record any failure steps and include a screenshot or short recording if available. Physical PTZ, MIDI and tally interoperability are tracked alongside the software rehearsal. [Requirements tracker](https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/requirements.csv)

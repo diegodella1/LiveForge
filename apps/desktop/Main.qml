@@ -4414,12 +4414,12 @@ ApplicationWindow {
             columns: 2
             columnSpacing: 12
             rowSpacing: 8
-            Label { text: "First clip" }
+            Label { text: "First cue" }
             ComboBox {
                 id: scheduledClip
                 Layout.fillWidth: true
                 model: studio.playlistNames
-                Accessible.name: "First clip"
+                Accessible.name: "First cue"
             }
             Label { text: "Local time" }
             TextField {

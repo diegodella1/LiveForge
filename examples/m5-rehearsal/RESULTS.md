@@ -21,7 +21,11 @@
 | MIDI binding, feedback, and reconnect | | |
 | Remote macro | | |
 | Program-change macro trigger | | |
+| Clip-end macro trigger and manual skip | | |
 | Mixed rundown transitions, overlays, audio, waits, and future edits | | |
-| PTZ read, jog, Stop, presets, and on-Program protection | | |
+| Scheduled mixed cues, Hard/Soft order, startup hold and release | | |
+| Simulated ONVIF position, jog, Stop, preset recall and Program block | | |
+| Simulated Sony VISCA position, jog, Stop, preset recall and Program block | | |
+| Optional physical PTZ model and firmware check | | |
 
 For each failure, record the steps, expected result and observed result. Include a screenshot or short recording if available. Keep access codes and account credentials out of this file and any attachments.

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 23,
+  "preview": 8,
+  "clip": "",
+  "graphic": "",
+  "inputs": [
+    {
+      "slot": 8,
+      "id": "578c4ca9-373a-4eab-ad43-3fc200e5d4d6",
+      "kind": "network",
+      "name": "Simulated PTZ camera",
+      "path": "http://127.0.0.1:8766/camera.ts",
+      "loaded": true
+    }
+  ],
+  "rundown": {
+    "armed": false,
+    "starts": []
+  }
+}
