@@ -4,7 +4,7 @@
 class QUrl;
 class Studio;
 bool verifyBankSync(Studio &studio, const QString &file, const QString &recording, const QString &iso,
-                    int seconds, bool useCanvas);
+                    int seconds, bool useCanvas, bool useAux);
 bool verifyBaseProfile(Studio &studio, const QStringList &videos, const QStringList &pages,
                        const QString &recording, const QUrl &receiver, int seconds);
 bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QStringList &pages,

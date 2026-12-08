@@ -1078,6 +1078,12 @@ bool Studio::start()
         report(tr("Media engine unavailable. %1").arg(error));
         return false;
     }
+    const int auxMixerLatency = qEnvironmentVariableIntValue("LIVEFORGE_TEST_AUX_AUDIO_MIX_MS");
+    if (auxMixerLatency > 0 && auxMixerLatency <= 200) {
+        auto *mixer = element(pipeline_, "aux_mix");
+        g_object_set(mixer, "latency", GstClockTime(auxMixerLatency) * GST_MSECOND, nullptr);
+        gst_object_unref(mixer);
+    }
     cacheBuiltInAudioProcessors();
     auto *bus = gst_element_get_bus(pipeline_);
     // The studio polls this bus for latency changes, errors and meter readings.

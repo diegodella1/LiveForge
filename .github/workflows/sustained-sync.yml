@@ -9,10 +9,10 @@ on:
         default: '1'
         options: ['1', '30', '120']
       workload:
-        description: Program/ISO pulses, Program audio delay, Clip audio, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
+        description: Program, Aux and ISO sync, Clip audio, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, clip-audio, clip-iso, clip-iso-ubuntu, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt, installed-windows]
+        options: [sync, bank-sync, aux-sync, audio-delay, clip-audio, clip-iso, clip-iso-ubuntu, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt, installed-windows]
       installer_run:
         description: Installer workflow run ID for the Windows installed-app retest
         type: string
@@ -216,6 +216,18 @@ jobs:
           path: |
             build/bank-sync-*.log
             build/bank-sync-*/*.json
+      - name: Compare Aux 1 sync on the same Ubuntu runner
+        if: ${{ inputs.workload == 'aux-sync' }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+        run: bash .github/scripts/verify-aux-sync.sh build/liveforge python3
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'aux-sync' }}
+        with:
+          name: ubuntu-aux-sync
+          path: |
+            build/aux-sync-*.log
+            build/aux-sync-*/*.json
       - name: Select the sandboxed browser for HTML workloads
         if: ${{ inputs.workload == 'base' || startsWith(inputs.workload, 'production') }}
         run: |
@@ -616,7 +628,7 @@ jobs:
     name: ${{ inputs.workload == 'base' && 'windows-base' || inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || inputs.workload == 'output-regression' && 'windows-output-regression' || 'windows-audio-delay' }}
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["audio-delay", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "production-windows"]'), inputs.workload)
+      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "production-windows"]'), inputs.workload)
     runs-on: windows-2025
     timeout-minutes: ${{ inputs.workload == 'base' && (inputs.minutes == '120' && 155 || 55) || 15 }}
     defaults:
@@ -641,6 +653,18 @@ jobs:
       - name: Compile release binary
         id: compile
         run: cmake --preset release && cmake --build --preset release
+      - name: Compare Aux 1 sync on the same Windows runner
+        if: ${{ inputs.workload == 'aux-sync' }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+        run: bash .github/scripts/verify-aux-sync.sh build/liveforge.exe python
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'aux-sync' }}
+        with:
+          name: windows-aux-sync
+          path: |
+            build/aux-sync-*.log
+            build/aux-sync-*/*.json
       - name: Verify SRT recovery and multitrack recording
         if: ${{ inputs.workload == 'output-regression' }}
         run: |

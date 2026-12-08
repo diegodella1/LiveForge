@@ -170,7 +170,7 @@ def ordered_video_packet_metrics(segments, fps):
 
 
 def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso=False, audio_delay_ms=0,
-           fixture=None, fps=30, bank_route=None, iso_audio=False):
+           fixture=None, fps=30, bank_route=None, iso_audio=False, bank_aux=False):
     directory.mkdir(parents=True, exist_ok=False)
     clip = fixture.resolve() if fixture else directory / "flash-beep.mp4"
     if fixture is None:
@@ -191,8 +191,13 @@ def verify(binary, directory, seconds=9, period=10, first_pulse=3.0, compare_iso
     delay_options = ["--program-audio-delay", str(audio_delay_ms)] if audio_delay_ms else []
     rate_options = ["--video-rate", str(fps)] if fps != 30 else []
     source_options = ["--bank-file", str(clip), "--bank-sync-route", bank_route] if bank_route else ["--clip", str(clip)]
+    if bank_aux:
+        source_options.append("--bank-sync-aux")
     run(str(binary.resolve()), *rate_options, "--smoke", str(seconds), "--record", str(directory / "sync.mkv"),
         *source_options, *iso_options, *delay_options, env=env, timeout=seconds + 35)
+    if bank_aux:
+        manifest = json.loads((directory / "sync.timeline.json").read_text(encoding="utf-8"))
+        assert manifest["audio"] == "aux1", manifest
     if rate_options:
         for stem in ("sync", "clip-iso") if compare_iso else ("sync",):
             manifest = json.loads((directory / f"{stem}.timeline.json").read_text(encoding="utf-8"))
@@ -259,6 +264,7 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
               "program_out_of_order_segment_markers": out_of_order_markers,
               "program_events_use_recorded_timestamps": shared_timestamps}
     if metadata:
+        result["recorded_audio_bus"] = metadata.get("audio", "program")
         result["program_video"] = program_video
         result["program_video_tail_gap_ns"] = metadata.get("video_tail_gap_ns")
     result["program_video_packets"] = program_packets
@@ -304,7 +310,10 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
             continue
         tail = result.get(f"{name}_video_tail_gap_ns")
         tail_summary = "unavailable" if tail is None else f"{tail / 1e6:.1f} ms"
-        print(f"{name.upper()}: {packets['packets_with_pts']} video packets, "
+        label = name.upper()
+        if name == "program" and result.get("recorded_audio_bus") == "aux1":
+            label = "PROGRAM PICTURE / AUX 1 AUDIO"
+        print(f"{label}: {packets['packets_with_pts']} video packets, "
               f"observed fps {packets['observed_fps']}, "
               f"final timestamp {packets['last_pts_seconds']} s, "
               f"largest interval {packets['largest_interval_ms']} ms, stop gap {tail_summary}")
@@ -356,6 +365,7 @@ if __name__ == "__main__":
                         help="Record isolated video and source audio to compare playback with Program.")
     parser.add_argument("--fixture", type=Path, help="Reuse a generated clip with the same duration and pulse settings.")
     parser.add_argument("--bank-route", choices=("direct", "canvas"), help="Measure a media-bank input with or without an input canvas.")
+    parser.add_argument("--bank-aux", action="store_true", help="Record Aux 1 audio for a media-bank input.")
     parser.add_argument("--analyze-only", action="store_true", help="Analyze recordings already saved in the directory.")
     args = parser.parse_args()
     if not 9 <= args.seconds <= 7200 or args.period < 2:
@@ -371,6 +381,8 @@ if __name__ == "__main__":
         parser.error("the delay baseline report does not exist")
     if args.fixture is not None and not args.fixture.is_file():
         parser.error("the fixture file does not exist")
+    if args.bank_aux and (not args.bank_route or args.analyze_only):
+        parser.error("--bank-aux requires recording with --bank-route")
     compare_iso = args.compare_iso or args.compare_iso_audio
     if args.analyze_only:
         report = analyze(args.directory.resolve(), args.seconds, args.period, args.first_pulse,
@@ -380,7 +392,7 @@ if __name__ == "__main__":
             parser.error("a LiveForge binary is required to record a session")
         report = verify(args.binary, args.directory.resolve(), args.seconds, args.period, args.first_pulse,
                         compare_iso, args.program_audio_delay, args.fixture, args.video_rate, args.bank_route,
-                        args.compare_iso_audio)
+                        args.compare_iso_audio, args.bank_aux)
     errors = [abs(offset - args.program_audio_delay) for offset in report["audio_minus_video_ms"]]
     if args.compare_iso_audio:
         errors.extend(abs(offset) for offset in report["iso_audio_minus_video_ms"])

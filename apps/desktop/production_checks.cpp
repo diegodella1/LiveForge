@@ -1170,7 +1170,7 @@ bool verifyPdfInput(Studio &studio, const QString &directory)
 }
 
 bool verifyBankSync(Studio &studio, const QString &file, const QString &recording, const QString &iso,
-                    int seconds, bool useCanvas)
+                    int seconds, bool useCanvas, bool useAux)
 {
     const auto local = [](const QString &path) { return QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath()); };
     const int media = studio.addMediaInput(local(file));
@@ -1187,8 +1187,15 @@ bool verifyBankSync(Studio &studio, const QString &file, const QString &recordin
     studio.select(target);
     if (studio.preview() != target)
         return false;
-    studio.recordTo(local(recording));
-    if (!wait([&] { return studio.recordState() == "Recording"; }, 8500))
+    if (useAux) {
+        studio.setProgramSend(media, false);
+        studio.setBusSend(media, 1, true);
+        studio.recordBackupBus(local(recording), 1, 0);
+    } else {
+        studio.recordTo(local(recording));
+    }
+    const auto recordState = [&] { return useAux ? studio.backupRecordState() : studio.recordState(); };
+    if (!wait([&] { return recordState() == "Recording"; }, 8500))
         return false;
     studio.take(0);
     if (studio.program() != target)
@@ -1212,11 +1219,14 @@ bool verifyBankSync(Studio &studio, const QString &file, const QString &recordin
     hold(seconds * 1000);
     if (traceFlash)
         qInfo() << "Program frame counters" << studio.programFrameStats();
-    const bool complete = studio.recordState() == "Recording" && (iso.isEmpty() || studio.isoState() == "Recording");
-    studio.stopRecording();
+    const bool complete = recordState() == "Recording" && (iso.isEmpty() || studio.isoState() == "Recording");
+    if (useAux)
+        studio.stopBackupRecording();
+    else
+        studio.stopRecording();
     if (!iso.isEmpty())
         studio.stopIso(media);
-    return wait([&] { return studio.recordState() == "Idle" && (iso.isEmpty() || studio.isoState() == "Idle"); }, 15000)
+    return wait([&] { return recordState() == "Idle" && (iso.isEmpty() || studio.isoState() == "Idle"); }, 15000)
         && complete;
 }
 
