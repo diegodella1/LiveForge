@@ -176,7 +176,7 @@ In M6.7 and later, select a network source in the library to set **Connection re
 
 ### Camera PTZ
 
-In validation builds after M6.7, open **Tools → Camera PTZ…** and choose the video input that carries the camera. Choose **ONVIF** and enter the camera's PTZ service URL and media profile token. If the device uses ONVIF UsernameToken credentials, fill in its username and password. Click **Apply**. Settings stay in the current project session. Open a different project to clear the stored credentials and camera associations. [ONVIF PTZ service specification](https://github.com/onvif/specs/blob/development/wsdl/ver20/ptz/wsdl/ptz.wsdl)
+In M6.8 and later, open **Tools → Camera PTZ…** and choose the video input that carries the camera. Choose **ONVIF** and enter the camera's PTZ service URL and media profile token. If the device uses ONVIF UsernameToken credentials, fill in its username and password. Click **Apply**. Settings stay in the current project session. Open a different project to clear the stored credentials and camera associations. [ONVIF PTZ service specification](https://github.com/onvif/specs/blob/development/wsdl/ver20/ptz/wsdl/ptz.wsdl)
 
 For ONVIF, set **Jog speed** and click a direction or zoom button to request a one-second move. **Stop** ends a move and is available when the camera is on Program. **Read position** displays the pan, tilt, zoom and movement state that the device reports. Use **Read presets** to list the camera's presets, **Store preset** to save its position under a name, and **Recall…** to review and confirm a move to a preset.
 
@@ -469,7 +469,7 @@ Use the same header with `GET /v1/state` to look up `inputs[].id` for project so
 
 ## Installation
 
-Download the package for your operating system. M6.7 provides matching Windows x64 and Ubuntu 24.04 x64 installers built from `943fc95`. Both passed installation, recording, upgrade and uninstall checks in CI. The same release provides the M5 practice kit with video fallback, startup hold, macro triggers and a local HTML scoreboard. [M6.7 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.7)
+Download the package for your operating system. M6.8 provides matching Windows x64 and Ubuntu 24.04 x64 installers built from `fce5aef`. Both passed installation, recording, upgrade and uninstall checks in CI. The same release provides the M5 practice kit with video fallback, startup hold, macro triggers, a local HTML scoreboard and an optional physical PTZ check. [M6.8 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.8)
 
 The `release-manifest` CI artifact is generated after both platform suites and installer checks pass. It contains `release-manifest.json` with the source revision and workflow run, plus `SHA256SUMS` for both installers and their SPDX inventories. To verify all four downloads, place them beside `SHA256SUMS` and run `sha256sum --check SHA256SUMS`. On Windows, use `Get-FileHash -Algorithm SHA256` and compare each installed package download with the matching entry.
 
