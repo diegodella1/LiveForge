@@ -25,6 +25,10 @@ on:
         description: Preserve decoder timestamps in the Windows audio-delay ISO
         type: boolean
         default: false
+      compare_audio_file_loops:
+        description: Compare the audio file loop paths during output-regression
+        type: boolean
+        default: false
       extra_rtmp:
         description: Additional RTMP destinations for the simultaneous output exercise
         type: choice
@@ -89,6 +93,7 @@ jobs:
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
       - name: Compile release binary
+        id: compile
         run: cmake --preset release && cmake --build --preset release
       - name: Compare Clip picture timing on the same Ubuntu runner
         if: ${{ inputs.workload == 'clip-iso-ubuntu' }}
@@ -130,6 +135,20 @@ jobs:
           python3 tools/verify_srt_routes.py build/liveforge build/srt-output-check || failed=1
           python3 tools/verify_multitrack_recording.py build/liveforge build/multitrack-recording || failed=1
           exit "$failed"
+      - name: Compare audio file loop continuity
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'output-regression' && inputs.compare_audio_file_loops }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+        run: |
+          failed=0
+          for trial in 1 2; do
+            for route in 0 1; do
+              LIVEFORGE_TEST_AUDIO_FILE_SEGMENTS="$route" python3 -u tools/verify_multitrack_recording.py \
+                build/liveforge "build/audio-file-loops/$route-$trial" --video-rate "$VIDEO_RATE" \
+                --measure-audio-loops || failed=1
+            done
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && inputs.workload == 'output-regression' }}
         with:
@@ -142,6 +161,8 @@ jobs:
             build/srt-output-check/*.mkv
             build/multitrack-recording/*.log
             build/multitrack-recording/*.json
+            build/audio-file-loops/*/*.log
+            build/audio-file-loops/*/*.json
       - name: Check the 60 fps Program graph
         if: ${{ inputs.workload == 'sync' && inputs.video_rate == '60' }}
         run: python3 tools/verify_av.py build/liveforge --video-rate 60 --directory build/av-60
@@ -617,6 +638,20 @@ jobs:
           python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-check || failed=1
           python tools/verify_multitrack_recording.py build/liveforge.exe build/multitrack-recording || failed=1
           exit "$failed"
+      - name: Compare audio file loop continuity
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'output-regression' && inputs.compare_audio_file_loops }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+        run: |
+          failed=0
+          for trial in 1 2; do
+            for route in 0 1; do
+              LIVEFORGE_TEST_AUDIO_FILE_SEGMENTS="$route" python -u tools/verify_multitrack_recording.py \
+                build/liveforge.exe "build/audio-file-loops/$route-$trial" --video-rate "$VIDEO_RATE" \
+                --measure-audio-loops || failed=1
+            done
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && inputs.workload == 'output-regression' }}
         with:
@@ -629,6 +664,8 @@ jobs:
             build/srt-output-check/*.mkv
             build/multitrack-recording/*.log
             build/multitrack-recording/*.json
+            build/audio-file-loops/*/*.log
+            build/audio-file-loops/*/*.json
       - name: Prepare the Windows loopback RTMP receiver
         if: ${{ inputs.workload == 'base' || inputs.workload == 'rtmp-reconnect' || inputs.workload == 'production-windows' }}
         run: |

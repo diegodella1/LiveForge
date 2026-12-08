@@ -666,6 +666,9 @@ void Studio::openMediaInput(MediaInput &input)
     input.omt.reset();
     closeDecoder(input.browserAudio);
     closeDecoder(input.decoder);
+    input.audioLoopPreroll = false;
+    input.audioLoopSegment = false;
+    input.audioLoopSegmentDone = false;
     input.receivedPicture.store(false, std::memory_order_relaxed);
     input.lastNetworkPicture.store(0, std::memory_order_relaxed);
     input.receivedNetworkAudio.store(false, std::memory_order_relaxed);
@@ -691,6 +694,8 @@ void Studio::openMediaInput(MediaInput &input)
         return;
     }
     const auto url = mediaUrl(input);
+    input.audioLoopPreroll = input.audioOnly && url.isLocalFile() && input.files.isEmpty()
+        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_AUDIO_FILE_SEGMENTS") == 1;
     if (url.scheme() == "omt") {
         openOmtInput(input);
         return;
@@ -756,9 +761,9 @@ void Studio::openMediaInput(MediaInput &input)
                                                         : QStringLiteral("identity name=capture_in");
         graph = QStringLiteral(
             "%1 ! audioconvert name=audio_convert ! audioresample ! %2 %3"
-            "! interaudiosink name=picture channel=%4 async=false")
+            "! interaudiosink name=picture channel=%4 async=%5")
             .arg(source, QString::fromLatin1(LiveForgeMedia::audio), url.isLocalFile() ? sourceAudioPeriodStage() : QString{},
-                 channel(input.channelToken, 'a'));
+                 channel(input.channelToken, 'a'), input.audioLoopPreroll ? QStringLiteral("true") : QStringLiteral("false"));
     }
 
     GError *error = nullptr;
@@ -867,7 +872,8 @@ void Studio::openMediaInput(MediaInput &input)
         }
         input.networkTimer.start();
     }
-    if (gst_element_set_state(input.decoder, input.paused ? GST_STATE_PAUSED : GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+    const auto state = input.paused || input.audioLoopPreroll ? GST_STATE_PAUSED : GST_STATE_PLAYING;
+    if (gst_element_set_state(input.decoder, state) == GST_STATE_CHANGE_FAILURE) {
         if (ndi) {
             auto *bus = gst_element_get_bus(input.decoder);
             auto *message = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR);
@@ -1943,7 +1949,7 @@ void Studio::playMediaInput(int slot, bool play)
         if (!transitioning())
             updateMediaMix(1);
         emit mediaInputsChanged();
-    } else if (input->decoder) {
+    } else if (input->decoder && (!play || !input->audioLoopPreroll)) {
         gst_element_set_state(input->decoder, play ? GST_STATE_PLAYING : GST_STATE_PAUSED);
     }
 }
@@ -2024,7 +2030,9 @@ bool Studio::pollMediaInput(MediaInput &input)
                 g_object_set(input.gain, "mute", TRUE, nullptr);
             break;
         }
-        if (type == GST_MESSAGE_EOS || (type == GST_MESSAGE_APPLICATION
+        if (type == GST_MESSAGE_SEGMENT_DONE && input.audioLoopSegment) {
+            input.audioLoopSegmentDone = true;
+        } else if (type == GST_MESSAGE_EOS || (type == GST_MESSAGE_APPLICATION
             && gst_structure_has_name(gst_message_get_structure(message), "liveforge-bank-ended"))) {
             input.state = tr("Ended");
         } else if (!input.web && !input.screen && !input.network && type == GST_MESSAGE_STATE_CHANGED
@@ -2044,6 +2052,38 @@ bool Studio::pollMediaInput(MediaInput &input)
         gst_message_unref(message);
     }
     gst_object_unref(bus);
+    if (input.decoder && !input.paused && input.audioLoopPreroll) {
+        GstState state;
+        if (gst_element_get_state(input.decoder, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS
+            && state == GST_STATE_PAUSED) {
+            input.audioLoopPreroll = false;
+            gint64 position = 0;
+            gst_element_query_position(input.decoder, GST_FORMAT_TIME, &position);
+            input.audioLoopSegment = input.loop && gst_element_seek(input.decoder, 1., GST_FORMAT_TIME,
+                GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE | GST_SEEK_FLAG_SEGMENT),
+                GST_SEEK_TYPE_SET, std::max<gint64>(0, position), GST_SEEK_TYPE_NONE, -1);
+            gst_element_set_state(input.decoder, GST_STATE_PLAYING);
+        }
+    }
+    if (input.decoder && !input.paused && input.audioLoopSegmentDone) {
+        GstState state;
+        if (gst_element_get_state(input.decoder, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS
+            && state == GST_STATE_PLAYING) {
+            input.audioLoopSegmentDone = false;
+            gint64 position = 0;
+            if (!input.loop)
+                gst_element_query_duration(input.decoder, GST_FORMAT_TIME, &position);
+            // The demuxer finishes before the sink plays the queued tail. Keep it for the next seek.
+            const auto flags = input.loop ? GstSeekFlags(GST_SEEK_FLAG_ACCURATE | GST_SEEK_FLAG_SEGMENT)
+                                          : GST_SEEK_FLAG_ACCURATE;
+            const bool sought = position >= 0 && (input.loop || position > 0)
+                && gst_element_seek(input.decoder, 1., GST_FORMAT_TIME, flags,
+                    GST_SEEK_TYPE_SET, position, GST_SEEK_TYPE_NONE, -1);
+            input.audioLoopSegment = sought && input.loop;
+            if (!sought)
+                input.state = tr("Ended");
+        }
+    }
     if (input.hasTransport() && !input.paused && input.state == tr("Ended") && previous != tr("Ended")) {
         const bool onAir = !input.image && sourceOnAir(input.slot, false);
         finishMediaItem(input);

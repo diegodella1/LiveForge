@@ -901,6 +901,9 @@ private:
         bool loop = false;
         bool paused = false;
         bool stopped = false;
+        bool audioLoopPreroll = false;
+        bool audioLoopSegment = false;
+        bool audioLoopSegmentDone = false;
         QString sequenceKind;
         QStringList files;
         QList<int> imageSeconds;

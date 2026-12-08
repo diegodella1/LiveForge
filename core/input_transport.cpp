@@ -95,6 +95,8 @@ bool Studio::seekInput(int slot, qint64 milliseconds)
         return false;
     }
     if (input) {
+        input->audioLoopSegment = false;
+        input->audioLoopSegmentDone = false;
         resetInputVideoDelay(*input);
         input->stopped = false;
         if (input->state == tr("Ended")) { input->paused = true; gst_element_set_state(decoder, GST_STATE_PAUSED); input->state = tr("Paused"); }

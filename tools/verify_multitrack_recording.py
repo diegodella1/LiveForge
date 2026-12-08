@@ -4,6 +4,7 @@ import argparse
 from array import array
 import json
 from pathlib import Path
+import re
 import subprocess
 
 from verify_av import run
@@ -63,7 +64,26 @@ def segment_tracks(recording, expected, use_tones, origin_ns):
     return measurements
 
 
-def verify(binary, directory, fps):
+def report_loop_silence(directory):
+    # Measure the two continuous source tones through their file loop boundaries.
+    timeline = json.loads((directory / "program.timeline.json").read_text(encoding="utf-8"))
+    report = {}
+    for track in timeline["audio_tracks"]:
+        if track["codec"] != "pcm_s24le":
+            continue
+        bus = track["bus"]
+        report[str(bus)] = {}
+        for segment in timeline["segments"][:3]:
+            filename = segment["file"]
+            log = run("ffmpeg", "-hide_banner", "-nostats", "-i", str(directory / filename), "-map", f"0:a:{track['index']}",
+                      "-af", "silencedetect=n=-40dB:d=0.008", "-f", "null", "-", stderr=subprocess.PIPE).stderr
+            durations = [round(float(value) * 1000, 2) for value in re.findall(rb"silence_duration: ([\d.]+)", log)]
+            report[str(bus)][filename] = durations
+        print(f"Program Aux {bus} quiet intervals in ms by segment: {report[str(bus)]}", flush=True)
+    (directory / "loop-silence.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+def verify(binary, directory, fps, measure_audio_loops=False):
     directory.mkdir(parents=True, exist_ok=False)
     clip = directory / "fixture.mp4"
     tone(clip, "red", 770, seconds=25)
@@ -80,6 +100,8 @@ def verify(binary, directory, fps):
                                 env=media_environment() | {"QT_FORCE_STDERR_LOGGING": "1"}, timeout=45)
     if result.returncode:
         raise RuntimeError(trace.read_text(encoding="utf-8", errors="replace"))
+    if measure_audio_loops:
+        report_loop_silence(directory)
     clocks = set()
     report = {}
     for name, expected in TRACKS.items():
@@ -109,5 +131,6 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--video-rate", type=int, choices=(30, 60), default=30)
+    parser.add_argument("--measure-audio-loops", action="store_true")
     args = parser.parse_args()
-    verify(args.binary.resolve(), args.directory.resolve(), args.video_rate)
+    verify(args.binary.resolve(), args.directory.resolve(), args.video_rate, args.measure_audio_loops)

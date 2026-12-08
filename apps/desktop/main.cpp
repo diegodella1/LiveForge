@@ -3264,9 +3264,24 @@ int main(int argc, char **argv)
         studio.select(audio); studio.take();
         TRANSPORT_CHECK(waitFor([&] { return transport(audio).value("playing").toBool(); }, 2000) && studio.program() == video);
         studio.stopInput(audio);
+        studio.setInputLoop(audio, true);
+        studio.playInput(audio, true);
+        TRANSPORT_CHECK(waitFor([&] { return transport(audio).value("playing").toBool(); }, 2000));
+        hold(1750);
+        TRANSPORT_CHECK(waitFor([&] { return transport(audio).value("playing").toBool()
+            && studio.audioLevels().value(QString::number(audio)).toDouble() > .01; }, 1500));
+        studio.playInput(audio, false);
+        TRANSPORT_CHECK(waitFor([&] { return state(audio) == "Paused"; }, 1500));
+        const auto pausedAudio = transport(audio).value("positionMs").toLongLong();
+        hold(300);
+        TRANSPORT_CHECK(std::abs(transport(audio).value("positionMs").toLongLong() - pausedAudio) < 70);
+        studio.playInput(audio, true);
+        studio.setInputLoop(audio, false);
+        TRANSPORT_CHECK(waitFor([&] { return state(audio) == "Ended"; }, 4000));
+        studio.stopInput(audio);
         studio.removeMediaInput(audio);
         TRANSPORT_CHECK(state(audio).isEmpty());
-        std::fprintf(stderr, "PASS audio take/re-take preserves Program video\n");
+        std::fprintf(stderr, "PASS audio take/re-take preserves Program video, and single-file loop, pause and loop release\n");
         const int pictures = studio.addSequenceInput("images", {local(files[2]), local(files[3])});
         TRANSPORT_CHECK(pictures >= 0);
         studio.setImageSeconds(pictures, 0, 1); studio.setImageSeconds(pictures, 1, 2);
