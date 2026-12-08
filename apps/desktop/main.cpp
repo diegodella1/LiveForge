@@ -6,6 +6,7 @@
 #include "core/video_delay.h"
 #include "keyboard_bindings.h"
 #include "remote_control.h"
+#include "ptz_control.h"
 
 #include <QCommandLineParser>
 #include <QDir>
@@ -3905,6 +3906,7 @@ int main(int argc, char **argv)
     qmlRegisterType<VideoMonitor>("LiveForge", 1, 0, "VideoMonitor");
     KeyboardBindings keyboard(studio);
     RemoteControl remote(studio);
+    PtzControl cameraPtz(studio);
     QQmlApplicationEngine engine;
 #if defined(Q_OS_WIN)
     if (executableFolder.exists("qml"))
@@ -3913,6 +3915,7 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("studio"), &studio);
     engine.rootContext()->setContextProperty(QStringLiteral("keyboardBindings"), &keyboard);
     engine.rootContext()->setContextProperty(QStringLiteral("remoteControl"), &remote);
+    engine.rootContext()->setContextProperty(QStringLiteral("cameraPtz"), &cameraPtz);
     engine.rootContext()->setContextProperty(QStringLiteral("liveforgeVersion"), app.applicationVersion());
     if (splash) splash->stage(QStringLiteral("Opening the studio…"));
     engine.load(QUrl(QStringLiteral("qrc:/apps/desktop/Main.qml")));

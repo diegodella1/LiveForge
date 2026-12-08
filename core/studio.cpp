@@ -4406,7 +4406,8 @@ QVariantList Studio::cameraInputs() const
         const auto state = camera.pipeline ? (camera.opening.isValid() ? tr("Connecting") : tr("Ready")) :
             camera.name.isEmpty() ? tr("Unassigned") :
             camera.key.isEmpty() ? tr("Unavailable") : tr("Reconnecting");
-        result.append(QVariantMap{{"name", camera.name}, {"state", state}, {"audioName", camera.soundName}});
+        result.append(QVariantMap{{"slot", firstCamera + int(result.size())}, {"name", camera.name},
+                                  {"state", state}, {"audioName", camera.soundName}});
     }
     return result;
 }

@@ -1,7 +1,9 @@
 #include "production_checks.h"
 #include "core/studio.h"
 #include "remote_control.h"
+#include "ptz_control.h"
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
@@ -20,6 +22,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QWebSocket>
+#include <QXmlStreamReader>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 #include <algorithm>
@@ -296,6 +299,138 @@ bool verifyTitleDataFeed(Studio &studio)
         || !studio.linkOverlayData(0, 0, csvUrl, "team", {}) || !channel().value("detail").toString().isEmpty())
         return false;
     qInfo("PASS title field mapping for nested JSON, escaped keys, numbers, quoted CSV, last valid titles and project restore");
+    return true;
+}
+
+static bool verifyOnvifPtz(Studio &studio)
+{
+    QTcpServer server;
+    if (!server.listen(QHostAddress::LocalHost))
+        return false;
+    struct Request {
+        QString action;
+        QString profile;
+        QString username;
+        QString created;
+        QByteArray nonce;
+        QByteArray digest;
+        QString token;
+        QString presetName;
+        QString timeout;
+        double pan = 0;
+        double tilt = 0;
+        double zoom = 0;
+    };
+    QList<Request> commands;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        auto *socket = server.nextPendingConnection();
+        QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket, request = QByteArray{}]() mutable {
+            request += socket->readAll();
+            const auto headerEnd = request.indexOf("\r\n\r\n");
+            if (headerEnd < 0)
+                return;
+            int length = 0;
+            for (const auto &line : request.first(headerEnd).split('\n')) {
+                if (line.toLower().startsWith("content-length:"))
+                    length = line.mid(15).trimmed().toInt();
+            }
+            if (length <= 0 || request.size() < headerEnd + 4 + length)
+                return;
+            Request command;
+            QXmlStreamReader xml(request.mid(headerEnd + 4, length));
+            while (!xml.atEnd()) {
+                xml.readNext();
+                if (!xml.isStartElement())
+                    continue;
+                const auto name = xml.name();
+                if (name == u"Username") command.username = xml.readElementText();
+                else if (name == u"Created") command.created = xml.readElementText();
+                else if (name == u"Nonce") command.nonce = QByteArray::fromBase64(xml.readElementText().toLatin1());
+                else if (name == u"Password") command.digest = QByteArray::fromBase64(xml.readElementText().toLatin1());
+                else if (name == u"ProfileToken") command.profile = xml.readElementText();
+                else if (name == u"PresetToken") command.token = xml.readElementText();
+                else if (name == u"PresetName") command.presetName = xml.readElementText();
+                else if (name == u"Timeout") command.timeout = xml.readElementText();
+                else if (name == u"PanTilt" && xml.attributes().hasAttribute("x")) {
+                    command.pan = xml.attributes().value("x").toDouble();
+                    command.tilt = xml.attributes().value("y").toDouble();
+                } else if (name == u"Zoom" && xml.attributes().hasAttribute("x")) {
+                    command.zoom = xml.attributes().value("x").toDouble();
+                } else if (command.action.isEmpty() && xml.namespaceUri() == u"http://www.onvif.org/ver20/ptz/wsdl") {
+                    command.action = name.toString();
+                }
+            }
+            commands.append(command);
+            QByteArray fields;
+            if (command.action == "GetPresets")
+                fields = "<p:Preset token=\"wide&amp;top\"><t:Name>Wide shot</t:Name></p:Preset>";
+            else if (command.action == "GetStatus")
+                fields = "<p:PTZStatus><t:Position><t:PanTilt x=\"0.5\" y=\"-0.2\"/><t:Zoom x=\"0.3\"/>"
+                         "</t:Position><t:MoveStatus><t:PanTilt>IDLE</t:PanTilt><t:Zoom>IDLE</t:Zoom></t:MoveStatus></p:PTZStatus>";
+            else if (command.action == "SetPreset")
+                fields = "<p:PresetToken>new-profile-preset</p:PresetToken>";
+            const auto response = command.action.toLatin1() + "Response";
+            const QByteArray body = "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\" "
+                "xmlns:p=\"http://www.onvif.org/ver20/ptz/wsdl\" xmlns:t=\"http://www.onvif.org/ver10/schema\">"
+                "<s:Body><p:" + response + '>' + fields + "</p:" + response + "></s:Body></s:Envelope>";
+            socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/soap+xml\r\nConnection: close\r\n"
+                          "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+            socket->disconnectFromHost();
+        });
+    });
+
+    PtzControl control(studio);
+    const auto source = control.sources().value(0).toMap();
+    const auto id = source.value("id").toString();
+    const int slot = source.value("slot").toInt();
+    const QUrl endpoint(QStringLiteral("http://127.0.0.1:%1/ptz").arg(server.serverPort()));
+    const QString token = QStringLiteral("fixture&profile");
+    const QString username = QStringLiteral("operator<&>");
+    const QString password = QStringLiteral("fixture-pass");
+    const auto settled = [&] { return wait([&] { return !control.busy(); }, 3000); };
+    if (!control.selectSource(id) || !control.configure(endpoint, token, username, password, true)
+        || !control.refreshPosition() || !settled() || commands.size() != 1
+        || control.position().value("pan").toDouble() != 0.5 || control.position().value("zoom").toDouble() != 0.3)
+        return false;
+    const auto position = commands.first();
+    if (position.action != "GetStatus" || position.profile != token || position.username != username
+        || position.nonce.size() != 16 || !QDateTime::fromString(position.created, Qt::ISODateWithMs).isValid()
+        || position.digest != QCryptographicHash::hash(position.nonce + position.created.toUtf8() + password.toUtf8(), QCryptographicHash::Sha1)
+        || !control.refreshPresets() || !settled() || commands.size() != 2 || commands.last().nonce == position.nonce)
+        return false;
+    if (!control.storePreset(QStringLiteral("Ready & centered")) || !settled() || commands.size() != 4
+        || commands[2].action != "SetPreset" || commands[2].presetName != "Ready & centered"
+        || commands.last().action != "GetPresets" || !control.prepareRecall(QStringLiteral("wide&top"))
+        || commands.size() != 4 || control.pendingPreset() != "Wide shot")
+        return false;
+    studio.select(slot);
+    studio.take(0);
+    if (!control.blocked() || control.confirmRecall() || control.jog(.25, 0, 0) || commands.size() != 4)
+        return false;
+    studio.select(1);
+    studio.take(0);
+    if (!control.jog(.25, -.3, 0))
+        return false;
+    studio.select(slot);
+    studio.take(0);
+    if (!wait([&] { return !control.moving() && !control.busy() && commands.size() >= 6; }, 3000)
+        || commands.size() != 6 || commands[4].action != "ContinuousMove" || commands[4].timeout != "PT1S"
+        || commands[4].pan != .25 || commands[4].tilt != -.3 || commands[5].action != "Stop")
+        return false;
+    if (!control.configure(endpoint, token, username, {}, false) || control.blocked()
+        || !control.jog(0, 0, .4) || !settled() || commands.last().action != "ContinuousMove"
+        || commands.last().zoom != .4 || commands.last().timeout != "PT1S")
+        return false;
+    control.stop();
+    if (!settled() || commands.last().action != "Stop" || !control.refreshPresets() || !settled()
+        || !control.prepareRecall(QStringLiteral("wide&top"))
+        || !control.confirmRecall() || !settled() || commands.last().action != "GotoPreset" || commands.last().token != "wide&top")
+        return false;
+    control.stop();
+    if (!settled() || control.moving() || commands.last().action != "Stop")
+        return false;
+    qInfo("PASS ONVIF digest, camera position, bounded motion, preset confirmation and on-air stop");
     return true;
 }
 
@@ -701,7 +836,7 @@ bool verifyRemoteControls(Studio &studio)
     if (!request({}, true, 200, "macroTriggers", QJsonArray{}))
         return false;
     qInfo("PASS macro trigger authorization, clip end, transitions, state changes, one-shot time, debounce and recursion protection");
-    return true;
+    return verifyOnvifPtz(studio);
 }
 
 bool verifyVideoDelay(Studio &studio, const QString &media, const QString &project)

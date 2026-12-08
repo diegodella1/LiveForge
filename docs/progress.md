@@ -16,6 +16,8 @@ M6.7 gives each network input a saved retry policy and each rundown an optional 
 
 M6.7 can start macros on clip completion, completed transitions, Program or blackout changes, and a one-shot UTC time. Linux and Windows verified that manual clip skips leave the rule waiting, the debounce interval suppresses repeats, a macro-driven fade cannot trigger another macro, and opening a project clears the prior session's rules. [Trigger configuration](operations.md#macro-triggers) [Windows controller checks](https://github.com/diegodella1/LiveForge/actions/runs/47964470981/job/147134811356)
 
+The validation branch has a desktop ONVIF PTZ panel for assigned video inputs. The Linux simulator verified authenticated requests, reported position, bounded movement, preset storage and confirmation, and a Stop when a moving input went to Program. Physical camera qualification and VISCA-over-IP remain open. [Camera controls](operations.md#onvif-camera-control)
+
 The validation branch adds HTTP and HTTPS feeds for built-in titles. The local loopback test covered JSON and CSV, literal text, live refresh, oversized and malformed responses, timeouts, redirects, project restore with the feed paused, and portable export without the feed address. Installed desktop acceptance and HTML-source data remain open. [Title data controls](operations.md#live-graphics-and-title-data)
 
 The title editor maps the headline and detail to selected CSV columns or JSON values. Local checks covered nested and escaped JSON keys, numeric scores, quoted CSV, missing or duplicate fields, saved mappings and the desktop link dialog. [Mapping controls](operations.md#live-graphics-and-title-data)

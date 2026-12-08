@@ -14,7 +14,8 @@ qt_add_executable(liveforge apps/desktop/main.cpp core/studio.cpp core/studio.h 
 target_sources(liveforge PRIVATE apps/desktop/keyboard_bindings.cpp apps/desktop/keyboard_bindings.h
     core/portable_project.cpp core/video_delay.cpp core/omt_receiver.cpp core/omt_receiver.h core/canvas_finish.cpp
     apps/desktop/production_checks.cpp core/decklink_output.cpp core/virtual_camera.cpp core/loudness_meter.cpp core/stinger.cpp core/stinger_control.cpp core/cube_lut.cpp core/scene_lut.cpp core/audio_processor.cpp core/audio_processing.cpp core/overlays.cpp core/guest_return.cpp core/rundown.cpp core/rundown_control.cpp
-    apps/desktop/remote_control.cpp apps/desktop/remote_control.h apps/desktop/automation_script.cpp)
+    apps/desktop/remote_control.cpp apps/desktop/remote_control.h apps/desktop/automation_script.cpp
+    apps/desktop/ptz_control.cpp apps/desktop/ptz_control.h)
 qt_add_resources(liveforge interface PREFIX "/" FILES apps/desktop/Main.qml workers/browser/render.py
     apps/desktop/remote/index.html apps/desktop/remote/panel.js apps/desktop/remote/panel.css)
 target_compile_definitions(liveforge PRIVATE LIVEFORGE_VERSION="${PROJECT_VERSION}")

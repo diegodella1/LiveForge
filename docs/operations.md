@@ -174,6 +174,14 @@ A local widget can read `window.liveforge?.data` when its script starts. The dat
 
 In M6.7 and later, select a network source in the library to set **Connection recovery**. **Keep retrying** is the default. Choose **Manual only**, or allow one, two or three automatic attempts spaced at least three seconds apart. When the limit is reached, the source shows **Disconnected**. Click **Retry now** to try again without replacing the input or taking it off Program. Five seconds of restored media resets the retry budget. Save the project to keep the policy.
 
+### ONVIF camera control
+
+In validation builds after M6.7, open **Tools → Camera PTZ…** and choose the video input that carries the camera. The panel accepts the camera's ONVIF PTZ service URL and media profile token. If the device uses ONVIF UsernameToken credentials, fill in its username and password. Click **Apply**. Settings stay in the current project session. Open a different project to clear the stored credentials and camera associations. [ONVIF PTZ service specification](https://github.com/onvif/specs/blob/development/wsdl/ver20/ptz/wsdl/ptz.wsdl)
+
+Set **Jog speed** and click a direction or zoom button to request a one-second move. **Stop** ends a move and is available when the camera is on Program. **Read position** displays the pan, tilt, zoom and movement state that the device reports. Use **Read presets** to list the camera's presets, **Store preset** to save its position under a name, and **Recall…** to review and confirm a move to a preset.
+
+**Block moves on Program** is enabled by default. It uses the selected input's video tally, including when the input appears in a visible scene or live overlay. Taking a moving input to Program requests Stop. Preset recall checks the same protection again when confirmed. The local simulator covers the ONVIF request sequence. Physical camera models, HTTP Digest interoperability and VISCA-over-IP remain open. [ONVIF PTZ device test procedures](https://www.onvif.org/wp-content/uploads/2025/01/ONVIF_PTZ_Device_Test_Specification_24.12.pdf)
+
 An optional OMT receiver accepts an explicit address such as `omt://host:6400` from **Network stream…**. It supplies video and the first two audio channels to the studio. Extract the receiver bundle for your platform and keep the executable and SDK libraries together. Put that directory on the executable search path used by LiveForge. Ubuntu also requires the Avahi service. To build the receiver from source, configure CMake with `-DLIVEFORGE_OMT_SDK_DIR=/path/to/sdk` pointing to the directory containing `libomt.h` and the platform library, then build the `liveforge-omt-receive` target. [OMT SDK build instructions](https://github.com/openmediatransport/libomt#readme)
 
 ## Scenes, Multiview and graphics

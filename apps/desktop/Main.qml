@@ -1741,6 +1741,7 @@ ApplicationWindow {
                         text: "Camera assignments…"
                         onTriggered: window.openCameras(studio.preview === 4 ? 1 : 0)
                     }
+                    InputChoice { text: "Camera PTZ…"; onTriggered: ptzDialog.open() }
                     InputChoice {
                         text: studio.playlistRunning ? "Playlist · " + (studio.playlistIndex + 1) : "Playlist…"
                         onTriggered: playlistDialog.open()
@@ -6689,6 +6690,201 @@ ApplicationWindow {
             displayText: currentIndex < 0 ? "Select a display or window" : currentText
             Accessible.name: "Screen capture target"
         }
+    }
+    Dialog {
+        id: ptzDialog
+        objectName: "liveforgeCameraPtz"
+        anchors.centerIn: parent
+        width: Math.min(560, window.width - 40)
+        title: "ONVIF camera PTZ"
+        standardButtons: Dialog.Close
+        readonly property bool canMove: cameraPtz.configured && !cameraPtz.busy && !cameraPtz.moving && !cameraPtz.blocked
+        function loadSettings() {
+            const settings = cameraPtz.settings
+            ptzEndpoint.text = settings.endpoint
+            ptzProfile.text = settings.profile
+            ptzUser.text = settings.username
+            ptzPassword.text = ""
+            ptzInhibit.checked = settings.inhibit
+        }
+        onOpened: {
+            if (!cameraPtz.sourceId && cameraPtz.sources.length) {
+                const selected = cameraPtz.sources.find(source => source.slot === studio.preview)
+                cameraPtz.selectSource((selected || cameraPtz.sources[0]).id)
+            }
+            loadSettings()
+        }
+        onClosed: {
+            cameraPtz.cancelRecall()
+            if (cameraPtz.moving)
+                cameraPtz.stop()
+            ptzPassword.text = ""
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            ComboBox {
+                id: ptzSource
+                Layout.fillWidth: true
+                model: cameraPtz.sources
+                textRole: "name"
+                valueRole: "id"
+                currentIndex: indexOfValue(cameraPtz.sourceId)
+                enabled: !cameraPtz.busy && !cameraPtz.moving
+                Accessible.name: "Video input to control"
+                onActivated: if (cameraPtz.selectSource(currentValue)) ptzDialog.loadSettings()
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                Label { text: "PTZ service URL" }
+                TextField {
+                    id: ptzEndpoint
+                    Layout.fillWidth: true
+                    placeholderText: "http://camera/onvif/ptz_service"
+                    Accessible.name: "ONVIF PTZ service URL"
+                }
+                Label { text: "Profile token" }
+                TextField { id: ptzProfile; Layout.fillWidth: true; Accessible.name: "ONVIF media profile token" }
+                Label { text: "Username" }
+                TextField { id: ptzUser; Layout.fillWidth: true; Accessible.name: "Camera username" }
+                Label { text: "Password" }
+                TextField {
+                    id: ptzPassword
+                    Layout.fillWidth: true
+                    echoMode: TextInput.Password
+                    placeholderText: cameraPtz.settings.hasPassword ? "Saved for this session" : ""
+                    Accessible.name: "Camera password"
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                CheckBox { id: ptzInhibit; text: "Block moves on Program"; checked: true }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: "Apply"
+                    enabled: ptzSource.currentIndex >= 0 && !cameraPtz.busy && !cameraPtz.moving
+                    onClicked: {
+                        if (cameraPtz.configure(ptzEndpoint.text, ptzProfile.text, ptzUser.text, ptzPassword.text, ptzInhibit.checked))
+                            ptzPassword.text = ""
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "Jog speed" }
+                Slider {
+                    id: ptzSpeed
+                    Layout.fillWidth: true
+                    from: 0.05
+                    to: 1.0
+                    stepSize: 0.05
+                    value: 0.25
+                    Accessible.name: "Camera jog speed"
+                }
+                Label { text: Math.round(ptzSpeed.value * 100) + "%" }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Repeater {
+                    model: [
+                        { label: "Left", pan: -1, tilt: 0, zoom: 0 }, { label: "Right", pan: 1, tilt: 0, zoom: 0 },
+                        { label: "Up", pan: 0, tilt: 1, zoom: 0 }, { label: "Down", pan: 0, tilt: -1, zoom: 0 },
+                        { label: "Zoom +", pan: 0, tilt: 0, zoom: 1 }, { label: "Zoom −", pan: 0, tilt: 0, zoom: -1 }
+                    ]
+                    ActionButton {
+                        required property var modelData
+                        compact: true
+                        text: modelData.label
+                        enabled: ptzDialog.canMove
+                        onClicked: cameraPtz.jog(modelData.pan * ptzSpeed.value, modelData.tilt * ptzSpeed.value,
+                                                  modelData.zoom * ptzSpeed.value)
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton { compact: true; text: "Stop"; enabled: cameraPtz.configured; onClicked: cameraPtz.stop() }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ActionButton {
+                    compact: true
+                    text: "Read position"
+                    enabled: cameraPtz.configured && !cameraPtz.busy
+                    onClicked: cameraPtz.refreshPosition()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: {
+                        const p = cameraPtz.position
+                        const coords = [p.pan !== undefined ? "Pan " + p.pan.toFixed(2) : "",
+                                        p.tilt !== undefined ? "Tilt " + p.tilt.toFixed(2) : "",
+                                        p.zoom !== undefined ? "Zoom " + p.zoom.toFixed(2) : ""]
+                        const motion = [p.panTiltState || "", p.zoomState || ""].filter(value => value.length)
+                        return coords.concat(motion).filter(value => value.length).join(" · ")
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ComboBox {
+                    id: ptzPreset
+                    Layout.fillWidth: true
+                    model: cameraPtz.presets
+                    textRole: "name"
+                    valueRole: "id"
+                    Accessible.name: "Camera preset"
+                }
+                ActionButton {
+                    compact: true
+                    text: "Read presets"
+                    enabled: cameraPtz.configured && !cameraPtz.busy
+                    onClicked: cameraPtz.refreshPresets()
+                }
+                ActionButton {
+                    compact: true
+                    text: "Recall…"
+                    enabled: ptzDialog.canMove && ptzPreset.currentIndex >= 0
+                    onClicked: if (cameraPtz.prepareRecall(ptzPreset.currentValue)) ptzRecallDialog.open()
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                TextField {
+                    id: ptzPresetName
+                    Layout.fillWidth: true
+                    placeholderText: "New preset name"
+                    Accessible.name: "New camera preset name"
+                }
+                ActionButton {
+                    compact: true
+                    text: "Store preset"
+                    enabled: cameraPtz.configured && !cameraPtz.busy && !cameraPtz.moving && ptzPresetName.text.trim().length > 0
+                    onClicked: if (cameraPtz.storePreset(ptzPresetName.text)) ptzPresetName.clear()
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: cameraPtz.message || (cameraPtz.blocked ? "Moves blocked while this input is on Program."
+                                                           : cameraPtz.moving ? "Camera move in progress." : "")
+                visible: text.length > 0
+                color: window.dim
+            }
+        }
+    }
+    Dialog {
+        id: ptzRecallDialog
+        anchors.centerIn: parent
+        width: Math.min(380, window.width - 40)
+        title: "Recall camera preset?"
+        modal: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: Label {
+            wrapMode: Text.WordWrap
+            text: "The camera will move to “" + cameraPtz.pendingPreset + "”."
+        }
+        onAccepted: cameraPtz.confirmRecall()
+        onRejected: cameraPtz.cancelRecall()
     }
     Dialog {
         id: camerasDialog
