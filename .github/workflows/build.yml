@@ -195,6 +195,7 @@ jobs:
             build/hls-input-check/*.timeline.json
             build/rtmp-input-check/*.log
             build/rtmp-input-check/*.timeline.json
+            build/rtmp-input-check/rtmp-sync.json
             build/disk-full/recording.log
             build/disk-full/receiver.log
             build/disk-full/stream.flv
@@ -630,6 +631,7 @@ jobs:
             build/http-input-check/*.timeline.json
             build/rtmp-input-check/*.log
             build/rtmp-input-check/*.timeline.json
+            build/rtmp-input-check/rtmp-sync.json
             build/rtsp-input-check/*.log
             build/rtsp-input-check/*.timeline.json
             build/telestrator-check/native.log

@@ -583,6 +583,18 @@ bool Studio::attachMediaInput(MediaInput &input)
         return false;
     }
 
+    if (input.network && !input.audioOnly && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_PICTURE_CLOCK") == 1) {
+        const auto scheme = mediaUrl(input).scheme();
+        if (scheme == "rtmp" || scheme == "rtmps") {
+            // Keep a clock period between the intervideo handoff and the compositor's picture timestamp.
+            auto *crop = gst_bin_get_by_name(GST_BIN(bin), "input_crop");
+            auto *picture = gst_element_get_static_pad(crop, "src");
+            gst_pad_set_offset(picture, gint64(gst_util_uint64_scale_round(1, GST_SECOND, videoRate_)));
+            gst_object_unref(picture);
+            gst_object_unref(crop);
+        }
+    }
+
     for (size_t i = 0; i < input.links.size(); ++i) {
         auto *queue = gst_bin_get_by_name(GST_BIN(bin), outputs[qsizetype(i)].toLatin1().constData());
         auto *source = gst_element_get_static_pad(queue, "src");

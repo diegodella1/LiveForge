@@ -57,7 +57,7 @@ def stop(process):
         process.wait(timeout=5)
 
 
-def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retries=False):
+def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retries=False, video_rate=30):
     directory.mkdir(parents=True, exist_ok=False)
     tones = {"magenta": 750, "cyan": 1200}
     fixture = {}
@@ -174,7 +174,8 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
 
         first = sender("magenta")
         output = cleanup.enter_context(log.open("wb"))
-        command = [str(binary.resolve()), "--network-input-test", address, "--record", str(recording)]
+        command = [str(binary.resolve()), "--video-rate", str(video_rate), "--network-input-test", address,
+                   "--record", str(recording)]
         if reference.exists():
             command += ["--bank-file", str(reference)]
         if limit_retries:
@@ -204,7 +205,7 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
         print("PASS the guest return stayed active and excluded both versions of the guest's audio across reconnect")
 
     saved = directory / "program-00000.mkv"
-    sample_rate = 30 if protocol == "rtmp" else 3
+    sample_rate = video_rate if protocol == "rtmp" else 3
     pixels = run("ffmpeg", "-v", "error", "-i", str(saved), "-an", "-vf", f"fps={sample_rate},scale=1:1",
                  "-pix_fmt", "rgb24", "-f", "rawvideo", "-", stdout=subprocess.PIPE).stdout
     magenta = []
@@ -220,9 +221,10 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
     if protocol == "rtmp":
         # The original publisher remains online for two seconds after recording
         # starts. Check the first 1.5 seconds for a picture that stays visible.
-        opening_magenta = sum(i < 45 for i in magenta)
-        print(f"Opening RTMP picture: {opening_magenta}/45 magenta frames at 30 fps")
-        assert opening_magenta >= 36, (opening_magenta, magenta)
+        opening_frames = video_rate * 3 // 2
+        opening_magenta = sum(i < opening_frames for i in magenta)
+        print(f"Opening RTMP picture: {opening_magenta}/{opening_frames} magenta frames at {video_rate} fps")
+        assert opening_magenta >= opening_frames * 0.8, (opening_magenta, magenta)
     assert min(len(magenta), len(cyan)) >= 2 * sample_rate / 3, (magenta, cyan)
     outage = [i for i in black if magenta[-1] < i < cyan[0]]
     assert outage, (magenta, black, cyan)
@@ -232,12 +234,25 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
     recovered = levels(saved, cyan[-1] / sample_rate - 0.6, (tones["cyan"],), align_to_recording=True)[0]
     assert min(early, recovered) > 400 and max(missing) < 150, (early, missing, recovered)
     if protocol == "rtmp":
+        samples = {}
+        failed_stages = []
         for stage, begin, duration in (("opening", 0, 1.8), ("recovered", cyan[-1] / sample_rate - 2.2, 2.2)):
             alignment = production_av_sample(saved, begin, duration)
             offsets = alignment["audio_minus_video_ms"]
-            assert offsets and max(map(abs, offsets)) <= AV_LIMIT_MS, (stage, alignment)
-            assert not alignment["unmatched_video_seconds"] and not alignment["unmatched_audio_seconds"], (stage, alignment)
-            print(f"RTMP {stage} A/V offset: {max(map(abs, offsets)):.2f} ms")
+            maximum_offset = max(map(abs, offsets), default=None)
+            alignment["absolute_offset_max_ms"] = maximum_offset
+            alignment["meets_target"] = (maximum_offset is not None and maximum_offset <= AV_LIMIT_MS
+                                         and not alignment["unmatched_video_seconds"]
+                                         and not alignment["unmatched_audio_seconds"])
+            samples[stage] = alignment
+            if not alignment["meets_target"]:
+                failed_stages.append(stage)
+            summary = f"{maximum_offset:.2f} ms" if maximum_offset is not None else "no matched pulse"
+            print(f"RTMP {stage} A/V offset: {summary}")
+        report = directory / "rtmp-sync.json"
+        report.write_text(json.dumps({"video_rate": video_rate, "limit_ms": AV_LIMIT_MS, "samples": samples}, indent=2) + "\n",
+                          encoding="utf-8")
+        assert not failed_stages, (f"RTMP A/V sync failed in {', '.join(failed_stages)}", samples)
     print(f"PASS {protocol.upper()} input recovered video and audio without interrupting the Program recording")
     if limit_retries:
         project = json.loads(Path(str(recording) + ".liveforge").read_text(encoding="utf-8"))
@@ -258,10 +273,12 @@ if __name__ == "__main__":
     services.add_argument("--rtmp-server-module", type=Path, help="Publish to a local nginx ingest service with this RTMP module.")
     services.add_argument("--mediamtx", "--rtmp-service", type=Path, help="Publish to a local MediaMTX executable.")
     parser.add_argument("--limit-retries", action="store_true", help="Stop after one retry, then reconnect manually.")
+    parser.add_argument("--video-rate", type=int, choices=(30, 60), default=30, help="Studio video rate for the recording.")
     parser.set_defaults(protocol="srt")
     args = parser.parse_args()
     if args.rtmp_server_module and (args.protocol != "rtmp" or not args.rtmp_server_module.is_file()):
         parser.error("The nginx fixture requires --rtmp and an existing module")
     if args.mediamtx and (args.protocol not in ("rtsp", "rtmp") or not args.mediamtx.is_file()):
         parser.error("MediaMTX requires --rtsp or --rtmp and an existing executable")
-    verify(args.binary, args.directory.resolve(), args.protocol, args.rtmp_server_module, args.mediamtx, args.limit_retries)
+    verify(args.binary, args.directory.resolve(), args.protocol, args.rtmp_server_module, args.mediamtx,
+           args.limit_retries, args.video_rate)

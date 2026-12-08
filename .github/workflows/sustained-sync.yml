@@ -17,7 +17,7 @@ on:
         description: Installer workflow run ID for the Windows installed-app retest
         type: string
       video_rate:
-        description: Video rate for the pulses or simultaneous output exercise
+        description: Studio video rate for sync pulses, RTMP input, or simultaneous outputs
         type: choice
         default: '30'
         options: ['30', '60']
@@ -45,6 +45,10 @@ on:
         options: [wav, flac, mp3, ogg, m4a]
       compare_clip_audio_lead:
         description: Compare delivery lead on the existing Clip bridge during clip-audio
+        type: boolean
+        default: false
+      compare_rtmp_picture_clock:
+        description: Compare a one-frame RTMP picture offset in the network checks
         type: boolean
         default: false
       extra_rtmp:
@@ -563,6 +567,9 @@ jobs:
             build/channel-profile/*.rundown
       - name: Verify HTTP, HLS and RTMP reception through sender restart
         if: ${{ inputs.workload == 'network' }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate || '30' }}
+          COMPARE_PICTURE_CLOCK: ${{ inputs.compare_rtmp_picture_clock && '1' || '0' }}
         run: |
           sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y libnginx-mod-rtmp
           failed=0
@@ -571,9 +578,14 @@ jobs:
               failed=1
             fi
           done
-          if ! python3 tools/verify_network_input.py build/liveforge build/rtmp-input-check --rtmp \
+          if ! python3 tools/verify_network_input.py build/liveforge build/rtmp-input-check --rtmp --video-rate "$VIDEO_RATE" \
               --rtmp-server-module /usr/lib/nginx/modules/ngx_rtmp_module.so; then
             failed=1
+          fi
+          if [[ "$COMPARE_PICTURE_CLOCK" == '1' ]]; then
+            LIVEFORGE_TEST_RTMP_PICTURE_CLOCK=1 python3 tools/verify_network_input.py \
+              build/liveforge build/rtmp-picture-clock-input-check --rtmp --video-rate "$VIDEO_RATE" \
+              --rtmp-server-module /usr/lib/nginx/modules/ngx_rtmp_module.so || failed=1
           fi
           exit "$failed"
       - uses: actions/upload-artifact@v4
@@ -583,6 +595,8 @@ jobs:
           path: |
             build/*-input-check/*.log
             build/*-input-check/*.timeline.json
+            build/rtmp*-input-check/rtmp-sync.json
+            build/rtmp*-input-check/program-00000.mkv
       - uses: actions/upload-artifact@v4
         if: ${{ always() && (inputs.workload == 'outputs' || inputs.workload == 'outputs-shared-aac') }}
         with:
@@ -813,14 +827,25 @@ jobs:
         if: ${{ inputs.workload == 'network-windows' }}
         env:
           LIVEFORGE_TRACE_RTMP_PICTURE: '1'
+          VIDEO_RATE: ${{ inputs.video_rate || '30' }}
+          COMPARE_PICTURE_CLOCK: ${{ inputs.compare_rtmp_picture_clock && '1' || '0' }}
         run: |
           set -o pipefail
           failed=0
           python -u tools/verify_network_input.py build/liveforge.exe build/guest-srt-default \
             2>&1 | tee build/guest-srt-default.log || failed=1
-          for trial in default default-repeat; do
-            python -u tools/verify_network_input.py build/liveforge.exe "build/guest-rtmp-$trial" \
-              --rtmp --mediamtx build/ingest-service/mediamtx.exe \
+          trials=(default default-repeat)
+          if [[ "$COMPARE_PICTURE_CLOCK" == '1' ]]; then
+            trials=(default picture-clock)
+          fi
+          for trial in "${trials[@]}"; do
+            picture_clock=0
+            if [[ "$trial" == picture-clock ]]; then
+              picture_clock=1
+            fi
+            LIVEFORGE_TEST_RTMP_PICTURE_CLOCK="$picture_clock" python -u tools/verify_network_input.py \
+              build/liveforge.exe "build/guest-rtmp-$trial" --rtmp --video-rate "$VIDEO_RATE" \
+              --mediamtx build/ingest-service/mediamtx.exe \
               2>&1 | tee "build/guest-rtmp-$trial.log" || failed=1
           done
           exit "$failed"
@@ -832,6 +857,7 @@ jobs:
             build/guest-*.log
             build/guest-*/*.log
             build/guest-*/*.timeline.json
+            build/guest-*/rtmp-sync.json
             build/guest-*/program-00000.mkv
             build/guest-*/program.mkv.guest.pcm
       - name: Record and stream the Windows Base workload
