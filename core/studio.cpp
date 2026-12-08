@@ -930,10 +930,11 @@ bool Studio::start()
     const auto programMixCaps = planarProgram
         ? QString(video).replace(QStringLiteral("format=I420"), QStringLiteral("format=A420")) + QStringLiteral(" ! ")
         : QString{};
-    const bool shareProgramPlanes = planarProgram && qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_SHARE_YUV") == 1
+    const bool stripProgramAlpha = planarProgram && (qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_SHARE_YUV") == 1
+        || qEnvironmentVariableIntValue("LIVEFORGE_TEST_POOL_CANVAS_YUV") == 1)
         && registerCanvasAlphaStrip();
     const auto programConversion = programMixCaps
-        + (shareProgramPlanes ? QStringLiteral("lfcanvasalphastrip") : QStringLiteral("videoconvert"));
+        + (stripProgramAlpha ? QStringLiteral("lfcanvasalphastrip") : QStringLiteral("videoconvert"));
     clockedClipProgramAudio_ = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO") == 1;
     QString clipAudioInputs;
     for (int lane = 0; lane < 2; ++lane) {
