@@ -4,8 +4,6 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 
 ## Unreleased
 
-- The Preview scene inspector can show the selected layer’s alpha matte and reduce green or blue spill on that layer.
-- The mixer reads gain-reduction meters from cached audio processors during project reload.
 - Rundowns can combine clips, supported transitions, overlay takes and hides, source and master audio changes, and waits. Inspect a dry run, edit future cues during playback and resume a saved cursor after restart.
 - ONVIF camera controls accept HTTP Digest challenges with SHA-256 or legacy MD5.
 - Camera PTZ controls for ONVIF UsernameToken and Sony-framed VISCA over UDP, with position, jog speed, preset confirmation and configurable Program movement inhibition.
@@ -19,6 +17,12 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 - Added a local Program telestrator with selectable stroke color and width, eraser, clear and an independent live tally. Hiding the layer preserves its drawing for the current project session.
 - Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
 - Windows and Ubuntu validation installers include SPDX inventories with package hashes and source revisions. See the [M6 validation plan](docs/plan-continuidad-m6.md) for the exact tested builds, open profile checks and hardware acceptance.
+
+## 0.36.0 M6.14 prerelease
+
+- The Preview scene inspector can show the selected layer’s alpha matte and reduce green or blue spill on that layer.
+- The mixer reads gain-reduction meters from cached audio processors during project reload.
+- Untrimmed Clip picture is scheduled 20 ms earlier on Windows and Ubuntu to reduce the measured Program-to-ISO flash gap. [M6.14 installers and M5 kit](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.14) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48035406818)
 
 ## 0.36.0 M6.13 prerelease
 

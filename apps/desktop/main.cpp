@@ -2116,12 +2116,13 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
                    << "decoder audio reached bridge" << entry().value("receivedNetworkAudio").toBool()
                    << "Program peak" << studio.peak() << "recorder" << studio.recordState()
                    << "engine notice" << studio.notice();
-        return false;
+    } else {
+        std::fprintf(stderr, "Network source recovered\n");
+        waitFor([] { return false; }, 3400);
     }
-    std::fprintf(stderr, "Network source recovered\n");
-    waitFor([] { return false; }, 3400);
     studio.stopRecording();
-    return waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
+    const bool finalized = waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
+    return programRecovered && finalized;
 }
 
 static bool probeTelestrator(Studio &studio, const QString &image, const QString &recording)

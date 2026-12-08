@@ -2,7 +2,7 @@
 
 ## M5 rehearsal without hardware
 
-The published M6.13 Windows and Ubuntu packages are ready for the software rehearsal. Extract the kit and follow its README for the Channel, Mixed Cue and PTZ projects. Use a fresh copy for each schedule test so previous decisions do not affect the run. [M6.13 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.13) [Camera-free kit](https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m6.13/LiveForge-M5-camera-free-test-kit.zip)
+The published M6.14 Windows and Ubuntu packages are ready for the software rehearsal. Extract the kit and follow its README for the Channel, Mixed Cue and PTZ projects. Use a fresh copy for each schedule test so previous decisions do not affect the run. [M6.14 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.14) [Camera-free kit](https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m6.14/LiveForge-M5-camera-free-test-kit.zip)
 
 | Workflow | Software verification |
 | --- | --- |
@@ -10,7 +10,7 @@ The published M6.13 Windows and Ubuntu packages are ready for the software rehea
 | Events and scheduling | Dry runs, transition and overlay cues, gain changes, waits, future-cue edits, Hard and Soft priority, startup hold, missing-media fallback and restart without replaying confirmed cues. |
 | Remote control and graphics | Authenticated browser controls, macros and event triggers, TSL tally over UDP loopback, simulated MIDI feedback and reconnect, and local or HTTP title data and HTML graphics. |
 
-The 8 h 40 min Channel recording supplies the long-run evidence. A short recorded rehearsal verifies the final fallback and clearing of the rundown cursor. End-to-end A/V drift was unmeasured in the long recording. Physical PTZ models, MIDI surfaces, tally receivers, and native NDI tally need separate interoperability checks. [Channel evidence](plan-continuidad-m6.md#agenda-y-recuperación) [Windows and Ubuntu release verification](https://github.com/diegodella1/LiveForge/actions/runs/48022425091) [Camera-free operator steps](../examples/m5-rehearsal/README.md)
+The 8 h 40 min Channel recording supplies the long-run evidence. A short recorded rehearsal verifies the final fallback and clearing of the rundown cursor. End-to-end A/V drift was unmeasured in the long recording. Physical PTZ models, MIDI surfaces, tally receivers, and native NDI tally need separate interoperability checks. [Channel evidence](plan-continuidad-m6.md#agenda-y-recuperación) [Windows and Ubuntu release verification](https://github.com/diegodella1/LiveForge/actions/runs/48035406818) [Camera-free operator steps](../examples/m5-rehearsal/README.md)
 
 ## Chroma spill reduction
 
@@ -32,7 +32,11 @@ A separate loopback comparison kept the encoder and four recording routes fixed.
 
 An opt-in test reuses the existing decoder and queues each loop while the preceding audio is playing. With the two-second WAVs, two local trials passed the original multitrack assertions and exited normally. The first three Program segments contained one and three quiet intervals, each about 10 ms. The paired run with the default loop found six intervals up to 40 ms and also passed the original spot checks. Both paths passed single-file loop, pause, resume, and turning Loop off. The test flag is `LIVEFORGE_TEST_AUDIO_FILE_SEGMENTS=1`. The `output-regression` workflow can compare both paths on Windows and Ubuntu with `compare_audio_file_loops`. [GStreamer segment seeks](https://gstreamer.freedesktop.org/documentation/additional/design/seeking.html)
 
-A local comparison at the nominal 60 fps setting recorded ten quiet intervals up to 110 ms with the default loop and two intervals of 10 and 15 ms with the segment loop. The default loop failed the Recorder B tone check after a roughly 180° phase change. The segment loop passed the original multitrack checks. The two-platform trial uses the 30 fps setting. [Windows and Ubuntu comparison](https://github.com/diegodella1/LiveForge/actions/runs/48039825311)
+A local comparison at the nominal 60 fps setting recorded ten quiet intervals up to 110 ms with the default loop and two intervals of 10 and 15 ms with the segment loop. The default loop failed the Recorder B tone check after a roughly 180° phase change. The segment loop passed the original multitrack checks. In the two 30 fps repeats on each CI platform, Ubuntu measured six quiet intervals with the default loop and none with the segment loop. Windows measured ten with the default loop and one 10 ms interval with the segment loop. All Windows and Ubuntu trials passed the original spot checks. [Windows and Ubuntu comparison](https://github.com/diegodella1/LiveForge/actions/runs/48039825311)
+
+## RTSP input recovery
+
+Ubuntu CI on `be36194` recovered the second RTSP picture, but its source audio meter stayed at zero and the recovery check failed. The published M6.14 DEB passed two offline Ubuntu 24.04 retests with the same RTSP fixture. Each run decoded the initial and recovered tones with silence during the outage in the same Program recording. The recovery check now finalizes its diagnostic recording before returning a failure. A deliberate wrong-color test rejected recovery and saved a closed Matroska recording containing the injected picture and recovered tone. [Ubuntu CI logs](https://github.com/diegodella1/LiveForge/actions/runs/48035987132) [M6.14 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.14)
 
 ## Recording storage and fault isolation
 
