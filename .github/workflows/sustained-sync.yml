@@ -12,7 +12,7 @@ on:
         description: Program, Aux and ISO sync, Clip audio, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, aux-sync, audio-delay, clip-audio, clip-iso, clip-iso-ubuntu, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-canvas-a420, production-canvas-share-yuv, production-compact-browser-a420, production-program-audio-margin, production-freeze-bars, production-decoder-workers, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt, installed-windows]
+        options: [sync, bank-sync, aux-sync, audio-delay, clip-audio, clip-iso, clip-iso-ubuntu, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-canvas-a420, production-canvas-share-yuv, production-rtmp-video-queue, production-compact-browser-a420, production-program-audio-margin, production-freeze-bars, production-decoder-workers, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt, installed-windows]
       installer_run:
         description: Installer workflow run ID for the Windows installed-app retest
         type: string
@@ -360,7 +360,7 @@ jobs:
             build/production-profile*/*.dot
             build/production-profile*/*.png
       - name: Compare compositor, canvas, Program crop or AAC settings on the same runner
-        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-program-format","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale","production-canvas-a420","production-canvas-share-yuv","production-compact-browser-a420","production-program-audio-margin","production-freeze-bars","production-decoder-workers"]'), inputs.workload) }}
+        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-program-format","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale","production-canvas-a420","production-canvas-share-yuv","production-rtmp-video-queue","production-compact-browser-a420","production-program-audio-margin","production-freeze-bars","production-decoder-workers"]'), inputs.workload) }}
         env:
           WORKLOAD: ${{ inputs.workload }}
           REVERSE_PROGRAM_AUDIO_COMPARISON: ${{ inputs.reverse_program_audio_comparison && '1' || '0' }}
@@ -399,7 +399,7 @@ jobs:
             toggle=LIVEFORGE_TEST_CANVAS_EARLY_QUEUE
             values=(0 1 0)
             extra+=(--measure-av)
-          elif [[ "$WORKLOAD" == production-crop || "$WORKLOAD" == production-canvas-output || "$WORKLOAD" == production-canvas-convert || "$WORKLOAD" == production-canvas-prescale || "$WORKLOAD" == production-canvas-a420 || "$WORKLOAD" == production-canvas-share-yuv || "$WORKLOAD" == production-compact-browser-a420 || "$WORKLOAD" == production-program-audio-margin || "$WORKLOAD" == production-freeze-bars || "$WORKLOAD" == production-decoder-workers ]]; then
+          elif [[ "$WORKLOAD" == production-crop || "$WORKLOAD" == production-canvas-output || "$WORKLOAD" == production-canvas-convert || "$WORKLOAD" == production-canvas-prescale || "$WORKLOAD" == production-canvas-a420 || "$WORKLOAD" == production-canvas-share-yuv || "$WORKLOAD" == production-rtmp-video-queue || "$WORKLOAD" == production-compact-browser-a420 || "$WORKLOAD" == production-program-audio-margin || "$WORKLOAD" == production-freeze-bars || "$WORKLOAD" == production-decoder-workers ]]; then
             case "$WORKLOAD" in
               production-crop) toggle=LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF ;;
               production-canvas-output) toggle=LIVEFORGE_TEST_CANVAS_OUTPUT_QUEUE ;;
@@ -409,6 +409,9 @@ jobs:
                 toggle=LIVEFORGE_TEST_CANVAS_A420
                 export LIVEFORGE_TEST_COMPACT_BROWSER_A420=0 ;;
               production-canvas-share-yuv) toggle=LIVEFORGE_TEST_CANVAS_SHARE_YUV ;;
+              production-rtmp-video-queue)
+                toggle=LIVEFORGE_TEST_RTMP_VIDEO_QUEUE
+                export LIVEFORGE_TEST_CANVAS_SHARE_YUV=1 ;;
               production-compact-browser-a420)
                 toggle=LIVEFORGE_TEST_COMPACT_BROWSER_A420
                 export LIVEFORGE_TEST_CANVAS_A420=1 ;;
@@ -419,12 +422,15 @@ jobs:
             values=(0 1)
             seconds=30
             extra+=(--measure-av)
-            if [[ "$WORKLOAD" == production-canvas-convert || "$WORKLOAD" == production-canvas-prescale || "$WORKLOAD" == production-canvas-a420 || "$WORKLOAD" == production-canvas-share-yuv || "$WORKLOAD" == production-compact-browser-a420 || "$WORKLOAD" == production-program-audio-margin || "$WORKLOAD" == production-freeze-bars || "$WORKLOAD" == production-decoder-workers ]]; then
+            if [[ "$WORKLOAD" == production-canvas-convert || "$WORKLOAD" == production-canvas-prescale || "$WORKLOAD" == production-canvas-a420 || "$WORKLOAD" == production-canvas-share-yuv || "$WORKLOAD" == production-rtmp-video-queue || "$WORKLOAD" == production-compact-browser-a420 || "$WORKLOAD" == production-program-audio-margin || "$WORKLOAD" == production-freeze-bars || "$WORKLOAD" == production-decoder-workers ]]; then
               # Compare against the current compact-source and paced-audio defaults.
               unset LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO
               unset LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS LIVEFORGE_TEST_COMPACT_FILE_CANVAS
               unset LIVEFORGE_TEST_ALWAYS_FULL_BROWSER_VIDEO LIVEFORGE_TEST_ALWAYS_FULL_FILE_VIDEO
               seconds=60
+            fi
+            if [[ "$WORKLOAD" == production-rtmp-video-queue ]]; then
+              values=(32 64)
             fi
             if [[ "$WORKLOAD" == production-program-audio-margin ]]; then
               values=(0 20)
@@ -446,6 +452,9 @@ jobs:
               grep -Fx 'Canvas mixes layers in A420' "$results/$attempt/liveforge.log" || failed=1
               grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$results/$attempt/liveforge.log" || failed=1
             fi
+            if [[ "$WORKLOAD" == production-rtmp-video-queue ]]; then
+              grep -Fx "RTMP paced video queue: $value buffers" "$results/$attempt/liveforge.log" || failed=1
+            fi
             if [[ "$WORKLOAD" == production-canvas-share-yuv && "$value" == 1 ]]; then
               grep -Fx 'Canvas shares opaque YUV output planes' "$results/$attempt/liveforge.log" || failed=1
             fi
@@ -461,7 +470,7 @@ jobs:
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-program-format","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale","production-canvas-a420","production-canvas-share-yuv","production-compact-browser-a420","production-program-audio-margin","production-freeze-bars","production-decoder-workers"]'), inputs.workload) }}
+        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-program-format","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale","production-canvas-a420","production-canvas-share-yuv","production-rtmp-video-queue","production-compact-browser-a420","production-program-audio-margin","production-freeze-bars","production-decoder-workers"]'), inputs.workload) }}
         with:
           name: ${{ inputs.workload == 'production-threads' && 'production-canvas-workers' || inputs.workload }}
           path: |
@@ -683,7 +692,7 @@ jobs:
     name: ${{ inputs.workload == 'base' && 'windows-base' || startsWith(inputs.workload, 'production-') && 'windows-production' || inputs.workload == 'aux-sync' && 'windows-aux-sync' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || inputs.workload == 'output-regression' && 'windows-output-regression' || 'windows-audio-delay' }}
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "production-windows", "production-canvas-convert", "production-canvas-prescale", "production-canvas-a420", "production-canvas-share-yuv", "production-compact-browser-a420", "production-program-audio-margin", "production-freeze-bars", "production-decoder-workers"]'), inputs.workload)
+      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "production-windows", "production-canvas-convert", "production-canvas-prescale", "production-canvas-a420", "production-canvas-share-yuv", "production-rtmp-video-queue", "production-compact-browser-a420", "production-program-audio-margin", "production-freeze-bars", "production-decoder-workers"]'), inputs.workload)
     runs-on: windows-2025
     timeout-minutes: ${{ inputs.workload == 'base' && (inputs.minutes == '120' && 155 || 55) || 15 }}
     defaults:
@@ -938,6 +947,11 @@ jobs:
             profiles=(::0 ::1)
             toggle=LIVEFORGE_TEST_CANVAS_SHARE_YUV
             variant_label=canvas-share-yuv
+          elif [[ "$WORKLOAD" == production-rtmp-video-queue ]]; then
+            profiles=(::32 ::64)
+            toggle=LIVEFORGE_TEST_RTMP_VIDEO_QUEUE
+            variant_label=rtmp-video-queue
+            export LIVEFORGE_TEST_CANVAS_SHARE_YUV=1
           elif [[ "$WORKLOAD" == production-compact-browser-a420 ]]; then
             profiles=(::0 ::1)
             toggle=LIVEFORGE_TEST_COMPACT_BROWSER_A420
@@ -977,6 +991,9 @@ jobs:
             if [[ "$WORKLOAD" == production-canvas-a420 && "$variant" == 1 ]]; then
               grep -Fx 'Canvas mixes layers in A420' "$directory/liveforge.log" || failed=1
               grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ "$WORKLOAD" == production-rtmp-video-queue ]]; then
+              grep -Fx "RTMP paced video queue: $variant buffers" "$directory/liveforge.log" || failed=1
             fi
             if [[ "$WORKLOAD" == production-canvas-share-yuv && "$variant" == 1 ]]; then
               grep -Fx 'Canvas shares opaque YUV output planes' "$directory/liveforge.log" || failed=1

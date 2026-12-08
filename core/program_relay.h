@@ -58,6 +58,7 @@ private:
         bool needsKeyframe = true;
         bool requestedKeyframe = false;
         std::deque<GstBuffer *> pendingAudio;
+        guint64 videoQueueLimit = 0;
         guint64 audioQueueLimit = 0;
         std::shared_ptr<VideoCounts> videoCounts;
         bool sharedAac = false;

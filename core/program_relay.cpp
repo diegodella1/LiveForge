@@ -7,7 +7,7 @@
 #include <gst/video/video-event.h>
 
 namespace {
-constexpr guint64 videoQueueLimit = 32;
+constexpr guint64 defaultVideoQueueLimit = 32;
 constexpr GstClockTime rtmpAudioHoldLimit = GST_SECOND;
 
 GstBuffer *withRunningTime(GstBuffer *buffer, GstClockTime pts, GstClockTime dts, GstClockTime origin)
@@ -165,10 +165,16 @@ bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin,
 
     auto *video = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(destination), "program_video_in"));
     auto *audio = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(destination), "program_audio_in"));
-    gst_app_src_set_max_buffers(video, videoQueueLimit);
+    const int rtmpVideoQueue = qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_VIDEO_QUEUE");
+    const guint64 queueLimit = paceAudioWithVideo && rtmpVideoQueue >= 16 && rtmpVideoQueue <= 128
+        ? guint64(rtmpVideoQueue) : defaultVideoQueueLimit;
+    gst_app_src_set_max_buffers(video, queueLimit);
+    if (paceAudioWithVideo && qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_RTMP"))
+        qInfo("RTMP paced video queue: %d buffers", int(queueLimit));
     {
         std::lock_guard lock(mutex_);
         routes_[slot] = {video, audio, origin, GST_CLOCK_TIME_NONE, videoEncoder, audioBus, receiverReady, audioDelay};
+        routes_[slot].videoQueueLimit = queueLimit;
         routes_[slot].audioQueueLimit = gst_app_src_get_max_buffers(audio);
         routes_[slot].videoCounts = std::move(counts);
         routes_[slot].sharedAac = sharedAac;
@@ -373,7 +379,7 @@ void ProgramRelay::forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime 
     // Bound each destination independently. After a gap, resume on a keyframe with headers.
     const bool delta = GST_BUFFER_FLAG_IS_SET(buffer, GST_BUFFER_FLAG_DELTA_UNIT);
     const auto queued = gst_app_src_get_current_level_buffers(route.video);
-    if (queued >= videoQueueLimit) {
+    if (queued >= route.videoQueueLimit) {
         route.needsKeyframe = true;
         if (!delta)
             route.requestedKeyframe = false;
@@ -381,7 +387,7 @@ void ProgramRelay::forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime 
     }
     if (route.needsKeyframe && delta) {
         // Leave room for the recovery keyframe before asking the shared encoder for it.
-        if (!route.requestedKeyframe && queued < videoQueueLimit / 2) {
+        if (!route.requestedKeyframe && queued < route.videoQueueLimit / 2) {
             encoders_[route.videoEncoder].requestKeyframe = true;
             route.requestedKeyframe = true;
         }
