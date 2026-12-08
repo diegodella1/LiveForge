@@ -102,6 +102,10 @@ CI for `624d544` passed the Windows build, production DSP/composition, transitio
 
 CI for `1878806` passed the nested recording on both runners. Ubuntu passed the ISO flash alignment assertion with the revised fixture, then measured 182 versus the required 500 amplitude units for the isolated 750 Hz source. The Multiview thumbnail failure also reproduced with a GStreamer internal stream error. Windows passed the source suite and the independent installer check. [Ubuntu source suite](https://github.com/diegodella1/LiveForge/actions/runs/47576973339/job/145852416164) [Windows installer verification](https://github.com/diegodella1/LiveForge/actions/runs/47576973339/job/145854388171)
 
+## Independent SRT outputs
+
+`python3 tools/verify_srt_routes.py LIVEFORGE OUTPUT_DIRECTORY` connects four FFmpeg receivers to separate LiveForge listeners at 1080p30 while Program records. It checks per-route traffic counters, H.264 Program video, and distinct AAC tones for Program and Aux 1, 2 and 7. The second route is interrupted and restarted on the same endpoint after an injected sender error. Its replacement receiver checks the original audio selection while the other routes and the recorder continue. The published M6.11 checks exercised one SRT listener with two consecutive callers. The four-route check runs on the Windows and Ubuntu build jobs. [SRT operator controls](operations.md#streaming)
+
 ## Streaming audio selection
 
 The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. The RTMP sender also delivered Aux 7 before and after a local receiver restart. The decoded network captures isolated the Aux 7 tone from the 440 Hz Program pilot. Recorder A isolated the Program pilot and finalized an 11.38-second recording during the RTMP reconnect test. Both RTMP captures and the local recording decoded successfully with increasing audio and video packet timestamps. Cancelling the RTMP retry prevented a second connection and finalized an 11.48-second Program recording.

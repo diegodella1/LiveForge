@@ -780,7 +780,8 @@ Studio::~Studio()
         stream.retry.stop();
         releaseOutput(stream.output);
     }
-    releaseOutput(srt_);
+    for (auto &destination : srtDestinations_)
+        releaseOutput(destination.output);
     releaseOutput(record_);
     releaseOutput(backupRecord_);
     for (auto &output : isolated_)
@@ -1412,7 +1413,7 @@ void Studio::configureTransitions(int milliseconds, bool fadeProgramAudio)
 
 void Studio::setProgramAudioDelay(int milliseconds)
 {
-    if (record_.pipeline || backupRecord_.pipeline || srt_.pipeline || deckLinkOutput_ || ndiOutput_
+    if (record_.pipeline || backupRecord_.pipeline || activeSrtDestinations() || deckLinkOutput_ || ndiOutput_
         || std::any_of(streams_.cbegin(), streams_.cend(), [](const auto &stream) { return stream.output.pipeline; }))
         return;
     const int delay = std::clamp(milliseconds, 0, 500);
@@ -2886,7 +2887,10 @@ bool Studio::auxiliaryOnAir(int slot, const InputAudio &settings) const
     const auto usesInput = [&](const Output &output) {
         return output.pipeline && output.audioBus > 0 && auxiliarySendGain(slot, settings, output.audioBus) > 0.0;
     };
-    return usesInput(backupRecord_) || usesInput(srt_)
+    return usesInput(backupRecord_)
+        || std::any_of(srtDestinations_.cbegin(), srtDestinations_.cend(), [&](const auto &destination) {
+            return usesInput(destination.output);
+        })
         || std::any_of(streams_.cbegin(), streams_.cend(), [&](const auto &stream) { return usesInput(stream.output); });
 }
 
@@ -5735,7 +5739,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
 {
     if (!pipeline_ || !url.isLocalFile())
         return false;
-    if (record_.pipeline || backupRecord_.pipeline || isoActive() || activeRtmpDestinations() || srt_.pipeline
+    if (record_.pipeline || backupRecord_.pipeline || isoActive() || activeRtmpDestinations() || activeSrtDestinations()
         || deckLinkOutput_ || ndiOutput_ || virtualCamera_ || transitioning()) {
         report(tr("Stop active outputs and transitions before opening a project."));
         return false;
@@ -7016,6 +7020,12 @@ void Studio::startRtmpDestination(int index, const QString &server, const QStrin
     auto &stream = streams_[index];
     if (!stream.url.isEmpty())
         return;
+    if (activeRtmpDestinations() + activeSrtDestinations() >= LiveForgeMedia::networkDestinationLimit) {
+        stream.error = tr("Stop a network output before starting another. Up to five RTMP and SRT outputs can run together.");
+        stream.output.state = tr("Error");
+        report(stream.error);
+        return;
+    }
     QString url = server.trimmed();
     const auto trimmedKey = key.trimmed();
     if (!trimmedKey.isEmpty()) {
@@ -7065,8 +7075,60 @@ void Studio::sendSrt(const QString &url, bool listen)
 
 void Studio::sendSrtMode(const QString &url, const QString &requestedMode, int audioBus)
 {
-    if (!pipeline_ || srt_.pipeline)
+    startSrtDestination(0, url, requestedMode, audioBus);
+}
+
+QVariantList Studio::srtDestinations() const
+{
+    QVariantList result;
+    for (const auto &destination : srtDestinations_) {
+        const auto &output = destination.output;
+        const auto frames = output.programVideoCounts
+            ? output.programVideoCounts->acceptedByOutputInput.load(std::memory_order_relaxed) : 0;
+        result.append(QVariantMap{{"state", output.state}, {"active", output.pipeline != nullptr},
+                                  {"closing", bool(destination.retiring)},
+                                  {"endpoint", destination.endpoint}, {"mode", destination.mode},
+                                  {"error", destination.error}, {"kbps", destination.kbps},
+                                  {"bytes", qint64(destination.bytes)}, {"videoFrames", qint64(frames)},
+                                  {"audioBus", output.audioBus}, {"callers", destination.callers}});
+    }
+    return result;
+}
+
+int Studio::activeSrtDestinations() const
+{
+    return int(std::count_if(srtDestinations_.cbegin(), srtDestinations_.cend(), [](const auto &destination) {
+        return destination.output.pipeline != nullptr;
+    }));
+}
+
+void Studio::startSrtDestination(int index, const QString &url, const QString &requestedMode, int audioBus)
+{
+    if (!pipeline_ || index < 0 || index >= int(srtDestinations_.size()))
         return;
+    auto &destination = srtDestinations_[index];
+    if (destination.output.pipeline)
+        return;
+    if (destination.retiring && !destination.retiring->closed) {
+        report(tr("Wait for this SRT output to close before restarting it."));
+        return;
+    }
+    const auto reject = [&](const QString &reason) {
+        destination.output.state = tr("Error");
+        destination.error = reason;
+        report(reason);
+    };
+    destination.endpoint.clear();
+    destination.mode.clear();
+    destination.output.programVideoCounts.reset();
+    destination.transportBytes = 0;
+    destination.bytes = 0;
+    destination.kbps = 0;
+    destination.callers = 0;
+    if (activeRtmpDestinations() + activeSrtDestinations() >= LiveForgeMedia::networkDestinationLimit) {
+        reject(tr("Stop a network output before starting another. Up to five RTMP and SRT outputs can run together."));
+        return;
+    }
     QUrl target(url.trimmed(), QUrl::StrictMode);
     QUrlQuery options(target);
     const auto modes = options.allQueryItemValues(QStringLiteral("mode"), QUrl::FullyDecoded);
@@ -7078,7 +7140,7 @@ void Studio::sendSrtMode(const QString &url, const QString &requestedMode, int a
         || (!target.path().isEmpty() && target.path() != "/")
         || modes.size() > 1 || !allowedModes.contains(mode)
         || (!modes.isEmpty() && modes.first() != mode)) {
-        report(tr("Enter an SRT URL with a host and port and a mode that matches the selected connection."));
+        reject(tr("Enter an SRT URL with a host and port and a mode that matches the selected connection."));
         return;
     }
     if (mode == "rendezvous") {
@@ -7086,26 +7148,30 @@ void Studio::sendSrtMode(const QString &url, const QString &requestedMode, int a
         bool valid = false;
         const auto port = ports.value(0).toInt(&valid);
         if (ports.size() != 1 || !valid || port < 1 || port > 65535) {
-            report(tr("SRT rendezvous requires a localport between 1 and 65535 in the URL."));
+            reject(tr("SRT rendezvous requires a localport between 1 and 65535 in the URL."));
             return;
         }
     }
     if (audioBus < 0 || audioBus > LiveForgeMedia::auxiliaryBusCount) {
-        report(tr("Choose an available audio bus."));
+        reject(tr("Choose an available audio bus."));
         return;
     }
-    srt_.audioBus = audioBus;
-    srtListener_ = mode == "listener";
+    destination.output.audioBus = audioBus;
+    destination.mode = mode;
+    destination.error.clear();
+    destination.endpoint = target.adjusted(QUrl::RemoveQuery | QUrl::RemovePath).toDisplayString();
     options.removeAllQueryItems(QStringLiteral("mode"));
     options.addQueryItem(QStringLiteral("mode"), mode);
     target.setQuery(options);
-    startOutput(srt_, false, QString::fromUtf8(target.toEncoded()));
+    startOutput(destination.output, false, QString::fromUtf8(target.toEncoded()));
 }
 
 void Studio::startOutput(Output &output, bool recording, const QString &destination,
                          const QString &isoChannel, const QString &isoAudioChannel)
 {
-    const bool srt = &output == &srt_;
+    const int srtSlot = srtIndex(output);
+    auto *srt = srtSlot >= 0 ? &srtDestinations_[srtSlot] : nullptr;
+    const bool srtListener = srt && srt->mode == "listener";
     const int streamIndex = rtmpIndex(output);
     auto *stream = streamIndex >= 0 ? &streams_[streamIndex] : nullptr;
     const int route = programRoute(output);
@@ -7210,6 +7276,8 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             stream->key.clear();
             stream->error = tr("Output unavailable. %1").arg(error);
         }
+        if (srt)
+            srt->error = tr("The SRT output components could not start.");
         output.state = tr("Error");
         report(tr("Output unavailable. %1").arg(error));
         emit outputError();
@@ -7218,13 +7286,13 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     auto *sink = element(output.pipeline, recording ? "mux" : "destination");
     const auto address = destination.toUtf8();
     const bool configured = !srt || gst_uri_handler_set_uri(GST_URI_HANDLER(sink), address.constData(), nullptr);
-    if (srt && srtListener_)
+    if (srtListener)
         g_object_set(sink, "wait-for-connection", FALSE, nullptr);
     if (!srt)
         g_object_set(sink, "location", address.constData(), nullptr);
     gst_object_unref(sink);
     if (!configured) {
-        srtFailed();
+        srtFailed(*srt);
         return;
     }
     if (recording) {
@@ -7329,19 +7397,18 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         gst_object_unref(audioIn);
     }
     if (srt) {
-        srtProgress_.start();
-        srtStatsCheck_.invalidate();
-        srtBytes_ = 0;
-        srtTransition_ = std::make_shared<SrtTransition>();
-        if (srtListener_) {
+        srt->progress.start();
+        srt->statsCheck.invalidate();
+        srt->transition = std::make_shared<SrtTransition>();
+        if (srtListener) {
             auto *listener = element(output.pipeline, "destination");
             const auto destroyRef = +[](gpointer data, GClosure *) { delete static_cast<SrtTransitionRef *>(data); };
             g_signal_connect_data(listener, "caller-added", G_CALLBACK(+[](GstElement *, gint, gpointer, gpointer data) {
                 (**static_cast<SrtTransitionRef *>(data)).callers.fetch_add(1, std::memory_order_relaxed);
-            }), new SrtTransitionRef(srtTransition_), destroyRef, G_CONNECT_DEFAULT);
+            }), new SrtTransitionRef(srt->transition), destroyRef, G_CONNECT_DEFAULT);
             g_signal_connect_data(listener, "caller-removed", G_CALLBACK(+[](GstElement *, gint, gpointer, gpointer data) {
                 (**static_cast<SrtTransitionRef *>(data)).callers.fetch_sub(1, std::memory_order_relaxed);
-            }), new SrtTransitionRef(srtTransition_), destroyRef, G_CONNECT_DEFAULT);
+            }), new SrtTransitionRef(srt->transition), destroyRef, G_CONNECT_DEFAULT);
             gst_object_unref(listener);
         }
         gst_element_call_async(output.pipeline, +[](GstElement *element, gpointer data) {
@@ -7357,7 +7424,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             } else {
                 transition.started = true;
             }
-        }, new SrtTransitionRef(srtTransition_), +[](gpointer data) { delete static_cast<SrtTransitionRef *>(data); });
+        }, new SrtTransitionRef(srt->transition), +[](gpointer data) { delete static_cast<SrtTransitionRef *>(data); });
     } else if (gst_element_set_state(output.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
         if (stream) {
             streamFailed(*stream);
@@ -7385,11 +7452,11 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         const auto now = gst_element_get_current_running_time(pipeline_);
         if (recording)
             output.timelineOrigin = now;
-        if (recording || stream)
+        if (recording || stream || srt)
             output.programVideoCounts = std::make_shared<ProgramRelay::VideoCounts>();
         const auto audioDelay = GstClockTime(programAudioDelayMs_) * GST_MSECOND;
         if (!relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
-                          output.audioBus, output.recordingProfile, !srt || !srtListener_, audioDelay, sharedAac,
+                          output.audioBus, output.recordingProfile, !srtListener, audioDelay, sharedAac,
                           paceRtmpAudio, output.programVideoCounts)) {
             releaseOutput(output);
             if (stream) {
@@ -7397,6 +7464,8 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                 stream->key.clear();
                 stream->error = tr("The Program encoder could not start.");
             }
+            if (srt)
+                srt->error = tr("The Program encoder could not start.");
             output.state = tr("Error");
             report(tr("The Program encoder could not start."));
             emit outputError();
@@ -7421,10 +7490,11 @@ int Studio::programRoute(const Output &output) const
         return 0;
     if (&output == &backupRecord_)
         return 1;
-    if (&output == &srt_)
-        return 2;
+    const int srtSlot = srtIndex(output);
+    if (srtSlot >= 0)
+        return 2 + srtSlot;
     const int streamIndex = rtmpIndex(output);
-    return streamIndex >= 0 ? 3 + streamIndex : -1;
+    return streamIndex >= 0 ? 2 + LiveForgeMedia::srtDestinationCount + streamIndex : -1;
 }
 
 int Studio::rtmpIndex(const Output &output) const
@@ -7433,6 +7503,14 @@ int Studio::rtmpIndex(const Output &output) const
         return &candidate.output == &output;
     });
     return stream == streams_.cend() ? -1 : int(stream - streams_.cbegin());
+}
+
+int Studio::srtIndex(const Output &output) const
+{
+    const auto destination = std::find_if(srtDestinations_.cbegin(), srtDestinations_.cend(), [&](const auto &candidate) {
+        return &candidate.output == &output;
+    });
+    return destination == srtDestinations_.cend() ? -1 : int(destination - srtDestinations_.cbegin());
 }
 
 void Studio::releaseOutput(Output &output)
@@ -7445,14 +7523,18 @@ void Studio::releaseOutput(Output &output)
     const auto route = programRoute(output);
     if (route >= 0)
         relay_.stop(route, false);
-    if (&output == &srt_ && srtTransition_) {
-        srtTransition_->cancelled = true;
+    const int srtSlot = srtIndex(output);
+    auto *srt = srtSlot >= 0 ? &srtDestinations_[srtSlot] : nullptr;
+    if (srt && srt->transition) {
+        srt->retiring = std::exchange(srt->transition, {});
+        srt->retiring->cancelled = true;
         auto *pipeline = std::exchange(output.pipeline, nullptr);
         gst_element_call_async(pipeline, +[](GstElement *element, gpointer data) {
             auto &transition = **static_cast<SrtTransitionRef *>(data);
             std::lock_guard lock(transition.mutex);
             gst_element_set_state(element, GST_STATE_NULL);
-        }, new SrtTransitionRef(std::exchange(srtTransition_, {})),
+            transition.closed = true;
+        }, new SrtTransitionRef(srt->retiring),
            +[](gpointer data) { delete static_cast<SrtTransitionRef *>(data); });
         gst_object_unref(pipeline);
     } else if (rtmpIndex(output) >= 0) {
@@ -7546,52 +7628,64 @@ void Studio::stopRtmpDestination(int index)
 
 void Studio::stopSrt()
 {
-    if (!srt_.pipeline)
+    stopSrtDestination(0);
+}
+
+void Studio::stopSrtDestination(int index)
+{
+    if (index < 0 || index >= int(srtDestinations_.size()))
         return;
-    releaseOutput(srt_);
-    srt_.state = tr("Idle");
+    auto &destination = srtDestinations_[index];
+    if (!destination.output.pipeline)
+        return;
+    releaseOutput(destination.output);
+    destination.output.state = tr("Stopping");
+    destination.kbps = 0;
+    destination.callers = 0;
     emit statusChanged();
 }
 
-void Studio::srtFailed()
+void Studio::srtFailed(SrtDestination &destination)
 {
-    releaseOutput(srt_);
-    srt_.state = tr("Error");
-    report(tr("SRT stopped sending. Check the receiver, destination and connection settings."));
+    releaseOutput(destination.output);
+    destination.output.state = tr("Error");
+    destination.kbps = 0;
+    destination.callers = 0;
+    destination.error = tr("SRT stopped sending. Check the receiver, destination and connection settings.");
+    report(destination.error);
     emit outputError();
 }
 
-void Studio::pollSrt()
+void Studio::pollSrt(SrtDestination &destination)
 {
-    if (!srt_.pipeline)
+    auto &output = destination.output;
+    if (destination.retiring && destination.retiring->closed) {
+        destination.retiring.reset();
+        if (output.state == tr("Stopping"))
+            output.state = tr("Idle");
+        emit statusChanged();
+    }
+    if (!output.pipeline)
         return;
-    while (auto *item = message(srt_.pipeline)) {
+    while (auto *item = message(output.pipeline)) {
         const auto type = GST_MESSAGE_TYPE(item);
         gst_message_unref(item);
         if (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS) {
-            srtFailed();
+            srtFailed(destination);
             return;
         }
     }
-    if (srtStatsCheck_.isValid() && !srtStatsCheck_.hasExpired(250))
+    if (destination.statsCheck.isValid() && !destination.statsCheck.hasExpired(250))
         return;
-    srtStatsCheck_.start();
-    if (!srtTransition_->started) {
-        if (srtProgress_.hasExpired(8000))
-            srtFailed();
-        return;
-    }
-    if (srtListener_) {
-        const bool ready = srtTransition_->callers.load(std::memory_order_relaxed) > 0;
-        relay_.setReceiverReady(programRoute(srt_), ready);
-        const auto state = ready ? tr("Sending") : tr("Waiting");
-        if (srt_.state != state) {
-            srt_.state = state;
-            emit statusChanged();
-        }
+    const auto elapsed = destination.statsCheck.isValid() ? destination.statsCheck.restart() : 0;
+    if (!destination.statsCheck.isValid())
+        destination.statsCheck.start();
+    if (!destination.transition->started) {
+        if (destination.progress.hasExpired(8000))
+            srtFailed(destination);
         return;
     }
-    auto *sink = element(srt_.pipeline, "destination");
+    auto *sink = element(output.pipeline, "destination");
     GstStructure *stats = nullptr;
     g_object_get(sink, "stats", &stats, nullptr);
     gst_object_unref(sink);
@@ -7600,16 +7694,22 @@ void Studio::pollSrt()
         gst_structure_get_uint64(stats, "bytes-sent-total", &bytes);
         gst_structure_free(stats);
     }
-    if (bytes > 0 && bytes != srtBytes_) {
-        srtBytes_ = bytes;
-        srtProgress_.start();
-        if (srt_.state != tr("Sending")) {
-            srt_.state = tr("Sending");
-            emit statusChanged();
-        }
-    } else if (srtProgress_.hasExpired(8000)) {
-        srtFailed();
+    const auto sent = bytes >= destination.transportBytes ? bytes - destination.transportBytes : bytes;
+    destination.transportBytes = bytes;
+    destination.bytes += sent;
+    destination.kbps = elapsed > 0 ? sent * 8.0 / elapsed : 0.0;
+    if (destination.mode == "listener") {
+        destination.callers = std::max(0, destination.transition->callers.load(std::memory_order_relaxed));
+        relay_.setReceiverReady(programRoute(output), destination.callers > 0);
+        output.state = destination.callers > 0 ? tr("Sending") : tr("Waiting");
+    } else if (sent > 0) {
+        destination.progress.start();
+        output.state = tr("Sending");
+    } else if (destination.progress.hasExpired(8000)) {
+        srtFailed(destination);
+        return;
     }
+    emit statusChanged();
 }
 
 void Studio::streamFailed(RtmpDestination &stream)
@@ -8298,7 +8398,8 @@ void Studio::tick()
     pollIsolatedRecordings();
     for (auto &stream : streams_)
         pollStream(stream);
-    pollSrt();
+    for (auto &destination : srtDestinations_)
+        pollSrt(destination);
     pollMonitor();
     pollGuestReturns();
     pollBusDeviceRoutes();
@@ -8321,7 +8422,8 @@ void Studio::tick()
                 stopCameraAudio(slot);
             for (int index = 0; index < int(streams_.size()); ++index)
                 stopRtmpDestination(index);
-            stopSrt();
+            for (int index = 0; index < int(srtDestinations_.size()); ++index)
+                stopSrtDestination(index);
             stopListening();
             closeGuestReturns();
             closeBusDeviceRoutes();

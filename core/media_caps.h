@@ -6,6 +6,8 @@
 namespace LiveForgeMedia {
 inline constexpr int auxiliaryBusCount = 7;
 inline constexpr int rtmpDestinationCount = 4;
+inline constexpr int srtDestinationCount = 4;
+inline constexpr int networkDestinationLimit = 5;
 inline constexpr int aacBitsPerSecond = 128000;
 #if defined(_WIN32)
 // The compositor consumes CPU frames; hardware decoders can expose D3D memory

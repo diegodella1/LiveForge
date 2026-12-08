@@ -239,21 +239,22 @@ ApplicationWindow {
     readonly property bool programRecording: studio.recordState !== "Idle" && studio.recordState !== "Error"
     readonly property bool backupRecording: studio.backupRecordState !== "Idle" && studio.backupRecordState !== "Error"
     readonly property bool isoRecording: studio.isolatedRecordings.length > 0
-    readonly property bool srtOutputActive: studio.srtState === "Starting" || studio.srtState === "Sending"
-                                            || studio.srtState === "Waiting"
-    readonly property int activeStreams: studio.activeRtmpDestinations + (srtOutputActive ? 1 : 0)
+    readonly property int activeStreams: studio.activeRtmpDestinations + studio.activeSrtDestinations
                                          + (studio.ndiOutputState.length ? 1 : 0)
     readonly property var outputStates: {
         const states = [
             { name: "REC A", state: studio.recordState },
             { name: "REC B", state: studio.backupRecordState },
             { name: "ISO", state: studio.isoState },
-            { name: "RTMP 1", state: studio.streamState },
-            { name: "SRT", state: studio.srtState }
+            { name: "RTMP 1", state: studio.streamState }
         ]
         studio.rtmpDestinations.forEach((route, index) => {
             if (index > 0 && (route.active || route.state === "Error"))
                 states.push({ name: "RTMP " + (index + 1), state: route.state })
+        })
+        studio.srtDestinations.forEach((route, index) => {
+            if (route.state !== "Idle")
+                states.push({ name: "SRT " + (index + 1), state: route.state })
         })
         if (studio.ndiOutputState.length)
             states.push({ name: "NDI", state: studio.ndiOutputState })
@@ -2192,9 +2193,9 @@ ApplicationWindow {
                         onTriggered: studio.streaming ? studio.stopStreaming() : streamDialog.open()
                     }
                     InputChoice {
-                        text: window.srtOutputActive ? "Stop SRT" : "Start SRT…"
+                        text: "SRT outputs…"
                         enabled: studio.srtAvailable
-                        onTriggered: window.srtOutputActive ? studio.stopSrt() : srtDialog.open()
+                        onTriggered: srtDialog.open()
                     }
                     InputChoice {
                         visible: studio.ndiOutputAvailable
@@ -6739,21 +6740,39 @@ ApplicationWindow {
             Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "Connected means data is being sent to the server. Check the preview on your streaming service to confirm the public broadcast." }
         }
     }
-    Dialog {
+    ToolPanel {
         id: srtDialog
-        anchors.centerIn: parent
-        width: 420
-        title: "SRT output"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        onAccepted: {
-            studio.sendSrtMode(srtDestination.text, srtMode.currentValue, srtAudioBus.currentIndex)
+        objectName: "liveforgeSrtOutputs"
+        width: 520; height: 420
+        title: "SRT outputs"
+        property int destinationIndex: 0
+        property var drafts: []
+        readonly property var route: studio.srtDestinations[destinationIndex]
+        readonly property bool canConfigure: !route.active && route.state !== "Stopping" && !route.closing
+        function selectDestination(index) {
+            drafts[destinationIndex] = { mode: srtMode.currentIndex, bus: srtAudioBus.currentIndex }
+            destinationIndex = index
+            const draft = drafts[index] || { mode: 0, bus: 0 }
+            srtMode.currentIndex = draft.mode
+            srtAudioBus.currentIndex = draft.bus
             srtDestination.clear()
         }
-        onRejected: srtDestination.clear()
-        contentItem: ColumnLayout {
+        onVisibleChanged: if (!visible && srtDestination) srtDestination.clear()
+        panelContent: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                Label { text: "Destination" }
+                ComboBox {
+                    Layout.fillWidth: true
+                    model: Array.from({length: studio.srtDestinationLimit}, (_, index) => "SRT " + (index + 1))
+                    Accessible.name: "SRT destination"
+                    onActivated: index => srtDialog.selectDestination(index)
+                }
+            }
             TextField {
                 id: srtDestination
                 Layout.fillWidth: true
+                enabled: srtDialog.canConfigure
                 placeholderText: srtMode.currentValue === "listener" ? "srt://127.0.0.1:7001"
                     : srtMode.currentValue === "rendezvous" ? "srt://host:port?localport=7001" : "srt://host:port"
                 echoMode: TextInput.Password
@@ -6762,6 +6781,7 @@ ApplicationWindow {
             ComboBox {
                 id: srtMode
                 Layout.fillWidth: true
+                enabled: srtDialog.canConfigure
                 textRole: "label"
                 valueRole: "mode"
                 Accessible.name: "SRT connection mode"
@@ -6776,9 +6796,58 @@ ApplicationWindow {
                 ComboBox {
                     id: srtAudioBus
                     Layout.fillWidth: true
+                    enabled: srtDialog.canConfigure
                     model: studio.audioBusNames
                     Accessible.name: "SRT audio bus"
                 }
+            }
+            RowLayout {
+                ActionButton {
+                    text: srtDialog.route.active ? "Stop" : "Start"
+                    accent: srtDialog.route.state === "Sending"
+                    enabled: srtDialog.route.active || (srtDialog.canConfigure && srtDestination.text.trim().length > 0)
+                    onClicked: {
+                        if (srtDialog.route.active) {
+                            studio.stopSrtDestination(srtDialog.destinationIndex)
+                        } else {
+                            studio.startSrtDestination(srtDialog.destinationIndex, srtDestination.text,
+                                                       srtMode.currentValue, srtAudioBus.currentIndex)
+                            if (srtDialog.route.active)
+                                srtDestination.clear()
+                        }
+                    }
+                }
+                Label {
+                    text: srtDialog.route.state
+                    color: srtDialog.route.state === "Sending" ? window.green :
+                           srtDialog.route.state === "Error" ? window.red : window.ink
+                    font.bold: true
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: srtDialog.route.endpoint.length > 0
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: "Program · shared H.264 encoder · " + studio.audioBusNames[srtDialog.route.audioBus]
+                      + " AAC · " + srtDialog.route.endpoint
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: window.dim
+                visible: srtDialog.route.endpoint.length > 0
+                text: Math.round(srtDialog.route.kbps) + " kb/s · " + (srtDialog.route.bytes / 1048576).toFixed(1)
+                      + " MB sent · " + srtDialog.route.videoFrames + " video frames accepted"
+                      + (srtDialog.route.mode === "listener" ? " · " + srtDialog.route.callers + " connected" : "")
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: srtDialog.route.error.length > 0
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: window.red
+                text: srtDialog.route.error
             }
         }
     }
@@ -7364,7 +7433,8 @@ ApplicationWindow {
             window.closing = true
             for (let index = 0; index < studio.rtmpDestinationLimit; ++index)
                 studio.stopRtmpDestination(index)
-            studio.stopSrt()
+            for (let index = 0; index < studio.srtDestinations.length; ++index)
+                studio.stopSrtDestination(index)
             studio.stopNdiOutput()
             studio.stopRecording()
             studio.stopBackupRecording()

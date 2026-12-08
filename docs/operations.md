@@ -307,7 +307,7 @@ Program recordings also count raw video at the Program tap, pushes accepted by t
 
 ## Streaming
 
-LiveForge supports four RTMP/RTMPS destinations and one SRT output. Every destination carries Program video. Choose **Audio bus** for each destination before starting it. Program audio is the default. RTMP reconnects reuse the bus selected for that destination.
+Development builds support four RTMP/RTMPS destination slots and four SRT output slots, with up to five RTMP and SRT outputs active together. Every destination carries Program video. Choose **Audio bus** for each destination before starting it. Program audio is the default. RTMP reconnects reuse the bus selected for that destination.
 
 Open **Stream → Streaming settings and status…** and choose **Destination**. Enter **Server URL** and **Stream key** separately, or enter a complete publish URL with an empty key field. Each draft stays in session memory. The reveal control lets the operator inspect the selected key.
 
@@ -315,7 +315,7 @@ Select a destination to see its connection state, bitrate, sent bytes, queued vi
 
 Sending indicates media is being sent to the server. Confirm the public broadcast on the receiving platform. Invalid addresses, rejected credentials and unreachable receivers must be diagnosed from the returned error; receiving media locally does not validate a real service account.
 
-**Start SRT…** runs a separate H.264/AAC MPEG-TS output. Use Caller to connect to a receiver listening at `srt://host:port`, Listener to accept a receiver, or Rendezvous with the required `localport` URL parameter. **Waiting** means the listener is waiting for a receiver, including after disconnection. RTMP, SRT and recording can be controlled independently.
+Open **Stream → SRT outputs…** and select a destination. Use Caller to connect to a receiver listening at `srt://host:port`, Listener to accept a receiver, or Rendezvous with the required `localport` URL parameter. Use a distinct local bind endpoint for each Listener or Rendezvous route on the same interface. **Waiting** means the listener is waiting for a receiver, including after disconnection. Each route shows its connection state, bitrate, sent bytes, video frames accepted by the output, and the number of connected callers for Listener mode. Routes use the shared Program H.264 encoder and their selected stereo AAC bus. Each has its own MPEG-TS mux and socket. [GStreamer SRT sender](https://gstreamer.freedesktop.org/documentation/srt/srtsink.html)
 
 In development builds with `ndisinkcombiner`, `ndisink`, and the optional NDI runtime, open **Stream → NDI output…** to name a Program sender and select Program audio or a stereo auxiliary bus. Open the named feed in an NDI receiver on the local network. The feed uses the studio frame rate and can run while RTMP, SRT and recording are active. Stop it from the same menu. System diagnostics lists the required output plugins. [GStreamer NDI output](https://gstreamer.freedesktop.org/documentation/ndi/ndisink.html)
 

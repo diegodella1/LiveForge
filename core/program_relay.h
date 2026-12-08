@@ -88,7 +88,7 @@ private:
     LoudnessMeter loudness_;
     std::mutex mutex_;
     std::array<Route, static_cast<std::size_t>(RawDestination::Count)> rawRoutes_{};
-    std::array<Route, 3 + LiveForgeMedia::rtmpDestinationCount> routes_{};
+    std::array<Route, 2 + LiveForgeMedia::srtDestinationCount + LiveForgeMedia::rtmpDestinationCount> routes_{};
     std::array<Encoder, LiveForgeMedia::recordingProfiles.size()> encoders_{};
     std::array<Encoder, 1 + LiveForgeMedia::auxiliaryBusCount> audioEncoders_{};
 };

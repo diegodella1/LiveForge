@@ -9,7 +9,7 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 - Camera PTZ controls for ONVIF UsernameToken and Sony-framed VISCA over UDP, with position, jog speed, preset confirmation and configurable Program movement inhibition.
 - Schedule dry runs show local and UTC start times, conflicts, clip trims and fallback actions. Schedule recovery retains confirmed decisions and resumes from the saved clip cursor.
 - Playlist playback skips clips that stop delivering video for seven seconds. A preloaded local video can serve as the fallback and resumes when taken to Program.
-- Four independent RTMP/RTMPS destinations and one SRT destination can select their own audio buses. Loss and reconnection of a network source are tested while Program continues recording.
+- Four independently controlled SRT outputs show per-route connection and traffic metrics. Each RTMP or SRT route can select its own audio bus. Up to five RTMP and SRT outputs can run together.
 - The **Network stream…** input accepts RTSP over TCP, SRT, RTMP/RTMPS playback, HTTP media and HLS playlists.
 - With the optional GStreamer NDI plugin and NDI runtime, **Network stream…** can discover and receive named NDI sources or connect to a direct NDI endpoint.
 - The optional NDI Program output in **Stream** publishes a named sender with stereo audio from Program or a selected Aux bus.

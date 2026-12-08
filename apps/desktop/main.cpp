@@ -829,6 +829,116 @@ static bool probeSrtListener(Studio &studio, int port, const QString &recording,
     return waitFor([&] { return studio.recordState() == "Idle" && studio.srtState() == "Idle"; }, 7500);
 }
 
+bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &recording, const QStringList &tones)
+{
+    const std::array<int, 4> buses{0, 1, 2, 7};
+    if (!studio.srtAvailable() || recording.isEmpty() || ports.size() != int(buses.size()) || tones.size() != 3)
+        return false;
+    QStringList endpoints;
+    for (const auto &value : ports) {
+        bool valid;
+        const int port = value.toInt(&valid);
+        if (!valid || port < 1 || port > 65535)
+            return false;
+        const auto url = QStringLiteral("srt://127.0.0.1:%1").arg(port);
+        if (endpoints.contains(url))
+            return false;
+        endpoints.append(url);
+    }
+    const auto status = [&](int index) { return studio.srtDestinations().at(index).toMap(); };
+    const auto fail = [&](const char *stage) {
+        qWarning() << "SRT route verification:" << stage << studio.notice() << studio.srtDestinations();
+        return false;
+    };
+    const auto marker = [](const char *name) {
+        std::puts(name);
+        std::fflush(stdout);
+    };
+    studio.select(0);
+    studio.take();
+    studio.setTone(true);
+    for (int index = 1; index < int(buses.size()); ++index) {
+        const int slot = studio.addAudioInput(QUrl::fromLocalFile(tones[index - 1]));
+        if (slot < 0)
+            return fail("load audio fixture");
+        studio.setInputLoop(slot, true);
+        studio.setProgramSend(slot, false);
+        studio.setBusSend(slot, buses[index], true);
+        studio.playInput(slot, true);
+        if (!waitFor([&] { return studio.audioLevels().value(QString::number(slot)).toDouble() > .05; }, 6000))
+            return fail("audio fixture never played");
+    }
+    studio.recordTo(QUrl::fromLocalFile(recording));
+    const auto start = [&](int index) {
+        studio.startSrtDestination(index, endpoints[index] + QStringLiteral("?latency=120"),
+                                   QStringLiteral("listener"), buses[index]);
+    };
+    for (int index = 0; index < int(buses.size()); ++index)
+        start(index);
+    if (!waitFor([&] {
+            const auto routes = studio.srtDestinations();
+            if (studio.recordState() != "Recording" || routes.size() != int(buses.size()))
+                return false;
+            for (int index = 0; index < routes.size(); ++index) {
+                const auto item = routes[index].toMap();
+                if (item.value("state") != "Waiting" || item.value("audioBus") != buses[index])
+                    return false;
+            }
+            return true;
+        }, 10000))
+        return fail("four routes waiting");
+    marker("SRT_ROUTES_READY");
+    if (!waitFor([&] {
+            const auto routes = studio.srtDestinations();
+            for (int index = 0; index < routes.size(); ++index) {
+                const auto item = routes[index].toMap();
+                if (item.value("state") != "Sending" || item.value("endpoint") != endpoints[index]
+                    || item.value("callers") != 1 || item.value("bytes").toLongLong() <= 0
+                    || item.value("videoFrames").toLongLong() <= 0 || item.value("kbps").toDouble() <= 0.0)
+                    return false;
+            }
+            return true;
+        }, 12000))
+        return fail("all four routes sending with metrics");
+    qInfo().noquote() << QJsonDocument::fromVariant(studio.srtDestinations()).toJson(QJsonDocument::Compact);
+    if (!waitFor([&] { return status(1).value("state") == "Waiting"; }, 10000))
+        return fail("receiver disconnected");
+    auto *pipeline = studio.srtDestinations_[1].output.pipeline;
+    auto *error = g_error_new_literal(GST_RESOURCE_ERROR, GST_RESOURCE_ERROR_WRITE, "simulated SRT output fault");
+    gst_element_post_message(pipeline, gst_message_new_error(GST_OBJECT(pipeline), error, nullptr));
+    g_error_free(error);
+    const auto precedingBytes = status(0).value("bytes").toLongLong();
+    if (!waitFor([&] {
+            const auto failed = status(1);
+            return failed.value("state") == "Error" && !failed.value("closing").toBool()
+                && studio.activeSrtDestinations() == 3 && studio.recordState() == "Recording"
+                && status(0).value("bytes").toLongLong() > precedingBytes
+                && status(2).value("state") == "Sending" && status(3).value("state") == "Sending";
+        }, 5000))
+        return fail("one route failed without interrupting siblings");
+    start(1);
+    if (!waitFor([&] { return status(1).value("state") == "Waiting"; }, 10000))
+        return fail("restart on the same address");
+    marker("SRT_ROUTE_RESTARTED");
+    if (!waitFor([&] { return status(1).value("state") == "Sending"; }, 9000)
+        || !waitFor([&] {
+            const auto routes = studio.srtDestinations();
+            return std::all_of(routes.cbegin(), routes.cend(), [](const auto &item) {
+                return item.toMap().value("state") == "Waiting";
+            });
+        }, 22000))
+        return fail("restarted route feeds the second receiver");
+    for (int index = 0; index < int(buses.size()); ++index)
+        studio.stopSrtDestination(index);
+    studio.stopRecording();
+    return waitFor([&] {
+        const auto routes = studio.srtDestinations();
+        return studio.recordState() == "Idle" && std::all_of(routes.cbegin(), routes.cend(), [](const auto &item) {
+            return item.toMap().value("state") == "Idle";
+        });
+    }, 10000) || fail("finalize Program and close SRT outputs");
+}
+
 static bool prepareRundownEventRestart(Studio &studio, const QUrl &project)
 {
     if (!studio.setPlaylistCue(-1, {{"type", "audio"}, {"target", "master"}, {"gain", .4}, {"muted", true}})
@@ -2103,6 +2213,7 @@ int main(int argc, char **argv)
     const QCommandLineOption rtmpAuxTone("rtmp-aux-tone", "Use this test file on Aux 7 for loopback RTMP.", "path");
     const QCommandLineOption srt("local-srt", "Optional loopback SRT receiver for the smoke test.", "url");
     const QCommandLineOption srtListenerTest("srt-listener-test", "Verify loopback listeners while Program records.", "port");
+    const QCommandLineOption srtRoutesTest("srt-routes-test", "Verify four parallel loopback senders and isolate a sender failure.", "port");
     const QCommandLineOption clip("clip", "Optional local video for the smoke or input canvas test.", "path");
     const QCommandLineOption disconnect("expect-stream-loss", "Require loopback receiver failure during the smoke test.");
     const QCommandLineOption recoverStream("expect-stream-recovery", "Require a loopback reconnect while recording continues.");
@@ -2224,6 +2335,7 @@ int main(int argc, char **argv)
                        showGuestReturns, guestReturnsTest, inputTilesTest, showSceneLayouts, showLumaScope, showVideoScope, videoTallyTest,
                        scopeProgram, multiviewSnapshot});
     parser.addOption(srtListenerTest);
+    parser.addOption(srtRoutesTest);
     const QCommandLineOption productionAudioTest("production-audio-test", "Measure production audio DSP and record a processing sequence.", "directory");
     parser.addOption(productionAudioTest);
     const QCommandLineOption audioPluginTest("audio-plugin-test", "Record a test bundle before and after a worker failure.", "bundle");
@@ -2257,7 +2369,7 @@ int main(int argc, char **argv)
         || parser.isSet(remoteControlTest) || parser.isSet(titleDataFeedTest)
         || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
         || parser.isSet(clipIsoTransportTest) || parser.isSet(audioPluginTest) || parser.isSet(deckLinkTest)
-        || parser.isSet(virtualCameraProbe) || parser.isSet(ndiOutputTest)) {
+        || parser.isSet(virtualCameraProbe) || parser.isSet(ndiOutputTest) || parser.isSet(srtRoutesTest)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -2410,6 +2522,8 @@ int main(int argc, char **argv)
     }
     if (parser.isSet(srtListenerTest))
         return probeSrtListener(studio, parser.value(srtListenerTest).toInt(), parser.value(recording), parser.value(bankFile)) ? 0 : 11;
+    if (parser.isSet(srtRoutesTest))
+        return started && verifySrtRoutes(studio, parser.values(srtRoutesTest), parser.value(recording), parser.values(bankFile)) ? 0 : 11;
     if (parser.isSet(sceneColorTest))
         return probeLayerColor(studio, parser.value(clip), parser.value(libraryImage),
                                parser.value(sceneColorTest), parser.value(recording)) ? 0 : 11;
@@ -4419,7 +4533,8 @@ int main(int argc, char **argv)
                 panel->setProperty("slot", listSlot);
         }
         for (const auto &name : {"liveforgeMediaLibrary", "liveforgeAudioMixer", "liveforgeAudioBusManager", "liveforgeBusDeviceOutputs", "liveforgePlaylist", "liveforgeOverlayDesk",
-                                 "liveforgeInputFraming", "liveforgeBrowserInteraction", "liveforgeInputList", "liveforgeInputCanvas", "liveforgeStreamSettings", "liveforgeAudioProcessing"}) {
+                                 "liveforgeInputFraming", "liveforgeBrowserInteraction", "liveforgeInputList", "liveforgeInputCanvas",
+                                 "liveforgeStreamSettings", "liveforgeSrtOutputs", "liveforgeAudioProcessing"}) {
             auto *panel = root->findChild<QQuickWindow *>(QString::fromLatin1(name));
             if (!panel || panel->modality() != Qt::NonModal || !QMetaObject::invokeMethod(panel, "open"))
                 return 28;

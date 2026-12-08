@@ -87,6 +87,7 @@ jobs:
           check iso python3 tools/verify_iso.py build/liveforge build/iso-check
           check iso-live-clock python3 tools/verify_iso.py build/liveforge build/iso-live-clock --clock-stall-only
           check concurrent-streams python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
+          check srt-outputs python3 tools/verify_srt_routes.py build/liveforge build/srt-output-check
           check srt-input python3 tools/verify_network_input.py build/liveforge build/srt-input-check
           check rtsp-input python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
           check http-input python3 tools/verify_network_input.py build/liveforge build/http-input-check --http --limit-retries
@@ -164,6 +165,9 @@ jobs:
             build/srt-input-check/*.timeline.json
             build/rtsp-input-check/*.log
             build/rtsp-input-check/*.timeline.json
+            build/srt-output-check/*.log
+            build/srt-output-check/*.out
+            build/srt-output-check/report.json
             build/rtsp-input-check/program-*.mkv
             build/http-input-check/*.log
             build/http-input-check/*.timeline.json
@@ -388,6 +392,9 @@ jobs:
       - name: Verify HLS input and reconnection while recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_network_input.py build/liveforge.exe build/hls-input-check --hls
+      - name: Verify independent SRT outputs and recovery while recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-check
       - name: Verify HTTP input and reconnection while recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_network_input.py build/liveforge.exe build/http-input-check --http --limit-retries
@@ -525,6 +532,9 @@ jobs:
             build/production-processing-check/*.log
             build/production-processing-check/measurements.json
             build/production-processing-check/**/*.mkv
+            build/srt-output-check/*.log
+            build/srt-output-check/*.out
+            build/srt-output-check/report.json
             build/scene-guides.png
             build/input-canvas/layer-finish-failure.png
             build/input-canvas/*studio-error.dot

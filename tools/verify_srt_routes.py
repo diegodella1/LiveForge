@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Receive all four SRT routes over loopback and check their independent audio and recovery."""
+import argparse
+from contextlib import ExitStack
+import json
+from pathlib import Path
+import socket
+import subprocess
+import time
+
+from verify_av import run
+from verify_input_audio import levels
+from verify_playlist import media_environment
+from verify_scene import frame, sample
+
+
+FREQUENCIES = (440, 620, 910, 1250)
+
+
+def wait_for_marker(path, marker, sender):
+    deadline = time.monotonic() + 22
+    while marker not in path.read_text(encoding="utf-8").splitlines():
+        if sender.poll() is not None or time.monotonic() >= deadline:
+            raise RuntimeError(f"Sender did not report {marker}. See {path.with_suffix('.log')}")
+        time.sleep(0.1)
+
+
+def kill_if_running(process):
+    if process.poll() is None:
+        process.kill()
+
+
+def verify_capture(path, bus, second):
+    streams = json.loads(run("ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path),
+                             stdout=subprocess.PIPE).stdout)["streams"]
+    video, = [stream for stream in streams if stream["codec_type"] == "video"]
+    audio, = [stream for stream in streams if stream["codec_type"] == "audio"]
+    assert (video["codec_name"], video["width"], video["height"]) == ("h264", 1920, 1080), path
+    assert (audio["codec_name"], int(audio["sample_rate"]), audio["channels"]) == ("aac", 48000, 2), path
+    image = frame(path, second)
+    colors = {sample(image, x, 35) for x in range(20, 320, 40)}
+    assert len(colors) >= 5 and any(max(color) > 160 for color in colors), (path, colors)
+    amplitudes = levels(path, second, FREQUENCIES)
+    wanted = amplitudes[bus]
+    assert wanted > 600 and max(value for index, value in enumerate(amplitudes) if index != bus) < wanted * .1, (
+        path, amplitudes,
+    )
+    return dict(zip(FREQUENCIES, amplitudes))
+
+
+def verify(binary, directory):
+    directory.mkdir(parents=True, exist_ok=False)
+    paths = []
+    for frequency in FREQUENCIES[1:]:
+        tone = directory / f"tone-{frequency}.wav"
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000",
+            "-t", "2", str(tone))
+        paths += ["--bank-file", str(tone)]
+    with ExitStack() as reservations:
+        sockets = [reservations.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) for _ in FREQUENCIES]
+        for probe in sockets:
+            probe.bind(("127.0.0.1", 0))
+        ports = [probe.getsockname()[1] for probe in sockets]
+    command = [str(binary), "--record", str(directory / "program.mkv"), *paths]
+    for port in ports:
+        command += ["--srt-routes-test", str(port)]
+    status = directory / "sender.out"
+    with ExitStack() as active:
+        stdout = active.enter_context(status.open("w"))
+        stderr = active.enter_context(status.with_suffix(".log").open("w"))
+        sender = active.enter_context(subprocess.Popen(command, env=media_environment() | {"QT_FORCE_STDERR_LOGGING": "1"},
+                                                       stdout=stdout, stderr=stderr))
+        active.callback(kill_if_running, sender)
+
+        def receive(index, name, duration):
+            log = active.enter_context((directory / f"{name}.log").open("w"))
+            target = directory / f"{name}.ts"
+            process = active.enter_context(subprocess.Popen([
+                "ffmpeg", "-v", "error", "-nostdin", "-f", "mpegts", "-analyzeduration", "1000000",
+                "-i", f"srt://127.0.0.1:{ports[index]}?mode=caller", "-map", "0:v:0", "-map", "0:a:0",
+                "-c", "copy", "-t", str(duration), str(target),
+            ], stderr=log))
+            active.callback(kill_if_running, process)
+            return target, process, index
+
+        wait_for_marker(status, "SRT_ROUTES_READY", sender)
+        captures = [receive(index, f"srt-{index + 1}", 5 if index == 1 else 14) for index in range(len(ports))]
+        wait_for_marker(status, "SRT_ROUTE_RESTARTED", sender)
+        captures.append(receive(1, "srt-2-restarted", 5))
+        for target, process, _ in captures:
+            if process.wait(timeout=24) != 0:
+                raise RuntimeError(f"Receiver failed. See {target.with_suffix('.log')}")
+        if sender.wait(timeout=20) != 0:
+            raise RuntimeError(f"Sender failed. See {status.with_suffix('.log')}")
+    report = {target.name: verify_capture(target, bus, 2.0) for target, _, bus in captures}
+    recording = directory / "program-00000.mkv"
+    report["program_before"] = verify_capture(recording, 0, 3.0)
+    report["program_after"] = verify_capture(recording, 0, 10.0)
+    timeline = json.loads((directory / "program.timeline.json").read_text(encoding="utf-8"))
+    assert timeline["state"] == "closed" and timeline["segments"][0]["file"] == recording.name, timeline
+    (directory / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print("PASS four independent SRT receivers, route metrics, fault isolation and restart during Program recording")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    verify(args.binary.resolve(), args.directory.resolve())

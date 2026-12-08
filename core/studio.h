@@ -129,6 +129,9 @@ class Studio final : public QObject {
     Q_PROPERTY(double streamKbps READ streamKbps NOTIFY statusChanged)
     Q_PROPERTY(qint64 streamBytes READ streamBytes NOTIFY statusChanged)
     Q_PROPERTY(QString srtState READ srtState NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList srtDestinations READ srtDestinations NOTIFY statusChanged)
+    Q_PROPERTY(int activeSrtDestinations READ activeSrtDestinations NOTIFY statusChanged)
+    Q_PROPERTY(int srtDestinationLimit READ srtDestinationLimit CONSTANT)
     Q_PROPERTY(bool srtAvailable READ srtAvailable CONSTANT)
     Q_PROPERTY(bool streaming READ streaming NOTIFY statusChanged)
     Q_PROPERTY(int streamRetryCount READ streamRetryCount NOTIFY statusChanged)
@@ -238,7 +241,10 @@ public:
     QString streamError() const { return streams_.front().error; }
     double streamKbps() const { return streams_.front().kbps; }
     qint64 streamBytes() const { return qint64(streams_.front().bytes); }
-    QString srtState() const { return srt_.state; }
+    QString srtState() const { return srtDestinations_.front().output.state; }
+    QVariantList srtDestinations() const;
+    int activeSrtDestinations() const;
+    int srtDestinationLimit() const { return LiveForgeMedia::srtDestinationCount; }
     bool srtAvailable() const;
     bool streaming() const { return !streams_.front().url.isEmpty(); }
     int streamRetryCount() const { return streams_.front().retryCount; }
@@ -511,6 +517,8 @@ public:
     Q_INVOKABLE void sendSrt(const QString &url, bool listen = false);
     Q_INVOKABLE void sendSrtMode(const QString &url, const QString &mode, int audioBus = 0);
     Q_INVOKABLE void stopSrt();
+    Q_INVOKABLE void startSrtDestination(int index, const QString &url, const QString &mode, int audioBus);
+    Q_INVOKABLE void stopSrtDestination(int index);
     Q_INVOKABLE void stopRecording();
     Q_INVOKABLE void stopBackupRecording();
     Q_INVOKABLE void stopStreaming();
@@ -1069,6 +1077,30 @@ private:
         quint64 bytes = 0;
     };
 
+    struct SrtTransition {
+        std::mutex mutex;
+        std::atomic_bool cancelled{false};
+        std::atomic_bool started{false};
+        std::atomic_bool closed{false};
+        std::atomic_int callers{0};
+    };
+    using SrtTransitionRef = std::shared_ptr<SrtTransition>;
+
+    struct SrtDestination {
+        Output output;
+        SrtTransitionRef transition;
+        SrtTransitionRef retiring;
+        QString endpoint;
+        QString mode;
+        QString error;
+        QElapsedTimer progress;
+        QElapsedTimer statsCheck;
+        quint64 transportBytes = 0;
+        quint64 bytes = 0;
+        double kbps = 0;
+        int callers = 0;
+    };
+
     void tick();
     void closeIdleThumbnails();
     GstElement *thumbnailGate(int slot) const;
@@ -1091,8 +1123,8 @@ private:
     bool isoActive(int source = -1) const;
     bool isRecordingPathInUse(const QString &location) const;
     void pollStream(RtmpDestination &stream);
-    void pollSrt();
-    void srtFailed();
+    void pollSrt(SrtDestination &destination);
+    void srtFailed(SrtDestination &destination);
     void streamFailed(RtmpDestination &stream);
     void pollClip();
     void pollCamera(int slot);
@@ -1110,6 +1142,7 @@ private:
     void closeNdiOutput();
     void pollNdiOutput();
     friend bool verifyNdiOutput(Studio &studio, const QString &name, const QUrl &recording, const QUrl &auxiliary);
+    friend bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &recording, const QStringList &tones);
     void closeVirtualCamera();
     void pollVirtualCamera();
     friend bool verifyDeckLinkOutput(Studio &studio);
@@ -1195,6 +1228,7 @@ private:
     void releaseOutput(Output &output);
     int programRoute(const Output &output) const;
     int rtmpIndex(const Output &output) const;
+    int srtIndex(const Output &output) const;
     bool joinSource(GstElement *&source, const QString &description,
                     GstDevice *device, int cameraSlot);
 
@@ -1410,19 +1444,7 @@ private:
     int segmentSeconds_ = 60;
     int segmentMebibytes_ = 0;
     std::array<RtmpDestination, LiveForgeMedia::rtmpDestinationCount> streams_;
-    Output srt_;
-    struct SrtTransition {
-        std::mutex mutex;
-        std::atomic_bool cancelled{false};
-        std::atomic_bool started{false};
-        std::atomic_int callers{0};
-    };
-    using SrtTransitionRef = std::shared_ptr<SrtTransition>;
-    SrtTransitionRef srtTransition_;
-    QElapsedTimer srtProgress_;
-    QElapsedTimer srtStatsCheck_;
-    quint64 srtBytes_ = 0;
-    bool srtListener_ = false;
+    std::array<SrtDestination, LiveForgeMedia::srtDestinationCount> srtDestinations_;
     QList<GstDevice *> devices_;
     QList<GstDevice *> audioDevices_;
     GstDeviceProvider *ndiDiscovery_ = nullptr;
