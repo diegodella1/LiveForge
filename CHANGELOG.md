@@ -4,7 +4,7 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 
 ## Unreleased
 
-- Single-file WAV and FLAC playback retains the decoder between loops to reduce gaps around file boundaries.
+- Single-file WAV playback retains the decoder between loops to reduce gaps around file boundaries.
 - Rundowns can combine clips, supported transitions, overlay takes and hides, source and master audio changes, and waits. Inspect a dry run, edit future cues during playback and resume a saved cursor after restart.
 - ONVIF camera controls accept HTTP Digest challenges with SHA-256 or legacy MD5.
 - Camera PTZ controls for ONVIF UsernameToken and Sony-framed VISCA over UDP, with position, jog speed, preset confirmation and configurable Program movement inhibition.
