@@ -700,6 +700,7 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
     for (const auto changed : {&Studio::selectionChanged, &Studio::sceneChanged, &Studio::sceneCatalogChanged,
                                &Studio::inputCanvasesChanged, &Studio::overlayChannelsChanged, &Studio::mediaInputsChanged})
         connect(this, changed, this, &Studio::videoTallyChanged);
+    connect(this, &Studio::videoTallyChanged, this, &Studio::updateNdiTally);
     connect(this, &Studio::transportChanged, this, [this] { transportCacheClock_.invalidate(); });
     connect(this, &Studio::statusChanged, this, &Studio::transportChanged);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::transportChanged);
@@ -1977,6 +1978,29 @@ QVariantMap Studio::videoTally() const
             append(input->slot);
     }
     return tally;
+}
+
+void Studio::updateNdiTally()
+{
+#if defined(LIVEFORGE_NDI_TALLY)
+    NdiTally::Sources sources;
+    for (const auto &input : mediaInputs_) {
+        if (!input->bin || !input->network || input->audioOnly)
+            continue;
+        const auto url = mediaUrl(*input);
+        if (url.scheme() != "ndi")
+            continue;
+        const bool program = sourceOnAir(input->slot, false);
+        const bool preview = usesSource(preview_, input->slot);
+        if (!program && !preview)
+            continue;
+        auto &state = sources[{QUrlQuery(url).queryItemValue(QStringLiteral("name"), QUrl::FullyDecoded),
+                               url.authority(QUrl::FullyEncoded)}];
+        state.program |= program;
+        state.preview |= preview;
+    }
+    ndiTally_.update(std::move(sources));
+#endif
 }
 
 bool Studio::sceneEditable() const

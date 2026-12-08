@@ -12,7 +12,7 @@ pkg_check_modules(EBUR128 REQUIRED IMPORTED_TARGET libebur128>=1.2.6)
 
 qt_add_executable(liveforge apps/desktop/main.cpp core/studio.cpp core/studio.h core/input_bank.cpp core/input_transport.cpp core/input_canvas.cpp core/browser_renderer.cpp core/browser_renderer.h core/program_relay.cpp core/program_relay.h)
 target_sources(liveforge PRIVATE apps/desktop/keyboard_bindings.cpp apps/desktop/keyboard_bindings.h
-    core/portable_project.cpp core/video_delay.cpp core/omt_receiver.cpp core/omt_receiver.h core/ndi_output.cpp core/canvas_finish.cpp core/encoder_preflight.cpp
+    core/portable_project.cpp core/video_delay.cpp core/omt_receiver.cpp core/omt_receiver.h core/ndi_output.cpp core/ndi_tally.cpp core/canvas_finish.cpp core/encoder_preflight.cpp
     apps/desktop/production_checks.cpp core/decklink_output.cpp core/virtual_camera.cpp core/loudness_meter.cpp core/stinger.cpp core/stinger_control.cpp core/cube_lut.cpp core/scene_lut.cpp core/audio_processor.cpp core/audio_processing.cpp core/overlays.cpp core/guest_return.cpp core/rundown.cpp core/rundown_control.cpp
     apps/desktop/remote_control.cpp apps/desktop/remote_control.h apps/desktop/automation_script.cpp
     apps/desktop/ptz_control.cpp apps/desktop/ptz_control.h)
@@ -43,6 +43,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(liveforge PRIVATE Qt6::DBus)
 endif()
 install(TARGETS liveforge RUNTIME DESTINATION bin)
+
+set(LIVEFORGE_NDI_SDK_INCLUDE_DIR "" CACHE PATH "Directory containing the optional NDI SDK headers")
+if(LIVEFORGE_NDI_SDK_INCLUDE_DIR)
+    find_path(ndi_headers Processing.NDI.DynamicLoad.h PATHS "${LIVEFORGE_NDI_SDK_INCLUDE_DIR}"
+        NO_DEFAULT_PATH NO_CACHE REQUIRED)
+    target_include_directories(liveforge SYSTEM PRIVATE "${ndi_headers}")
+    target_compile_definitions(liveforge PRIVATE LIVEFORGE_NDI_TALLY=1)
+endif()
 
 set(LIVEFORGE_OMT_SDK_DIR "" CACHE PATH "Directory containing libomt.h and the native OMT library")
 if(LIVEFORGE_OMT_SDK_DIR)

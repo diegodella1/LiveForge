@@ -1599,6 +1599,7 @@ void Studio::clearMediaInputs()
     for (auto &input : mediaInputs_)
         detachMediaInput(*input);
     mediaInputs_.clear();
+    ndiTally_.update({});
 }
 
 int Studio::addMediaInput(const QUrl &url, bool load)

@@ -29,6 +29,7 @@
 #include <gst/gst.h>
 #include "browser_renderer.h"
 #include "omt_receiver.h"
+#include "ndi_tally.h"
 #include "audio_processor.h"
 #include "stinger.h"
 #include "cube_lut.h"
@@ -1234,6 +1235,7 @@ private:
     void pollDeckLinkOutput();
     void closeNdiOutput();
     void pollNdiOutput();
+    void updateNdiTally();
     friend bool verifyNdiOutput(Studio &studio, const QString &name, const QUrl &recording, const QUrl &auxiliary,
                                bool internalRoute);
     friend bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &recording,
@@ -1571,4 +1573,5 @@ private:
     QList<GstDevice *> devices_;
     QList<GstDevice *> audioDevices_;
     GstDeviceProvider *ndiDiscovery_ = nullptr;
+    NdiTally ndiTally_;
 };

@@ -22,6 +22,8 @@ The local playlist suite at `ef8c39a` passed trim, preload, live edit, manual ad
 
 The Linux source build passed `--web-graphics-data-test` with Chromium and a loopback HTTP server. The test mapped a local CSV column to an HTML graphic property, verified an on-air change using Program pixels, and confirmed that duplicate columns preserved the previous picture. An independent graphic mapped a nested HTTP JSON field, kept its picture when that field disappeared, and resumed the saved feed after reopening the project. [HTML graphics data](operations.md#data-for-local-html-graphics)
 
+The optional NDI tally adapter passed a Linux test compiled against the published SDK headers and loaded against a test double. It requested metadata-only connections for a named sender and a direct endpoint, sent independent Preview and Program flags, and cleared tally when a sender left the active set or the adapter shut down. The real NDI runtime and sender still need an end-to-end check. [NDI input configuration](operations.md#cameras-screen-capture-and-network-inputs)
+
 ## Chroma spill reduction
 
 `python3 tools/verify_scene.py LIVEFORGE OUTPUT_DIRECTORY --chroma-only` records a pair of color-contaminated foreground patches over a yellow backdrop. The local run verified 29 consecutive green-key frames with the original colors, 23 with green spill suppressed, 13 with blue spill suppressed, and 54 with the key disabled. The backdrop remained visible through keyed pixels, the red subject stayed red, and each setting affected only the selected color. The probe also reopened a legacy chroma project, restored the despill amount from schema 24 and checked that the on-air scene rejected a key edit. [Scene controls](operations.md#scene-editing-in-preview)
