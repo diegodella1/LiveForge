@@ -715,6 +715,7 @@ Studio::~Studio()
     }
     trace("releasing dynamic source pads");
     clearMediaInputs();
+    BrowserRenderer::finishRetiredWorkers();
     clearNestedSceneLinks();
     release(pipeline_);
     for (auto *device : devices_)

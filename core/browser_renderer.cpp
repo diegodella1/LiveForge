@@ -10,6 +10,7 @@ void BrowserRenderer::input(const QVariantMap &event)
 }
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QFile>
 #include <QDir>
 #include <QFileInfo>
@@ -19,6 +20,8 @@ void BrowserRenderer::input(const QVariantMap &event)
 #include <utility>
 
 namespace {
+constexpr auto retiredBrowserWorker = "liveforge_retired_browser_worker";
+
 QString browserExecutable()
 {
 #if defined(Q_OS_WIN)
@@ -145,8 +148,10 @@ void BrowserRenderer::stop(bool wait)
         process->deleteLater();
         return;
     }
-    if (!wait)
+    if (!wait) {
+        process->setObjectName(QString::fromLatin1(retiredBrowserWorker));
         connect(process, &QProcess::finished, process, &QObject::deleteLater);
+    }
 #if defined(Q_OS_WIN)
     process->write("quit\n");
     process->closeWriteChannel();
@@ -162,6 +167,22 @@ void BrowserRenderer::stop(bool wait)
         return;
     }
     QTimer::singleShot(2500, process, [process] { process->kill(); });
+}
+
+void BrowserRenderer::finishRetiredWorkers()
+{
+    const auto workers = QCoreApplication::instance()->findChildren<QProcess *>(
+        QString::fromLatin1(retiredBrowserWorker), Qt::FindDirectChildrenOnly);
+    QDeadlineTimer gracefulStop(2500);
+    for (auto *worker : workers) {
+        if (worker->state() != QProcess::NotRunning && !worker->waitForFinished(int(gracefulStop.remainingTime())))
+            worker->kill();
+    }
+    QDeadlineTimer forcedStop(1000);
+    for (auto *worker : workers) {
+        if (worker->state() != QProcess::NotRunning)
+            worker->waitForFinished(int(forcedStop.remainingTime()));
+    }
 }
 
 void BrowserRenderer::fail(const QString &reason)

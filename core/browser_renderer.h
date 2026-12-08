@@ -17,6 +17,7 @@ public:
     ~BrowserRenderer() override;
 
     static bool available();
+    static void finishRetiredWorkers();
     static constexpr QSize frameSize{960, 540};
     static constexpr int graphicsDataLimit = 64 * 1024;
     void start(const QUrl &page, const QByteArray &graphicsData = {});
