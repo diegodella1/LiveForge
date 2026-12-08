@@ -993,6 +993,7 @@ private:
     bool clockedClipProgramAudio_ = false;
     static bool useNativeBrowserCanvas();
     static bool useCompactBrowserCanvas();
+    static bool registerCanvasAlphaStrip();
     bool usePlanarCanvas() const;
     bool usePlanarCompactBrowserCanvas() const;
     static bool useCompactFileCanvas();

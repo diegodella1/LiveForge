@@ -922,6 +922,10 @@ bool Studio::start()
     const auto programMixCaps = planarProgram
         ? QString(video).replace(QStringLiteral("format=I420"), QStringLiteral("format=A420")) + QStringLiteral(" ! ")
         : QString{};
+    const bool shareProgramPlanes = planarProgram && qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_SHARE_YUV") == 1
+        && registerCanvasAlphaStrip();
+    const auto programConversion = programMixCaps
+        + (shareProgramPlanes ? QStringLiteral("lfcanvasalphastrip") : QStringLiteral("videoconvert"));
     clockedClipProgramAudio_ = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO") == 1;
     QString clipAudioInputs;
     for (int lane = 0; lane < 2; ++lane) {
@@ -934,7 +938,7 @@ bool Studio::start()
     }
     QString graph = QStringLiteral(
         "compositor name=mix background=black force-live=true ignore-inactive-pads=true "
-        "! %8videoconvert ! %1 ! tee name=program "
+        "! %8 ! %1 ! tee name=program "
         "program. ! queue max-size-buffers=8 max-size-bytes=0 max-size-time=0 leaky=downstream "
         // Clock feedback lets the compositor skip overdue frames. Allow two frames of lateness.
         "! appsink name=program_video_tap sync=true async=false qos=true max-lateness=%6 "
@@ -983,7 +987,7 @@ bool Studio::start()
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%5 "
     ).arg(video, audio, overlayVideo, QString::number(overlayPad), QString::number(blackoutPad),
           QString::number(gst_util_uint64_scale_round(2, GST_SECOND, videoRate_)), QString::number(videoRate_),
-          programMixCaps, clipAudioInputs).arg(LiveForgeMedia::clipVideoCaps(videoRate_));
+          programConversion, clipAudioInputs).arg(LiveForgeMedia::clipVideoCaps(videoRate_));
     const int drawingPad = blackoutPad + int(sceneSlots.size());
     graph += QStringLiteral(
         "appsrc name=telestrator_image is-live=true format=time do-timestamp=true max-bytes=0 "
@@ -1081,12 +1085,6 @@ bool Studio::start()
     if (!pipeline_) {
         report(tr("Media engine unavailable. %1").arg(error));
         return false;
-    }
-    if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_TAP_QOS_OFF") == 1) {
-        auto *tap = element(pipeline_, "program_video_tap");
-        g_object_set(tap, "qos", FALSE, nullptr);
-        gst_object_unref(tap);
-        qInfo() << "Program video tap QoS feedback disabled";
     }
     const auto setMixerLatency = [this](const char *name, int milliseconds) {
         if (milliseconds <= 0 || milliseconds > 200)

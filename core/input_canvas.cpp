@@ -373,6 +373,13 @@ bool Studio::usePlanarCanvas() const
     return overridden ? setting == 1 : videoRate_ == 60;
 }
 
+bool Studio::registerCanvasAlphaStrip()
+{
+    static const bool registered = gst_element_register(nullptr, "lfcanvasalphastrip", GST_RANK_NONE,
+                                                          canvas_alpha_strip_get_type());
+    return registered;
+}
+
 bool Studio::usePlanarCompactBrowserCanvas() const
 {
     bool overridden = false;
@@ -508,12 +515,9 @@ void Studio::applyInputCanvas(int slot) {
             "! valve name=base_gate drop-mode=transform-to-gap "
             "! videoconvert ! %1 ! videocrop name=crop_0%2 ! mixer.sink_0 ").arg(baseCaps, shadowBox(0));
         QString canvasConverter = QStringLiteral("videoconvert");
-        if (planarCanvas && !keepsAlpha && qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_SHARE_YUV") == 1) {
-            static const bool registered = gst_element_register(nullptr, "lfcanvasalphastrip", GST_RANK_NONE,
-                                                                  canvas_alpha_strip_get_type());
-            if (registered)
-                canvasConverter = QStringLiteral("lfcanvasalphastrip");
-        }
+        if (planarCanvas && !keepsAlpha && qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_SHARE_YUV") == 1
+            && registerCanvasAlphaStrip())
+            canvasConverter = QStringLiteral("lfcanvasalphastrip");
         const bool queueBeforeConversion = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_EARLY_QUEUE") == 1;
         const bool planarBrowserFeed = usePlanarCompactBrowserCanvas();
         if (planarBrowserFeed && compactBrowserCount)
