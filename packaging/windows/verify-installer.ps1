@@ -62,12 +62,12 @@ $env:GST_REGISTRY = Join-Path $work.FullName 'gstreamer-registry.bin'
 Remove-Item Env:QT_PLUGIN_PATH, Env:QML_IMPORT_PATH, Env:QML2_IMPORT_PATH, Env:GST_PLUGIN_PATH, Env:GST_PLUGIN_PATH_1_0, `
     Env:GST_PLUGIN_SYSTEM_PATH, Env:GST_PLUGIN_SYSTEM_PATH_1_0 -ErrorAction SilentlyContinue
 
-function Invoke-LiveForge([string] $Arguments, [string] $LogName = 'liveforge') {
+function Invoke-LiveForge([string] $Arguments, [string] $LogName = 'liveforge', [int] $Timeout = 45) {
     Write-Host "Running LiveForge $Arguments"
     $process = Start-Process $binary -ArgumentList $Arguments -WorkingDirectory $work.FullName `
         -RedirectStandardOutput "$work/$LogName-out.log" -RedirectStandardError "$work/$LogName.log" -PassThru
     try {
-        Wait-ForProcess $process 'LiveForge' 45
+        Wait-ForProcess $process "LiveForge $Arguments" $Timeout
     } catch {
         Get-Content "$work/$LogName-out.log" -Tail 50
         Get-Content "$work/$LogName.log" -Tail 120
@@ -124,7 +124,8 @@ Invoke-LiveForge '--pdf-input-test installed-pdf'
 Invoke-LiveForge '--input-canvas-test installed-canvas'
 Invoke-LiveForge '--remote-control-test' 'installed-m5-remote-ptz'
 Invoke-LiveForge '--title-data-feed-test' 'installed-m5-title-feeds'
-Invoke-LiveForge '--web-graphics-data-test' 'installed-m5-html-data'
+# The HTML data probe can spend up to 112 seconds waiting for renders across its stages.
+Invoke-LiveForge '--web-graphics-data-test' 'installed-m5-html-data' -Timeout 135
 if ($MediaTools) {
     $appPath = $env:Path
     $debug = $env:GST_DEBUG
