@@ -126,6 +126,20 @@ Add the meeting audio on one separate input. Use an available dedicated audio ro
 
 Before taking the picture live, confirm consent, names, screen-share framing, audio sync and the return path with the guests. Rehearse ending and reselecting the capture, muting a guest, and restoring the picture after a disconnect. Capture feeds the visible meeting composition and any audio routed to LiveForge.
 
+#### Provider rehearsal
+
+| Provider | Feed to prepare | Audio and return |
+| --- | --- | --- |
+| Zoom | Join in the Zoom client and select its window through the LiveForge capture picker. A separate SDK trial needs a Zoom app and an authorized meeting. Zoom documents host permissions and participant notices for Meeting SDK media access. RTMS is a separate ingest path with account credits and its own approval flow. The Video SDK joins custom sessions. | Use the Zoom client's separate audio route if available. Verify the microphone and camera selected in the client. [Meeting SDK media permissions](https://developers.zoom.us/docs/meeting-sdk/windows/default-ui/advanced-features/raw-data/) [RTMS overview](https://developers.zoom.us/docs/rtms/) [RTMS meeting permissions](https://developers.zoom.us/docs/rtms/meetings/ux-overview/) [Video SDK authorization](https://developers.zoom.us/docs/video-sdk/auth/) |
+| Teams | Where the meeting policy and desktop client permit it, prepare Teams broadcast production before joining. Add the participant and screen-share feeds exposed by that client through LiveForge's optional NDI input. Ubuntu can receive the feeds from a supported Teams sender on the same network. Window capture is available when the desktop capture picker supports it. | Microsoft documents the same incoming mix on each individual NDI feed. Enable meeting audio from just one of those inputs. [Teams meeting policy](https://learn.microsoft.com/en-us/microsoftteams/use-ndi-in-meetings) [Teams NDI feeds and audio](https://support.microsoft.com/en-us/teams/calls-devices/broadcasting-audio-and-video-from-microsoft-teams-with-ndi-and-sdi-technology) |
+| Google Meet | Capture the browser window or a dedicated display. Pin and crop the desired composition in Preview. If the operator shares a presentation, select a separate tab or window to keep the meeting out of the presentation. | Route the browser's meeting audio once. Test the microphone return and any shared-tab audio independently. [Presenting in Google Meet](https://support.google.com/meet/answer/9308856?hl=en) |
+
+1. In a private rehearsal with four guests, log the provider, client version, OS and source types. Keep a fallback slate ready in Preview. Have each guest speak alone while everyone else confirms they hear that voice once and hear no return of their own voice. With a shared meeting mix, use the client for the call's audio return and keep its mix out of that return.
+2. Have one guest mute and unmute and another start and stop screen sharing. Confirm the picture, names and audio remain correctly assigned. Briefly deny or revoke the selected capture permission in the rehearsal. Take the fallback, restore permission through the provider or system dialog and verify the recovered feed in Preview.
+3. Disconnect and reconnect one guest. Verify the inputs, return device assignments and any participant labels before taking the feed live again. Record whether Program and the independent returns stayed active, how long recovery took, and any echo or duplicated voice.
+
+The synthetic four-guest verifier checks the LiveForge audio routing before a provider rehearsal. Real four-guest sessions, native Teams NDI ingest and Zoom SDK integration remain open. [Guest audio validation](validation.md#027-guest-return-routing)
+
 ## Browser inputs
 
 Windows uses installed Edge/Chrome with temporary profiles and bundled Python. Linux uses Chromium and Python. Remote pages accept public HTTPS on port 443; local HTML can use resources from its own directory. Both can provide alpha video.
@@ -332,7 +346,7 @@ Choose **Video source** before starting an SRT route. Program is the default and
 
 On the validation branch, **Multiview** sends a 1080p picture with Preview and Program across the top. The lower grid uses four columns and follows the cell assignments from **Tools → Multiview…**. Empty and unavailable cells show black. Assignments and current monitor pictures can change while the route is connected. Use **Audio bus** to select the single stereo feed that accompanies the grid.
 
-In development builds with `ndisinkcombiner`, `ndisink`, and the optional NDI runtime, open **Stream → NDI output…** to name a Program sender and select Program audio or a stereo auxiliary bus. Open the named feed in an NDI receiver on the local network. The feed uses the studio frame rate and can run while RTMP, SRT and recording are active. Stop it from the same menu. System diagnostics lists the required output plugins. [GStreamer NDI output](https://gstreamer.freedesktop.org/documentation/ndi/ndisink.html)
+With `ndisinkcombiner`, `ndisink`, and the optional NDI runtime installed, open **Stream → NDI output…** and name the sender. For Program picture, select Program audio or a stereo auxiliary bus. For an internal route, the sender uses its saved picture and bus. Open the named feed in an NDI receiver on the local network. The feed uses the studio frame rate and can run while RTMP, SRT and recording are active. Stop it from the same menu. System diagnostics lists the required output plugins. [GStreamer NDI output](https://gstreamer.freedesktop.org/documentation/ndi/ndisink.html)
 
 For LAN monitoring, select **Listener** and enter `srt://<studio-ip>:7001`, using the studio machine's LAN address. Match the audio bus to the monitoring feed. From the receiving computer, open `srt://<studio-ip>:7001?mode=caller` in an SRT-capable player. To check the endpoint with FFmpeg, capture five seconds and inspect the resulting file.
 

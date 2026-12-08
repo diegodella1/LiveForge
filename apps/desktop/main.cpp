@@ -4990,6 +4990,13 @@ int main(int argc, char **argv)
             auto *panel = root->findChild<QQuickWindow *>(QString::fromLatin1(name));
             if (!panel || panel->modality() != Qt::NonModal || !QMetaObject::invokeMethod(panel, "open"))
                 return 28;
+            if (panel->objectName() == "liveforgeInternalRoutes") {
+                auto *picture = findVisualItem(panel->contentItem(), QStringLiteral("liveforgeInternalRoutePicture"));
+                if (!picture || !studio.configureInternalRoute(1, "Rehearsal", "multiview", 7)
+                    || !QMetaObject::invokeMethod(panel, "loadRoute", Q_ARG(int, 1))
+                    || picture->property("currentValue").toString() != "multiview")
+                    return 28;
+            }
             if (panel->objectName() == "liveforgeAudioProcessing") {
                 QMetaObject::invokeMethod(panel, "reload");
                 QMetaObject::invokeMethod(panel, "change", Q_ARG(QVariant, QVariant("bypass")), Q_ARG(QVariant, QVariant(false)));

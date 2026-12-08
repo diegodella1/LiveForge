@@ -14,6 +14,8 @@ The 8 h 40 min Channel recording supplies the long-run evidence. End-to-end A/V 
 
 The M6.15 rundown verifier runs an accelerated clock scenario on source builds and installed packages. A forward jump skips an expired start and runs a cue still in its late window. Returning through both start times preserves the journal decisions, and a later pending cue runs once. The test supplies UTC instants directly to the scheduler so the computer's clock can keep running normally. [Rundown verifier](../tools/verify_rundown.py)
 
+The Omarchy rerun on `9ba1bd1` passed the mixed rundown editor, clock jumps, held restart, fallback and watchdog recording. It also passed the authenticated remote panel and macro checks, simulated ONVIF and Sony VISCA including preset and Stop behavior, title feed, off-air HTML reload, project restore and browser MIDI. Logs and recordings are in `build/local/m5-latest-regression.rRhf8X/`. [Windows and Ubuntu source verification](https://github.com/diegodella1/LiveForge/actions/runs/48063849477)
+
 The local build passed the full rundown, authenticated remote control, ONVIF and VISCA, title feed and video tally checks. The HTML test edited a local graphic on disk and verified that Reload applied the changes in Preview with its existing JSON data. A second source kept its original rendering, and the updated source passed the Program take and project reopen. Simulated MIDI passed debounce, feedback after reconnect and profile validation. The Windows source workflow now runs that same JavaScript test. [HTML graphics controls](operations.md#data-for-local-html-graphics) [MIDI test](../tools/verify_midi_panel.js)
 
 ## Chroma spill reduction

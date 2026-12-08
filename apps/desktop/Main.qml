@@ -6846,16 +6846,21 @@ ApplicationWindow {
         width: 480; height: 350
         title: "Internal routes"
         property int routeIndex: 0
+        property string pictureKey: "program"
         readonly property var route: studio.internalRoutes[routeIndex]
-        readonly property var pictures: window.outputPictures.some(picture => picture.key === route.source)
-            ? window.outputPictures : window.outputPictures.concat([{name: "Source unavailable", key: route.source}])
+        readonly property var pictures: window.outputPictures.some(picture => picture.key === pictureKey)
+            ? window.outputPictures : window.outputPictures.concat([{name: "Source unavailable", key: pictureKey}])
         function loadRoute(index: int) {
             routeIndex = index
             routeName.text = route.customName
-            routePicture.currentIndex = pictures.findIndex(picture => picture.key === route.source)
+            pictureKey = route.source
             routeAudio.currentIndex = route.audioBus
         }
         onVisibleChanged: if (visible) loadRoute(routeIndex)
+        Connections {
+            target: studio
+            function onProjectOpening() { internalRoutePanel.close() }
+        }
         panelContent: ColumnLayout {
             spacing: 12
             RowLayout {
@@ -6881,10 +6886,13 @@ ApplicationWindow {
                 Label { text: "Video source" }
                 ComboBox {
                     id: routePicture
+                    objectName: "liveforgeInternalRoutePicture"
                     Layout.fillWidth: true
                     model: internalRoutePanel.pictures
                     textRole: "name"
                     valueRole: "key"
+                    currentIndex: model.findIndex(picture => picture.key === internalRoutePanel.pictureKey)
+                    onActivated: internalRoutePanel.pictureKey = currentValue
                     enabled: !internalRoutePanel.route.publishing
                     Accessible.name: "Route video source"
                 }
@@ -6905,7 +6913,7 @@ ApplicationWindow {
                     accent: true
                     enabled: !internalRoutePanel.route.publishing && routePicture.currentIndex >= 0 && routeAudio.currentIndex >= 0
                     onClicked: if (studio.configureInternalRoute(internalRoutePanel.routeIndex, routeName.text,
-                                                                routePicture.currentValue, routeAudio.currentIndex))
+                                                                internalRoutePanel.pictureKey, routeAudio.currentIndex))
                         internalRoutePanel.loadRoute(internalRoutePanel.routeIndex)
                 }
                 Label {
