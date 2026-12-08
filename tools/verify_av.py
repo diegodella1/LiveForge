@@ -89,12 +89,15 @@ def verify(binary, directory, seconds, fps=30):
 def verify_segments(binary, directory):
     directory.mkdir(parents=True, exist_ok=True)
     env = offscreen_environment()
+    env.update(LIVEFORGE_TEST_RECORDING_MESSAGE_LOSS='0', LIVEFORGE_TEST_RECORDING_STALE_CLOSE='0')
     clip = directory / 'motion.mp4'
     run('ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30',
         '-c:v', 'libx264', '-preset', 'ultrafast', '-t', '12', str(clip))
-    cases = (('time', 7, 2, 0, 0), ('size', 10, 0, 1, 0), ('size-forwarded', 10, 0, 1, 1))
-    for name, seconds, limit_seconds, limit_mib, message_loss in cases:
-        test_env = {**env, 'LIVEFORGE_TEST_RECORDING_MESSAGE_LOSS': str(message_loss)}
+    cases = (('time', 7, 2, 0, {}), ('size', 10, 0, 1, {}),
+             ('size-forwarded', 10, 0, 1, {'LIVEFORGE_TEST_RECORDING_MESSAGE_LOSS': '1'}),
+             ('size-stale-close', 10, 0, 1, {'LIVEFORGE_TEST_RECORDING_STALE_CLOSE': '1'}))
+    for name, seconds, limit_seconds, limit_mib, faults in cases:
+        test_env = {**env, **faults}
         run(str(binary), '--smoke', str(seconds), '--clip', str(clip), '--record', str(directory / f'{name}.mkv'),
             '--segment-seconds', str(limit_seconds), '--segment-mib', str(limit_mib), env=test_env, timeout=seconds + 20)
         manifest = json.loads((directory / f'{name}.timeline.json').read_text(encoding='utf-8'))
@@ -109,6 +112,14 @@ def verify_segments(binary, directory):
             position = (manifest['offset_ns'] + segment['start_ns']) / 1000
             assert abs(started - (epoch + timedelta(microseconds=position))) < timedelta(milliseconds=2), segment
             assert segment['utc_offset_seconds'] == started.astimezone().utcoffset().total_seconds(), segment
+            if name == 'size-stale-close':
+                packets = json.loads(run('ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_packets',
+                                         '-show_entries', 'packet=pts_time,duration_time', '-of', 'json', str(file),
+                                         stdout=subprocess.PIPE).stdout)['packets']
+                starts = [float(packet['pts_time']) for packet in packets]
+                ends = [start + float(packet.get('duration_time', 1 / 30)) for start, packet in zip(starts, packets)]
+                recorded_ns = round((max(ends) - min(starts)) * 1e9)
+                assert abs(recorded_ns - (segment['end_ns'] - segment['start_ns'])) <= 67_000_000, (segment, recorded_ns)
         for left, right in zip(manifest['segments'], manifest['segments'][1:]):
             assert abs(right['start_ns'] - left['end_ns']) <= 67_000_000, (left, right)
         print(f"PASS {name}-limited rollover, continuity, UTC and file sizes across {len(manifest['segments'])} segments")

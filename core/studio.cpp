@@ -7748,6 +7748,9 @@ void Studio::updateRecordingSegment(Output &output, const GstStructure *message,
         return;
     const QFileInfo file(QString::fromUtf8(location));
     const auto filename = file.fileName();
+    if (!opened && filename.endsWith(QLatin1String("-00000.mkv")) && runningTime > 500 * GST_MSECOND
+        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RECORDING_STALE_CLOSE") == 1)
+        runningTime -= 500 * GST_MSECOND;
     auto &segments = output.timelineSegments;
     qsizetype index = 0;
     while (index < segments.size() && segments.at(index).toObject().value("file").toString() != filename)
@@ -7783,6 +7786,23 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
 {
     if (output.timelineSegments.isEmpty() || !GST_CLOCK_TIME_IS_VALID(output.timelineOrigin))
         return;
+    auto segments = output.timelineSegments;
+    const auto missingFrames = output.videoStats->estimatedMissingFrames.load(std::memory_order_relaxed);
+    if (state == QStringLiteral("closed")) {
+        // Older splitmuxsink versions can snapshot the close timestamp before
+        // a queued GOP finishes. Use the next file's opening PTS as the
+        // rollover boundary. Video gaps are counted separately from boundaries.
+        for (qsizetype index = 0; index + 1 < segments.size(); ++index) {
+            auto segment = segments.at(index).toObject();
+            const auto nextStart = segments.at(index + 1).toObject().value("start_ns").toInteger(-1);
+            const auto start = segment.value("start_ns").toInteger(-1);
+            const auto end = segment.value("end_ns").toInteger(-1);
+            if (start >= 0 && end >= 0 && nextStart > std::max(start, end)) {
+                segment.insert("end_ns", nextStart);
+                segments.replace(index, segment);
+            }
+        }
+    }
     const auto audioRoute = output.source >= 0
         ? (output.sourceAudio ? QStringLiteral("source") : QStringLiteral("none"))
         : (output.audioBus > 0 ? QStringLiteral("aux%1").arg(output.audioBus) : QStringLiteral("program"));
@@ -7792,7 +7812,7 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
         {"kbps", profile.videoKbps},
         {"encoder", output.source >= 0 ? QStringLiteral("source") : QStringLiteral("shared_program")},
         {"encoded_frames", qint64(output.videoStats->encodedFrames.load(std::memory_order_relaxed))},
-        {"estimated_missing_frames", qint64(output.videoStats->estimatedMissingFrames.load(std::memory_order_relaxed))},
+        {"estimated_missing_frames", qint64(missingFrames)},
     };
     if (profile.mezzanine)
         videoInfo.insert("intra_only", true);
@@ -7809,10 +7829,10 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
     QJsonObject metadata{{"version", 1}, {"clock_id", recordingClockId_},
                          {"clock_utc", recordingClockUtc_}, {"offset_ns", qint64(output.timelineOrigin)},
                          {"source", output.timelineSource}, {"source_slot", output.source}, {"audio", audioRoute},
-                         {"state", state}, {"video", videoInfo}, {"segment_limits", limits}, {"segments", output.timelineSegments}};
+                         {"state", state}, {"video", videoInfo}, {"segment_limits", limits}, {"segments", segments}};
     if (output.decoderTimestamps)
         metadata.insert("timestamp_source", QStringLiteral("decoder"));
-    const auto lastSegment = output.timelineSegments.last().toObject();
+    const auto lastSegment = segments.last().toObject();
     if (GST_CLOCK_TIME_IS_VALID(output.timelineStop)) {
         metadata.insert("requested_stop_ns", qint64(output.timelineStop));
         const auto videoEnd = lastSegment.value("end_ns").toInteger(-1);

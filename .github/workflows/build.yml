@@ -209,6 +209,14 @@ jobs:
             build/input-audio-check/*.timeline.json
             build/transition-check/*.log
           if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ubuntu-recording-segment-evidence
+          path: |
+            build/recording-segments/*.mkv
+            build/recording-segments/*.timeline.json
+          if-no-files-found: ignore
       - id: deb
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: cpack --config build/CPackConfig.cmake -B dist
@@ -515,6 +523,7 @@ jobs:
             build/program-av/session.timeline.json
             build/program-av-60/session.timeline.json
             build/recording-segments/*.timeline.json
+            build/recording-segments/*.mkv
             build/audio-delay/*/sync-report.json
             build/audio-delay/baseline/flash-beep.mp4
             build/audio-delay/*/sync-*.mkv
