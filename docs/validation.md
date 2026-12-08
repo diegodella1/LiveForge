@@ -252,6 +252,8 @@ The one-minute Program mixer comparison recorded zero quiet blocks in both Ubunt
 
 The reverse-order pair on an AMD Family 26 Model 2 Windows runner recorded zero quiet blocks in Program A and SRT with both wait settings. The default passed at 59.76–59.83 fps and at most 29.63 ms of A/V offset. The 20 ms wait passed the A/V check at up to 24.73 ms, with cadence below target at 58.76–58.81 fps. The Program mixer keeps its default wait. [Reverse-order mixer reports](https://github.com/diegodella1/LiveForge/actions/runs/48095044036)
 
+Extending Windows audio delivery priority to all four audiovisual files reduced quiet SRT audio from 11,760 to 6,520 ms on the same Intel Family 6 Model 207 runner. Cadence increased from about 21.48 to 28.66 fps, and the maximum measured A/V offset increased from 32.27 to 181.54 ms. Both runs failed the full workload. The Windows default is limited to local audio-only inputs. [Full-load Windows audio priority comparison](https://github.com/diegodella1/LiveForge/actions/runs/48108171348)
+
 ## Streaming audio selection
 
 The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. The RTMP sender also delivered Aux 7 before and after a local receiver restart. The decoded network captures isolated the Aux 7 tone from the 440 Hz Program pilot. Recorder A isolated the Program pilot and finalized an 11.38-second recording during the RTMP reconnect test. Both RTMP captures and the local recording decoded successfully with increasing audio and video packet timestamps. Cancelling the RTMP retry prevented a second connection and finalized an 11.48-second Program recording.
