@@ -208,6 +208,9 @@ def verify(binary, directory, routed_video=False, internal_routes=False):
     timeline = json.loads((directory / "program.timeline.json").read_text(encoding="utf-8"))
     assert timeline["state"] == "closed" and timeline["segments"][0]["file"] == recording.name, timeline
     (directory / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if routed_video:
+        assert audio_continuity["measured_ms"] == 8500 and audio_continuity["quiet_ms"] == 0, (
+            "The replacement Aux 1 capture did not carry a continuous tone", audio_continuity)
     print("PASS four independent SRT receivers, route metrics, fault isolation and restart during Program recording")
 
 
