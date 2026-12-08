@@ -3831,6 +3831,12 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
     auto *decoder = element(candidate, "decoder");
     g_object_set(decoder, "uri", url.toEncoded().constData(), nullptr);
     gst_object_unref(decoder);
+    const int audioLead = std::clamp(qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLIP_AUDIO_LEAD_MS"), 0, 40);
+    if (audioLead && !clockedClipProgramAudio_ && !trimmed && !standby) {
+        auto *sink = element(candidate, "clip_audio_program");
+        gst_base_sink_set_ts_offset(GST_BASE_SINK(sink), -GstClockTimeDiff(audioLead) * GstClockTimeDiff(GST_MSECOND));
+        gst_object_unref(sink);
+    }
     if (clockedClipProgramAudio_) {
         auto *clock = gst_system_clock_obtain();
         gst_pipeline_use_clock(GST_PIPELINE(candidate), clock);

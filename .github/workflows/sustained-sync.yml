@@ -34,6 +34,10 @@ on:
         type: choice
         default: wav
         options: [wav, flac, mp3, ogg, m4a]
+      compare_clip_audio_lead:
+        description: Compare delivery lead on the existing Clip bridge during clip-audio
+        type: boolean
+        default: false
       extra_rtmp:
         description: Additional RTMP destinations for the simultaneous output exercise
         type: choice
@@ -738,7 +742,7 @@ jobs:
             build/clip-iso/*/*-00000.mkv
             build/clip-iso/sync-*/sync-report.json
       - name: Compare nested Program audio on the same Windows runner
-        if: ${{ inputs.workload == 'clip-audio' }}
+        if: ${{ inputs.workload == 'clip-audio' && !inputs.compare_clip_audio_lead }}
         run: |
           set -o pipefail
           mkdir -p build/clip-audio
@@ -760,8 +764,35 @@ jobs:
               --seconds 22 --period 7 --first-pulse 4 --compare-iso-audio --video-rate 60 \
               2>&1 | tee build/clip-audio/sync.log || failed=1
           exit "$failed"
+      - name: Compare delivery lead on the existing Clip audio bridge
+        if: ${{ inputs.workload == 'clip-audio' && inputs.compare_clip_audio_lead }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+        run: |
+          set -o pipefail
+          mkdir -p build/clip-audio
+          failed=0
+          for lead in 0 20; do
+            export LIVEFORGE_TEST_CLIP_AUDIO_LEAD_MS="$lead"
+            for trial in 1 2 3; do
+              directory="build/clip-audio/lead-$lead-$trial"
+              if ! python -u tools/verify_scene.py build/liveforge.exe "$directory" --nested-only \
+                  2>&1 | tee "$directory.log"; then
+                if [[ "$lead" == '20' ]]; then failed=1; fi
+              fi
+            done
+            directory="build/clip-audio/sync-$lead"
+            options=()
+            if [[ "$lead" != '0' && -f build/clip-audio/sync-0/flash-beep.mp4 ]]; then
+              options=(--fixture build/clip-audio/sync-0/flash-beep.mp4)
+            fi
+            python -u tools/verify_sync.py build/liveforge.exe "$directory" \
+              --seconds 17 --period 5 --first-pulse 4 --compare-iso-audio --video-rate "$VIDEO_RATE" "${options[@]}" \
+              2>&1 | tee "$directory.log" || failed=1
+          done
+          exit "$failed"
       - name: Compare configured delay against the same source ISO
-        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'clip-audio' }}
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'clip-audio' && !inputs.compare_clip_audio_lead }}
         run: |
           set -o pipefail
           mkdir -p build/clip-audio
@@ -789,7 +820,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.workload == 'clip-audio' }}
         with:
-          name: windows-clocked-clip-audio
+          name: ${{ inputs.compare_clip_audio_lead && 'windows-clip-audio-lead' || 'windows-clocked-clip-audio' }}
           path: |
             build/clip-audio/*.log
             build/clip-audio/*/*.log
