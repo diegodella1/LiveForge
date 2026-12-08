@@ -42,9 +42,9 @@ def tone_levels(pcm, frequencies):
 
 
 def measure_audio_continuity(path, start, end):
-    # Fill gaps on the packet clock before looking for quiet blocks in a continuous tone.
+    # Fill gaps on the packet clock, including an audio track that ends early.
     source = run("ffmpeg", "-v", "error", "-i", str(path), "-vn", "-af",
-                 f"aresample=48000:async=1:first_pts=0,atrim=start={start}:end={end}", "-ac", "1",
+                 f"aresample=48000:async=1:first_pts=0,apad,atrim=start={start}:end={end}", "-ac", "1",
                  "-f", "s16le", "-", stdout=subprocess.PIPE).stdout
     samples = array("h", source)
     block_size = 480

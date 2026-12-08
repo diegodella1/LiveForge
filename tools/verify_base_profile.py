@@ -518,7 +518,13 @@ def analyze_production_outputs(directory, seconds, system, streams, measure_av=F
                     continuity["error"] = "The capture did not cover the audio observation window."
             except (OSError, subprocess.SubprocessError, ValueError) as error:
                 continuity["error"] = str(error)
+            continuity["meets_target"] = continuity.get("quiet_ms") == 0 and continuity.get("measured_ms", 0) > 0
             report["outputs"][name]["audio_continuity"] = continuity
+            if not continuity["meets_target"]:
+                message = continuity.get("error") or (
+                    f"Continuous test tones had {continuity['quiet_ms']} ms of quiet audio "
+                    f"(longest interval {continuity['longest_quiet_ms']} ms)")
+                validation_errors.setdefault(name, message)
     if validation_errors:
         report["validation_errors"] = validation_errors
     path = directory / "production-report.json"

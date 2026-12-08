@@ -625,7 +625,7 @@ python3 tools/verify_base_profile.py build/liveforge build/rehearsal-base --seco
 python3 tools/verify_base_profile.py build/liveforge build/rehearsal-production --production --seconds 60 --measure-av
 ```
 
-Both profiles require a working sandboxed browser and a loopback RTMP listener in FFmpeg. Production also requires SRT. Production requires at least 59.5 observed frames per second on every output, the lower bound for rounding to 60 fps. The report records the cadence result, estimated missing frames, HTML motion and timestamps for up to ten of the largest frame gaps per output. The output folder holds segmented recordings, receiver captures, application logs and timeline manifests.
+Both profiles require a working sandboxed browser and a loopback RTMP listener in FFmpeg. Production also requires SRT. Production requires at least 59.5 observed frames per second on every output, the lower bound for rounding to 60 fps. In the first Program A and SRT captures, the continuous test tones must have zero quiet 10 ms blocks in the measured window, which excludes startup and shutdown. The report records the cadence result, estimated missing frames, HTML motion and timestamps for up to ten of the largest frame gaps per output. The output folder holds segmented recordings, receiver captures, application logs and timeline manifests.
 
 Production reports the bytes and average write rate for each capture. On Linux, `production-cpu-profile.json` also samples available disk space and proportional memory (PSS) for LiveForge and its workers, with the capture receivers measured separately. Use `processes_read` and `processes` to compare samples with the same coverage. Compare memory after warm-up across a sustained run.
 
