@@ -2,6 +2,7 @@
 """Verify an isolated LV2 effect in a continuous Program recording."""
 import argparse
 import array
+import json
 import math
 import os
 from pathlib import Path
@@ -48,15 +49,27 @@ def verify(binary, directory):
 
     program = directory / 'program-00000.mkv'
 
+    data = subprocess.check_output([
+        'ffmpeg', '-v', 'error', '-i', str(program), '-vn', '-ac', '2', '-ar', '48000', '-f', 'f32le', '-',
+    ], timeout=20)
+    samples = array.array('f', data)
+    assert all(math.isfinite(sample) for sample in samples)
+    audio = json.loads(subprocess.check_output([
+        'ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_packets',
+        '-show_entries', 'packet=pts_time', '-of', 'json', str(program),
+    ], timeout=20))
+    timestamps = [round(float(packet['pts_time']) * 1000) for packet in audio['packets']]
+    assert len(timestamps) > 350
+    gaps = [later - earlier for earlier, later in zip(timestamps, timestamps[1:])]
+    assert set(gaps) <= {21, 22}, (min(gaps), max(gaps))
+
     def measure(start):
-        data = subprocess.check_output([
-            'ffmpeg', '-v', 'error', '-ss', str(start), '-i', str(program),
-            '-t', '0.45', '-vn', '-ac', '2', '-ar', '48000', '-f', 'f32le', '-',
-        ], timeout=20)
-        samples = array.array('f', data)
-        assert len(samples) == 43200 and all(math.isfinite(sample) for sample in samples)
-        windows = [samples[i:i + 1920] for i in range(0, len(samples) - 1920, 1920)]
-        return [statistics.median(max(map(abs, window[channel::2])) for window in windows) for channel in range(2)]
+        # Decode once so per-window seeks cannot change AAC trimming by a packet boundary.
+        offset = round(start * 96000)
+        window = samples[offset:offset + 43200]
+        assert len(window) == 43200, (start, len(window))
+        slices = [window[i:i + 1920] for i in range(0, len(window) - 1920, 1920)]
+        return [statistics.median(max(map(abs, part[channel::2])) for part in slices) for channel in range(2)]
 
     dry = measure(.6)
     assert min(dry) > .035, dry
