@@ -1,5 +1,6 @@
 #include "studio.h"
 #include <gst/base/gstaggregator.h>
+#include <gst/base/gstbasesink.h>
 #include <gst/base/gstbasesrc.h>
 #include <gst/video/video.h>
 #include "media_caps.h"
@@ -726,13 +727,13 @@ void Studio::openMediaInput(MediaInput &input)
     // A byte-limited queue can hold nearly a second of small frames. Bound the
     // clocked picture branch so the parallel ISO queue keeps those frames in order.
     const auto pictureQueue = input.nativeFileVideo ? QStringLiteral("queue max-size-buffers=2") : QStringLiteral("queue");
-    const auto pictureLateness = rtmp && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_PICTURE_LATENESS") == 1
-        ? QStringLiteral(" max-lateness=-1") : QString{};
+    const auto pictureClock = rtmp && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_PICTURE_UNCLOCKED") == 1
+        ? QStringLiteral(" sync=false") : QString{};
     videoOutput += QStringLiteral(
         "videorate ! %1 ! tee name=video_output "
         "video_output. ! %3 ! intervideosink name=picture channel=%2%4 "
         "video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=%2-iso async=false%4 ")
-        .arg(pictureCaps, pictureChannel, pictureQueue, pictureLateness);
+        .arg(pictureCaps, pictureChannel, pictureQueue, pictureClock);
     if (url.isLocalFile() && !input.audioOnly && useCompactFileCanvas()) {
         const auto compactOutput = QStringLiteral(
             "videoscale add-borders=true ! videorate ! %1 ! intervideosink %3channel=%2 async=false ")
@@ -2146,6 +2147,34 @@ bool Studio::pollMediaInput(MediaInput &input)
         finishMediaItem(input);
     if (input.network) {
         const auto last = input.lastNetworkPicture.load(std::memory_order_acquire);
+        static const bool traceRtmpPicture = qEnvironmentVariableIntValue("LIVEFORGE_TRACE_RTMP_PICTURE") == 1;
+        if (traceRtmpPicture && input.decoder && input.networkTimer.isValid()) {
+            const auto bucket = guint(input.networkTimer.elapsed() / 500) + 1;
+            constexpr auto traceKey = "liveforge-rtmp-picture-trace-bucket";
+            if (bucket != GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(input.decoder), traceKey))) {
+                g_object_set_data(G_OBJECT(input.decoder), traceKey, GUINT_TO_POINTER(bucket));
+                if (auto *source = gst_bin_get_by_name(GST_BIN(input.decoder), "rtmp_input")) {
+                    GstStructure *transport = nullptr;
+                    guint64 bytes = 0;
+                    g_object_get(source, "stats", &transport, nullptr);
+                    if (transport) {
+                        gst_structure_get_uint64(transport, "in-bytes-total", &bytes);
+                        gst_structure_free(transport);
+                    }
+                    auto *picture = gst_bin_get_by_name(GST_BIN(input.decoder), "picture");
+                    auto *stats = gst_base_sink_get_stats(GST_BASE_SINK(picture));
+                    guint64 rendered = 0, dropped = 0;
+                    gst_structure_get_uint64(stats, "rendered", &rendered);
+                    gst_structure_get_uint64(stats, "dropped", &dropped);
+                    const auto age = last ? qint64((gst_util_get_timestamp() - last) / GST_MSECOND) : -1;
+                    qInfo() << "RTMP input picture" << (bucket - 1) * 500 << "ms; bytes" << bytes
+                            << "rendered" << rendered << "dropped" << dropped << "last buffer age" << age;
+                    gst_structure_free(stats);
+                    gst_object_unref(picture);
+                    gst_object_unref(source);
+                }
+            }
+        }
         const bool timedOut = last ? gst_util_get_timestamp() - last > 5 * GST_SECOND
                                    : input.networkTimer.hasExpired(12000);
         if (input.bin && (input.state == tr("Error") || input.state == tr("Ended") || timedOut)) {

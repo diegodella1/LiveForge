@@ -577,6 +577,8 @@ The local SRT and RTMP fixtures kept a guest's return running across an interrup
 
 The focused Windows run kept the unrelated reference audible in all 66 checked audio windows of each default RTMP return. Neither guest tone reached those returns. Reviewing every frame of the Program recording exposed a black picture before the original RTMP publisher was stopped. The reconnect check now measures the opening picture as well as the outage and recovery. [Windows guest reconnect comparison](https://github.com/diegodella1/LiveForge/actions/runs/48113646305)
 
+Two default Windows runs showed the expected picture for 14–15 of the first 45 frames. Accepting late frames at the decoder's clocked picture sink also showed the expected picture for 14 frames. The fault occurs before the planned disconnect. The same fixture passed 45/45 frames locally on Linux. [Windows picture deadline comparison](https://github.com/diegodella1/LiveForge/actions/runs/48115510588)
+
 ## Installer component inventory
 
 - The 0.27 release workflow generated a separate SPDX 2.3 document for each installer and included the document hashes in the release manifest. The Ubuntu document records the installed required dependency closure. The Windows document records the MSYS2 package owners represented in the staged payload and the NSIS package used for the setup stub. [0.27.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.27.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47262288588)
