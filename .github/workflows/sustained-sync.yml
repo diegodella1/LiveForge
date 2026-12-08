@@ -525,9 +525,17 @@ jobs:
           set -o pipefail
           mkdir -p build/clip-iso
           failed=0
-          for trial in 1 2 3; do
-            python -u tools/verify_iso.py build/liveforge.exe "build/clip-iso/$trial" \
-              2>&1 | tee "build/clip-iso/$trial.log" || failed=1
+          for lead in 0 40; do
+            export LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS="$lead"
+            for trial in 1 2; do
+              directory="build/clip-iso/lead-$lead-$trial"
+              python -u tools/verify_iso.py build/liveforge.exe "$directory" \
+                2>&1 | tee "$directory.log" || failed=1
+            done
+            directory="build/clip-iso/sync-$lead"
+            python -u tools/verify_sync.py build/liveforge.exe "$directory" \
+              --seconds 17 --period 5 --first-pulse 4 --compare-iso-audio \
+              2>&1 | tee "$directory.log" || failed=1
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
@@ -536,8 +544,10 @@ jobs:
           name: windows-clip-iso-traces
           path: |
             build/clip-iso/*.log
+            build/clip-iso/*/clip-*.log
             build/clip-iso/*/*.timeline.json
             build/clip-iso/*/*-00000.mkv
+            build/clip-iso/sync-*/sync-report.json
       - name: Compare nested Program audio on the same Windows runner
         if: ${{ inputs.workload == 'clip-audio' }}
         run: |

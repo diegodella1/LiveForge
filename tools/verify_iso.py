@@ -58,9 +58,18 @@ def verify(binary, directory):
     audio_options = ["--iso-audio", "--second-iso", str(directory / "library.mkv"),
                      "--bank-file", str(bank), "--secondary-hd"]
     for mode, options in (("video", []), ("audio", audio_options)):
-        run(str(binary.resolve()), "--smoke", "8", "--record", str(directory / f"program-{mode}.mkv"),
-            "--clip", str(clip), "--iso", str(directory / f"isolated-{mode}.mkv"),
-            *options, env=env, timeout=28)
+        command = [str(binary.resolve()), "--smoke", "8", "--record", str(directory / f"program-{mode}.mkv"),
+                   "--clip", str(clip), "--iso", str(directory / f"isolated-{mode}.mkv"), *options]
+        if env.get("LIVEFORGE_TRACE_CLIP_ISO_VIDEO") == "1":
+            diagnostic = directory / f"clip-{mode}.log"
+            with diagnostic.open("wb") as output:
+                run(*command, env=env, timeout=28, stdout=output, stderr=subprocess.STDOUT)
+            if mode == "audio":
+                trace = diagnostic.read_text(encoding="utf-8", errors="replace")
+                for stage in ("clip-decoder", "clip-bridge", "program-input", "program-tap"):
+                    assert f"ISO flash {stage} bright 1" in trace, f"Missing flash at {stage} in {diagnostic}"
+        else:
+            run(*command, env=env, timeout=28)
         program = directory / f"program-{mode}-00000.mkv"
         isolated = directory / f"isolated-{mode}-00000.mkv"
         expected_profile = (1280, 720, 2500) if options else (1920, 1080, 4500)
