@@ -5,7 +5,7 @@ binary=$1
 python=$2
 failed=0
 fixture=()
-for latency in 0 50; do
+for latency in 0 "$AUX_MIXER_LATENCY"; do
     directory="build/aux-sync-$latency"
     LIVEFORGE_TEST_AUX_AUDIO_MIX_MS="$latency" "$python" -u tools/verify_sync.py "$binary" "$directory" \
         --seconds 17 --period 5 --video-rate "$VIDEO_RATE" --bank-route direct --bank-aux --compare-iso \

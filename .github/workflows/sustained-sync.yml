@@ -21,6 +21,11 @@ on:
         type: choice
         default: '30'
         options: ['30', '60']
+      aux_mixer_latency:
+        description: Additional mixer wait in milliseconds for the Aux 1 comparison
+        type: choice
+        default: '20'
+        options: ['20', '50']
       direct_clip_iso:
         description: Preserve decoder timestamps in the Windows audio-delay ISO
         type: boolean
@@ -220,6 +225,7 @@ jobs:
         if: ${{ inputs.workload == 'aux-sync' }}
         env:
           VIDEO_RATE: ${{ inputs.video_rate }}
+          AUX_MIXER_LATENCY: ${{ inputs.aux_mixer_latency }}
         run: bash .github/scripts/verify-aux-sync.sh build/liveforge python3
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.workload == 'aux-sync' }}
@@ -664,6 +670,7 @@ jobs:
         if: ${{ inputs.workload == 'aux-sync' }}
         env:
           VIDEO_RATE: ${{ inputs.video_rate }}
+          AUX_MIXER_LATENCY: ${{ inputs.aux_mixer_latency }}
         run: bash .github/scripts/verify-aux-sync.sh build/liveforge.exe python
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.workload == 'aux-sync' }}
