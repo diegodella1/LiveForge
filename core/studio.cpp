@@ -3390,6 +3390,11 @@ QStringList Studio::guestReturnOutputs()
 QVariantList Studio::guestReturns() const
 {
     QVariantList results;
+    const auto sourceLabel = [this](int slot) {
+        if (slot == noAuxiliaryExclusion)
+            return QString{};
+        return slot == microphoneAudioSlot ? tr("Microphone") : inputName(slot);
+    };
     for (const auto &route : guestRoutes_) {
         QString state;
         switch (route.output.state()) {
@@ -3400,26 +3405,26 @@ QVariantList Studio::guestReturns() const
         }
         results.append(QVariantMap{{"active", route.output.active()}, {"state", state},
                                    {"error", route.output.state() == GuestReturn::State::Error},
-                                   {"source", route.exclude == microphoneAudioSlot ? tr("Microphone")
-                                                                                  : inputName(route.exclude)},
+                                   {"source", sourceLabel(route.guest.slot)},
+                                   {"shareAudio", sourceLabel(route.shareAudio.slot)},
                                    {"output", route.deviceName}});
     }
     return results;
 }
 
-void Studio::startGuestReturn(int route, int exclude, int device)
+void Studio::startGuestReturn(int route, int exclude, int device, int shareAudio)
 {
     if (device < 0 || device >= guestOutputs_.size())
         return;
-    startGuestReturn(route, exclude, guestOutputs_.at(device), {});
+    startGuestReturn(route, exclude, guestOutputs_.at(device), {}, shareAudio);
 }
 
-bool Studio::probeGuestReturn(int route, int exclude, const QString &path)
+bool Studio::probeGuestReturn(int route, int exclude, const QString &path, int shareAudio)
 {
-    return startGuestReturn(route, exclude, nullptr, path);
+    return startGuestReturn(route, exclude, nullptr, path, shareAudio);
 }
 
-bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const QString &probePath)
+bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const QString &probePath, int shareAudio)
 {
     if (!pipeline_ || index < 0 || index >= int(guestRoutes_.size()))
         return false;
@@ -3431,6 +3436,11 @@ bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const Q
         report(tr("Choose the guest source to exclude from this return."));
         return false;
     }
+    const auto *share = mediaInput(shareAudio);
+    if (shareAudio != noAuxiliaryExclusion && (shareAudio == exclude || !share || !share->hasAudio())) {
+        report(tr("Choose a separate screen-share audio input or leave it unset."));
+        return false;
+    }
     const auto output = device ? gstDeviceLabel(device) : probePath;
     const auto usesOutput = [&output](const auto &other) {
         return other.output.active() && other.deviceName == output;
@@ -3440,8 +3450,8 @@ bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const Q
         report(tr("Choose an output device that is not already in use by a bus or guest return."));
         return false;
     }
-    route.exclude = exclude;
-    route.mediaId = input ? input->id : QString{};
+    route.guest = {exclude, input ? input->id : QString{}};
+    route.shareAudio = {shareAudio, share ? share->id : QString{}};
     route.deviceName = output;
     const bool started = route.output.start(device, probePath);
     if (started)
@@ -3488,18 +3498,24 @@ void Studio::refreshGuestReturns()
         if (input->hasAudio() && input->audioTrim && input->audio.auxiliary)
             sources.insert(input->slot, GST_ELEMENT(gst_object_ref(input->audioTrim)));
     }
+    const auto sourceStillAssigned = [this](const GuestRoute::Exclusion &source) {
+        if (source.mediaId.isEmpty())
+            return true;
+        const auto *input = mediaInput(source.slot);
+        return input && input->id == source.mediaId && input->hasAudio();
+    };
     for (int index = 0; index < int(guestRoutes_.size()); ++index) {
         auto &route = guestRoutes_[index];
         if (!route.output.active())
             continue;
-        const auto *excluded = mediaInput(route.exclude);
-        if (!route.mediaId.isEmpty() && (!excluded || excluded->id != route.mediaId || !excluded->hasAudio())) {
+        if (!sourceStillAssigned(route.guest) || !sourceStillAssigned(route.shareAudio)) {
             route.output.stop(GuestReturn::State::Error);
             report(tr("Guest return %1 stopped because its excluded source is unavailable.").arg(index + 1));
             continue;
         }
         auto mix = sources;
-        mix.remove(route.exclude);
+        mix.remove(route.guest.slot);
+        mix.remove(route.shareAudio.slot);
         route.output.updateSources(mix);
     }
     for (auto *source : sources)

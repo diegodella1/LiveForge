@@ -504,9 +504,9 @@ public:
     QString monitorDeviceAssignmentIssue(const QVariantMap &assignment) const;
     QString restoreMonitorDeviceAssignment(const QVariantMap &assignment);
     Q_INVOKABLE QStringList guestReturnOutputs();
-    Q_INVOKABLE void startGuestReturn(int route, int exclude, int device);
+    Q_INVOKABLE void startGuestReturn(int route, int exclude, int device, int shareAudio = noAuxiliaryExclusion);
     Q_INVOKABLE void stopGuestReturn(int route);
-    bool probeGuestReturn(int route, int exclude, const QString &path);
+    bool probeGuestReturn(int route, int exclude, const QString &path, int shareAudio = noAuxiliaryExclusion);
     bool probeMonitor(int slot, bool afterFader = false);
     bool probeAuxiliaryMonitor();
     Q_INVOKABLE void recordTo(const QUrl &url, int profile = 0, int additionalAudioBuses = 0);
@@ -835,14 +835,18 @@ private:
     QHash<int, GstElement *> builtInAudioProcessors_;
     double audioFollowGain(int slot, bool follow, double amount) const;
     void updateLevel(GstMessage *message, const GstStructure *data);
-    bool startGuestReturn(int route, int exclude, GstDevice *device, const QString &probePath);
+    bool startGuestReturn(int route, int exclude, GstDevice *device, const QString &probePath, int shareAudio);
     void closeGuestReturns();
     void refreshGuestReturns();
     void pollGuestReturns();
     struct GuestRoute {
+        struct Exclusion {
+            int slot = noAuxiliaryExclusion;
+            QString mediaId;
+        };
         GuestReturn output;
-        int exclude = noAuxiliaryExclusion;
-        QString mediaId;
+        Exclusion guest;
+        Exclusion shareAudio;
         QString deviceName;
     };
     std::array<GuestRoute, 4> guestRoutes_;

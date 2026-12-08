@@ -6281,7 +6281,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Label {
                     Layout.fillWidth: true
-                    text: "Returns use the sources sent to Aux 1. Exclude each guest’s own source and choose a separate audio output."
+                    text: "Returns use the sources sent to Aux 1. Exclude the guest’s audio and any separate screen-share audio from their return."
                     color: window.dim
                     wrapMode: Text.WordWrap
                 }
@@ -6314,18 +6314,32 @@ ApplicationWindow {
                     ComboBox {
                         id: guestSource
                         Layout.fillWidth: true
-                        Layout.preferredWidth: 210
+                        Layout.preferredWidth: 180
                         visible: !guestRow.route.active
                         textRole: "name"
                         valueRole: "slot"
-                        model: [{ name: "Source to exclude…", slot: -2 }].concat(studio.audioChannels)
+                        model: [{ name: "Guest audio…", slot: -2 }]
+                            .concat(studio.audioChannels.filter(source => source.hasAudio !== false))
                         onModelChanged: currentIndex = 0
                         Accessible.name: "Source excluded from guest " + (guestRow.index + 1)
                     }
                     ComboBox {
+                        id: guestShareAudio
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 180
+                        visible: !guestRow.route.active
+                        textRole: "name"
+                        valueRole: "slot"
+                        model: [{ name: "Share audio…", slot: -2 }]
+                            .concat(studio.audioChannels.filter(source => source.hasAudio === true
+                                                                && source.slot !== guestSource.currentValue))
+                        onModelChanged: currentIndex = 0
+                        Accessible.name: "Optional screen-share audio excluded from guest " + (guestRow.index + 1)
+                    }
+                    ComboBox {
                         id: guestOutput
                         Layout.fillWidth: true
-                        Layout.preferredWidth: 210
+                        Layout.preferredWidth: 180
                         visible: !guestRow.route.active
                         model: ["Audio output…"].concat(guestReturnsDialog.outputs)
                         onModelChanged: currentIndex = 0
@@ -6334,7 +6348,9 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         visible: guestRow.route.active
-                        text: "Excludes " + guestRow.route.source
+                        text: guestRow.route.shareAudio.length > 0
+                            ? "Excludes " + guestRow.route.source + ", " + guestRow.route.shareAudio
+                            : "Excludes " + guestRow.route.source
                         elide: Text.ElideRight
                     }
                     Label {
@@ -6359,7 +6375,8 @@ ApplicationWindow {
                                 studio.stopGuestReturn(guestRow.index)
                             else
                                 studio.startGuestReturn(guestRow.index, guestSource.currentValue,
-                                                        guestOutput.currentIndex - 1)
+                                                        guestOutput.currentIndex - 1,
+                                                        guestShareAudio.currentValue ?? -2)
                         }
                     }
                 }

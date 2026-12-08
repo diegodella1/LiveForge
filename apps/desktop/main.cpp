@@ -1791,10 +1791,10 @@ static bool probeGuestReturns(Studio &studio, const QStringList &files, const QD
     if (!waitFor([&] { return studio.recordState() == "Recording"; }, 7000)) return false;
     if (!studio.probeGuestReturn(0, inputs[0], output(0)) || studio.probeGuestReturn(1, inputs[1], output(0)))
         return false;
-    for (int i = 1; i < inputs.size(); ++i) {
-        if (!studio.probeGuestReturn(i, inputs[i], output(i)))
-            return false;
-    }
+    if (!studio.probeGuestReturn(1, inputs[1], output(1))
+        || !studio.probeGuestReturn(2, inputs[2], output(2))
+        || !studio.probeGuestReturn(3, inputs[3], output(3), inputs[2]))
+        return false;
     const auto sending = [&studio](int i) {
         return studio.guestReturns().at(i).toMap().value("state").toString() == "Sending";
     };
@@ -1814,7 +1814,8 @@ static bool probeGuestReturns(Studio &studio, const QStringList &files, const QD
     studio.configureInputAudio(inputs[2], 1.0, true, false);
     studio.removeMediaInput(inputs[2]);
     const auto removed = studio.guestReturns().at(2).toMap();
-    if (!removed.value("error").toBool() || !sending(0) || !sending(1) || !sending(3)
+    const auto removedShare = studio.guestReturns().at(3).toMap();
+    if (!removed.value("error").toBool() || !removedShare.value("error").toBool() || !sending(0) || !sending(1)
         || studio.recordState() != "Recording" || !waitSamples(0, 6 * bytesPerSecond))
         return false;
     for (int i = 0; i < inputs.size(); ++i)
@@ -5106,6 +5107,8 @@ int main(int argc, char **argv)
                 window = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeTelestrator"));
             else if (parser.isSet(showVideoScope))
                 window = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeLumaScope"));
+            else if (parser.isSet(showGuestReturns))
+                window = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeGuestReturns"));
             app.exit(window && window->grabWindow().save(parser.value(snapshot)) ? 0 : 8);
         });
     }
