@@ -21,6 +21,7 @@
 | MIDI binding, feedback, and reconnect | | |
 | Remote macro | | |
 | Program-change macro trigger | | |
+| Mixed rundown transitions, overlays, audio, waits, and future edits | | |
 | PTZ read, jog, Stop, presets, and on-Program protection | | |
 
 For each failure, record the steps, expected result and observed result. Include a screenshot or short recording if available. Keep access codes and account credentials out of this file and any attachments.

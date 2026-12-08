@@ -40,6 +40,10 @@ curl --fail-with-body -H "Authorization: Bearer ACCESS_CODE" -H "Content-Type: a
 
 Start the loopback remote service and reuse the preceding command with `@remote-trigger.json`. At the switcher, take Black, select Color Bars, and press **Cut** manually. The switcher should take Color Bars and activate **Fade to black**. Stop the remote service to clear the rule, then restore Program with **Fade to black**.
 
+### Mixed rundown cues
+
+Open a fresh copy of `Mixed-cue-rehearsal.lfproject` in a build with **Tools → Playlist… → Add cue…**. In **Dry run…**, check the slide, overlay, wait, gain change, trimmed clip, overlay hide and final cut. The dry run leaves Program idle. Choose the first cue and click **Play on Program**. During the eight-second wait, select the later gain cue and change 45% to 30%. Try editing the active wait and check that its controls are disabled. Watch the title appear over the fallback slate, the clip take with the revised gain, the title disappear and the gain return to 100%. The final color bars are followed by the previous Program source. The schedule opens disarmed.
+
 ### Optional PTZ camera check
 
 If your LiveForge build includes **Tools → Camera PTZ…**, add an available ONVIF or Sony VISCA over IP camera as a video input. Keep it in Preview and choose the matching protocol and connection settings under **Camera PTZ…**. Read the position, jog each axis and use a spare preset slot or name to verify store and confirmed recall. Take the source to Program and check that jog and recall are blocked. Return to a different Program source when finished. Record the camera model, firmware, protocol and any Stop or preset failures in the results. [Camera setup](https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/operations.md#camera-ptz)
@@ -48,4 +52,4 @@ Use a second copy for any case that edits the playlist or arms the schedule. Kee
 
 ## Results
 
-Fill in [RESULTS.md](RESULTS.md) with the platform, build and observations. Add the model of a MIDI controller if you used one. Record any failure steps and include a screenshot or short recording if available. Remaining M5 acceptance includes physical PTZ, MIDI and tally, plus operator qualification of unattended recovery and triggers. Broader rundown events remain open. [Requirements tracker](https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/requirements.csv)
+Fill in [RESULTS.md](RESULTS.md) with the platform, build and observations. Add the model of a MIDI controller if you used one. Record any failure steps and include a screenshot or short recording if available. Remaining M5 acceptance includes physical PTZ, MIDI and tally, plus operator qualification of unattended recovery and triggers. [Requirements tracker](https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/requirements.csv)

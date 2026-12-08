@@ -249,6 +249,7 @@ constexpr int inputCameraProjectVersion = 19;
 constexpr int webDataProjectVersion = 20;
 constexpr int videoFallbackProjectVersion = 21;
 constexpr int channelRecoveryProjectVersion = 22;
+constexpr int rundownCueProjectVersion = 23;
 constexpr auto clipPictureTimeKey = "liveforge-clip-picture-time";
 constexpr auto playlistPictureTimeout = 7 * GST_SECOND;
 constexpr int lumaKeyMode = 3;
@@ -1282,19 +1283,27 @@ void Studio::take(int milliseconds)
     }
     if (!pipeline_ || playlistRunning_ || preview_ == program_ || transitioning())
         return;
-    const bool useStinger = milliseconds > 0 && transitionStyle_ == "stinger";
+    beginTake(preview_, milliseconds, transitionStyle_);
+}
+
+bool Studio::beginTake(int target, int milliseconds, const QString &style)
+{
+    const bool useStinger = milliseconds > 0 && style == "stinger";
     if (useStinger && (!stingerAsset_ || !stingerBin_)) {
-        report(tr("Prepare a stinger before using this transition.")); return;
+        report(tr("Prepare a stinger before using this transition."));
+        return false;
     }
     endSceneEdit();
-    fadeTarget_ = preview_;
-    if (useStinger) { startStinger(); return; }
+    fadeTarget_ = target;
+    activeTransitionStyle_ = style;
+    if (useStinger)
+        return startStinger();
     cueProgramInputs(fadeTarget_);
     if (milliseconds <= 0) {
         finishTake();
-        return;
+        return true;
     }
-    mergeActive_ = transitionStyle_ == "merge" && sceneIndex(program_) >= 0 && sceneIndex(fadeTarget_) >= 0
+    mergeActive_ = style == "merge" && sceneIndex(program_) >= 0 && sceneIndex(fadeTarget_) >= 0
         && !usesSource(program_, fadeTarget_) && !usesSource(fadeTarget_, program_);
     mergeSingleScene_ = false;
     if (mergeActive_) {
@@ -1315,6 +1324,7 @@ void Studio::take(int milliseconds)
     fade_.start();
     updateMix(0);
     emit selectionChanged();
+    return true;
 }
 
 void Studio::moveTBar(double position)
@@ -1400,6 +1410,7 @@ void Studio::toggleBlackout()
 void Studio::finishTake()
 {
     const bool transition = transitioning();
+    activeTransitionStyle_.clear();
     if (stingerPlaying_) {
         stingerPlaying_ = false;
         if (stingerVideoPad_) g_object_set(stingerVideoPad_, "alpha", 0.0, nullptr);
@@ -1460,27 +1471,28 @@ void Studio::updateTransitionPad(GstPad *pad, int source, double amount)
     int x = 0, y = 0, width = -1, height = -1;
     int left = 0, right = 0, top = 0, bottom = 0;
     guint order = guint(source);
+    const auto &style = activeTransitionStyle_;
     const bool motion = fade_.isValid() && !stingerPlaying_
-        && (transitionStyle_ == "slide" || transitionStyle_ == "zoom" || transitionStyle_ == "fly" || transitionStyle_ == "wipe");
+        && (style == "slide" || style == "zoom" || style == "fly" || style == "wipe");
     if (motion) {
         width = frameWidth; height = frameHeight;
         const double eased = amount * amount * (3 - 2 * amount);
         alpha = source == program_ || source == fadeTarget_ ? 1 : 0;
         order = source == fadeTarget_ ? 90u : 0u;
         if (source == fadeTarget_) {
-            if (transitionStyle_ == "zoom" || transitionStyle_ == "fly") {
+            if (style == "zoom" || style == "fly") {
                 width = std::max(2, int(frameWidth * eased) & ~1);
                 height = std::max(2, int(frameHeight * eased) & ~1);
                 x = (frameWidth - width) / 2; y = (frameHeight - height) / 2;
                 alpha = eased;
             }
-            if (transitionStyle_ == "slide" || transitionStyle_ == "fly") {
+            if (style == "slide" || style == "fly") {
                 if (transitionDirection_ == "left") x += int(frameWidth * (1 - eased));
                 if (transitionDirection_ == "right") x -= int(frameWidth * (1 - eased));
                 if (transitionDirection_ == "up") y += int(frameHeight * (1 - eased));
                 if (transitionDirection_ == "down") y -= int(frameHeight * (1 - eased));
             }
-            if (transitionStyle_ == "wipe") {
+            if (style == "wipe") {
                 const int horizontal = std::min(frameWidth - 2, int(frameWidth * (1 - eased)) & ~1);
                 const int vertical = std::min(frameHeight - 2, int(frameHeight * (1 - eased)) & ~1);
                 if (transitionDirection_ == "left") x = left = horizontal;
@@ -3785,11 +3797,205 @@ void Studio::openClip(const QUrl &url)
     emit statusChanged();
 }
 
+QVariantList Studio::rundownCueTargets(bool audio) const
+{
+    QVariantList targets;
+    const auto append = [&](int slot, const QString &label) {
+        const auto id = playlistSourceIdentity(slot);
+        if (!id.isEmpty())
+            targets.append(QVariantMap{{"id", id}, {"name", label}, {"slot", slot}});
+    };
+    if (audio) {
+        targets.append(QVariantMap{{"id", "master"}, {"name", tr("Program master")}, {"slot", -2}});
+        for (const auto &entry : audioChannels()) {
+            const auto channel = entry.toMap();
+            if (channel.value("hasAudio", true).toBool())
+                append(channel.value("slot").toInt(), channel.value("name").toString());
+        }
+        return targets;
+    }
+    for (int slot = 0; slot < sceneSource; ++slot) {
+        if (slot != clipSource)
+            append(slot, inputName(slot));
+    }
+    for (int index : sceneOrder_)
+        append(sceneSlots[index], inputName(sceneSlots[index]));
+    for (const auto &input : mediaInputs_) {
+        if (input->bin && !input->audioOnly)
+            append(input->slot, input->name);
+    }
+    return targets;
+}
+
+int Studio::rundownCueTarget(const QString &id, bool audio) const
+{
+    for (const auto &value : rundownCueTargets(audio)) {
+        const auto target = value.toMap();
+        if (target.value("id") == id)
+            return target.value("slot").toInt();
+    }
+    return -3;
+}
+
+QVariantMap Studio::playlistCue(int index) const
+{
+    if (index < 0 || index >= playlist_.size() || !playlist_[index].cue)
+        return {};
+    return Rundown::toJson(*playlist_[index].cue).toVariantMap();
+}
+
+bool Studio::setPlaylistCue(int index, const QVariantMap &settings)
+{
+    const auto cue = Rundown::cueFromJson(QJsonObject::fromVariantMap(settings));
+    if (!cue || (index == -1 && playlist_.size() >= playlistLimit)
+        || (index != -1 && (!canEditPlaylistClip(index) || !playlist_[index].cue)))
+        return false;
+    if (index == -1) {
+        playlist_.append(PlaylistEntry{{}, {}, QUuid::createUuid().toString(QUuid::WithoutBraces), cue});
+    } else {
+        playlist_[index].cue = cue;
+        playlistCueStates_.remove(playlist_[index].id);
+    }
+    emit playlistChanged();
+    return true;
+}
+
+QString Studio::playlistCueName(const PlaylistEntry &entry) const
+{
+    if (!entry.cue)
+        return QFileInfo(entry.path).fileName();
+    const auto &cue = *entry.cue;
+    const auto targetName = [this, &cue](bool audio) {
+        const int slot = rundownCueTarget(cue.target, audio);
+        if (slot == -3)
+            return tr("Unavailable source");
+        if (cue.target == "master")
+            return tr("Program master");
+        return slot == microphoneAudioSlot ? tr("Microphone") : inputName(slot);
+    };
+    switch (cue.type) {
+    case Rundown::CueType::Take:
+        if (!cue.durationMs)
+            return tr("Cut to %1").arg(targetName(false));
+        return tr("Take %1 (%2)").arg(targetName(false), cue.style);
+    case Rundown::CueType::Overlay:
+        return (cue.enabled ? tr("Take overlay %1") : tr("Hide overlay %1")).arg(cue.channel + 1);
+    case Rundown::CueType::Audio:
+        return cue.enabled ? tr("Mute %1").arg(targetName(true))
+                           : tr("Set %1 to %2%").arg(targetName(true)).arg(qRound(cue.gain * 100));
+    case Rundown::CueType::Wait:
+        return tr("Wait");
+    }
+    return {};
+}
+
+QVariantList Studio::playlistCueStates() const
+{
+    QVariantList states;
+    for (const auto &entry : playlist_)
+        states.append(playlistCueStates_.value(entry.id));
+    return states;
+}
+
+void Studio::setPlaylistCueState(const PlaylistEntry &entry, const QString &state)
+{
+    playlistCueStates_.insert(entry.id, state);
+}
+
+bool Studio::playlistCueAvailable(const Rundown::Cue &cue) const
+{
+    switch (cue.type) {
+    case Rundown::CueType::Take:
+        return rundownCueTarget(cue.target, false) != -3
+            && (cue.style != "stinger" || (stingerAsset_ && stingerBin_));
+    case Rundown::CueType::Audio: return rundownCueTarget(cue.target, true) != -3;
+    case Rundown::CueType::Overlay: return !cue.enabled || !overlays_[cue.channel].cue.empty();
+    case Rundown::CueType::Wait: return true;
+    }
+    return false;
+}
+
+bool Studio::runPlaylistCue(const Rundown::Cue &cue)
+{
+    if (!playlistCueAvailable(cue))
+        return false;
+    switch (cue.type) {
+    case Rundown::CueType::Take: {
+        const int target = rundownCueTarget(cue.target, false);
+        return target == program_ || beginTake(target, cue.durationMs, cue.style);
+    }
+    case Rundown::CueType::Audio: {
+        if (cue.target == "master") {
+            masterMuted_ = cue.enabled;
+            setGain(cue.gain);
+        } else {
+            const int slot = rundownCueTarget(cue.target, true);
+            configureInputAudio(slot, cue.gain, cue.enabled, inputAudio(slot)->follow);
+        }
+        return true;
+    }
+    case Rundown::CueType::Overlay:
+        if (cue.enabled) {
+            if (!stageOverlayChannel(cue.channel))
+                return false;
+            playlistOverlay_ = overlays_[cue.channel].cue;
+            emit overlayChannelsChanged();
+        } else {
+            hideOverlayChannel(cue.channel);
+        }
+        return true;
+    case Rundown::CueType::Wait:
+        return true;
+    }
+    return false;
+}
+
+void Studio::cancelPlaylistCue()
+{
+    if (!playlistCueClock_.isValid())
+        return;
+    playlistCueClock_.invalidate();
+    const auto &cue = *playlist_[playlistIndex_].cue;
+    if (cue.type == Rundown::CueType::Overlay && cue.enabled) {
+        auto &channel = overlays_[cue.channel];
+        if (channel.pending && channel.pending->cue == playlistOverlay_) {
+            closeOverlayFeed(channel.pending);
+            updateSceneActivity();
+            emit overlayChannelsChanged();
+        }
+    }
+}
+
+void Studio::pollPlaylistCue()
+{
+    if (!playlistCueClock_.isValid())
+        return;
+    const auto &cue = *playlist_[playlistIndex_].cue;
+    bool completed = true;
+    if (cue.type == Rundown::CueType::Wait) {
+        if (!playlistCueClock_.hasExpired(cue.durationMs))
+            return;
+        if (!checkpointPlaylistTake()) {
+            endPlaylist(blackSource, false);
+            return;
+        }
+    } else if (cue.type == Rundown::CueType::Take) {
+        if (transitioning())
+            return;
+    } else if (cue.type == Rundown::CueType::Overlay && cue.enabled) {
+        const auto &channel = overlays_[cue.channel];
+        if (channel.pending && channel.pending->cue == playlistOverlay_)
+            return;
+        completed = channel.live && channel.live->cue == playlistOverlay_;
+    }
+    finishPlaylistClip(completed);
+}
+
 QStringList Studio::playlistNames() const
 {
     QStringList names;
     for (const auto &entry : playlist_)
-        names.append(QFileInfo(entry.path).fileName());
+        names.append(playlistCueName(entry));
     return names;
 }
 
@@ -3809,7 +4015,7 @@ void Studio::probeNextPlaylistDuration()
     if (!playlistDurationPath_.isEmpty())
         return;
     const auto pending = std::find_if(playlist_.cbegin(), playlist_.cend(), [this](const auto &entry) {
-        return !playlistMediaDurations_.contains(entry.path);
+        return !entry.cue && !playlistMediaDurations_.contains(entry.path);
     });
     if (pending == playlist_.cend())
         return;
@@ -3839,6 +4045,8 @@ void Studio::probeNextPlaylistDuration()
 
 qint64 Studio::playlistDuration(const PlaylistEntry &entry) const
 {
+    if (entry.cue)
+        return entry.cue->durationMs > 0 ? entry.cue->durationMs : -1;
     const auto duration = playlistMediaDurations_.value(entry.path, -1);
     if (duration < 0)
         return -1;
@@ -3875,7 +4083,10 @@ int Studio::nextPlaylistIndex() const
     const int next = playlistIndex_ + 1;
     if (next < playlist_.size())
         return next;
-    return playlistRepeat_ ? 0 : -1;
+    const bool hasTimedItem = std::any_of(playlist_.cbegin(), playlist_.cend(), [](const auto &entry) {
+        return !entry.cue || entry.cue->durationMs > 0;
+    });
+    return playlistRepeat_ && hasTimedItem ? 0 : -1;
 }
 
 QString Studio::nextPlaylistStatus() const
@@ -3901,7 +4112,7 @@ void Studio::clearNextPlaylistClip()
 void Studio::prepareNextPlaylistClip()
 {
     const int index = nextPlaylistIndex();
-    if (index < 0 || playlistStarting_.isValid()) {
+    if (index < 0 || playlistStarting_.isValid() || playlist_[index].cue) {
         if (rundownPreloadId_.isEmpty())
             clearNextPlaylistClip();
         return;
@@ -3912,6 +4123,10 @@ void Studio::prepareNextPlaylistClip()
 void Studio::preparePlaylistClip(int index)
 {
     const auto &entry = playlist_.at(index);
+    if (entry.cue) {
+        clearNextPlaylistClip();
+        return;
+    }
     if (preload_.index == index && preload_.entry == entry)
         return;
     clearNextPlaylistClip();
@@ -3991,13 +4206,21 @@ QVariantList Studio::rehearsePlaylist(int index) const
     QVariantList actions;
     if (index < 0 || index >= playlist_.size())
         return actions;
-    bool hasReadableFile = false;
+    bool hasTimedItem = false;
     const qsizetype first = playlistRepeat_ ? 0 : index;
     for (qsizetype row = first; row < playlist_.size(); ++row) {
         const auto &entry = playlist_.at(row);
+        if (entry.cue) {
+            const bool available = playlistCueAvailable(*entry.cue);
+            hasTimedItem |= available && entry.cue->durationMs > 0;
+            if (row >= index)
+                actions.append(QVariantMap{{"action", playlistCueName(entry)}, {"skipped", !available},
+                                           {"durationMs", playlistDuration(entry)}});
+            continue;
+        }
         const QFileInfo file(entry.path);
         const bool available = file.isFile() && file.isReadable();
-        hasReadableFile |= available;
+        hasTimedItem |= available;
         if (row < index)
             continue;
         actions.append(QVariantMap{
@@ -4007,7 +4230,7 @@ QVariantList Studio::rehearsePlaylist(int index) const
         });
     }
     QString end = playlistRestoreProgram_ ? tr("Return to previous Program source") : tr("End on black");
-    if (playlistRepeat_ && hasReadableFile)
+    if (playlistRepeat_ && hasTimedItem)
         end = tr("Repeat from the first clip");
     actions.append(QVariantMap{{"action", end}});
     if (!playlistFallbackId_.isEmpty()) {
@@ -4047,7 +4270,7 @@ bool Studio::validClipRange(const ClipRange &range)
 
 QVariantMap Studio::playlistRange(int index) const
 {
-    if (index < 0 || index >= playlist_.size())
+    if (index < 0 || index >= playlist_.size() || playlist_[index].cue)
         return {};
     const auto &range = playlist_.at(index).range;
     return {{"inMs", range.inMs}, {"outMs", range.outMs}};
@@ -4056,7 +4279,7 @@ QVariantMap Studio::playlistRange(int index) const
 bool Studio::setPlaylistRange(int index, qint64 inMs, qint64 outMs)
 {
     const ClipRange range{inMs, outMs};
-    if (!canEditPlaylistClip(index) || !validClipRange(range))
+    if (!canEditPlaylistClip(index) || playlist_[index].cue || !validClipRange(range))
         return false;
     playlist_[index].range = range;
     emit playlistChanged();
@@ -4075,6 +4298,7 @@ void Studio::removePlaylistClip(int index)
 {
     if (!canEditPlaylistClip(index))
         return;
+    playlistCueStates_.remove(playlist_[index].id);
     playlist_.removeAt(index);
     emit playlistChanged();
 }
@@ -4194,6 +4418,8 @@ void Studio::beginPlaylist(int index)
     // Playlist clips retain their segment timing through trims and scheduled takes.
     clipClockCorrection_.store(false, std::memory_order_relaxed);
     playlistStarting_.invalidate();
+    cancelPlaylistCue();
+    playlistCueStates_.clear();
     rundownPreloadId_.clear();
     playlistFailures_ = 0;
     playlistSkipped_ = 0;
@@ -4205,11 +4431,13 @@ void Studio::beginPlaylist(int index)
 void Studio::nextPlaylistClip()
 {
     const int next = nextPlaylistIndex();
-    if (next < 0 || next == playlistIndex_)
+    if (next < 0 || next == playlistIndex_ || transitioning())
         return;
-    if (playlistStarting_.isValid() && !checkpointPlaylistTake())
+    const bool waitCue = playlistCueClock_.isValid() && playlist_[playlistIndex_].cue->type == Rundown::CueType::Wait;
+    if ((playlistStarting_.isValid() || waitCue) && !checkpointPlaylistTake())
         return;
-    finishPlaylistClip(true);
+    cancelPlaylistCue();
+    finishPlaylistClip(true, true);
 }
 
 void Studio::stopPlaylist()
@@ -4228,6 +4456,9 @@ void Studio::endPlaylist(int source, bool clearCheckpoint)
             report(rundownStatus());
     }
     playlistStarting_.invalidate();
+    cancelPlaylistCue();
+    if (playlistIndex_ >= 0 && playlistCueStates_.value(playlist_[playlistIndex_].id) == tr("Active"))
+        setPlaylistCueState(playlist_[playlistIndex_], tr("Stopped"));
     pendingPlaylistSeek_.reset();
     playlistRunning_ = false;
     clipClockCorrection_.store(true, std::memory_order_relaxed);
@@ -4249,9 +4480,29 @@ void Studio::advancePlaylist()
         const int next = nextPlaylistIndex();
         if (next < 0)
             break;
+        if (next == 0 && playlistIndex_ >= 0)
+            playlistCueStates_.clear();
         playlistIndex_ = next;
 
         const auto &entry = playlist_.at(playlistIndex_);
+        if (entry.cue) {
+            clearNextPlaylistClip();
+            if (entry.cue->type != Rundown::CueType::Wait && !checkpointPlaylistTake()) {
+                endPlaylist(blackSource, false);
+                return;
+            }
+            if (runPlaylistCue(*entry.cue)) {
+                setPlaylistCueState(entry, tr("Active"));
+                playlistCueClock_.start();
+                emit playlistChanged();
+                return;
+            }
+            setPlaylistCueState(entry, tr("Skipped"));
+            ++playlistFailures_;
+            ++playlistSkipped_;
+            continue;
+        }
+        setPlaylistCueState(entry, tr("Active"));
         const QFileInfo file(entry.path);
         const bool prepared = preload_.index == next && preload_.entry == entry;
         if (prepared && preload_.state == PreloadState::Ready) {
@@ -4293,6 +4544,7 @@ void Studio::advancePlaylist()
             }
             pendingPlaylistSeek_.reset();
         }
+        setPlaylistCueState(entry, tr("Skipped"));
         ++playlistFailures_;
         ++playlistSkipped_;
     }
@@ -4311,8 +4563,10 @@ void Studio::advancePlaylist()
                                 : tr("Playlist finished."));
 }
 
-void Studio::finishPlaylistClip(bool success)
+void Studio::finishPlaylistClip(bool success, bool skipped)
 {
+    setPlaylistCueState(playlist_[playlistIndex_], success && !skipped ? tr("Done") : tr("Skipped"));
+    playlistCueClock_.invalidate();
     if (success)
         playlistFailures_ = 0;
     else {
@@ -5155,8 +5409,14 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         projectVersion = videoFallbackProjectVersion;
     if (customNetworkRetryUsed || rundownHoldOnOpen_)
         projectVersion = channelRecoveryProjectVersion;
+    if (std::any_of(playlist_.cbegin(), playlist_.cend(), [](const auto &entry) { return entry.cue.has_value(); }))
+        projectVersion = rundownCueProjectVersion;
     const bool storesRundown = projectVersion >= rundownProjectVersion;
     for (const auto &entry : playlist_) {
+        if (entry.cue) {
+            playlist.append(QJsonObject{{"id", entry.id}, {"cue", Rundown::toJson(*entry.cue)}});
+            continue;
+        }
         const auto path = relative(entry.path);
         if (storesRundown) {
             playlist.append(QJsonObject{{"id", entry.id}, {"path", path},
@@ -5393,7 +5653,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= channelRecoveryProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= rundownCueProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -5423,8 +5683,11 @@ void Studio::saveProject(const QUrl &url)
         loadRundownExecution();
     else if (!rundownArmed_ && !rundownTracking_)
         rundownLock_.reset();
-    if (rundownTracking_ && !playlistStarting_.isValid() && !checkpointPlaylistTake())
-        journalError = rundownStatus();
+    if (rundownTracking_ && !playlistStarting_.isValid()) {
+        const bool resumeWait = playlistCueClock_.isValid() && playlist_[playlistIndex_].cue->type == Rundown::CueType::Wait;
+        if (!checkpointPlaylistTake(resumeWait))
+            journalError = rundownStatus();
+    }
     emit rundownChanged();
     emit projectChanged();
     report(journalError);
@@ -5455,7 +5718,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > channelRecoveryProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > rundownCueProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -5763,20 +6026,29 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
             clip.path = entry.toString();
         } else if (projectVersion >= trimProjectVersion) {
             const auto fields = entry.toObject();
-            clip.path = fields.value("path").toString();
-            clip.range = {fields.value("inMs").toInteger(-1), fields.value("outMs").toInteger(-2)};
+            if (fields.contains("cue")) {
+                clip.cue = Rundown::cueFromJson(fields.value("cue").toObject());
+                if (!clip.cue || projectVersion < rundownCueProjectVersion || fields.contains("path")) {
+                    report(tr("Invalid rundown cue."));
+                    return false;
+                }
+            } else {
+                clip.path = fields.value("path").toString();
+                clip.range = {fields.value("inMs").toInteger(-1), fields.value("outMs").toInteger(-2)};
+            }
             if (projectVersion >= rundownProjectVersion)
                 clip.id = fields.value("id").toString();
         }
         if (projectVersion < rundownProjectVersion)
             clip.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        if (clip.path.isEmpty() || !validClipRange(clip.range) || clip.id.size() != 36
+        if ((!clip.cue && (clip.path.isEmpty() || !validClipRange(clip.range))) || clip.id.size() != 36
             || QUuid(clip.id).isNull() || clipIds.contains(clip.id)) {
             report(tr("Invalid project playlist entry."));
             return false;
         }
         clipIds.insert(clip.id);
-        clip.path = projectFolder.absoluteFilePath(clip.path);
+        if (!clip.cue)
+            clip.path = projectFolder.absoluteFilePath(clip.path);
         restoredPlaylist.append(std::move(clip));
     }
     QList<Rundown::Start> restoredStarts;
@@ -6129,6 +6401,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     setAuxiliaryMic(project.value("auxiliaryMic").toBool(auxiliaryMic()));
     playlistMediaDurations_.clear();
     playlist_ = std::move(restoredPlaylist);
+    playlistCueStates_.clear();
     playlistFallbackId_ = projectVersion >= fallbackProjectVersion ? restoredFallback : QString{};
     rundownStarts_ = std::move(restoredStarts);
     rundownArmed_ = restoredArmed;
@@ -6272,8 +6545,10 @@ QVariantList Studio::checkMediaFiles() const
     }
     for (int slot = 0; slot < overlayCount; ++slot)
         inspect(tr("Overlay %1 data").arg(slot + 1), overlays_[slot].data.path);
-    for (qsizetype index = 0; index < playlist_.size(); ++index)
-        inspect(tr("Playlist %1").arg(index + 1), playlist_.at(index).path);
+    for (qsizetype index = 0; index < playlist_.size(); ++index) {
+        if (!playlist_[index].cue)
+            inspect(tr("Playlist %1").arg(index + 1), playlist_[index].path);
+    }
     return items;
 }
 
@@ -7689,6 +7964,10 @@ void Studio::updateLevel(GstMessage *message, const GstStructure *data)
 
 void Studio::pollClip()
 {
+    if (playlistCueClock_.isValid()) {
+        pollPlaylistCue();
+        return;
+    }
     while (clip_) {
         auto *item = message(clip_);
         if (!item)
@@ -7779,7 +8058,7 @@ void Studio::pollClip()
 
 bool Studio::interruptPlaylistPictureForTest()
 {
-    if (!playlistRunning_ || !clip_ || playlistStarting_.isValid())
+    if (!playlistRunning_ || !clip_ || playlistStarting_.isValid() || playlistCueClock_.isValid())
         return false;
     auto *output = element(clip_, "clip_video_output");
     auto *pad = gst_element_get_static_pad(output, "sink");

@@ -3961,8 +3961,10 @@ ApplicationWindow {
     ToolPanel {
         id: playlistDialog
         objectName: "liveforgePlaylist"
-        width: 610
-        title: "Playlist"
+        width: Math.min(740, window.width - 32)
+        title: "Playlist and rundown"
+        readonly property var selectedCue: studio.playlistNames.length > 0
+                                           ? studio.playlistCue(playlistList.currentIndex) : ({})
         function canEdit(row: int): bool {
             return row >= 0 && row < playlistList.count
                 && (!studio.playlistRunning || row > studio.playlistIndex)
@@ -4007,8 +4009,9 @@ ApplicationWindow {
                     text: {
                         const duration = playlistDialog.durationLabel(studio.playlistDurations[index] ?? -1)
                         const name = duration ? modelData + " · " + duration : modelData
-                        if (studio.playlistIndex === index)
-                            return name + (studio.program === 2 ? " · On Program" : " · Loading")
+                        const state = studio.playlistCueStates[index]
+                        if (state)
+                            return name + " · " + state
                         if (studio.nextPlaylistIndex === index)
                             return name + " · Up next"
                                 + (studio.nextPlaylistStatus ? " · " + studio.nextPlaylistStatus : "")
@@ -4016,20 +4019,33 @@ ApplicationWindow {
                     }
                     highlighted: ListView.isCurrentItem
                     onClicked: playlistList.currentIndex = index
+                    onDoubleClicked: {
+                        if (playlistDialog.canEdit(index) && studio.playlistCue(index).type)
+                            playlistCueEditor.openCue(index)
+                    }
                 }
                 Label {
-                                text: "Add videos to start a playlist."
+                    text: "Add clips or rundown cues."
                     visible: playlistList.count === 0
                 }
             }
             RowLayout {
                 ActionButton { text: "Add clips…"; onClicked: playlistFiles.open() }
                 ActionButton {
-                    text: "Trim…"
+                    objectName: "liveforgeAddRundownCue"
+                    text: "Add cue…"
+                    onClicked: playlistCueEditor.openCue(-1)
+                }
+                ActionButton {
+                    text: playlistDialog.selectedCue.type ? "Edit cue…" : "Trim…"
                     enabled: playlistDialog.canEdit(playlistList.currentIndex)
                     onClicked: {
-                        playlistTrim.index = playlistList.currentIndex
-                        playlistTrim.open()
+                        if (playlistDialog.selectedCue.type) {
+                            playlistCueEditor.openCue(playlistList.currentIndex)
+                        } else {
+                            playlistTrim.index = playlistList.currentIndex
+                            playlistTrim.open()
+                        }
                     }
                 }
                 ActionButton {
@@ -4079,9 +4095,9 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {
-                    text: "Next clip"
+                    text: "Next cue"
                     visible: studio.playlistRunning
-                    enabled: studio.nextPlaylistIndex >= 0 && studio.nextPlaylistIndex !== studio.playlistIndex
+                    enabled: studio.nextPlaylistIndex >= 0 && studio.nextPlaylistIndex !== studio.playlistIndex && !studio.transitioning
                     onClicked: studio.nextPlaylistClip()
                 }
                 ActionButton {
@@ -4118,6 +4134,144 @@ ApplicationWindow {
                     text: "Used when no remaining clip plays."
                     wrapMode: Text.Wrap
                 }
+            }
+        }
+    }
+    Dialog {
+        id: playlistCueEditor
+        objectName: "liveforgeRundownCueEditor"
+        parent: playlistDialog.contentItem
+        anchors.centerIn: parent
+        width: Math.min(460, playlistDialog.width - 32)
+        title: cueIndex < 0 ? "Add rundown cue" : "Edit rundown cue"
+        modal: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        property int cueIndex: -1
+        readonly property bool takeCue: cueKind.currentIndex === 0
+        readonly property bool overlayCue: cueKind.currentIndex === 1
+        readonly property bool audioCue: cueKind.currentIndex === 2
+        readonly property bool waitCue: cueKind.currentIndex === 3
+        readonly property bool valid: (!takeCue && !audioCue || cueTarget.currentIndex >= 0)
+                                      && (cueIndex < 0 || playlistDialog.canEdit(cueIndex))
+        function openCue(index: int) {
+            cueIndex = index
+            const cue = studio.playlistCue(index)
+            const kind = ["take", "overlay", "audio", "wait"].indexOf(cue.type)
+            cueKind.currentIndex = kind < 0 ? 0 : kind
+            cueTarget.model = studio.rundownCueTargets(audioCue)
+            cueTarget.currentIndex = cue.target ? cueTarget.indexOfValue(cue.target) : 0
+            cueFade.currentIndex = takeCue && cue.durationMs > 0 ? cueFade.indexOfValue(cue.style || "fade") : 0
+            cueFadeMs.value = takeCue && cue.durationMs > 0 ? cue.durationMs : 500
+            cueWaitMs.value = waitCue ? cue.durationMs : 1000
+            cueChannel.value = overlayCue ? cue.channel + 1 : 1
+            cueLive.checked = overlayCue ? cue.live : true
+            cueGain.value = audioCue ? Math.round(cue.gain * 100) : 100
+            cueMute.checked = audioCue && cue.muted
+            open()
+        }
+        onAccepted: {
+            if (!valid)
+                return
+            const key = ["take", "overlay", "audio", "wait"][cueKind.currentIndex]
+            let cue = { type: key }
+            if (takeCue) {
+                cue.target = cueTarget.currentValue
+                cue.durationMs = cueFade.currentValue === "cut" ? 0 : cueFadeMs.value
+                cue.style = cueFade.currentValue
+            } else if (overlayCue) {
+                cue.channel = cueChannel.value - 1
+                cue.live = cueLive.checked
+            } else if (audioCue) {
+                cue.target = cueTarget.currentValue
+                cue.gain = cueGain.value / 100
+                cue.muted = cueMute.checked
+            } else {
+                cue.durationMs = cueWaitMs.value
+            }
+            studio.setPlaylistCue(cueIndex, cue)
+        }
+        Binding {
+            target: playlistCueEditor.standardButton(Dialog.Ok)
+            property: "enabled"
+            value: playlistCueEditor.valid
+        }
+        contentItem: GridLayout {
+            columns: 2
+            Label { text: "Type" }
+            ComboBox {
+                id: cueKind
+                objectName: "liveforgeRundownCueType"
+                Layout.fillWidth: true
+                Accessible.name: "Rundown cue type"
+                model: ["Transition", "Overlay", "Audio", "Wait"]
+                onActivated: {
+                    cueTarget.model = studio.rundownCueTargets(playlistCueEditor.audioCue)
+                    cueTarget.currentIndex = 0
+                }
+            }
+            Label { text: "Source"; visible: cueTarget.visible }
+            ComboBox {
+                id: cueTarget
+                Layout.fillWidth: true
+                visible: playlistCueEditor.takeCue || playlistCueEditor.audioCue
+                Accessible.name: "Rundown source"
+                model: studio.rundownCueTargets(playlistCueEditor.audioCue)
+                textRole: "name"
+                valueRole: "id"
+            }
+            Label { text: "Transition"; visible: cueFade.visible }
+            ComboBox {
+                id: cueFade
+                Layout.fillWidth: true
+                visible: playlistCueEditor.takeCue
+                Accessible.name: "Transition type"
+                textRole: "label"
+                valueRole: "style"
+                model: [{label: "Cut", style: "cut"}, {label: "Fade", style: "fade"},
+                        {label: "Merge", style: "merge"}, {label: "Stinger", style: "stinger"},
+                        {label: "Slide", style: "slide"}, {label: "Wipe", style: "wipe"},
+                        {label: "Zoom", style: "zoom"}, {label: "Fly", style: "fly"}]
+            }
+            Label { text: "Transition duration (ms)"; visible: cueFadeMs.visible }
+            SpinBox {
+                id: cueFadeMs
+                visible: playlistCueEditor.takeCue && cueFade.currentIndex > 0 && cueFade.currentValue !== "stinger"
+                from: 100; to: 3000; stepSize: 100; editable: true
+                Accessible.name: "Transition duration in milliseconds"
+            }
+            Label { text: "Overlay channel"; visible: cueChannel.visible }
+            SpinBox {
+                id: cueChannel
+                visible: playlistCueEditor.overlayCue
+                from: 1; to: 8; editable: true
+                Accessible.name: "Overlay channel"
+            }
+            CheckBox {
+                id: cueLive
+                Layout.columnSpan: 2
+                visible: playlistCueEditor.overlayCue
+                text: "Take the prepared overlay on this channel"
+            }
+            Label { text: "Gain (%)"; visible: cueGain.visible }
+            SpinBox {
+                id: cueGain
+                visible: playlistCueEditor.audioCue
+                from: 0; to: 100; editable: true
+                Accessible.name: "Audio gain percent"
+            }
+            CheckBox {
+                id: cueMute
+                Layout.columnSpan: 2
+                visible: playlistCueEditor.audioCue
+                text: "Mute source"
+            }
+            Label { text: "Wait duration (ms)"; visible: cueWaitMs.visible }
+            SpinBox {
+                id: cueWaitMs
+                objectName: "liveforgeRundownWaitMs"
+                visible: playlistCueEditor.waitCue
+                from: 100; to: 3600000; stepSize: 100; editable: true
+                Accessible.name: "Wait duration in milliseconds"
             }
         }
     }
@@ -4184,7 +4338,7 @@ ApplicationWindow {
                             scheduledStart.openStart(modelData)
                     }
                     text: modelData.local + " · " + modelData.zone + " · " + modelData.mode
-                        + "\n" + (modelData.clip || "Missing clip") + " · " + modelData.state
+                        + "\n" + (modelData.clip || "Missing cue") + " · " + modelData.state
                         + (modelData.conflict ? " · Time conflict" : "")
                     contentItem: Label {
                         text: scheduledRow.text
@@ -4439,7 +4593,7 @@ ApplicationWindow {
                     highlighted: ListView.isCurrentItem
                     readonly property string startLabel: modelData.local + " · " + modelData.zone + " · " + modelData.mode
                     readonly property string statusLabel: modelData.state + (modelData.conflict ? " · Time conflict" : "")
-                    readonly property string clipLabel: modelData.clip || "Missing clip"
+                    readonly property string clipLabel: modelData.clip || "Missing cue"
                     text: startLabel + ". " + statusLabel + ". " + clipLabel
                     contentItem: Column {
                         spacing: 2
@@ -4498,8 +4652,9 @@ ApplicationWindow {
                           + (modelData.outMs >= 0 ? (modelData.outMs / 1000) + " s" : "end")
                         : ""
                     readonly property string duration: playlistDialog.durationLabel(modelData.durationMs ?? -1)
-                    text: modelData.name ? modelData.action + " · " + modelData.name + range
-                                          + (duration ? " · " + duration : "") : modelData.action
+                    text: modelData.action + (modelData.name ? " · " + modelData.name + range : "")
+                          + (duration ? " · " + duration : "")
+                          + (modelData.skipped && !modelData.path ? " · Unavailable" : "")
                     ToolTip.visible: hovered && !!modelData.path
                     ToolTip.text: modelData.path || ""
                 }
@@ -6706,6 +6861,7 @@ ApplicationWindow {
             ptzPort.value = settings.port
             ptzEndpoint.text = settings.visca ? "" : settings.endpoint
             ptzProfile.text = settings.profile
+            ptzOnvifAuth.currentIndex = settings.httpDigest ? 1 : 0
             ptzUser.text = settings.username
             ptzPassword.text = ""
             ptzInhibit.checked = settings.inhibit
@@ -6776,6 +6932,13 @@ ApplicationWindow {
                 }
                 Label { text: "Profile token" }
                 TextField { id: ptzProfile; Layout.fillWidth: true; Accessible.name: "ONVIF media profile token" }
+                Label { text: "Authentication" }
+                ComboBox {
+                    id: ptzOnvifAuth
+                    Layout.fillWidth: true
+                    model: ["WS-Security UsernameToken", "HTTP Digest"]
+                    Accessible.name: "ONVIF authentication"
+                }
                 Label { text: "Username" }
                 TextField { id: ptzUser; Layout.fillWidth: true; Accessible.name: "Camera username" }
                 Label { text: "Password" }
@@ -6797,7 +6960,8 @@ ApplicationWindow {
                     onClicked: {
                         const applied = ptzProtocol.currentIndex === 1
                             ? cameraPtz.configureVisca(ptzAddress.text, ptzPort.value, ptzInhibit.checked)
-                            : cameraPtz.configure(ptzEndpoint.text, ptzProfile.text, ptzUser.text, ptzPassword.text, ptzInhibit.checked)
+                            : cameraPtz.configure(ptzEndpoint.text, ptzProfile.text, ptzUser.text, ptzPassword.text,
+                                                  ptzInhibit.checked, ptzOnvifAuth.currentIndex === 1)
                         if (applied)
                             ptzPassword.text = ""
                     }

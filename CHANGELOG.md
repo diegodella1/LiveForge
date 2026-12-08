@@ -4,6 +4,8 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 
 ## Unreleased
 
+- Rundowns can combine clips, supported transitions, overlay takes and hides, source and master audio changes, and waits. Inspect a dry run, edit future cues during playback and resume a saved cursor after restart.
+- ONVIF camera controls accept HTTP Digest challenges with SHA-256 or legacy MD5.
 - Camera PTZ controls for ONVIF UsernameToken and Sony-framed VISCA over UDP, with position, jog speed, preset confirmation and configurable Program movement inhibition.
 - Schedule dry runs show local and UTC start times, conflicts, clip trims and fallback actions. Schedule recovery retains confirmed decisions and resumes from the saved clip cursor.
 - Playlist playback skips clips that stop delivering video for seven seconds. A preloaded local video can serve as the fallback and resumes when taken to Program.

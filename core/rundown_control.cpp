@@ -34,7 +34,7 @@ QVariantList Studio::rundownStarts() const
     QVariantList rows;
     for (const auto &start : rundownStarts_) {
         const int index = rundownClipIndex(start.clipId);
-        QString state = index < 0 ? tr("Missing clip") : tr("Pending");
+        QString state = index < 0 ? tr("Missing cue") : tr("Pending");
         if (start.id == rundownPreloadId_) {
             if (preload_.state == PreloadState::Preparing)
                 state = tr("Preparing");
@@ -55,7 +55,7 @@ QVariantList Studio::rundownStarts() const
             [&start](const auto &other) { return other.id != start.id && other.utc == start.utc; });
         rows.append(QVariantMap{{"id", start.id}, {"local", start.local}, {"zone", QString::fromUtf8(start.zone)},
                                 {"utc", start.utc.toString(Qt::ISODate)},
-                                {"clip", index >= 0 ? QFileInfo(playlist_[index].path).fileName() : QString{}},
+                                {"clip", index >= 0 ? playlistCueName(playlist_[index]) : QString{}},
                                 {"clipIndex", index}, {"occurrence", start.occurrence}, {"grace", start.graceSeconds},
                                 {"hard", start.mode == Rundown::Mode::Hard},
                                 {"mode", start.mode == Rundown::Mode::Hard ? tr("Hard start") : tr("Soft start")},
@@ -174,7 +174,8 @@ void Studio::refreshRundownConfiguration()
 {
     QJsonArray clips;
     for (const auto &clip : playlist_)
-        clips.append(QJsonArray{clip.id, clip.path, clip.range.inMs, clip.range.outMs});
+        clips.append(clip.cue ? QJsonArray{clip.id, Rundown::toJson(*clip.cue)}
+                             : QJsonArray{clip.id, clip.path, clip.range.inMs, clip.range.outMs});
     QJsonArray starts;
     for (const auto &start : rundownStarts_)
         starts.append(Rundown::toJson(start));
@@ -256,11 +257,11 @@ bool Studio::saveRundownExecution(const Rundown::Execution &next)
     return true;
 }
 
-bool Studio::checkpointPlaylistTake()
+bool Studio::checkpointPlaylistTake(bool resumeCurrent)
 {
     if (!rundownTracking_)
         return true;
-    const int nextIndex = nextPlaylistIndex();
+    const int nextIndex = resumeCurrent ? playlistIndex_ : nextPlaylistIndex();
     auto next = rundownExecution_;
     next.nextClip = nextIndex >= 0 ? playlist_[nextIndex].id : QString{};
     if (saveRundownExecution(next))
@@ -276,8 +277,9 @@ void Studio::prepareScheduledCue(const QDateTime &now)
         && !rundownResume_ && !playlistRunning_ && rundownCanTake()) {
         const auto horizon = now.addMSecs(4000);
         for (const auto &start : rundownStarts_) {
+            const int index = rundownClipIndex(start.clipId);
             if (start.utc <= now || start.utc > horizon || rundownExecution_.decided.contains(start.id)
-                || rundownClipIndex(start.clipId) < 0)
+                || index < 0 || playlist_[index].cue)
                 continue;
             if (!upcoming || start.utc < upcoming->utc
                 || (start.utc == upcoming->utc && start.mode == Rundown::Mode::Hard

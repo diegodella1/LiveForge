@@ -143,6 +143,7 @@ class Studio final : public QObject {
     Q_PROPERTY(int loudnessTarget READ loudnessTarget WRITE setLoudnessTarget NOTIFY loudnessTargetsChanged)
     Q_PROPERTY(int truePeakTarget READ truePeakTarget WRITE setTruePeakTarget NOTIFY loudnessTargetsChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY playlistChanged)
+    Q_PROPERTY(QVariantList playlistCueStates READ playlistCueStates NOTIFY playlistChanged)
     Q_PROPERTY(QVariantList playlistDurations READ playlistDurations NOTIFY playlistDurationsChanged)
     Q_PROPERTY(int playlistIndex READ playlistIndex NOTIFY playlistChanged)
     Q_PROPERTY(int nextPlaylistIndex READ nextPlaylistIndex NOTIFY playlistChanged)
@@ -249,6 +250,10 @@ public:
     void setAuxiliaryMic(bool enabled);
     qreal peak() const { return peak_; }
     QStringList playlistNames() const;
+    QVariantList playlistCueStates() const;
+    Q_INVOKABLE QVariantMap playlistCue(int index) const;
+    Q_INVOKABLE bool setPlaylistCue(int index, const QVariantMap &settings);
+    Q_INVOKABLE QVariantList rundownCueTargets(bool audio) const;
     QVariantList playlistDurations() const;
     int playlistIndex() const { return playlistIndex_; }
     int nextPlaylistIndex() const;
@@ -1114,6 +1119,7 @@ private:
         QString path;
         ClipRange range;
         QString id;
+        std::optional<Rundown::Cue> cue;
         bool operator==(const PlaylistEntry &) const = default;
     };
     static bool validClipRange(const ClipRange &range);
@@ -1126,7 +1132,15 @@ private:
     void openClip(const QUrl &url);
     bool canEditPlaylistClip(int index) const;
     void advancePlaylist();
-    void finishPlaylistClip(bool success);
+    bool beginTake(int target, int milliseconds, const QString &style);
+    QString playlistCueName(const PlaylistEntry &entry) const;
+    int rundownCueTarget(const QString &id, bool audio) const;
+    bool playlistCueAvailable(const Rundown::Cue &cue) const;
+    bool runPlaylistCue(const Rundown::Cue &cue);
+    void pollPlaylistCue();
+    void cancelPlaylistCue();
+    void setPlaylistCueState(const PlaylistEntry &entry, const QString &state);
+    void finishPlaylistClip(bool success, bool skipped = false);
     void beginPlaylist(int index);
     void endPlaylist(int source, bool clearCheckpoint = true);
     const MediaInput *playlistFallback() const;
@@ -1140,7 +1154,7 @@ private:
     void loadRundownExecution();
     bool lockRundownExecution();
     bool saveRundownExecution(const Rundown::Execution &next);
-    bool checkpointPlaylistTake();
+    bool checkpointPlaylistTake(bool resumeCurrent = false);
     void pollRundown();
     void prepareScheduledCue(const QDateTime &now);
     void prepareNextPlaylistClip();
@@ -1198,6 +1212,7 @@ private:
     bool blackoutAudio_ = true;
     int configuredFadeMilliseconds_ = 350;
     QString transitionStyle_ = QStringLiteral("fade");
+    QString activeTransitionStyle_;
     QString transitionDirection_ = QStringLiteral("left");
     std::shared_ptr<const StingerAsset> stingerAsset_;
     std::shared_ptr<std::atomic_bool> stingerCancel_;
@@ -1278,6 +1293,9 @@ private:
     InputAudio microphoneAudio_{1.0, false, false, 0.0};
     std::atomic_uint micBuffers_{0};
     QElapsedTimer playlistStarting_;
+    QElapsedTimer playlistCueClock_;
+    QHash<QString, QString> playlistCueStates_;
+    OverlayCue playlistOverlay_;
     QList<PlaylistEntry> playlist_;
     QHash<QString, qint64> playlistMediaDurations_;
     QFutureWatcher<qint64> playlistDurationProbe_;

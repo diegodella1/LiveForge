@@ -26,6 +26,26 @@ def verify(binary, directory):
     journal = project.with_suffix(".lfproject.rundown")
     first = fixture(directory, "red", sound=True, duration="15")
     second = fixture(directory, "blue", sound=True, duration="2.8")
+    run(str(binary.resolve()), "--rundown-test", "events-editor", env=media_environment(), timeout=15)
+    run(str(binary.resolve()), "--rundown-test", "events", "--playlist-project", str(directory / "events.lfproject"),
+        "--playlist-clip", str(second), env=media_environment(), timeout=18)
+    event_project = directory / "event-restart.lfproject"
+    event_journal = event_project.with_suffix(".lfproject.rundown")
+    event_args = [str(binary.resolve()), "--playlist-project", str(event_project), "--rundown-test"]
+    event_marker = directory / "event-restart.out"
+    with event_marker.open("w") as stdout, (directory / "event-restart.log").open("w") as stderr, subprocess.Popen(
+        [*event_args, "events-prepare"], env=media_environment(), stdout=stdout, stderr=stderr,
+    ) as event_start:
+        try:
+            wait_for_marker(event_marker, "RUNDOWN_EVENTS_READY_TO_RESTART", event_start)
+            event_data = json.loads(event_project.read_text(encoding="utf-8"))
+            assert event_data["schemaVersion"] == 23
+            assert json.loads(event_journal.read_text(encoding="utf-8"))["nextClip"] == event_data["playlist"][1]["id"]
+        finally:
+            event_start.kill()
+            event_start.wait(timeout=10)
+    run(*event_args, "events-resume", env=media_environment(), timeout=15)
+    assert json.loads(event_journal.read_text(encoding="utf-8"))["nextClip"] == ""
     command = [str(binary.resolve()), "--playlist-project", str(project), "--rundown-test"]
     marker_path = directory / "prepare.out"
     with marker_path.open("w") as stdout, (directory / "prepare.log").open("w") as stderr, subprocess.Popen(

@@ -325,6 +325,16 @@ static bool verifyOnvifPtz(Studio &studio)
         double zoom = 0;
     };
     QList<Request> commands;
+    QByteArray challenge;
+    QByteArray challengeAlgorithm;
+    int challenges = 0;
+    int acceptedDigests = 0;
+    bool badDigest = false;
+    const QByteArray digestUser("camera user");
+    const QByteArray digestPassword("camera fixture password");
+    const QByteArray digestRealm("LiveForge test, PTZ");
+    const QByteArray digestNonce("b245c1f0c943866d001337a6");
+    const QByteArray digestUri("/ptz?profile=x%20y");
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
         auto *socket = server.nextPendingConnection();
         QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
@@ -334,12 +344,48 @@ static bool verifyOnvifPtz(Studio &studio)
             if (headerEnd < 0)
                 return;
             int length = 0;
+            QByteArray authorization;
             for (const auto &line : request.first(headerEnd).split('\n')) {
                 if (line.toLower().startsWith("content-length:"))
                     length = line.mid(15).trimmed().toInt();
+                if (line.toLower().startsWith("authorization:"))
+                    authorization = line.mid(14).trimmed();
             }
             if (length <= 0 || request.size() < headerEnd + 4 + length)
                 return;
+            if (!challenge.isEmpty()) {
+                badDigest |= request.mid(headerEnd + 4, length).contains("UsernameToken");
+                if (authorization.isEmpty()) {
+                    ++challenges;
+                    socket->write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n"
+                                  "WWW-Authenticate: " + challenge + "\r\n\r\n");
+                    socket->disconnectFromHost();
+                    return;
+                }
+                const auto hash = [&](const QByteArray &bytes) {
+                    return QCryptographicHash::hash(bytes, challengeAlgorithm == "SHA-256"
+                        ? QCryptographicHash::Sha256 : QCryptographicHash::Md5).toHex();
+                };
+                const auto field = [&](const QByteArray &key) {
+                    const auto start = authorization.indexOf(key + "=\"");
+                    return start < 0 ? QByteArray{} : authorization.mid(start + key.size() + 2).split('"').front();
+                };
+                const auto cnonce = field("cnonce");
+                const auto ha1 = hash(digestUser + ':' + digestRealm + ':' + digestPassword);
+                const auto ha2 = hash("POST:" + digestUri);
+                const auto expected = hash(ha1 + ':' + digestNonce + ":00000001:" + cnonce + ":auth:" + ha2);
+                if (authorization.startsWith("Digest ") && !challengeAlgorithm.isEmpty() && cnonce.size() == 32
+                    && field("username") == digestUser && field("realm") == digestRealm && field("nonce") == digestNonce
+                    && field("uri") == digestUri && field("response") == expected
+                    && authorization.contains("qop=auth, nc=00000001")) {
+                    ++acceptedDigests;
+                } else {
+                    badDigest = true;
+                    socket->write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+                    socket->disconnectFromHost();
+                    return;
+                }
+            }
             Request command;
             QXmlStreamReader xml(request.mid(headerEnd + 4, length));
             while (!xml.atEnd()) {
@@ -433,7 +479,25 @@ static bool verifyOnvifPtz(Studio &studio)
     control.stop();
     if (!settled() || control.moving() || commands.last().action != "Stop")
         return false;
-    qInfo("PASS ONVIF digest, camera position, bounded motion, preset confirmation and on-air stop");
+    qInfo("PASS ONVIF UsernameToken, camera position, bounded motion, preset confirmation and on-air stop");
+    const auto digestEndpoint = endpoint.resolved(QUrl::fromEncoded(digestUri));
+    if (!control.configure(digestEndpoint, token, QString::fromLatin1(digestUser), QString::fromLatin1(digestPassword),
+                           true, true))
+        return false;
+    for (const auto *algorithm : {"SHA-256", "MD5"}) {
+        challengeAlgorithm = algorithm;
+        challenge = "Digest realm=\"" + digestRealm + "\", nonce=\"" + digestNonce
+            + "\", algorithm=" + challengeAlgorithm + ", qop=\"auth-int, auth\"";
+        if (!control.refreshPosition() || !settled() || !control.message().isEmpty()
+            || control.position().value("pan").toDouble() != .5)
+            return false;
+    }
+    challengeAlgorithm.clear();
+    challenge = "Basic realm=\"Rejected\"";
+    if (!control.refreshPresets() || !settled() || control.message().isEmpty()
+        || badDigest || acceptedDigests != 2 || challenges != 3)
+        return false;
+    qInfo("PASS ONVIF HTTP Digest SHA-256 and MD5 without sending credentials to a Basic challenge");
     return true;
 }
 

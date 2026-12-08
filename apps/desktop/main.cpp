@@ -754,6 +754,103 @@ static bool probeSrtListener(Studio &studio, int port, const QString &recording,
     return waitFor([&] { return studio.recordState() == "Idle" && studio.srtState() == "Idle"; }, 7500);
 }
 
+static bool prepareRundownEventRestart(Studio &studio, const QUrl &project)
+{
+    if (!studio.setPlaylistCue(-1, {{"type", "audio"}, {"target", "master"}, {"gain", .4}, {"muted", true}})
+        || !studio.setPlaylistCue(-1, {{"type", "wait"}, {"durationMs", 2400}})
+        || !studio.setPlaylistCue(-1, {{"type", "take"}, {"target", "0"}, {"durationMs", 0}}))
+        return false;
+    studio.setRundownArmed(true);
+    studio.setRundownHoldOnOpen(true);
+    studio.setPlaylistRestoreProgram(true);
+    studio.saveProject(project);
+    if (!studio.rundownSaved())
+        return false;
+    studio.startPlaylist();
+    return waitFor([&] { return studio.playlistIndex() == 1 && studio.masterMuted(); }, 1000);
+}
+
+static bool resumeRundownEventRestart(Studio &studio, const QUrl &project)
+{
+    studio.openProject(project);
+    if (!studio.rundownArmed() || !studio.rundownHeld() || !studio.rundownSaved()
+        || studio.masterMuted() || studio.masterGain() != 1.0 || studio.playlistCue(1).value("type") != "wait")
+        return false;
+    int takes = 0;
+    QObject signalsContext;
+    QObject::connect(&studio, &Studio::programTakeCompleted, &signalsContext, [&](bool) {
+        if (studio.program() == 0)
+            ++takes;
+    });
+    studio.setRundownHeld(false);
+    if (!waitFor([&] { return studio.playlistIndex() == 1; }, 1500))
+        return false;
+    studio.saveProject(project);
+    const auto journal = Rundown::readExecution(project.toLocalFile() + QStringLiteral(".rundown"));
+    if (!journal || journal->nextClip.isEmpty() || takes || studio.masterMuted())
+        return false;
+    if (!waitFor([&] { return !studio.playlistRunning() && takes == 1; }, 4500))
+        return false;
+    const auto finished = Rundown::readExecution(project.toLocalFile() + QStringLiteral(".rundown"));
+    if (!finished || !finished->nextClip.isEmpty() || studio.masterMuted() || studio.masterGain() != 1.0)
+        return false;
+    qInfo("PASS mixed rundown restart repeats the unfinished wait and skips the confirmed audio cue");
+    return true;
+}
+
+static bool probeRundownEvents(Studio &studio, const QUrl &project, const QStringList &files)
+{
+    if (files.size() != 1)
+        return false;
+    const auto queue = [&](const QVariantMap &cue) { return studio.setPlaylistCue(-1, cue); };
+    const auto state = [&](int index) { return studio.playlistCueStates().value(index).toString(); };
+    const auto overlayLive = [&] { return studio.overlayChannels().value(0).toMap().value("live").toBool(); };
+    if (!studio.prepareTitle(0, 0, "Rundown cue", "Overlay rehearsal")
+        || !queue({{"type", "take"}, {"target", "0"}, {"durationMs", 160}})
+        || !queue({{"type", "wait"}, {"durationMs", 800}})
+        || !queue({{"type", "overlay"}, {"channel", 0}, {"live", true}})
+        || !queue({{"type", "audio"}, {"target", "master"}, {"gain", .7}, {"muted", true}}))
+        return false;
+    studio.appendPlaylist({QUrl::fromLocalFile(files.first())});
+    if (!studio.setPlaylistRange(4, 0, 700)
+        || !queue({{"type", "overlay"}, {"channel", 0}, {"live", false}})
+        || !queue({{"type", "take"}, {"target", "unavailable"}, {"durationMs", 0}})
+        || !queue({{"type", "wait"}, {"durationMs", 180}}))
+        return false;
+    const int initialProgram = studio.program();
+    const auto rehearsal = studio.rehearsePlaylist(0);
+    if (rehearsal.size() != 9 || rehearsal[0].toMap().value("durationMs").toInt() != 160
+        || !rehearsal[6].toMap().value("skipped").toBool() || studio.program() != initialProgram
+        || overlayLive() || studio.masterMuted())
+        return false;
+    studio.saveProject(project);
+    studio.openProject(project);
+    if (!studio.hasProject() || studio.playlistCue(5).value("live").toBool()
+        || studio.playlistCue(3).value("gain").toDouble() != .7)
+        return false;
+    const auto edited = QVariantMap{{"type", "audio"}, {"target", "master"}, {"gain", .35}, {"muted", false}};
+    studio.startPlaylist();
+    if (!waitFor([&] { return studio.playlistIndex() == 1; }, 1500)
+        || studio.program() != 0 || state(0) != "Done" || state(1) != "Active"
+        || studio.setPlaylistCue(1, {{"type", "wait"}, {"durationMs", 100}})
+        || !studio.setPlaylistCue(3, edited) || studio.playlistCue(1).value("durationMs").toInt() != 800)
+        return false;
+    if (!waitFor([&] { return studio.playlistIndex() == 4 && studio.program() == 2 && overlayLive(); }, 5000)
+        || studio.masterMuted() || studio.masterGain() != .35 || state(3) != "Done")
+        return false;
+    if (!waitFor([&] { return !studio.playlistRunning(); }, 3500) || overlayLive()
+        || state(4) != "Done" || state(5) != "Done" || state(6) != "Skipped" || state(7) != "Done")
+        return false;
+    studio.startPlaylist(7);
+    if (state(7) != "Active")
+        return false;
+    studio.stopPlaylist();
+    if (studio.playlistRunning() || state(7) != "Stopped" || studio.program() != 1)
+        return false;
+    qInfo("PASS mixed rundown cues, dry run, active cue protection, future edits, missing target and stop");
+    return true;
+}
+
 static bool probeRundownClock()
 {
     using Rundown::CivilError;
@@ -765,6 +862,26 @@ static bool probeRundownClock()
         && early.utc.toString(Qt::ISODate) == "2026-11-01T05:30:00Z"
         && late.utc.toString(Qt::ISODate) == "2026-11-01T06:30:00Z"
         && Rundown::resolve("2026-11-01 01:30:00", "Invalid/Zone", 0).error == CivilError::Invalid;
+}
+
+static bool probeRundownCueEditor(Studio &studio, QObject &root)
+{
+    const int programBefore = studio.program();
+    auto *panel = root.findChild<QQuickWindow *>(QStringLiteral("liveforgePlaylist"));
+    auto *add = root.findChild<QObject *>(QStringLiteral("liveforgeAddRundownCue"));
+    auto *editor = root.findChild<QObject *>(QStringLiteral("liveforgeRundownCueEditor"));
+    auto *kind = root.findChild<QObject *>(QStringLiteral("liveforgeRundownCueType"));
+    auto *waitMs = root.findChild<QObject *>(QStringLiteral("liveforgeRundownWaitMs"));
+    if (!panel || !add || !editor || !kind || !waitMs || !QMetaObject::invokeMethod(panel, "open")
+        || !QMetaObject::invokeMethod(add, "clicked") || !editor->property("visible").toBool()
+        || !kind->setProperty("currentIndex", 3) || !waitMs->setProperty("value", 900)
+        || !QMetaObject::invokeMethod(editor, "accept"))
+        return false;
+    const auto saved = studio.playlistCue(0);
+    if (saved.value("type") != "wait" || saved.value("durationMs").toInt() != 900 || studio.program() != programBefore)
+        return false;
+    qInfo("PASS operator rundown cue editor adds a timed wait without changing Program");
+    return true;
 }
 
 static bool probeRundownRehearsalUi(Studio &studio, QObject &root, const QUrl &project, const QString &snapshotPath)
@@ -2185,7 +2302,8 @@ int main(int argc, char **argv)
         return probeLayerChroma(studio, parser.value(clip), parser.value(libraryImage),
                                 parser.value(sceneChromaTest), parser.value(recording)) ? 0 : 11;
     const bool rundownRehearsalUi = parser.value(rundownTest) == QStringLiteral("rehearsal-ui");
-    if (parser.isSet(rundownTest) && !rundownRehearsalUi) {
+    const bool rundownCueEditorUi = parser.value(rundownTest) == QStringLiteral("events-editor");
+    if (parser.isSet(rundownTest) && !rundownRehearsalUi && !rundownCueEditorUi) {
         const auto project = QUrl::fromLocalFile(parser.value(playlistProject));
         if (parser.value(playlistProject).isEmpty())
             return 2;
@@ -2201,6 +2319,17 @@ int main(int argc, char **argv)
         if (scenario == "channel-resume")
             return requestedRate == "30" && runChannelProfile(studio, project, parser.value(recording),
                 QUrl(parser.value(stream)), parser.value(smoke).toInt()) ? 0 : 54;
+        if (scenario == "events")
+            return probeRundownEvents(studio, project, parser.values(playlistClip)) ? 0 : 11;
+        if (scenario == "events-resume")
+            return resumeRundownEventRestart(studio, project) ? 0 : 11;
+        if (scenario == "events-prepare") {
+            if (!prepareRundownEventRestart(studio, project))
+                return 11;
+            std::puts("RUNDOWN_EVENTS_READY_TO_RESTART");
+            std::fflush(stdout);
+            return app.exec();
+        }
         if (scenario == "interrupt")
             return probeRundownInterruption(studio, project, parser.values(playlistClip)) ? 0 : 11;
         if (scenario == "warm")
@@ -3924,6 +4053,8 @@ int main(int argc, char **argv)
     if (splash) { splash->close(); splash.reset(); }
     if (parser.isSet(titleDataFeedTest))
         return probeTitleDataDialog(studio, *engine.rootObjects().constFirst()) ? 0 : 1;
+    if (rundownCueEditorUi)
+        return probeRundownCueEditor(studio, *engine.rootObjects().constFirst()) ? 0 : 11;
     if (rundownRehearsalUi) {
         if (parser.value(playlistProject).isEmpty())
             return 2;

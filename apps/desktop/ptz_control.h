@@ -47,7 +47,7 @@ public:
 
     Q_INVOKABLE bool selectSource(const QString &id);
     Q_INVOKABLE bool configure(const QUrl &endpoint, const QString &profile, const QString &username,
-                               const QString &password, bool inhibit);
+                               const QString &password, bool inhibit, bool httpDigest = false);
     Q_INVOKABLE bool configureVisca(const QString &address, int port, bool inhibit);
     Q_INVOKABLE bool refreshPosition();
     Q_INVOKABLE bool refreshPresets();
@@ -67,6 +67,7 @@ private:
         QUrl endpoint;
         QString profile, username, password;
         bool inhibit = true;
+        bool httpDigest = false;
     };
     enum class Motion { Idle, Jog, Preset };
     enum class Visca { Idle, PanTiltPosition, ZoomPosition, PanTiltJog, ZoomJog, Store, Recall, Cancel, PanTiltStop, ZoomStop };
@@ -82,6 +83,7 @@ private:
     void resetProject();
     bool canMove() const;
     bool send(const QString &operation, const std::function<void(QXmlStreamWriter &)> &fields = {});
+    void postOnvif(const QString &operation, const QByteArray &authorization = {});
     void consumeReply();
     void finishRequest(const QString &operation);
     bool decodeResponse(const QString &operation);
@@ -94,7 +96,8 @@ private:
     Studio &studio_;
     QNetworkAccessManager network_;
     QNetworkReply *reply_ = nullptr;
-    QByteArray response_;
+    QByteArray response_, onvifPayload_;
+    bool onvifAuthAttempted_ = false;
     QUdpSocket viscaSocket_;
     QByteArray viscaPayload_;
     Visca viscaOperation_ = Visca::Idle;

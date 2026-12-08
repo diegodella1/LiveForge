@@ -176,13 +176,13 @@ In M6.7 and later, select a network source in the library to set **Connection re
 
 ### Camera PTZ
 
-In M6.8 and later, open **Tools → Camera PTZ…** and choose the video input that carries the camera. Choose **ONVIF** and enter the camera's PTZ service URL and media profile token. If the device uses ONVIF UsernameToken credentials, fill in its username and password. Click **Apply**. Settings stay in the current project session. Open a different project to clear the stored credentials and camera associations. [ONVIF PTZ service specification](https://github.com/onvif/specs/blob/development/wsdl/ver20/ptz/wsdl/ptz.wsdl)
+In M6.8 and later, open **Tools → Camera PTZ…** and choose the video input that carries the camera. Choose **ONVIF** and enter the camera's PTZ service URL and media profile token. Fill in the camera username and password. Builds with the **Authentication** selector let you choose **WS-Security UsernameToken** or **HTTP Digest**. HTTP Digest accepts SHA-256 or legacy MD5 challenges with `qop=auth` and challenges that omit `qop`. [HTTP Digest specification](https://www.rfc-editor.org/rfc/rfc7616.html) Click **Apply**. Settings stay in the current project session. Open a different project to clear the stored credentials and camera associations. [ONVIF PTZ service specification](https://github.com/onvif/specs/blob/development/wsdl/ver20/ptz/wsdl/ptz.wsdl)
 
 For ONVIF, set **Jog speed** and click a direction or zoom button to request a one-second move. **Stop** ends a move and is available when the camera is on Program. **Read position** displays the pan, tilt, zoom and movement state that the device reports. Use **Read presets** to list the camera's presets, **Store preset** to save its position under a name, and **Recall…** to review and confirm a move to a preset.
 
 For Sony-framed VISCA over IP, choose **VISCA over IP (Sony UDP)**, enter the camera's IPv4 address and UDP port (usually 52381), and click **Apply**. LiveForge sends Stop after a 600 ms jog and retries an unanswered Stop once. **Read position** displays the device's raw position units. Select one of the first 16 numbered preset slots to replace its contents or recall it. The camera may have more slots or use different numbering on its own controls. [Sony VISCA over IP command list](https://www.sony.net/Products/CameraSystem/CA/BRC_X1000_BRC_H800/Technical_Document/C456100141.pdf#page=9)
 
-**Block moves on Program** is enabled by default. It uses the selected input's video tally, including when the input appears in a visible scene or live overlay. Taking a moving input to Program requests Stop. Preset recall checks the same protection again when confirmed. The local simulators cover ONVIF UsernameToken and Sony-framed VISCA over UDP. Physical camera qualification, ONVIF HTTP Digest interoperability and other VISCA variants remain open. [ONVIF PTZ device test procedures](https://www.onvif.org/wp-content/uploads/2025/01/ONVIF_PTZ_Device_Test_Specification_24.12.pdf)
+**Block moves on Program** is enabled by default. It uses the selected input's video tally, including when the input appears in a visible scene or live overlay. Taking a moving input to Program requests Stop. Preset recall checks the same protection again when confirmed. The simulators cover ONVIF UsernameToken and HTTP Digest and Sony-framed VISCA over UDP. Physical camera qualification and other VISCA variants remain open. [ONVIF PTZ device test procedures](https://www.onvif.org/wp-content/uploads/2025/01/ONVIF_PTZ_Device_Test_Specification_24.12.pdf)
 
 An optional OMT receiver accepts an explicit address such as `omt://host:6400` from **Network stream…**. It supplies video and the first two audio channels to the studio. Extract the receiver bundle for your platform and keep the executable and SDK libraries together. Put that directory on the executable search path used by LiveForge. Ubuntu also requires the Avahi service. To build the receiver from source, configure CMake with `-DLIVEFORGE_OMT_SDK_DIR=/path/to/sdk` pointing to the directory containing `libomt.h` and the platform library, then build the `liveforge-omt-receive` target. [OMT SDK build instructions](https://github.com/openmediatransport/libomt#readme)
 
@@ -323,7 +323,9 @@ The loopback acceptance test used FFmpeg and decoded H.264 and AAC from two succ
 
 ## Global playlist and scheduling
 
-The global **Tools → Playlist…** differs from independent input playlists: **Play on Program** controls Program. Rehearse/select the first clip, reorder future clips and use **Next clip** to advance. Unreadable entries are skipped. **Stop to black** explicitly stops playback on black.
+The global **Tools → Playlist…** differs from independent input playlists: **Play on Program** controls Program. Select the opening cue, reorder future items and use **Next cue** to advance. Unreadable clips and unavailable cue targets are skipped. **Stop to black** explicitly stops playback on black.
+
+In builds with **Add cue…**, insert a transition, overlay, audio change or wait alongside media clips. Each item shows its own execution state. Use **Transition** to take a saved input with Cut, Fade, Merge, Stinger, Slide, Wipe, Zoom or Fly. Timed directions follow the switcher's direction, and Stinger uses the prepared asset and its own cut point. **Overlay** takes or hides an existing channel. **Audio** changes a source or the Program master gain and mute state. **Wait** keeps the current Program output until its timer expires. Edit or move future cues while the rundown runs. The active cue keeps its original settings.
 
 **Trim…** sets in/out seconds with up to three decimals; an empty out value uses file end. Duration displays show the selected segment. **Dry run…** lists readable/missing items, trims and expected ending without starting real outputs. Codec validation still happens during playback.
 
@@ -337,7 +339,7 @@ Open **Schedule…** and choose the starting clip, local date/time and IANA zone
 
 **Edit start…** modifies pending starts while preserving their identity. Save the project to update an armed schedule. Consumed starts cannot be edited. **Soft** waits for current playback; **Hard** may interrupt it. Both respect active transitions, clip ISO and **Hold starts**. Expired lateness windows become Missed; simultaneous Hard starts take priority, with list order breaking ties.
 
-In **Schedule… → Dry run…**, review starts by their stored UTC times. At the same time, Hard starts appear before Soft starts, and the schedule order breaks ties within each group. Select a pending start to inspect its playlist actions, file availability and fallback. The rehearsal reads the current clock and journal. An armed schedule continues to run during rehearsal.
+In **Schedule… → Dry run…**, review starts by their stored UTC times. At the same time, Hard starts appear before Soft starts, and the schedule order breaks ties within each group. Select a pending start to inspect its playlist actions, file availability and fallback. The rehearsal reads the current clock and journal. After a restart, a tracked rundown skips confirmed clip and control cues. An unfinished wait starts its full interval again. An armed schedule continues to run during rehearsal.
 
 When playback is stopped, a scheduled first clip may preload up to four seconds before its start. Preparation keeps audio/video off Program. A Hard start can reuse a matching prepared clip.
 
@@ -359,7 +361,7 @@ Unsaved changes are copied locally every five seconds. On startup, restore a rec
 
 Use **Tools → Export studio profile…** to back up both camera assignments, their audio inputs, the monitoring output, and shortcut bindings in a `.lfprofile` file. On the receiving studio, choose **Tools → Import studio profile…**. Take affected cameras off Program and stop their ISO recordings before changing their assignments. Stop audio monitoring before changing its output. If LiveForge cannot match a device on the receiving system, the import lists its saved name so you can assign the replacement. A missing camera with a saved device ID retains its slot for reconnection. The profile controls device assignments and shortcuts independently of the project file.
 
-Project format additions include playlist trims (2), scheduling (3), fallback stills (4), scene color (5), chroma (6), luma key (7), input video delay (16), PDF document pages (17), local HTML data (20), video fallback (21), and startup hold and network retry policies (22). Open projects with a build supporting their features.
+Project format additions include playlist trims (2), scheduling (3), fallback stills (4), scene color (5), chroma (6), luma key (7), input video delay (16), PDF document pages (17), local HTML data (20), video fallback (21), startup hold and network retry policies (22), and mixed rundown cues (23). Open projects with a build supporting their features.
 
 ## Remote control
 

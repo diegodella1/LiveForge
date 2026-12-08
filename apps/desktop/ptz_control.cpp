@@ -6,6 +6,7 @@
 #include <QNetworkDatagram>
 #include <QNetworkProxy>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <QUuid>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
@@ -57,6 +58,72 @@ std::optional<int> viscaPosition(QByteArrayView digits, bool signedValue)
 bool element(const QXmlStreamReader &xml, const char *ns, const char *name)
 {
     return xml.namespaceUri() == QLatin1String(ns) && xml.name() == QLatin1String(name);
+}
+
+QByteArray httpDigestAuthorization(const QByteArray &header, const QUrl &endpoint,
+                                   const QString &username, const QString &password)
+{
+    if (header.size() > 4096 || header.left(7).toLower() != "digest ")
+        return {};
+    static const QRegularExpression parameter(
+        QStringLiteral(R"regex(\s*([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(?:"((?:[^"\\\r\n]|\\["\\])*)"|([^,\s"\r\n]+))\s*(?:,|$))regex"));
+    static const QRegularExpression escaped(QStringLiteral(R"regex(\\(["\\]))regex"));
+    const auto challenge = QString::fromLatin1(header.mid(7)).trimmed();
+    QHash<QString, QByteArray> fields;
+    for (qsizetype offset = 0; offset < challenge.size();) {
+        const auto match = parameter.match(challenge, offset, QRegularExpression::NormalMatch,
+                                           QRegularExpression::AnchorAtOffsetMatchOption);
+        const auto name = match.captured(1).toLower();
+        if (!match.hasMatch() || fields.contains(name))
+            return {};
+        const auto value = match.capturedStart(2) >= 0 ? match.captured(2).replace(escaped, QStringLiteral("\\1"))
+                                                       : match.captured(3);
+        if (std::any_of(value.cbegin(), value.cend(), [](QChar ch) {
+                return ch.unicode() < 32 || ch.unicode() == 127;
+            }))
+            return {};
+        fields.insert(name, value.toLatin1());
+        offset = match.capturedEnd();
+    }
+    const auto realm = fields.value("realm");
+    const auto nonce = fields.value("nonce");
+    const auto algorithm = fields.value("algorithm", "MD5").toUpper();
+    const auto charset = fields.value("charset").toLower();
+    if (realm.isEmpty() || nonce.isEmpty() || (algorithm != "MD5" && algorithm != "SHA-256")
+        || (!charset.isEmpty() && charset != "utf-8") || fields.value("userhash").toLower() == "true")
+        return {};
+    const auto qop = fields.value("qop");
+    bool hasAuth = false;
+    for (const auto &option : qop.split(','))
+        hasAuth |= option.trimmed().toLower() == "auth";
+    if (fields.contains("qop") && !hasAuth)
+        return {};
+    const auto user = charset == "utf-8" ? username.toUtf8() : username.toLatin1();
+    const auto secret = charset == "utf-8" ? password.toUtf8() : password.toLatin1();
+    if (std::any_of(user.cbegin(), user.cend(), [](char byte) { return quint8(byte) < 32 || byte == 127; }))
+        return {};
+    const auto hash = [algorithm](const QByteArray &value) {
+        return QCryptographicHash::hash(value, algorithm == "SHA-256" ? QCryptographicHash::Sha256
+                                                                    : QCryptographicHash::Md5).toHex();
+    };
+    const auto quoted = [](QByteArray value) {
+        return '"' + value.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
+    };
+    QByteArray uri = endpoint.path(QUrl::FullyEncoded).toLatin1();
+    if (endpoint.hasQuery())
+        uri += '?' + endpoint.query(QUrl::FullyEncoded).toLatin1();
+    const auto cnonce = QUuid::createUuid().toRfc4122().toHex();
+    const auto ha1 = hash(user + ':' + realm + ':' + secret);
+    const auto ha2 = hash("POST:" + uri);
+    const auto digest = hash(hasAuth ? ha1 + ':' + nonce + ":00000001:" + cnonce + ":auth:" + ha2
+                                     : ha1 + ':' + nonce + ':' + ha2);
+    QByteArray result = "Digest username=" + quoted(user) + ", realm=" + quoted(realm) + ", nonce=" + quoted(nonce)
+        + ", uri=" + quoted(uri) + ", algorithm=" + algorithm + ", response=" + quoted(digest);
+    if (hasAuth)
+        result += ", qop=auth, nc=00000001, cnonce=" + quoted(cnonce);
+    if (fields.contains("opaque"))
+        result += ", opaque=" + quoted(fields.value("opaque"));
+    return result;
 }
 
 void writeUsernameToken(QXmlStreamWriter &xml, const QString &user, const QString &password)
@@ -170,7 +237,7 @@ QVariantMap PtzControl::settings() const
     const auto &camera = cameras_.value(selected_);
     return {{"endpoint", camera.endpoint.toString()}, {"profile", camera.profile}, {"username", camera.username},
             {"visca", usingVisca()}, {"address", camera.endpoint.host()}, {"port", usingVisca() ? camera.endpoint.port() : 52381},
-            {"hasPassword", !camera.password.isEmpty()}, {"inhibit", camera.inhibit}};
+            {"hasPassword", !camera.password.isEmpty()}, {"httpDigest", camera.httpDigest}, {"inhibit", camera.inhibit}};
 }
 
 bool PtzControl::blocked() const
@@ -237,21 +304,23 @@ bool PtzControl::selectSource(const QString &id)
 }
 
 bool PtzControl::configure(const QUrl &endpoint, const QString &profile, const QString &username,
-                           const QString &password, bool inhibit)
+                           const QString &password, bool inhibit, bool httpDigest)
 {
     if (busy() || moving() || resetPending_ || sourceSlot() < 0)
         return false;
     if (!endpoint.isValid() || (endpoint.scheme() != "http" && endpoint.scheme() != "https")
         || endpoint.host().isEmpty() || endpoint.path().isEmpty() || !endpoint.userInfo().isEmpty()
         || endpoint.hasFragment() || endpoint.toEncoded().size() > 2048 || profile.trimmed().isEmpty()
-        || profile.size() > 64 || username.size() > 128 || password.size() > 512) {
+        || profile.size() > 64 || username.size() > 128 || password.size() > 512
+        || (httpDigest && username.isEmpty())) {
         setMessage(tr("Enter a PTZ service URL and a valid ONVIF profile token."));
         return false;
     }
     const auto previous = cameras_.value(selected_);
-    const bool sameDevice = previous.endpoint == endpoint && previous.profile == profile && previous.username == username;
+    const bool sameDevice = previous.endpoint == endpoint && previous.profile == profile
+        && previous.username == username && previous.httpDigest == httpDigest;
     const auto secret = username.isEmpty() ? QString{} : password.isEmpty() && sameDevice ? previous.password : password;
-    cameras_.insert(selected_, {endpoint, profile, username, secret, inhibit});
+    cameras_.insert(selected_, {endpoint, profile, username, secret, inhibit, httpDigest});
     clearSelection();
     return true;
 }
@@ -700,7 +769,7 @@ bool PtzControl::send(const QString &operation, const std::function<void(QXmlStr
     xml.writeNamespace(QLatin1String(soapNamespace), "s");
     xml.writeNamespace(QLatin1String(ptzNamespace), "tptz");
     xml.writeNamespace(QLatin1String(typeNamespace), "tt");
-    if (!camera->username.isEmpty())
+    if (!camera->httpDigest && !camera->username.isEmpty())
         writeUsernameToken(xml, camera->username, camera->password);
     xml.writeStartElement("s:Body");
     xml.writeStartElement(QStringLiteral("tptz:") + operation);
@@ -709,19 +778,29 @@ bool PtzControl::send(const QString &operation, const std::function<void(QXmlStr
         fields(xml);
     xml.writeEndDocument();
 
+    onvifPayload_ = std::move(payload);
+    onvifAuthAttempted_ = false;
+    postOnvif(operation);
+    return true;
+}
+
+void PtzControl::postOnvif(const QString &operation, const QByteArray &authorization)
+{
     response_.clear();
-    QNetworkRequest request(camera->endpoint);
+    QNetworkRequest request(cameras_.value(selected_).endpoint);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+    if (!authorization.isEmpty())
+        request.setRawHeader("Authorization", authorization);
     request.setRawHeader("Content-Type", "application/soap+xml; charset=utf-8; action=\""
                          + QByteArray(ptzNamespace) + '/' + operation.toLatin1() + '"');
     stopInFlight_ = operation == "Stop";
-    reply_ = network_.post(request, payload);
+    reply_ = network_.post(request, onvifPayload_);
     reply_->setReadBufferSize(responseLimit + 1);
     connect(reply_, &QIODevice::readyRead, this, &PtzControl::consumeReply);
     connect(reply_, &QNetworkReply::finished, this, [this, operation] { finishRequest(operation); });
     requestDeadline_.start(2000);
     emit changed();
-    return true;
 }
 
 void PtzControl::consumeReply()
@@ -736,6 +815,24 @@ void PtzControl::finishRequest(const QString &operation)
     requestDeadline_.stop();
     auto *reply = std::exchange(reply_, nullptr);
     stopInFlight_ = false;
+    const auto camera = cameras_.value(selected_);
+    const bool movement = operation == "ContinuousMove" || operation == "GotoPreset";
+    if (camera.httpDigest && !onvifAuthAttempted_ && (!resetPending_ || operation == "Stop")
+        && (!movement || (!stopPending_ && !blocked()))
+        && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 401) {
+        for (const auto &[name, value] : reply->rawHeaderPairs()) {
+            if (name.toLower() != "www-authenticate")
+                continue;
+            const auto authorization = httpDigestAuthorization(value, camera.endpoint, camera.username, camera.password);
+            if (!authorization.isEmpty()) {
+                reply->deleteLater();
+                onvifAuthAttempted_ = true;
+                postOnvif(operation, authorization);
+                return;
+            }
+        }
+    }
+    onvifPayload_.clear();
     if (response_.size() <= responseLimit)
         response_ += reply->read(responseLimit + 1 - response_.size());
     const bool ok = reply->error() == QNetworkReply::NoError && response_.size() <= responseLimit && decodeResponse(operation);

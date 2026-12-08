@@ -11,6 +11,21 @@ namespace Rundown {
 
 enum class Mode { Soft, Hard };
 enum class Decision { Started, Missed, Superseded };
+enum class CueType { Take, Overlay, Audio, Wait };
+struct Cue {
+    CueType type = CueType::Wait;
+    QString target;
+    QString style = QStringLiteral("fade");
+    int durationMs = 0;
+    int channel = 0;
+    double gain = 1.0;
+    bool enabled = false;
+    bool operator==(const Cue &) const = default;
+};
+
+QJsonObject toJson(const Cue &cue);
+std::optional<Cue> cueFromJson(const QJsonObject &value);
+
 enum class CivilError { None, Invalid, Gap, Ambiguous };
 
 struct CivilTime {
