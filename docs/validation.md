@@ -224,6 +224,8 @@ A local trial with four saved SRT routes found 90 ms of quiet Aux 1 audio after 
 
 A later Windows source run passed the direct selectable-route check with zero quiet blocks. Its saved-route reconnect measured 5,160 ms of quiet Aux 1 audio in the same 8.5-second window, with a longest interval of 360 ms. The saved-route check failed on the wanted audio tone. A paired test extends the existing Windows audio-thread priority to the decoder's audio delivery queue and checks the saved routes in both trial orders. [Windows saved-route failure](https://github.com/diegodella1/LiveForge/actions/runs/48099398253/job/147594236108)
 
+Both Windows trials with prioritized audio delivery passed the saved-route checks and measured zero quiet blocks. The controls measured zero and 10 ms respectively. The logs confirmed the change on the three local audio decoders in the fixture. Windows now uses that priority for local audio-only inputs. A follow-up run checks the default without the experimental setting. [Windows priority comparison](https://github.com/diegodella1/LiveForge/actions/runs/48105783549)
+
 ## Full 1080p60 Production comparison
 
 In the one-minute comparison, Ubuntu passed with automatic local-file decoder threading at 60.00 fps across all five outputs and a maximum A/V offset of 2.9 ms. With one decoder worker per file it passed at 59.93 fps and 10.29 ms. On Windows, the automatic setting delivered 48.49 to 48.75 fps with offsets up to 155.02 ms. The one-worker setting delivered 47.00 to 47.31 fps with no matched A/V pulses. Automatic decoder threading remains the default. [Ubuntu and Windows reports](https://github.com/diegodella1/LiveForge/actions/runs/48089968137)

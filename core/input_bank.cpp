@@ -782,8 +782,13 @@ void Studio::openMediaInput(MediaInput &input)
         report(input.loadError);
         return;
     }
-    if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_BANK_AUDIO_PRIORITY") == 1)
+#if defined(Q_OS_WIN)
+    bool overrideAudioPriority = false;
+    const int audioPriority = qEnvironmentVariableIntValue("LIVEFORGE_TEST_BANK_AUDIO_PRIORITY", &overrideAudioPriority);
+    const bool prioritizeAudio = overrideAudioPriority ? audioPriority == 1 : input.audioOnly && url.isLocalFile();
+    if (prioritizeAudio)
         configureAudioDeliveryPriority(input.decoder);
+#endif
     if (!input.audioDevice.isEmpty()) {
         GstElement *capture = nullptr;
         if (input.audioDevice == "default" || input.audioDevice == "system") {

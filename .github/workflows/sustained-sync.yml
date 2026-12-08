@@ -746,13 +746,17 @@ jobs:
           set -o pipefail
           failed=0
           trial=0
-          for priority in 0 1 1 0; do
+          for priority in 0 default default 0; do
             trial=$((trial + 1))
             directory="build/srt-audio-priority-$trial-$priority"
-            LIVEFORGE_TEST_BANK_AUDIO_PRIORITY="$priority" \
-              python -u tools/verify_srt_routes.py build/liveforge.exe "$directory" --internal-routes \
+            if [[ "$priority" == default ]]; then
+              unset LIVEFORGE_TEST_BANK_AUDIO_PRIORITY
+            else
+              export LIVEFORGE_TEST_BANK_AUDIO_PRIORITY="$priority"
+            fi
+            python -u tools/verify_srt_routes.py build/liveforge.exe "$directory" --internal-routes \
               2>&1 | tee "$directory.log" || failed=1
-            if [[ "$priority" == 1 ]]; then
+            if [[ "$priority" == default ]]; then
               grep -F 'Prioritized audio transport bank_audio_delivery_' "$directory/sender.log" || failed=1
             fi
           done
