@@ -1392,11 +1392,13 @@ void Studio::toggleBlackout()
     blackedOut_ = !blackedOut_;
     blackoutStart_ = blackoutAmount_;
     blackoutFade_.start();
+    emit blackoutChanged(blackedOut_);
     emit statusChanged();
 }
 
 void Studio::finishTake()
 {
+    const bool transition = transitioning();
     if (stingerPlaying_) {
         stingerPlaying_ = false;
         if (stingerVideoPad_) g_object_set(stingerVideoPad_, "alpha", 0.0, nullptr);
@@ -1414,6 +1416,8 @@ void Studio::finishTake()
     }
     updateMix(1);
     select(previousProgram);
+    if (program_ != previousProgram)
+        emit programTakeCompleted(transition);
 }
 
 void Studio::updateMix(double amount)
@@ -6030,6 +6034,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
             data.followOnAir = link.value("followOnAir").toBool();
         }
     }
+    emit projectOpening();
     setTelestratorLive(false);
     clearTelestrator();
     publicComments_.clear();
@@ -7687,8 +7692,11 @@ void Studio::pollClip()
             const auto *data = gst_message_get_structure(item);
             if (gst_structure_has_name(data, "liveforge-clip-ended")) {
                 if (playlistRunning_) {
+                    const bool completed = !playlistStarting_.isValid();
                     gst_message_unref(item);
-                    finishPlaylistClip(!playlistStarting_.isValid());
+                    finishPlaylistClip(completed);
+                    if (completed)
+                        emit onAirClipEnded(clipSource);
                     return;
                 }
                 sourceState_ = tr("Clip ended");
@@ -7696,6 +7704,8 @@ void Studio::pollClip()
                     restartInput(clipSource);
                 else
                     setClipIsoHold(true);
+                if (sourceOnAir(clipSource, false))
+                    emit onAirClipEnded(clipSource);
                 emit statusChanged();
             } else if (playlistRunning_ && gst_structure_has_name(data, "liveforge-clip-frame")) {
                 if (!checkpointPlaylistTake()) {

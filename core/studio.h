@@ -515,6 +515,10 @@ signals:
     void selectionChanged();
     void videoTallyChanged();
     void projectChanged();
+    void projectOpening();
+    void programTakeCompleted(bool transition);
+    void blackoutChanged(bool enabled);
+    void onAirClipEnded(int source);
     void recoveryChanged();
     void sceneChanged();
     void sceneCatalogChanged();

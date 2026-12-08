@@ -1892,8 +1892,12 @@ bool Studio::pollMediaInput(MediaInput &input)
         gst_message_unref(message);
     }
     gst_object_unref(bus);
-    if (input.hasTransport() && !input.paused && input.state == tr("Ended") && previous != tr("Ended"))
+    if (input.hasTransport() && !input.paused && input.state == tr("Ended") && previous != tr("Ended")) {
+        const bool onAir = !input.image && sourceOnAir(input.slot, false);
         finishMediaItem(input);
+        if (onAir)
+            emit onAirClipEnded(input.slot);
+    }
     if (input.image && !input.files.isEmpty() && !input.paused && input.slideTimer.isValid()
         && input.slideTimer.elapsed() >= input.slideRemainingMs)
         finishMediaItem(input);

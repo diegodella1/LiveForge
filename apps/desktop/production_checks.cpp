@@ -2,6 +2,7 @@
 #include "core/studio.h"
 #include "remote_control.h"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -315,7 +316,7 @@ bool verifyRemoteControls(Studio &studio)
     const QUrl base(service.addresses().front());
     const auto request = [&](const QByteArray &body, bool authorized, int expected,
                              const char *field = nullptr, const QJsonValue &value = {}, const char *path = nullptr,
-                             bool reportMismatch = true) {
+                             bool reportMismatch = true, QJsonObject *snapshot = nullptr) {
         QNetworkRequest message(base.resolved(QUrl(path ? path : body.isEmpty() ? "v1/state" : "v1/action")));
         message.setTransferTimeout(3000);
         message.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
@@ -326,6 +327,8 @@ bool verifyRemoteControls(Studio &studio)
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const auto response = QJsonDocument::fromJson(reply->readAll()).object();
         reply->deleteLater();
+        if (snapshot)
+            *snapshot = response;
         if (!finished || status != expected || (field && response.value(QLatin1String(field)) != value)) {
             if (reportMismatch)
                 qWarning() << "Remote control response" << status << "expected" << expected << "field" << field;
@@ -579,6 +582,125 @@ bool verifyRemoteControls(Studio &studio)
     if (!wait([&] { return !hasCommentOnProgram(); }, 5000))
         return false;
     qInfo("PASS authenticated public comments, deduplication, operator approval and overlay take");
+
+    const auto arm = [&](const QString &id, const QJsonObject &event, const QJsonArray &steps,
+                         bool authorized = true, int status = 200) {
+        return request(QJsonDocument(QJsonObject{{"action", "armMacroTrigger"}, {"id", id}, {"event", event},
+            {"steps", steps}, {"timeoutMs", 4000}, {"debounceMs", 5000}}).toJson(QJsonDocument::Compact),
+            authorized, status);
+    };
+    const auto remove = [&](const QString &id) {
+        return request(QJsonDocument(QJsonObject{{"action", "removeMacroTrigger"}, {"id", id}})
+            .toJson(QJsonDocument::Compact), true, 200);
+    };
+    const auto checkTrigger = [&](const QString &id, int count, const QString &result, bool armed = true) {
+        QJsonObject state;
+        if (!request({}, true, 200, nullptr, {}, nullptr, true, &state))
+            return false;
+        for (const auto &value : state.value("macroTriggers").toArray()) {
+            const auto trigger = value.toObject();
+            if (trigger.value("id") == id && trigger.value("runCount") == count
+                && trigger.value("result") == result && trigger.value("armed") == armed)
+                return true;
+        }
+        qWarning() << "Unexpected macro trigger state" << id << state.value("macroTriggers");
+        return false;
+    };
+    const QJsonArray unblack{QJsonObject{{"action", "blackout"}, {"enabled", false}}};
+    const QJsonArray black{QJsonObject{{"action", "blackout"}, {"enabled", true}}};
+    const QJsonObject blackoutOn{{"type", "blackoutChanged"}, {"enabled", true}};
+    const QJsonObject blackoutOff{{"type", "blackoutChanged"}, {"enabled", false}};
+    if (!arm("unblack", blackoutOn, unblack, false, 401)
+        || !arm("unblack", {{"type", "unknown"}}, unblack, true, 409)
+        || !arm("unblack", blackoutOn, unblack)
+        || !arm("feedback", blackoutOff, black))
+        return false;
+    studio.toggleBlackout();
+    if (!wait([&] { return !studio.blackedOut(); }, 3000) || !macroStateIs("completed")
+        || !checkTrigger("unblack", 1, "started") || !checkTrigger("feedback", 0, "waiting"))
+        return false;
+    studio.toggleBlackout();
+    if (!checkTrigger("unblack", 1, "debounced") || !studio.blackedOut()
+        || !remove("unblack") || !remove("feedback"))
+        return false;
+    studio.toggleBlackout();
+
+    studio.select(0);
+    studio.take(0);
+    studio.configureTransitions(250, true);
+    const QJsonArray fadeToBars{QJsonObject{{"action", "preview"}, {"id", "builtin:0"}},
+                               QJsonObject{{"action", "fade"}, {"id", "builtin:0"}}};
+    if (!arm("program", {{"type", "programChanged"}, {"id", "builtin:1"}}, fadeToBars)
+        || !arm("transition", {{"type", "transitionCompleted"}, {"id", "builtin:0"}}, black))
+        return false;
+    studio.select(1);
+    studio.take(0);
+    if (!wait([&] { return studio.program() == 0 && !studio.transitioning(); }, 3000)
+        || !checkTrigger("program", 1, "started") || !checkTrigger("transition", 0, "waiting")
+        || !remove("program"))
+        return false;
+    studio.select(1);
+    studio.take(0);
+    studio.select(0);
+    studio.take(250);
+    if (!wait([&] { return studio.blackedOut(); }, 3000) || !macroStateIs("completed")
+        || !checkTrigger("transition", 1, "started") || !remove("transition"))
+        return false;
+
+    const auto due = QDateTime::currentDateTimeUtc().addMSecs(750).toString(Qt::ISODateWithMs);
+    const QJsonObject time{{"type", "time"}, {"utc", due}};
+    if (!arm("one-shot", time, unblack) || !arm("same-time", time, black)
+        || !wait([&] { return !studio.blackedOut(); }, 3000) || !macroStateIs("completed")
+        || !checkTrigger("one-shot", 1, "started", false) || !checkTrigger("same-time", 0, "busy", false))
+        return false;
+
+    const QTemporaryDir triggers;
+    if (!triggers.isValid())
+        return false;
+    const auto clipPath = triggers.filePath("clip.mkv");
+    GError *fixtureError = nullptr;
+    auto *fixture = gst_parse_launch("videotestsrc num-buffers=45 ! video/x-raw,format=I420,width=320,height=180,framerate=30/1 "
+        "! x264enc tune=zerolatency speed-preset=ultrafast ! matroskamux ! filesink name=file", &fixtureError);
+    if (!fixture || fixtureError) {
+        if (fixtureError)
+            qWarning() << fixtureError->message;
+        g_clear_error(&fixtureError);
+        if (fixture)
+            gst_object_unref(fixture);
+        return false;
+    }
+    auto *sink = gst_bin_get_by_name(GST_BIN(fixture), "file");
+    g_object_set(sink, "location", clipPath.toUtf8().constData(), nullptr);
+    gst_object_unref(sink);
+    auto *bus = gst_element_get_bus(fixture);
+    gst_element_set_state(fixture, GST_STATE_PLAYING);
+    auto *completion = gst_bus_timed_pop_filtered(bus, 3 * GST_SECOND, GstMessageType(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
+    const bool wroteClip = completion && GST_MESSAGE_TYPE(completion) == GST_MESSAGE_EOS;
+    if (completion)
+        gst_message_unref(completion);
+    gst_object_unref(bus);
+    gst_element_set_state(fixture, GST_STATE_NULL);
+    gst_object_unref(fixture);
+    if (!wroteClip || !arm("clip", {{"type", "clipEnd"}, {"id", "builtin:2"}}, black))
+        return false;
+    const auto clip = QUrl::fromLocalFile(clipPath);
+    studio.appendPlaylist({clip, clip});
+    studio.startPlaylist(0);
+    if (!wait([&] { return studio.playlistRunning() && studio.program() == 2; }, 3000))
+        return false;
+    studio.nextPlaylistClip();
+    if (!checkTrigger("clip", 0, "waiting") || !wait([&] { return !studio.playlistRunning() && studio.blackedOut(); }, 4500)
+        || !macroStateIs("completed") || !checkTrigger("clip", 1, "started"))
+        return false;
+
+    const auto project = QUrl::fromLocalFile(triggers.filePath("triggers.lfproject"));
+    studio.saveProject(project);
+    if (!checkTrigger("clip", 1, "started"))
+        return false;
+    studio.openProject(project);
+    if (!request({}, true, 200, "macroTriggers", QJsonArray{}))
+        return false;
+    qInfo("PASS macro trigger authorization, clip end, transitions, state changes, one-shot time, debounce and recursion protection");
     return true;
 }
 

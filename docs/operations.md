@@ -388,6 +388,32 @@ Send `startMacro` to the authenticated `/v1/action` endpoint with 1–32 steps a
 
 Macro `cut` and `fade` require the ID of the intended Preview source and fail if Preview changes. Use source IDs from `GET /v1/state`. `pause` accepts 1–5,000 ms, and `blackout` accepts a boolean `enabled` value. The state response includes `macroState` and the zero-based `macroStep` index. A macro ends with `completed`, `failed`, `timedOut` or `cancelled`. Send `{"action":"cancelMacro"}` to cancel pending steps. Locking remote controls or stopping the service also cancels pending steps. A transition already started finishes normally.
 
+### Macro triggers
+
+Validation builds after M6.6 accept `armMacroTrigger` on the authenticated `/v1/action` endpoint. Each rule has an operator-chosen `id`, an `event`, the same `steps` and `timeoutMs` as a macro, and an optional `debounceMs` from 100 to 60,000. The default debounce is 250 ms. This example cancels blackout when a clip played by the global playlist reaches its end.
+
+```json
+{
+  "action": "armMacroTrigger",
+  "id": "after-clip",
+  "event": {"type": "clipEnd", "id": "builtin:2"},
+  "timeoutMs": 4000,
+  "steps": [{"action": "blackout", "enabled": false}]
+}
+```
+
+| Event type | When it fires |
+| --- | --- |
+| `clipEnd` | When an on-air clip naturally ends or the global playlist reaches the trim out point. Manual skips and media failures leave the rule waiting. |
+| `transitionCompleted` | When a timed transition or T-bar transition takes the new source to Program. |
+| `programChanged` | When a different source is taken to Program, including cuts. |
+| `blackoutChanged` | When blackout changes to the event's `enabled` boolean. |
+| `time` | Once, at a future ISO 8601 UTC instant, for example `{"type":"time","utc":"2027-01-15T10:30:00Z"}`. It expires if the system clock passes the target by more than two seconds before the check. |
+
+The first three events accept an optional source `id` from `/v1/state`. Rule IDs use up to 64 letters, digits, hyphens, or underscores. Arming an existing ID replaces its rule. Send `{"action":"removeMacroTrigger","id":"after-clip"}` to remove it. Up to 16 rules can be armed per remote session. Stopping the service or opening another project clears them.
+
+Rules share the macro runner. Matching rules are considered in registration order, with transition rules evaluated before Program-change rules on a completed transition. A busy or locked runner skips a trigger instead of queuing a delayed on-air action. Studio events caused by a macro cannot start another macro. The `macroTriggers` state array reports whether each rule is armed, the number of runs it started and its latest result. `macroTriggerId` identifies the rule associated with the current or last macro and is empty for a manually started macro or script.
+
 ### Restricted automation scripts
 
 Send `startScript` to the same authenticated endpoint to select macro steps based on the current studio state. For example, this script takes Black if Color Bars is on Program and the studio is out of blackout.

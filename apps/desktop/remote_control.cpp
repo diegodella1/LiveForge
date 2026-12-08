@@ -3,6 +3,7 @@
 #include "core/studio.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QFile>
 #include <QColor>
 #include <QHash>
@@ -11,6 +12,7 @@
 #include <QJsonObject>
 #include <QNetworkInterface>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSslConfiguration>
 #include <QSslKey>
 #include <QSslServer>
@@ -21,12 +23,17 @@
 #include <QWebSocketServer>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace {
 constexpr qsizetype maxHeader = 8192;
 constexpr qsizetype maxBody = 4096;
 constexpr qsizetype maxEventPeers = 8;
 constexpr qint64 maxEventBacklog = 256 * 1024;
+constexpr qsizetype maxMacroTriggers = 16;
+constexpr int defaultTriggerDebounceMs = 250;
+constexpr int triggerClockPollMs = 1000;
+constexpr int triggerLatenessMs = 2000;
 
 int macroTimeout(const QJsonObject &command)
 {
@@ -97,6 +104,30 @@ RemoteControl::RemoteControl(Studio &studio) : studio_(studio),
     macroTimer_.setSingleShot(true);
     macroTimer_.setTimerType(Qt::PreciseTimer);
     connect(&macroTimer_, &QTimer::timeout, this, &RemoteControl::advanceMacro);
+    macroTriggerTimer_.setSingleShot(true);
+    macroTriggerTimer_.setTimerType(Qt::PreciseTimer);
+    connect(&macroTriggerTimer_, &QTimer::timeout, this, &RemoteControl::pollMacroTriggerTimes);
+    connect(&studio_, &Studio::projectOpening, this, [this] {
+        if (macroActive() && !macroTriggerId_.isEmpty())
+            finishMacro(QStringLiteral("cancelled"));
+        clearMacroTriggers();
+    });
+    connect(&studio_, &Studio::programTakeCompleted, this, [this](bool transition) {
+        const bool fromMacro = std::exchange(macroTransitionPending_, false);
+        if (fromMacro || macroActive() || macroTriggers_.isEmpty())
+            return;
+        const auto source = sourceId(studio_.program());
+        if (transition)
+            runMacroTriggers(QStringLiteral("transitionCompleted"), source);
+        runMacroTriggers(QStringLiteral("programChanged"), source);
+    });
+    connect(&studio_, &Studio::onAirClipEnded, this, [this](int slot) {
+        if (!macroTriggers_.isEmpty())
+            runMacroTriggers(QStringLiteral("clipEnd"), sourceId(slot));
+    });
+    connect(&studio_, &Studio::blackoutChanged, this, [this](bool enabled) {
+        runMacroTriggers(QStringLiteral("blackoutChanged"), enabled);
+    });
 
     // The worker needs the executable and its libraries, but does not need the
     // studio environment or access tokens. Qt retains the Windows system paths.
@@ -224,6 +255,7 @@ void RemoteControl::stop()
         return;
     if (macroActive())
         finishMacro(QStringLiteral("cancelled"));
+    clearMacroTriggers();
     server_.reset();
     closeEvents();
     token_.clear();
@@ -353,6 +385,10 @@ void RemoteControl::readRequest(QTcpSocket &socket, QTimer &deadline)
             ok = startMacro(command);
         } else if (action == "startScript") {
             ok = startScript(command);
+        } else if (action == "armMacroTrigger") {
+            ok = armMacroTrigger(command);
+        } else if (action == "removeMacroTrigger") {
+            ok = removeMacroTrigger(command);
         } else if (action == "cancelMacro") {
             ok = command.size() == 1 && macroActive();
             if (ok)
@@ -468,7 +504,8 @@ QByteArray RemoteControl::state() const
         {"record", studio_.recordState()}, {"rtmp", studio_.streamState()}, {"srt", studio_.srtState()},
         {"playlistRunning", studio_.playlistRunning()}, {"scheduleArmed", studio_.rundownArmed()},
         {"scheduleHeld", studio_.rundownHeld()}, {"locked", locked_},
-        {"macroState", macroState_}, {"macroStep", int(macroStep_)}}).toJson(QJsonDocument::Compact);
+        {"macroState", macroState_}, {"macroStep", int(macroStep_)}, {"macroTriggerId", macroTriggerId_},
+        {"macroTriggers", macroTriggerState()}}).toJson(QJsonDocument::Compact);
 }
 
 int RemoteControl::sourceSlot(const QString &id) const
@@ -483,21 +520,178 @@ int RemoteControl::sourceSlot(const QString &id) const
     return -1;
 }
 
+QString RemoteControl::sourceId(int slot) const
+{
+    for (const auto &value : inputs()) {
+        const auto input = value.toObject();
+        if (input.value("slot").toInt(-1) == slot)
+            return input.value("id").toString();
+    }
+    return {};
+}
+
 bool RemoteControl::startMacro(const QJsonObject &command)
 {
     const auto steps = command.value("steps").toArray();
     const int timeout = macroTimeout(command);
-    if (locked_ || macroActive() || command.size() != 3 || timeout < 0
-        || steps.isEmpty() || !LiveForgeAutomation::validMacroSteps(steps))
+    if (command.size() != 3 || timeout < 0 || steps.isEmpty() || !LiveForgeAutomation::validMacroSteps(steps))
+        return false;
+    return beginMacro(steps, timeout);
+}
+
+bool RemoteControl::beginMacro(const QJsonArray &steps, int timeout, const QString &triggerId)
+{
+    if (locked_ || macroActive())
         return false;
     macroSteps_ = steps;
     macroTimeoutMs_ = timeout;
     macroStep_ = 0;
+    macroTriggerId_ = triggerId;
     macroState_ = QStringLiteral("running");
     macroElapsed_.start();
     macroTimer_.start(0);
     queueEventSnapshot();
     return true;
+}
+
+bool RemoteControl::armMacroTrigger(const QJsonObject &command)
+{
+    const auto id = command.value("id").toString();
+    const auto event = command.value("event").toObject();
+    const auto kind = event.value("type").toString();
+    const auto steps = command.value("steps").toArray();
+    const int timeout = macroTimeout(command);
+    const auto debounce = command.value("debounceMs");
+    const int debounceMs = debounce.isUndefined() ? defaultTriggerDebounceMs : debounce.toInt(-1);
+    static const QRegularExpression validId(QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9_-]{1,64}")));
+    if (locked_ || !validId.match(id).hasMatch() || command.size() != (debounce.isUndefined() ? 5 : 6)
+        || timeout < 0 || debounceMs < 100 || debounceMs > 60000
+        || steps.isEmpty() || !LiveForgeAutomation::validMacroSteps(steps))
+        return false;
+
+    qint64 dueUtcMs = 0;
+    if (kind == "time") {
+        const auto utc = event.value("utc").toString();
+        const auto due = QDateTime::fromString(utc, Qt::ISODateWithMs);
+        if (event.size() != 2 || !utc.endsWith(u'Z') || !due.isValid() || due <= QDateTime::currentDateTimeUtc())
+            return false;
+        dueUtcMs = due.toMSecsSinceEpoch();
+    } else if (kind == "blackoutChanged") {
+        if (event.size() != 2 || !event.value("enabled").isBool())
+            return false;
+    } else if (kind == "clipEnd" || kind == "transitionCompleted" || kind == "programChanged") {
+        if (event.size() != 1 && (event.size() != 2 || sourceSlot(event.value("id").toString()) < 0))
+            return false;
+    } else {
+        return false;
+    }
+
+    auto existing = std::find_if(macroTriggers_.begin(), macroTriggers_.end(),
+                                 [&id](const auto &trigger) { return trigger.id == id; });
+    MacroTrigger trigger{id, event, steps, timeout, debounceMs, dueUtcMs, {}, 0, QStringLiteral("waiting")};
+    if (existing != macroTriggers_.end()) {
+        *existing = std::move(trigger);
+    } else {
+        if (macroTriggers_.size() == maxMacroTriggers)
+            return false;
+        macroTriggers_.append(std::move(trigger));
+    }
+    scheduleMacroTriggerTimes();
+    queueEventSnapshot();
+    return true;
+}
+
+bool RemoteControl::removeMacroTrigger(const QJsonObject &command)
+{
+    if (locked_ || command.size() != 2)
+        return false;
+    const auto id = command.value("id").toString();
+    if (!macroTriggers_.removeIf([&id](const auto &trigger) { return trigger.id == id; }))
+        return false;
+    scheduleMacroTriggerTimes();
+    queueEventSnapshot();
+    return true;
+}
+
+void RemoteControl::clearMacroTriggers()
+{
+    if (macroTriggers_.isEmpty())
+        return;
+    macroTriggerTimer_.stop();
+    macroTriggers_.clear();
+    queueEventSnapshot();
+}
+
+QJsonArray RemoteControl::macroTriggerState() const
+{
+    QJsonArray result;
+    for (const auto &trigger : macroTriggers_) {
+        result.append(QJsonObject{{"id", trigger.id}, {"event", trigger.event}, {"armed", trigger.armed},
+            {"debounceMs", trigger.debounceMs}, {"runCount", trigger.runCount}, {"result", trigger.result}});
+    }
+    return result;
+}
+
+void RemoteControl::runMacroTriggers(const QString &kind, const QJsonValue &value)
+{
+    // Synchronous changes caused by a macro cannot start further macros.
+    if (macroActive())
+        return;
+    const auto field = kind == "blackoutChanged" ? QStringLiteral("enabled") : QStringLiteral("id");
+    for (auto &trigger : macroTriggers_) {
+        const auto expected = trigger.event.value(field);
+        if (trigger.armed && trigger.event.value("type") == kind && (expected.isUndefined() || expected == value))
+            runMacroTrigger(trigger);
+    }
+}
+
+void RemoteControl::runMacroTrigger(MacroTrigger &trigger)
+{
+    if (trigger.lastRun.isValid() && !trigger.lastRun.hasExpired(trigger.debounceMs)) {
+        trigger.result = QStringLiteral("debounced");
+    } else if (beginMacro(trigger.steps, trigger.timeoutMs, trigger.id)) {
+        trigger.lastRun.start();
+        ++trigger.runCount;
+        trigger.result = QStringLiteral("started");
+    } else {
+        trigger.result = locked_ ? QStringLiteral("locked") : QStringLiteral("busy");
+    }
+    queueEventSnapshot();
+}
+
+void RemoteControl::pollMacroTriggerTimes()
+{
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    for (auto &trigger : macroTriggers_) {
+        if (!trigger.armed || !trigger.dueUtcMs || trigger.dueUtcMs > now)
+            continue;
+        // Consume once, including when a clock jump or another macro makes it late.
+        trigger.armed = false;
+        if (now - trigger.dueUtcMs > triggerLatenessMs) {
+            trigger.result = QStringLiteral("expired");
+            queueEventSnapshot();
+        } else {
+            runMacroTrigger(trigger);
+        }
+    }
+    scheduleMacroTriggerTimes();
+}
+
+void RemoteControl::scheduleMacroTriggerTimes()
+{
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    qint64 delay = triggerClockPollMs;
+    bool pending = false;
+    for (const auto &trigger : macroTriggers_) {
+        if (trigger.armed && trigger.dueUtcMs) {
+            delay = std::min(delay, trigger.dueUtcMs - now);
+            pending = true;
+        }
+    }
+    if (pending)
+        macroTriggerTimer_.start(int(std::max<qint64>(0, delay)));
+    else
+        macroTriggerTimer_.stop();
 }
 
 bool RemoteControl::startScript(const QJsonObject &command)
@@ -508,20 +702,13 @@ bool RemoteControl::startScript(const QJsonObject &command)
         || command.size() != 3 || timeout < 0 || script.isEmpty())
         return false;
 
-    QString program;
-    for (const auto &value : inputs()) {
-        const auto input = value.toObject();
-        if (input.value("slot").toInt(-1) == studio_.program()) {
-            program = input.value("id").toString();
-            break;
-        }
-    }
-    const auto payload = QJsonDocument(QJsonObject{{"script", script}, {"program", program},
+    const auto payload = QJsonDocument(QJsonObject{{"script", script}, {"program", sourceId(studio_.program())},
         {"blackedOut", studio_.blackedOut()}}).toJson(QJsonDocument::Compact);
     if (payload.size() > LiveForgeAutomation::workerMessageLimit)
         return false;
 
     macroStep_ = 0;
+    macroTriggerId_.clear();
     macroState_ = QStringLiteral("compiling");
     macroTimeoutMs_ = timeout;
     macroElapsed_.start();
@@ -584,6 +771,8 @@ void RemoteControl::advanceMacro()
         const int target = take ? sourceSlot(step.value("id").toString()) : -1;
         const bool allowed = !take || (target >= 0 && target == studio_.preview());
         const bool performed = allowed && performAction(step);
+        if (performed && action == "fade" && studio_.transitioning())
+            macroTransitionPending_ = true;
         const bool tookTarget = !take || studio_.program() == target || (action == "fade" && studio_.transitioning());
         if (macroSteps_.isEmpty())
             return;
