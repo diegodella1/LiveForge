@@ -10,6 +10,8 @@ from verify_playlist import fixture, media_environment
 
 
 WIDTH, HEIGHT = 480, 270
+CAPTURE_SECONDS = 18
+SAMPLE_START = 10
 BACKGROUND_POINTS = ((30, 65), (450, 65), (30, 195), (450, 195), (240, 135))
 TEMPLATES = {
     # Expected area in the downscaled recording, including room for font differences.
@@ -24,9 +26,9 @@ def record(binary, directory, background, name, graphic, environment):
     trace = directory / f"{name}.log"
     try:
         with trace.open("wb") as log:
-            run(str(binary), "--smoke", "9", "--clip", str(background), "--overlay", str(graphic),
+            run(str(binary), "--smoke", str(CAPTURE_SECONDS), "--clip", str(background), "--overlay", str(graphic),
                 "--record", str(directory / f"{name}.mkv"), env=environment,
-                stdout=log, stderr=subprocess.STDOUT, timeout=35)
+                stdout=log, stderr=subprocess.STDOUT, timeout=CAPTURE_SECONDS + 25)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         print(trace.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
         raise
@@ -42,7 +44,7 @@ html { background: blue; }
 </style>
 """, encoding="utf-8")
     recording = record(binary, directory, background, "motion-preference", graphic, environment)
-    color = pixel(recording, 6)
+    color = pixel(recording, CAPTURE_SECONDS - 2)
     if len(color) == 3 and color[0] < 65:
         if color[1] > 180 and color[2] < 65:
             return True
@@ -53,7 +55,8 @@ html { background: blue; }
 
 def measure(recording, region):
     data = run(
-        "ffmpeg", "-v", "error", "-ss", "4", "-i", str(recording), "-t", "4.5",
+        "ffmpeg", "-v", "error", "-ss", str(SAMPLE_START), "-i", str(recording),
+        "-t", str(CAPTURE_SECONDS - SAMPLE_START - 0.5),
         "-an", "-vf", f"fps=4,scale={WIDTH}:{HEIGHT}", "-threads", "1",
         "-pix_fmt", "rgb24", "-f", "rawvideo", "-", stdout=subprocess.PIPE,
     ).stdout
@@ -85,11 +88,13 @@ def measure(recording, region):
 
 def verify(binary, graphics, directory, runtime_path=None, qt_platform="offscreen"):
     directory.mkdir(parents=True, exist_ok=False)
-    background = fixture(directory, "magenta", sound=False, duration="12")
+    background = fixture(directory, "magenta", sound=False, duration=str(CAPTURE_SECONDS + 3))
     environment = media_environment()
     environment.update(QT_QPA_PLATFORM=qt_platform, QT_FORCE_STDERR_LOGGING="1")
     if runtime_path is not None:
         environment["PATH"] = runtime_path
+    ticker_reduce = reduced_motion(binary, directory, background, environment)
+    print(f"Browser reduced motion: {'on' if ticker_reduce else 'off'}", flush=True)
     report = {}
     for name, (region, animated) in TEMPLATES.items():
         graphic = graphics / f"{name}.html"
@@ -97,8 +102,8 @@ def verify(binary, graphics, directory, runtime_path=None, qt_platform="offscree
             raise FileNotFoundError(graphic)
         result = measure(record(binary, directory, background, name, graphic, environment), region)
         if name == "ticker":
-            result["prefers_reduced_motion"] = reduced_motion(binary, directory, background, environment)
-            animated = not result["prefers_reduced_motion"]
+            result["prefers_reduced_motion"] = ticker_reduce
+            animated = not ticker_reduce
         report[name] = result
         (directory / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         if result["visible_samples"] < 6 or (result["largest_changed_pixels"] >= 14) != animated:
