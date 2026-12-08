@@ -24,6 +24,12 @@ inline QString videoCaps(int fps, int width = 1920, int height = 1080)
                           "pixel-aspect-ratio=1/1,colorimetry=bt709").arg(width).arg(height).arg(fps);
 }
 
+inline QString clipVideoCaps(int fps)
+{
+    // Keep the intervideo bridge on the same format for black and decoded pictures.
+    return videoCaps(fps) + QStringLiteral(",chroma-site=mpeg2");
+}
+
 inline QString nativeVideoCaps(int fps)
 {
     return QStringLiteral("video/x-raw,format=I420,framerate=%1/1,colorimetry=bt709").arg(fps);

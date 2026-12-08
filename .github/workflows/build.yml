@@ -150,6 +150,8 @@ jobs:
           name: ubuntu-check-logs
           path: |
             build/check-logs/*.log
+            build/playlist-check/trimmed-00000.mkv
+            build/playlist-check/trimmed-video-only-00000.mkv
             build/playlist-check/preload-00000.mkv
             build/playlist-check/preload.timeline.json
             build/rundown-check/rehearsal.png
@@ -389,6 +391,9 @@ jobs:
       - name: Verify rundown scheduling and restart recovery
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_rundown.py build/liveforge.exe build/rundown-check
+      - name: Verify recorded playlist trims, cue advance and preload
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_playlist.py build/liveforge.exe build/playlist-check
       - name: Verify HTTP title data and paused project restore
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --title-data-feed-test
@@ -516,6 +521,8 @@ jobs:
             build/rtsp-input-check/*.timeline.json
             build/telestrator-check/native.log
             build/rtsp-input-check/program-*.mkv
+            build/playlist-check/*-00000.mkv
+            build/playlist-check/*.timeline.json
             build/rundown-check/*.log
             build/rundown-check/*.rundown
             build/rundown-check/*.timeline.json

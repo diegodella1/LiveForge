@@ -824,8 +824,8 @@ bool Studio::start()
         "queue max-size-time=200000000 leaky=downstream ! volume name=mic_program ! audio_mix. "
         "mic_tap. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_mic mute=true ! aux_mix. "
         // Keep clip lanes and Preview on the studio format across live pad changes.
-        "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! %1 ! clip_video_lanes.sink_0 "
-        "intervideosrc name=clip_video_input_1 channel=lf-clip-1-v timeout=18446744073709551615 ! %1 ! clip_video_lanes.sink_1 "
+        "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! %10 ! clip_video_lanes.sink_0 "
+        "intervideosrc name=clip_video_input_1 channel=lf-clip-1-v timeout=18446744073709551615 ! %10 ! clip_video_lanes.sink_1 "
         "input-selector name=preview sync-streams=false ! %1 ! tee name=preview_video "
         "preview_video. ! queue max-size-buffers=2 leaky=downstream ! valve name=preview_display_gate drop=true "
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=preview_display_view sync=false async=false max-buffers=1 drop=true "
@@ -838,7 +838,7 @@ bool Studio::start()
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%5 "
     ).arg(video, audio, overlayVideo, QString::number(overlayPad), QString::number(blackoutPad),
           QString::number(gst_util_uint64_scale_round(2, GST_SECOND, videoRate_)), QString::number(videoRate_),
-          programMixCaps, clipAudioInputs);
+          programMixCaps, clipAudioInputs).arg(LiveForgeMedia::clipVideoCaps(videoRate_));
     const int drawingPad = blackoutPad + int(sceneSlots.size());
     graph += QStringLiteral(
         "appsrc name=telestrator_image is-live=true format=time do-timestamp=true max-bytes=0 "
@@ -3622,7 +3622,7 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
         "decoder. ! queue name=clip_audio_decoded ! audio/x-raw ! audioconvert ! audioresample ! %2 %6! tee name=clip_audio_output "
         "clip_audio_output. ! queue name=clip_audio_program_delivery "
         "! %7 "
-    ).arg(LiveForgeMedia::videoCaps(videoRate_), audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder),
+    ).arg(LiveForgeMedia::clipVideoCaps(videoRate_), audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder),
           QString::fromLatin1(mpegDeinterlacingStage(url)), sourceAudioPeriodStage(), programAudioSink);
     if (lane == 0 && !standby) {
         graph += QStringLiteral(
