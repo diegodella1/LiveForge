@@ -571,6 +571,9 @@ QStringList audioDeviceLabels(const char *deviceClass, QList<GstDevice *> &devic
 Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
     : QObject(parent), videoRate_(int(rate)), relay_(videoRate_)
 {
+#if defined(Q_OS_LINUX)
+    connect(&audioPlugin_, &PluginAudio::Host::changed, this, &Studio::audioPluginChanged);
+#endif
     for (const auto changed : {&Studio::selectionChanged, &Studio::sceneChanged, &Studio::sceneCatalogChanged,
                                &Studio::inputCanvasesChanged, &Studio::overlayChannelsChanged, &Studio::mediaInputsChanged})
         connect(this, changed, this, &Studio::videoTallyChanged);
@@ -674,6 +677,7 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
 
 Studio::~Studio()
 {
+    stopAudioPlugin();
     const bool traceShutdown = qEnvironmentVariableIsSet("LIVEFORGE_TRACE_SHUTDOWN");
     const auto trace = [traceShutdown](const char *step) {
         if (traceShutdown)
@@ -6334,6 +6338,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
             data.followOnAir = link.value("followOnAir").toBool();
         }
     }
+    stopAudioPlugin();
     emit projectOpening();
     setTelestratorLive(false);
     clearTelestrator();

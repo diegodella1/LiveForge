@@ -334,6 +334,38 @@ static bool waitFor(const auto &condition, int timeout)
     return condition();
 }
 
+static bool probeAudioPlugin(Studio &studio, const QUrl &bundle, const QUrl &recording)
+{
+    if (!studio.audioPluginAvailable() || !recording.isLocalFile())
+        return false;
+    studio.setTone(true);
+    studio.recordTo(recording);
+    if (!waitFor([&] { return studio.recordState() == "Recording"; }, 4500))
+        return false;
+    waitFor([] { return false; }, 1400);
+
+    const auto uri = QStringLiteral("urn:liveforge:test:stereo-gain");
+    studio.startAudioPlugin(bundle, uri);
+    if (!waitFor([&] { return studio.audioPluginStatus() == "Plugin active"; }, 4000)) {
+        qWarning().noquote() << studio.audioPluginStatus();
+        return false;
+    }
+    std::puts("LV2_ACTIVE");
+    std::fflush(stdout);
+    if (!waitFor([&] { return studio.audioPluginStatus().contains("exited"); }, 12000)
+        || studio.recordState() != "Recording")
+        return false;
+    waitFor([] { return false; }, 1400);
+
+    studio.startAudioPlugin(bundle, uri);
+    if (!waitFor([&] { return studio.audioPluginStatus() == "Plugin active"; }, 4000))
+        return false;
+    waitFor([] { return false; }, 1400);
+    studio.stopAudioPlugin();
+    studio.stopRecording();
+    return waitFor([&] { return studio.recordState() == "Idle"; }, 6000);
+}
+
 static bool probeStudioProfile(Studio &studio)
 {
     QTemporaryDir dir;
@@ -2120,6 +2152,8 @@ int main(int argc, char **argv)
     parser.addOption(srtListenerTest);
     const QCommandLineOption productionAudioTest("production-audio-test", "Measure production audio DSP and record a processing sequence.", "directory");
     parser.addOption(productionAudioTest);
+    const QCommandLineOption audioPluginTest("audio-plugin-test", "Record a test bundle before and after a worker failure.", "bundle");
+    parser.addOption(audioPluginTest);
     const QCommandLineOption audioRoutesTest("audio-routing-test", "Verify audio routes and monitoring after each output is ready.", "directory");
     parser.addOption(audioRoutesTest);
     const QCommandLineOption inputOverlaysTest("input-overlays-test", "Verify per-input overlay routing, persistence and audio.", "directory");
@@ -2148,7 +2182,7 @@ int main(int argc, char **argv)
     if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest
         || parser.isSet(remoteControlTest) || parser.isSet(titleDataFeedTest)
         || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
-        || parser.isSet(clipIsoTransportTest) || parser.isSet(deckLinkTest) || parser.isSet(virtualCameraProbe)) {
+        || parser.isSet(clipIsoTransportTest) || parser.isSet(audioPluginTest) || parser.isSet(deckLinkTest) || parser.isSet(virtualCameraProbe)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -2199,6 +2233,9 @@ int main(int argc, char **argv)
     const bool started = studio.start();
     if (!started)
         qWarning().noquote() << studio.notice();
+    if (parser.isSet(audioPluginTest))
+        return started && probeAudioPlugin(studio, QUrl::fromLocalFile(parser.value(audioPluginTest)),
+                                            QUrl::fromLocalFile(parser.value(recording))) ? 0 : 1;
     if (parser.isSet(remoteControlTest))
         return started && verifyRemoteControls(studio) ? 0 : 1;
     if (parser.isSet(titleDataFeedTest) && (!started || !verifyTitleDataFeed(studio)))

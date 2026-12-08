@@ -36,6 +36,7 @@
 #include "rundown.h"
 #if defined(Q_OS_LINUX)
 #include "screen_portal.h"
+#include "audio_plugin.h"
 #endif
 
 class QJsonValue;
@@ -76,6 +77,8 @@ class Studio final : public QObject {
     Q_PROPERTY(QVariantList audioBusChannelMatrices READ audioBusChannelMatrices NOTIFY audioBusChannelMatricesChanged)
     Q_PROPERTY(QVariantList busDeviceRoutes READ busDeviceRoutes NOTIFY busDeviceRoutesChanged)
     Q_PROPERTY(QVariantMap audioSettings READ audioSettings NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool audioPluginAvailable READ audioPluginAvailable CONSTANT)
+    Q_PROPERTY(QString audioPluginStatus READ audioPluginStatus NOTIFY audioPluginChanged)
     Q_PROPERTY(QVariantMap audioProcessingReduction READ audioProcessingReduction NOTIFY meterChanged)
     Q_PROPERTY(double masterGain READ masterGain WRITE setGain NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool masterMuted READ masterMuted WRITE setMasterMuted NOTIFY audioSettingsChanged)
@@ -183,6 +186,10 @@ public:
     QVariantList busDeviceRoutes() const;
     QVariantMap audioSettings() const;
     QVariantMap audioProcessingReduction() const;
+    bool audioPluginAvailable() const;
+    QString audioPluginStatus() const;
+    Q_INVOKABLE void startAudioPlugin(const QUrl &bundle, const QString &uri);
+    Q_INVOKABLE void stopAudioPlugin();
     Q_INVOKABLE bool configureAudioProcessing(int slot, const QVariantMap &changes);
     QVariantMap audioLevels() const;
     Q_INVOKABLE QString inputName(int slot) const;
@@ -526,6 +533,7 @@ signals:
     void videoTallyChanged();
     void projectChanged();
     void projectOpening();
+    void audioPluginChanged();
     void programTakeCompleted(bool transition);
     void blackoutChanged(bool enabled);
     void onAirClipEnded(int source);
@@ -782,6 +790,9 @@ private:
     void applyAudioProcessing(int slot);
     GstElement *audioBusProcessor(int bus) const;
     void applyAudioBusChannelMatrix(int bus);
+#if defined(Q_OS_LINUX)
+    PluginAudio::Host audioPlugin_;
+#endif
     QVariantMap masterProcessing_ = AudioProcessing::defaults();
     double audioFollowGain(int slot, bool follow, double amount) const;
     void updateLevel(GstMessage *message, const GstStructure *data);

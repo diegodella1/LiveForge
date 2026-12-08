@@ -5502,6 +5502,12 @@ ApplicationWindow {
         property int slot: -100
         property string channelName: "Master"
         property var draft: ({})
+        property url pluginBundle: ""
+        FolderDialog {
+            id: pluginFolder
+            title: "Select an installed LV2 bundle"
+            onAccepted: processingPanel.pluginBundle = selectedFolder
+        }
         readonly property var reduction: studio.audioProcessingReduction[String(slot)] || ({})
         function editChannel(source, name) {
             slot = source
@@ -5541,7 +5547,7 @@ ApplicationWindow {
         panelContent: ColumnLayout {
             spacing: 8
             Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: processingPanel.slot === -100 ? "Master processing follows the master fader and feeds Program recording and streaming." : "Source processing precedes the fader and feeds Program, Aux 1 and guest returns. Source ISO recordings remain unprocessed."; color: window.dim }
-            CheckBox { text: "Bypass all processing"; checked: processingPanel.draft.bypass === true; onToggled: processingPanel.change("bypass", checked) }
+            CheckBox { text: "Bypass built-in processing"; checked: processingPanel.draft.bypass === true; onToggled: processingPanel.change("bypass", checked) }
             CheckBox { text: "Three-band parametric EQ"; checked: processingPanel.draft.eqEnabled === true; onToggled: processingPanel.change("eqEnabled", checked) }
             Repeater {
                 model: 3
@@ -5585,6 +5591,37 @@ ApplicationWindow {
                 ActionButton { text: "Reload saved controls"; onClicked: processingPanel.reload() }
                 Item { Layout.fillWidth: true }
                 ActionButton { objectName: "liveforgeApplyProcessing"; text: "Apply processing"; accent: true; onClicked: { if (studio.configureAudioProcessing(processingPanel.slot, processingPanel.draft)) processingPanel.reload() } }
+            }
+            ColumnLayout {
+                visible: processingPanel.slot === -100 && studio.audioPluginAvailable
+                Layout.fillWidth: true
+                Label { text: "Master LV2 effect" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    ActionButton { text: "Choose bundle…"; onClicked: pluginFolder.open() }
+                    Label {
+                        Layout.fillWidth: true
+                        text: processingPanel.pluginBundle.toString()
+                        elide: Text.ElideMiddle
+                        textFormat: Text.PlainText
+                    }
+                }
+                TextField {
+                    id: pluginUri
+                    Layout.fillWidth: true
+                    placeholderText: "Plugin URI"
+                    Accessible.name: "LV2 plugin URI"
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: studio.audioPluginStatus; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                    ActionButton {
+                        text: "Start effect"
+                        enabled: processingPanel.pluginBundle.toString().length > 0 && pluginUri.text.trim().length > 0
+                        onClicked: studio.startAudioPlugin(processingPanel.pluginBundle, pluginUri.text)
+                    }
+                    ActionButton { text: "Stop effect"; onClicked: studio.stopAudioPlugin() }
+                }
             }
         }
     }

@@ -22,7 +22,7 @@ jobs:
             qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
             qml6-module-qtquick-controls qml6-module-qtquick-templates \
             qml6-module-qtquick-dialogs qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libebur128-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libebur128-dev liblilv-dev lv2-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg \
             python3-gi gir1.2-gst-rtsp-server-1.0 libnginx-mod-rtmp
@@ -99,6 +99,7 @@ jobs:
           check rundown python3 tools/verify_rundown.py build/liveforge build/rundown-check
           check input-audio env GST_DEBUG_NO_COLOR=1 GST_DEBUG=interaudiosrc:5,interaudiosink:5,splitmuxsink:5 \
             GST_DEBUG_FILE="$PWD/build/input-audio-gst.log" python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
+          check lv2-plugin python3 tools/verify_lv2.py build/liveforge build/lv2-check
           check production-processing python3 tools/verify_production_processing.py build/liveforge build/production-processing-check
           for scope in histogram waveform vectorscope; do
             check "scope-$scope" env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
@@ -225,6 +226,7 @@ jobs:
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --input-camera-test build/installed-camera
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 /usr/bin/liveforge --remote-control-test
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
+          python3 tools/verify_lv2.py /usr/bin/liveforge build/installed-lv2
           python3 tools/verify_legacy_input.py /usr/bin/liveforge build/installed-legacy-input
           python3 packaging/installer_sbom.py dist/*.deb dist/ubuntu-x64.spdx.json
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --project-history build/installed.lfproject
@@ -232,6 +234,7 @@ jobs:
           sha256sum build/installed.lfproject > build/installed-project.sha256
           sudo apt-get purge -y liveforge
           test ! -e /usr/bin/liveforge
+          test ! -e /usr/bin/liveforge-lv2
           test ! -e /usr/share/applications/liveforge.desktop
           test ! -e /usr/share/liveforge/graphics/scoreboard.html
           sha256sum -c build/installed-project.sha256

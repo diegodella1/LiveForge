@@ -494,11 +494,25 @@ Use the application menu or `liveforge` to launch. Optional runtime/hardware dep
 
 ## Production audio processing
 
-Open **Audio…**, then **FX** beside a source or **Processing…** beside Master. This opens an independent window. Enable the desired processors, clear **Bypass all processing**, adjust parameters and click **Apply processing**. Changes apply live; **Reload saved controls** discards unapplied edits and reads the current channel settings. Each processor has its own enable/bypass switch, and the gate/compressor/limiter show gain reduction in dB.
+Open **Audio…**, then **FX** beside a source or **Processing…** beside Master. This opens an independent window. Enable the desired processors, clear **Bypass built-in processing**, adjust parameters and click **Apply processing**. Changes apply live; **Reload saved controls** discards unapplied edits and reads the current channel settings. Each processor has its own enable/bypass switch, and the gate/compressor/limiter show gain reduction in dB.
 
 The chain is three parametric bell EQ bands → stereo-linked gate → stereo-linked peak compressor with makeup gain → sample-peak limiter. The engine processes stereo float PCM at 48 kHz. EQ bands offer 20 Hz–20 kHz, ±18 dB and Q 0.1–10. The gate has a fixed 2 ms attack and 50 ms hold, adjustable threshold/release. The compressor exposes threshold, ratio, attack, release and makeup. The limiter exposes ceiling (−24 to 0 dBFS) and release.
 
 Source processing precedes the fader, routing and PFL/AFL taps, and therefore feeds Program, Aux 1 and guest returns. Source ISO taps retain original media audio. Master processing follows the master fader and feeds Program recording/streaming; Aux 1 and guest returns do not pass through the master processor. Audio mute, Follow video and mix-minus exclusions retain their existing behavior. The limiter bounds sample peaks, and codecs can introduce output overshoot. The Program meter shows integrated and three-second short-term loudness in LUFS and the maximum true peak in dBTP since reset. It measures the Program mix before encoding. The editable targets are operator settings and highlight readings above target. They do not change output gain. Reset meters starts a fresh measurement and opening a project clears the history. [ITU-R BS.1770-5](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-5-202311-I!!PDF-E.pdf)
+
+### Optional Linux LV2 effects
+
+In the Master processing window, choose an installed `.lv2` bundle and enter the exact plugin URI from its manifest. **Start effect** loads it with its default controls before the built-in master DSP. **Stop effect** removes it immediately. Assignments are session-only and opening another project clears the effect.
+
+The Linux worker accepts stereo effects with two audio inputs, two audio outputs and optional scalar controls at 48 kHz. Effects that require LV2 host extensions, instruments, sidechains, plugin editors and effects that require the host to compensate their internal latency remain unqualified. The worker runs installed native code as the current user. Choose a bundle you trust. A slow reply, worker exit or invalid output passes the original audio through and preserves the recording timeline. [LV2 port and feature specification](https://drobilla.net/files/lv2_docs/ns/lv2core.html)
+
+| Tested Linux bundle | Result |
+| --- | --- |
+| LiveForge stereo gain fixture | Program retained dry audio through a worker stall and crash, then resumed the requested gain after restart |
+| MDA Limiter and Overdrive 1.2.12 | The worker processed 20 stereo blocks for each effect at its default controls |
+| MDA Piano 1.2.12 | The worker rejected the instrument because it requires `urid:map` |
+
+The MDA package was verified and unpacked for local testing. [Arch Linux package](https://archlinux.org/packages/extra/x86_64/mda.lv2/)
 
 ## 3D LUTs and Merge transitions
 

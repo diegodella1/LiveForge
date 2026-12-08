@@ -108,3 +108,41 @@ QVariantMap Studio::audioProcessingReduction() const
     }
     return result;
 }
+
+bool Studio::audioPluginAvailable() const
+{
+#if defined(Q_OS_LINUX)
+    return audioPlugin_.available();
+#else
+    return false;
+#endif
+}
+
+QString Studio::audioPluginStatus() const
+{
+#if defined(Q_OS_LINUX)
+    return audioPlugin_.status();
+#else
+    return {};
+#endif
+}
+
+void Studio::startAudioPlugin(const QUrl &bundle, const QString &uri)
+{
+#if defined(Q_OS_LINUX)
+    auto *element = audioProcessor(-100);
+    audioPlugin_.start(bundle, uri.trimmed(), element);
+    if (element)
+        gst_object_unref(element);
+#else
+    Q_UNUSED(bundle);
+    Q_UNUSED(uri);
+#endif
+}
+
+void Studio::stopAudioPlugin()
+{
+#if defined(Q_OS_LINUX)
+    audioPlugin_.stop();
+#endif
+}
