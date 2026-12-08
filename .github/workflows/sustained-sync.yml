@@ -785,6 +785,9 @@ jobs:
             export LIVEFORGE_TEST_CLOCKED_FILE_AUDIO=1
             python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-clocked --video-sources || failed=1
             grep -F 'Local audio uses Studio timestamps' build/srt-output-clocked/sender.log || failed=1
+            LIVEFORGE_TRACE_CLIP_AUDIO=1 LIVEFORGE_TEST_AUX_QUEUE_PRIORITY=1 \
+              python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-aux-priority --video-sources || failed=1
+            grep -F 'Prioritized audio transport bank_audio_delivery_aux_13' build/srt-output-aux-priority/sender.log || failed=1
             python tools/verify_multitrack_recording.py build/liveforge.exe build/multitrack-clocked --measure-audio-loops || failed=1
           fi
           exit "$failed"
@@ -840,6 +843,10 @@ jobs:
         with:
           name: windows-output-regression
           path: |
+            build/srt-output-aux-priority/*.log
+            build/srt-output-aux-priority/*.json
+            build/srt-output-aux-priority/*.ts
+            build/srt-output-aux-priority/*.mkv
             build/srt-output-check/*.log
             build/srt-output-check/*.out
             build/srt-output-check/*.json

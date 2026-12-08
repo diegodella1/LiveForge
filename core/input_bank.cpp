@@ -516,6 +516,13 @@ bool Studio::attachMediaInput(MediaInput &input)
                          "period-time=10000000 ").arg(QString::number(input.slot), audioChannel);
     // Keep the audio sent ahead of its timestamp when the Aux 1 mixer briefly stalls.
     const auto auxQueueTime = input.clockedFileAudio ? QStringLiteral("600000000") : QStringLiteral("200000000");
+    auto auxOutput = QStringLiteral("aux_out");
+#if defined(Q_OS_WIN)
+    // Use the existing Windows audio worker priority for this queue in paired trials.
+    if (input.clockedFileAudio && qEnvironmentVariableIntValue("LIVEFORGE_TEST_AUX_QUEUE_PRIORITY") == 1)
+        auxOutput = QStringLiteral("bank_audio_delivery_aux_%1").arg(input.slot);
+#endif
+    const auto auxQueue = QStringLiteral("queue name=%1 max-size-time=%2 leaky=downstream ").arg(auxOutput, auxQueueTime);
     const auto fullCaps = input.hasAlpha() ? LiveForgeMedia::alphaVideoCaps(videoRate_) : LiveForgeMedia::videoCaps(videoRate_);
     input.nativeFileVideo = useNativeFileVideo(input);
     input.fullVideoEnabled = true;
@@ -532,14 +539,14 @@ bool Studio::attachMediaInput(MediaInput &input)
         "%3"
         "! audioconvert ! %4,format=F32LE ! lfaudioprocessor name=input_processor ! level name=input_meter interval=100000000 ! tee name=audio_tap "
         "audio_tap. ! volume name=input_trim ! volume name=input_gain mute=true ! queue name=audio_out max-size-time=200000000 leaky=downstream "
-        "audio_tap. ! volume name=auxiliary_gain mute=true ! queue name=aux_out max-size-time=%9 leaky=downstream "
+        "audio_tap. ! volume name=auxiliary_gain mute=true ! %9"
     ).arg(videoChannel, fullCaps,
           audioSource, QString::fromLatin1(LiveForgeMedia::audio),
           input.network ? QStringLiteral("1000000000") : QStringLiteral("18446744073709551615"), QString::number(input.slot),
           input.hasAlpha() ? QStringLiteral("! queue max-size-buffers=2 leaky=downstream "
                                             "! valve name=preview_convert_gate drop=true drop-mode=forward-sticky-events "
                                             "! videoconvert ! %1 ")
-                                 .arg(LiveForgeMedia::videoCaps(videoRate_)) : QString{}, pictureInput, auxQueueTime);
+                                 .arg(LiveForgeMedia::videoCaps(videoRate_)) : QString{}, pictureInput, auxQueue);
     graph += extraAuxiliaryBranches("audio_tap", "input_send", true);
     graph += thumbnailBranch(QStringLiteral("image"), QString::number(input.slot));
 
@@ -574,7 +581,7 @@ bool Studio::attachMediaInput(MediaInput &input)
     outputs.append("audio_out");
     targets.append("audio_mix");
     gates.append(QString{});
-    outputs.append("aux_out");
+    outputs.append(auxOutput);
     targets.append("aux_mix");
     gates.append(QString{});
     for (int bus = 2; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
