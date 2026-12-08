@@ -43,6 +43,10 @@ on:
         description: Compare BGRA and A420 in two one-minute Windows runs on the same runner
         type: boolean
         default: false
+      compare_windows_rtmp_pacing:
+        description: Compare RTMP audio pacing with a fixed Program format on the same Windows runner
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: [.github/workflows/sustained-sync.yml, CMakeLists.txt]
@@ -476,18 +480,22 @@ jobs:
           LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
           LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '0' }}
           LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS: ${{ inputs.compare_windows_program_formats && '1' || '0' }}
+          LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING: ${{ inputs.compare_windows_rtmp_pacing && '1' || '0' }}
           LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
           LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
         run: |
           set -o pipefail
-          formats=("$LIVEFORGE_TEST_PROGRAM_A420")
+          profiles=("$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
           if [[ "$LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS" == '1' ]]; then
-            formats=(0 1)
+            profiles=("0:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO" "1:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
+          elif [[ "$LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING" == '1' ]]; then
+            profiles=("$LIVEFORGE_TEST_PROGRAM_A420:0" "$LIVEFORGE_TEST_PROGRAM_A420:1")
           fi
           failed=0
-          for format in "${formats[@]}"; do
-            directory="build/production-profile-$format"
-            LIVEFORGE_TEST_PROGRAM_A420="$format" \
+          for profile in "${profiles[@]}"; do
+            IFS=: read -r format paced_audio <<< "$profile"
+            directory="build/production-profile-$format-$paced_audio"
+            LIVEFORGE_TEST_PROGRAM_A420="$format" LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO="$paced_audio" \
               python -u tools/verify_base_profile.py build/liveforge.exe "$directory" \
               --production --seconds 60 --measure-av --mediamtx build/ingest-service/mediamtx.exe \
               2>&1 | tee "$directory.log" || failed=1
