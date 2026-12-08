@@ -2185,9 +2185,9 @@ bool Studio::pollMediaInput(MediaInput &input)
                 }
             }
         }
-        const bool timedOut = last ? frameAge > (waitingForRtmpPicture ? GST_SECOND : 5 * GST_SECOND)
-                                   : input.networkTimer.hasExpired(12000);
-        if (input.bin && (input.state == tr("Error") || input.state == tr("Ended") || timedOut)) {
+        const bool startupExpired = (!last || waitingForRtmpPicture) && input.networkTimer.hasExpired(12000);
+        const bool stalled = last && frameAge > (waitingForRtmpPicture ? GST_SECOND : 5 * GST_SECOND);
+        if (input.bin && (input.state == tr("Error") || input.state == tr("Ended") || startupExpired || stalled)) {
             input.omt.reset();
             closeDecoder(input.decoder);
             input.receivedNetworkAudio.store(false, std::memory_order_relaxed);

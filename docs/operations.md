@@ -112,7 +112,7 @@ Enable **Aux 1** on channels needed in the auxiliary mix. **Aux 1 excludes** rem
 
 ### Guest returns
 
-1. Send the operator microphone and other guests' voices to Aux 1. If a meeting provides mixed audio, use one input for that mix.
+1. Send the operator microphone and each isolated guest voice to Aux 1. If a meeting provides one mixed feed, route it to Program through one input and keep it out of the return to that meeting.
 2. Open **Guest returns…** from Audio or Tools. Assign each guest's incoming audio and a dedicated output device. If the guest's screen share carries audio on a separate LiveForge input, select it under **Share audio…**. With virtual devices, select the paired input in the meeting application.
 3. Press **Start** and check the return with the guest before broadcasting.
 

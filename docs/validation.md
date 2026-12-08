@@ -591,6 +591,8 @@ Releasing just the primary sink's clock still left the opening picture incomplet
 
 On Windows, separate decoding also shortened the initial wait. The sink dropped its first 15 buffers and reported zero rendered frames before the planned disconnect, despite continuing to receive RTMP packets. The trial showed 17 of 45 opening frames and restored the picture on the replacement connection. The follow-up checks that the clocked sink has rendered a frame before marking the input as receiving. [Windows separate decoder comparison](https://github.com/diegodella1/LiveForge/actions/runs/48120281020)
 
+The local clocked readiness trial showed 45 of 45 opening frames, with 15.06 ms of opening A/V offset and 32.06 ms after reconnect. The guest return passed the continuous audio check. [Windows readiness comparison](https://github.com/diegodella1/LiveForge/actions/runs/48122026125)
+
 ## Installer component inventory
 
 - The 0.27 release workflow generated a separate SPDX 2.3 document for each installer and included the document hashes in the release manifest. The Ubuntu document records the installed required dependency closure. The Windows document records the MSYS2 package owners represented in the staged payload and the NSIS package used for the setup stub. [0.27.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.27.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47262288588)
