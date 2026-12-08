@@ -1023,7 +1023,8 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
         if (!waitFor([&] { return studio.audioLevels().value(QString::number(slot)).toDouble() > .05; }, 6000))
             return fail("audio fixture never played");
     }
-    studio.recordTo(QUrl::fromLocalFile(recording));
+    // Keep Aux 1 before AAC encoding so the SRT verifier can compare the same mix.
+    studio.recordTo(QUrl::fromLocalFile(recording), 0, routedVideo ? (1 << buses[1]) : 0);
     const auto routeKey = [&](int index) {
         return internalRoutes ? QStringLiteral("route:%1").arg(index + 1) : videoSources[index];
     };

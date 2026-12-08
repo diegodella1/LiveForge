@@ -10,7 +10,7 @@ import subprocess
 import time
 
 from verify_av import run
-from verify_input_audio import levels, measure_audio_continuity
+from verify_input_audio import measure_audio_continuity, recording_pcm, tone_levels
 from verify_playlist import media_environment
 from verify_scene import frame, sample
 from verify_sync import ordered_video_packet_metrics
@@ -68,10 +68,14 @@ def capture_info(path):
                           stdout=subprocess.PIPE).stdout)
 
 
-def verify_capture(path, bus, second, picture=None, *, align_audio=False):
+def verify_capture(path, bus, second, picture=None, *, align_audio=False, audio_track=None):
     streams = capture_info(path)["streams"]
     video, = [stream for stream in streams if stream["codec_type"] == "video"]
-    audio, = [stream for stream in streams if stream["codec_type"] == "audio"]
+    audio_tracks = [stream for stream in streams if stream["codec_type"] == "audio"]
+    if audio_track is None:
+        audio, = audio_tracks
+    else:
+        audio = audio_tracks[audio_track]
     assert (video["codec_name"], video["width"], video["height"]) == ("h264", 1920, 1080), path
     assert (audio["codec_name"], int(audio["sample_rate"]), audio["channels"]) == ("aac", 48000, 2), path
     if picture != "multiview":
@@ -84,7 +88,7 @@ def verify_capture(path, bus, second, picture=None, *, align_audio=False):
             for x in (40, 160, 280):
                 pixel = sample(image, x, 90)
                 assert matches_color(pixel, picture), (path, x, pixel)
-    amplitudes = levels(path, second, FREQUENCIES, align_to_recording=align_audio)
+    amplitudes = tone_levels(recording_pcm(path, second, align_to_recording=align_audio, track=audio_track), FREQUENCIES)
     wanted = amplitudes[bus]
     assert wanted > 600 and max(value for index, value in enumerate(amplitudes) if index != bus) < wanted * .1, (
         path, amplitudes,
@@ -166,11 +170,21 @@ def verify(binary, directory, routed_video=False, internal_routes=False):
         if exit_code != 0:
             raise RuntimeError(f"Sender failed. See {status.with_suffix('.log')}")
     pictures = ((None, (0, 1, 1), (1, 0, 1), (0, 1, 0), "multiview") if routed_video else (None,) * 5)
+    recording = directory / "program-00000.mkv"
+    report_path = directory / "report.json"
     report = {}
     if routed_video:
         audio_continuity = measure_audio_continuity(captures[-1][0], 0.5, 9)
         report["replacement_audio_continuity"] = audio_continuity
         print(f"Replacement Aux 1 audio continuity: {json.dumps(audio_continuity)}")
+        info = capture_info(recording)
+        _, aux = [stream for stream in info["streams"] if stream["codec_type"] == "audio"]
+        assert (aux["codec_name"], int(aux["sample_rate"]), aux["channels"]) == ("pcm_s24le", 48000, 2), aux
+        end = float(info["format"]["duration"]) - 0.5
+        aux_pcm = measure_audio_continuity(recording, 0.5, end, track=1)
+        report["recorded_aux_1_continuity"] = aux_pcm
+        print(f"Aux 1 PCM continuity before AAC: {json.dumps(aux_pcm)}")
+        report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     report.update({target.name: verify_capture(target, bus, 2.0, picture)
                    for (target, _, bus), picture in zip(captures, pictures)})
     if routed_video:
@@ -196,9 +210,9 @@ def verify(binary, directory, routed_video=False, internal_routes=False):
                                    "audio": verify_capture(target, 1, second, "multiview", align_audio=True)}
         report["internal_route_after_peer_stop"] = verify_capture(shared_captures[0][0], 1, 8.0, "multiview", align_audio=True)
         print("PASS saved internal route choices and independent SRT publishers sharing one video feed")
-    recording = directory / "program-00000.mkv"
-    report["program_before"] = verify_capture(recording, 0, 3.0)
-    report["program_after"] = verify_capture(recording, 0, 10.0)
+    program_track = 0 if routed_video else None
+    report["program_before"] = verify_capture(recording, 0, 3.0, audio_track=program_track)
+    report["program_after"] = verify_capture(recording, 0, 10.0, audio_track=program_track)
     if routed_video:
         cadence = {path.name: ordered_video_packet_metrics([path], 30) for path in (captures[-1][0], recording)}
         report["video_cadence"] = cadence
@@ -207,7 +221,7 @@ def verify(binary, directory, routed_video=False, internal_routes=False):
                   f"largest frame interval {measurements['largest_interval_ms']:.1f} ms")
     timeline = json.loads((directory / "program.timeline.json").read_text(encoding="utf-8"))
     assert timeline["state"] == "closed" and timeline["segments"][0]["file"] == recording.name, timeline
-    (directory / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if routed_video:
         assert audio_continuity["measured_ms"] == 8500 and audio_continuity["quiet_ms"] == 0, (
             "The replacement Aux 1 capture did not carry a continuous tone", audio_continuity)

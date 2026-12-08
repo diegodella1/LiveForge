@@ -162,6 +162,8 @@ jobs:
           path: |
             build/srt-video-check/*.ts
             build/srt-internal-check/*.ts
+            build/srt-video-check/program-00000.mkv
+            build/srt-internal-check/program-00000.mkv
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
@@ -449,6 +451,8 @@ jobs:
             build/srt-output-check/*.ts
             build/srt-video-check/*.ts
             build/srt-internal-check/*.ts
+            build/srt-video-check/program-00000.mkv
+            build/srt-internal-check/program-00000.mkv
           if-no-files-found: ignore
       - name: Verify HTTP input and reconnection while recording
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}

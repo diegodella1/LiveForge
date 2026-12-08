@@ -38,6 +38,10 @@ on:
         description: Compare the audio file loop paths during output-regression
         type: boolean
         default: false
+      routed_srt_picture:
+        description: Use separate picture routes and record Aux 1 PCM in output-regression
+        type: boolean
+        default: false
       audio_file_loop_format:
         description: Audio fixture format for the file loop comparison
         type: choice
@@ -152,9 +156,13 @@ jobs:
             build/clip-iso/sync-*/sync-report.json
       - name: Verify SRT recovery and multitrack recording
         if: ${{ inputs.workload == 'output-regression' }}
+        env:
+          ROUTED_SRT_PICTURE: ${{ inputs.routed_srt_picture && '1' || '0' }}
         run: |
           failed=0
-          python3 tools/verify_srt_routes.py build/liveforge build/srt-output-check || failed=1
+          route_options=()
+          if [[ "$ROUTED_SRT_PICTURE" == '1' ]]; then route_options+=(--video-sources); fi
+          python3 tools/verify_srt_routes.py build/liveforge build/srt-output-check "${route_options[@]}" || failed=1
           python3 tools/verify_multitrack_recording.py build/liveforge build/multitrack-recording || failed=1
           exit "$failed"
       - name: Compare audio file loop continuity
@@ -747,9 +755,13 @@ jobs:
             build/aux-sync-*/*.json
       - name: Verify SRT recovery and multitrack recording
         if: ${{ inputs.workload == 'output-regression' }}
+        env:
+          ROUTED_SRT_PICTURE: ${{ inputs.routed_srt_picture && '1' || '0' }}
         run: |
           failed=0
-          python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-check || failed=1
+          route_options=()
+          if [[ "$ROUTED_SRT_PICTURE" == '1' ]]; then route_options+=(--video-sources); fi
+          python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-check "${route_options[@]}" || failed=1
           python tools/verify_multitrack_recording.py build/liveforge.exe build/multitrack-recording || failed=1
           exit "$failed"
       - name: Compare audio delivery priority during saved SRT route reconnects
