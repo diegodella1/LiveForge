@@ -85,14 +85,15 @@ def verify(binary, directory):
         output = directory / f"guest-{guest}.pcm"
         exclusions = {guest, 2} if guest == 3 else {guest}
         check_levels(capture_levels(output, 1.2), every_source - exclusions)
-        check_levels(capture_levels(output, 3.2), every_source - exclusions - {1})
+        live_exclusions = exclusions | ({0} if guest == 1 else set())
+        check_levels(capture_levels(output, 3.2), every_source - live_exclusions - {1})
         if guest in (2, 3):
             assert 3.7 < output.stat().st_size / (48000 * 4) < 4.3, output.stat().st_size
         else:
             check_levels(capture_levels(output, 5.2), every_source - {guest, 1, 2})
     check_levels(before, every_source)
     check_levels(after, every_source - {1, 2})
-    print("PASS four simultaneous mix-minus outputs, screen-share audio exclusion, Program recording, mute and removal isolation")
+    print("PASS four simultaneous mix-minus outputs, live screen-share audio exclusion, Program recording, mute and removal isolation")
 
 
 if __name__ == "__main__":

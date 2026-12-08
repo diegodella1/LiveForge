@@ -6327,13 +6327,18 @@ ApplicationWindow {
                         id: guestShareAudio
                         Layout.fillWidth: true
                         Layout.preferredWidth: 180
-                        visible: !guestRow.route.active
                         textRole: "name"
                         valueRole: "slot"
                         model: [{ name: "Share audio…", slot: -2 }]
                             .concat(studio.audioChannels.filter(source => source.hasAudio === true
-                                                                && source.slot !== guestSource.currentValue))
-                        onModelChanged: currentIndex = 0
+                                && source.slot !== (guestRow.route.active ? guestRow.route.guestSlot
+                                                                         : guestSource.currentValue)))
+                        onModelChanged: currentIndex = guestRow.route.active
+                            ? Math.max(0, indexOfValue(guestRow.route.shareAudioSlot)) : 0
+                        onActivated: {
+                            if (guestRow.route.active && !studio.setGuestReturnShareAudio(guestRow.index, currentValue))
+                                currentIndex = Math.max(0, indexOfValue(guestRow.route.shareAudioSlot))
+                        }
                         Accessible.name: "Optional screen-share audio excluded from guest " + (guestRow.index + 1)
                     }
                     ComboBox {
@@ -6348,9 +6353,7 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         visible: guestRow.route.active
-                        text: guestRow.route.shareAudio.length > 0
-                            ? "Excludes " + guestRow.route.source + ", " + guestRow.route.shareAudio
-                            : "Excludes " + guestRow.route.source
+                        text: "Excludes " + guestRow.route.source
                         elide: Text.ElideRight
                     }
                     Label {

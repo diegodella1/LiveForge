@@ -118,6 +118,8 @@ Enable **Aux 1** on channels needed in the auxiliary mix. **Aux 1 excludes** rem
 
 Up to four returns can run independently. They honor source gains and mutes, and exclude the assigned guest and optional screen-share audio. A temporary network disconnection preserves the assignment. Removing either excluded input stops the associated return. Recorder B's Aux 1 exclusion is separate. Verify routes and restart required outputs after reopening a project.
 
+When a guest starts sharing during a call, select their separate share audio on the active return before sending that input to Aux 1. Stop the share audio send before clearing its exclusion.
+
 ### Meeting capture
 
 For a Zoom, Teams or Meet session that you have permission to broadcast, use **Add input… → Screen or window…** to capture the meeting picture. Select the meeting window where the platform picker supports it. If the picker offers displays only, use a dedicated display and keep notifications and private content off it. Prepare the capture in Preview and name the input for its content, for example **Teams window capture**.

@@ -3406,7 +3406,7 @@ QVariantList Studio::guestReturns() const
         results.append(QVariantMap{{"active", route.output.active()}, {"state", state},
                                    {"error", route.output.state() == GuestReturn::State::Error},
                                    {"source", sourceLabel(route.guest.slot)},
-                                   {"shareAudio", sourceLabel(route.shareAudio.slot)},
+                                   {"guestSlot", route.guest.slot}, {"shareAudioSlot", route.shareAudio.slot},
                                    {"output", route.deviceName}});
     }
     return results;
@@ -3424,6 +3424,30 @@ bool Studio::probeGuestReturn(int route, int exclude, const QString &path, int s
     return startGuestReturn(route, exclude, nullptr, path, shareAudio);
 }
 
+bool Studio::assignGuestReturnShareAudio(GuestRoute &route, int guest, int shareAudio)
+{
+    const auto *share = mediaInput(shareAudio);
+    if (shareAudio != noAuxiliaryExclusion && (shareAudio == guest || !share || !share->hasAudio())) {
+        report(tr("Choose a separate screen-share audio input or leave it unset."));
+        return false;
+    }
+    route.shareAudio = {shareAudio, share ? share->id : QString{}};
+    return true;
+}
+
+bool Studio::setGuestReturnShareAudio(int index, int shareAudio)
+{
+    if (!pipeline_ || index < 0 || index >= int(guestRoutes_.size()))
+        return false;
+    auto &route = guestRoutes_[index];
+    if (!route.output.active() || !assignGuestReturnShareAudio(route, route.guest.slot, shareAudio))
+        return false;
+    refreshGuestReturns();
+    if (route.output.active())
+        report({});
+    return route.output.active();
+}
+
 bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const QString &probePath, int shareAudio)
 {
     if (!pipeline_ || index < 0 || index >= int(guestRoutes_.size()))
@@ -3436,11 +3460,6 @@ bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const Q
         report(tr("Choose the guest source to exclude from this return."));
         return false;
     }
-    const auto *share = mediaInput(shareAudio);
-    if (shareAudio != noAuxiliaryExclusion && (shareAudio == exclude || !share || !share->hasAudio())) {
-        report(tr("Choose a separate screen-share audio input or leave it unset."));
-        return false;
-    }
     const auto output = device ? gstDeviceLabel(device) : probePath;
     const auto usesOutput = [&output](const auto &other) {
         return other.output.active() && other.deviceName == output;
@@ -3450,8 +3469,9 @@ bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const Q
         report(tr("Choose an output device that is not already in use by a bus or guest return."));
         return false;
     }
+    if (!assignGuestReturnShareAudio(route, exclude, shareAudio))
+        return false;
     route.guest = {exclude, input ? input->id : QString{}};
-    route.shareAudio = {shareAudio, share ? share->id : QString{}};
     route.deviceName = output;
     const bool started = route.output.start(device, probePath);
     if (started)

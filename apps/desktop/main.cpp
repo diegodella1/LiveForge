@@ -1807,9 +1807,13 @@ static bool probeGuestReturns(Studio &studio, const QStringList &files, const QD
     };
     if (!waitSamples(0, 2 * bytesPerSecond))
         return false;
+    if (!studio.setGuestReturnShareAudio(1, inputs[0]))
+        return false;
     studio.configureInputAudio(inputs[1], 1.0, true, false);
     studio.moveMediaInput(inputs[3], -1);
     if (!waitSamples(0, 4 * bytesPerSecond))
+        return false;
+    if (!studio.setGuestReturnShareAudio(1))
         return false;
     studio.configureInputAudio(inputs[2], 1.0, true, false);
     studio.removeMediaInput(inputs[2]);

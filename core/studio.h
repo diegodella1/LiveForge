@@ -505,6 +505,7 @@ public:
     QString restoreMonitorDeviceAssignment(const QVariantMap &assignment);
     Q_INVOKABLE QStringList guestReturnOutputs();
     Q_INVOKABLE void startGuestReturn(int route, int exclude, int device, int shareAudio = noAuxiliaryExclusion);
+    Q_INVOKABLE bool setGuestReturnShareAudio(int route, int shareAudio = noAuxiliaryExclusion);
     Q_INVOKABLE void stopGuestReturn(int route);
     bool probeGuestReturn(int route, int exclude, const QString &path, int shareAudio = noAuxiliaryExclusion);
     bool probeMonitor(int slot, bool afterFader = false);
@@ -849,6 +850,7 @@ private:
         Exclusion shareAudio;
         QString deviceName;
     };
+    bool assignGuestReturnShareAudio(GuestRoute &route, int guest, int shareAudio);
     std::array<GuestRoute, 4> guestRoutes_;
     QList<GstDevice *> guestOutputs_;
     struct BusDeviceRoute {
