@@ -10,6 +10,8 @@ for latency in 0 "$AUX_MIXER_LATENCY"; do
     LIVEFORGE_TEST_AUX_AUDIO_MIX_MS="$latency" "$python" -u tools/verify_sync.py "$binary" "$directory" \
         --seconds 17 --period 5 --video-rate "$VIDEO_RATE" --bank-route direct --bank-aux --compare-iso \
         "${fixture[@]}" 2>&1 | tee "$directory.log" || failed=1
+    LIVEFORGE_TEST_AUX_AUDIO_MIX_MS="$latency" "$python" -u tools/verify_srt_routes.py "$binary" \
+        "$directory-srt" --video-sources 2>&1 | tee "$directory-srt.log" || failed=1
     fixture=(--fixture "$directory/flash-beep.mp4")
 done
 exit "$failed"

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Receive all four SRT routes over loopback and check their independent audio and recovery."""
 import argparse
+from array import array
 from contextlib import ExitStack
+from itertools import groupby
 import json
 from pathlib import Path
 import shutil
@@ -66,6 +68,22 @@ def kill_if_running(process):
 def capture_info(path):
     return json.loads(run("ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path),
                           stdout=subprocess.PIPE).stdout)
+
+
+def measure_replacement_audio(path):
+    # Exclude connection startup and shutdown. Retain quiet periods on the packet clock.
+    source = run("ffmpeg", "-v", "error", "-i", str(path), "-vn", "-af",
+                 "aresample=48000:async=1:first_pts=0,atrim=start=0.5:end=9", "-ac", "1",
+                 "-f", "s16le", "-", stdout=subprocess.PIPE).stdout
+    samples = array("h", source)
+    block_size = 480
+    block_count = len(samples) // block_size
+    rms_limit = 256
+    quiet = (sum(sample * sample for sample in samples[offset:offset + block_size]) <= block_size * rms_limit**2
+             for offset in range(0, block_count * block_size, block_size))
+    runs = [sum(1 for _ in blocks) for is_quiet, blocks in groupby(quiet) if is_quiet]
+    return {"window_start_seconds": 0.5, "measured_ms": block_count * 10,
+            "quiet_ms": sum(runs) * 10, "longest_quiet_ms": max(runs, default=0) * 10}
 
 
 def verify_capture(path, bus, second, picture=None, *, align_audio=False):
@@ -166,8 +184,13 @@ def verify(binary, directory, routed_video=False, internal_routes=False):
         if exit_code != 0:
             raise RuntimeError(f"Sender failed. See {status.with_suffix('.log')}")
     pictures = ((None, (0, 1, 1), (1, 0, 1), (0, 1, 0), "multiview") if routed_video else (None,) * 5)
-    report = {target.name: verify_capture(target, bus, 2.0, picture)
-              for (target, _, bus), picture in zip(captures, pictures)}
+    report = {}
+    if routed_video:
+        audio_continuity = measure_replacement_audio(captures[-1][0])
+        report["replacement_audio_continuity"] = audio_continuity
+        print(f"Replacement Aux 1 audio continuity: {json.dumps(audio_continuity)}")
+    report.update({target.name: verify_capture(target, bus, 2.0, picture)
+                   for (target, _, bus), picture in zip(captures, pictures)})
     if routed_video:
         report["multiview_layout_samples"] = verify_multiview(captures[-1][0])
         report["multiview_after_edit"] = verify_capture(captures[-1][0], 1, 8.0, "multiview")
