@@ -3894,19 +3894,29 @@ int main(int argc, char **argv)
                 });
             }
             if (parser.isSet(playlistNext)) {
-                QTimer::singleShot(1600, &app, [&] {
-                    if (studio.playlistIndex() != 0 || studio.program() != 2 || studio.nextPlaylistIndex() != 1) {
-                        app.exit(11);
+                // Give the opening test plate a visible Program segment before advancing.
+                QObject::connect(&studio, &Studio::monitorFrame, &app,
+                                 [&, scheduled = false](bool live, const QImage &frame) mutable {
+                    if (scheduled || !live || studio.playlistIndex() != 0 || studio.program() != 2 || frame.isNull())
                         return;
-                    }
-                    studio.nextPlaylistClip();
-                    if (studio.playlistIndex() != 2 || studio.nextPlaylistIndex() != -1) {
-                        app.exit(11);
+                    const auto color = frame.pixelColor(frame.rect().center());
+                    if (std::max({color.red(), color.green(), color.blue()}) <= 40)
                         return;
-                    }
-                    studio.nextPlaylistClip();
-                    if (studio.playlistIndex() != 2)
-                        app.exit(11);
+                    scheduled = true;
+                    QTimer::singleShot(850, &app, [&] {
+                        if (studio.playlistIndex() != 0 || studio.program() != 2 || studio.nextPlaylistIndex() != 1) {
+                            app.exit(11);
+                            return;
+                        }
+                        studio.nextPlaylistClip();
+                        if (studio.playlistIndex() != 2 || studio.nextPlaylistIndex() != -1) {
+                            app.exit(11);
+                            return;
+                        }
+                        studio.nextPlaylistClip();
+                        if (studio.playlistIndex() != 2)
+                            app.exit(11);
+                    });
                 });
             }
         } else if (!browserScenario && !audioScenario) {
