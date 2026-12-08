@@ -464,10 +464,12 @@ jobs:
             build/sustained-sync/clip-iso-*.mkv
 
   windows-audio-delay:
-    name: ${{ inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || 'windows-audio-delay' }}
-    if: github.event_name == 'workflow_dispatch' && (inputs.workload == 'audio-delay' || inputs.workload == 'clip-audio' || inputs.workload == 'rtmp-reconnect' || inputs.workload == 'production-windows')
+    name: ${{ inputs.workload == 'base' && 'windows-base' || inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || 'windows-audio-delay' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON('["audio-delay", "base", "clip-audio", "rtmp-reconnect", "production-windows"]'), inputs.workload)
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.workload == 'base' && (inputs.minutes == '120' && 155 || 55) || 15 }}
     defaults:
       run:
         shell: msys2 {0}
@@ -487,6 +489,22 @@ jobs:
       - name: Compile release binary
         id: compile
         run: cmake --preset release && cmake --build --preset release
+      - name: Record and stream the Windows Base workload
+        if: ${{ inputs.workload == 'base' }}
+        env:
+          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
+        run: |
+          set -o pipefail
+          python -u tools/verify_base_profile.py build/liveforge.exe build/base-profile \
+            --seconds "$RECORDING_SECONDS" 2>&1 | tee build/base-profile.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'base' }}
+        with:
+          name: windows-base-profile-report
+          path: |
+            build/base-profile.log
+            build/base-profile/*.log
+            build/base-profile/*.json
       - name: Compare nested Program audio on the same Windows runner
         if: ${{ inputs.workload == 'clip-audio' }}
         run: |
