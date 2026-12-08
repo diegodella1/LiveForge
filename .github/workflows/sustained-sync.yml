@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Clip audio, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, clip-audio, clip-iso, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt, installed-windows]
+        options: [sync, bank-sync, audio-delay, clip-audio, clip-iso, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt, installed-windows]
       installer_run:
         description: Installer workflow run ID for the Windows installed-app retest
         type: string
@@ -90,6 +90,25 @@ jobs:
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
       - name: Compile release binary
         run: cmake --preset release && cmake --build --preset release
+      - name: Verify SRT recovery and multitrack recording
+        if: ${{ inputs.workload == 'output-regression' }}
+        run: |
+          failed=0
+          python3 tools/verify_srt_routes.py build/liveforge build/srt-output-check || failed=1
+          python3 tools/verify_multitrack_recording.py build/liveforge build/multitrack-recording || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && inputs.workload == 'output-regression' }}
+        with:
+          name: ubuntu-output-regression
+          path: |
+            build/srt-output-check/*.log
+            build/srt-output-check/*.out
+            build/srt-output-check/*.json
+            build/srt-output-check/*.ts
+            build/srt-output-check/*.mkv
+            build/multitrack-recording/*.log
+            build/multitrack-recording/*.json
       - name: Check the 60 fps Program graph
         if: ${{ inputs.workload == 'sync' && inputs.video_rate == '60' }}
         run: python3 tools/verify_av.py build/liveforge --video-rate 60 --directory build/av-60
@@ -528,10 +547,10 @@ jobs:
           if-no-files-found: ignore
 
   windows-audio-delay:
-    name: ${{ inputs.workload == 'base' && 'windows-base' || inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || 'windows-audio-delay' }}
+    name: ${{ inputs.workload == 'base' && 'windows-base' || inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || inputs.workload == 'output-regression' && 'windows-output-regression' || 'windows-audio-delay' }}
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["audio-delay", "base", "clip-audio", "clip-iso", "rtmp-reconnect", "production-windows"]'), inputs.workload)
+      contains(fromJSON('["audio-delay", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "production-windows"]'), inputs.workload)
     runs-on: windows-2025
     timeout-minutes: ${{ inputs.workload == 'base' && (inputs.minutes == '120' && 155 || 55) || 15 }}
     defaults:
@@ -553,6 +572,25 @@ jobs:
       - name: Compile release binary
         id: compile
         run: cmake --preset release && cmake --build --preset release
+      - name: Verify SRT recovery and multitrack recording
+        if: ${{ inputs.workload == 'output-regression' }}
+        run: |
+          failed=0
+          python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-check || failed=1
+          python tools/verify_multitrack_recording.py build/liveforge.exe build/multitrack-recording || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && inputs.workload == 'output-regression' }}
+        with:
+          name: windows-output-regression
+          path: |
+            build/srt-output-check/*.log
+            build/srt-output-check/*.out
+            build/srt-output-check/*.json
+            build/srt-output-check/*.ts
+            build/srt-output-check/*.mkv
+            build/multitrack-recording/*.log
+            build/multitrack-recording/*.json
       - name: Prepare the Windows loopback RTMP receiver
         if: ${{ inputs.workload == 'base' || inputs.workload == 'rtmp-reconnect' || inputs.workload == 'production-windows' }}
         run: |

@@ -951,16 +951,19 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
         }, 10000))
         return fail("four routes waiting");
     marker("SRT_ROUTES_READY");
+    std::array<bool, 4> bitrateSeen{};
     if (!waitFor([&] {
             const auto routes = studio.srtDestinations();
+            bool sending = true;
             for (int index = 0; index < routes.size(); ++index) {
                 const auto item = routes[index].toMap();
+                bitrateSeen[index] = bitrateSeen[index] || item.value("kbps").toDouble() > 0.0;
                 if (item.value("state") != "Sending" || item.value("endpoint") != endpoints[index]
                     || item.value("callers") != 1 || item.value("bytes").toLongLong() <= 0
-                    || item.value("videoFrames").toLongLong() <= 0 || item.value("kbps").toDouble() <= 0.0)
-                    return false;
+                    || item.value("videoFrames").toLongLong() <= 0)
+                    sending = false;
             }
-            return true;
+            return sending && std::all_of(bitrateSeen.cbegin(), bitrateSeen.cend(), [](bool seen) { return seen; });
         }, 12000))
         return fail("all four routes sending with metrics");
     qInfo().noquote() << QJsonDocument::fromVariant(studio.srtDestinations()).toJson(QJsonDocument::Compact);
@@ -983,23 +986,29 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
     if (!waitFor([&] { return status(1).value("state") == "Waiting"; }, 10000))
         return fail("restart on the same address");
     marker("SRT_ROUTE_RESTARTED");
-    if (!waitFor([&] { return status(1).value("state") == "Sending"; }, 9000)
-        || !waitFor([&] {
+    if (!waitFor([&] { return status(1).value("state") == "Sending"; }, 9000))
+        return fail("restarted route feeds the second receiver");
+    marker("SRT_REPLACEMENT_SENDING");
+    if (!waitFor([&] {
             const auto routes = studio.srtDestinations();
             return std::all_of(routes.cbegin(), routes.cend(), [](const auto &item) {
                 return item.toMap().value("state") == "Waiting";
             });
         }, 22000))
-        return fail("restarted route feeds the second receiver");
+        return fail("receivers disconnected");
+    marker("SRT_RECEIVERS_DISCONNECTED");
     for (int index = 0; index < int(buses.size()); ++index)
         studio.stopSrtDestination(index);
     studio.stopRecording();
-    return waitFor([&] {
+    if (!waitFor([&] {
         const auto routes = studio.srtDestinations();
         return studio.recordState() == "Idle" && std::all_of(routes.cbegin(), routes.cend(), [](const auto &item) {
             return item.toMap().value("state") == "Idle";
         });
-    }, 10000) || fail("finalize Program and close SRT outputs");
+    }, 10000))
+        return fail("finalize Program and close SRT outputs");
+    marker("SRT_ROUTES_FINALIZED");
+    return true;
 }
 
 static bool prepareRundownEventRestart(Studio &studio, const QUrl &project)

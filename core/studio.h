@@ -1086,6 +1086,9 @@ private:
         std::atomic_bool started{false};
         std::atomic_bool closed{false};
         std::atomic_int callers{0};
+        std::atomic_bool statsPending{false};
+        quint64 statsBytes = 0;
+        qint64 statsMeasuredAt = -1;
     };
     using SrtTransitionRef = std::shared_ptr<SrtTransition>;
 
@@ -1098,6 +1101,7 @@ private:
         QString error;
         QElapsedTimer progress;
         QElapsedTimer statsCheck;
+        qint64 statsMeasuredAt = -1;
         quint64 transportBytes = 0;
         quint64 bytes = 0;
         double kbps = 0;

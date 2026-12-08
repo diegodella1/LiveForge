@@ -7161,6 +7161,7 @@ void Studio::startSrtDestination(int index, const QString &url, const QString &r
     destination.endpoint.clear();
     destination.mode.clear();
     destination.output.programVideoCounts.reset();
+    destination.statsMeasuredAt = -1;
     destination.transportBytes = 0;
     destination.bytes = 0;
     destination.kbps = 0;
@@ -7761,31 +7762,56 @@ void Studio::pollSrt(SrtDestination &destination)
     }
     if (destination.statsCheck.isValid() && !destination.statsCheck.hasExpired(250))
         return;
-    const auto elapsed = destination.statsCheck.isValid() ? destination.statsCheck.restart() : 0;
-    if (!destination.statsCheck.isValid())
-        destination.statsCheck.start();
-    if (!destination.transition->started) {
+    destination.statsCheck.start();
+    auto &transition = *destination.transition;
+    if (!transition.started) {
         if (destination.progress.hasExpired(8000))
             srtFailed(destination);
         return;
     }
-    auto *sink = element(output.pipeline, "destination");
-    GstStructure *stats = nullptr;
-    g_object_get(sink, "stats", &stats, nullptr);
-    gst_object_unref(sink);
-    guint64 bytes = 0;
-    if (stats) {
-        gst_structure_get_uint64(stats, "bytes-sent-total", &bytes);
-        gst_structure_free(stats);
+    quint64 sent = 0;
+    if (!transition.statsPending.load(std::memory_order_acquire)) {
+        // The SRT stats getter takes the transport's socket lock. Consume the previous
+        // sample before queuing the only outstanding read on a backend thread.
+        const auto measuredAt = transition.statsMeasuredAt;
+        if (measuredAt >= 0 && measuredAt != destination.statsMeasuredAt) {
+            const auto bytes = transition.statsBytes;
+            sent = bytes >= destination.transportBytes ? bytes - destination.transportBytes : bytes;
+            destination.transportBytes = bytes;
+            destination.bytes += sent;
+            const auto elapsed = measuredAt - destination.statsMeasuredAt;
+            if (destination.statsMeasuredAt >= 0 && elapsed > 0)
+                destination.kbps = sent * 8.0 / elapsed;
+            destination.statsMeasuredAt = measuredAt;
+        }
+        transition.statsPending.store(true, std::memory_order_relaxed);
+        auto *sink = element(output.pipeline, "destination");
+        gst_element_call_async(sink, +[](GstElement *element, gpointer data) {
+            auto &transition = **static_cast<SrtTransitionRef *>(data);
+            if (!transition.cancelled) {
+                GstStructure *stats = nullptr;
+                g_object_get(element, "stats", &stats, nullptr);
+                if (stats) {
+                    guint64 bytes = 0;
+                    if (gst_structure_get_uint64(stats, "bytes-sent-total", &bytes)) {
+                        QElapsedTimer clock;
+                        clock.start();
+                        transition.statsBytes = bytes;
+                        transition.statsMeasuredAt = clock.msecsSinceReference();
+                    }
+                    gst_structure_free(stats);
+                }
+            }
+            transition.statsPending.store(false, std::memory_order_release);
+        }, new SrtTransitionRef(destination.transition), +[](gpointer data) { delete static_cast<SrtTransitionRef *>(data); });
+        gst_object_unref(sink);
     }
-    const auto sent = bytes >= destination.transportBytes ? bytes - destination.transportBytes : bytes;
-    destination.transportBytes = bytes;
-    destination.bytes += sent;
-    destination.kbps = elapsed > 0 ? sent * 8.0 / elapsed : 0.0;
     if (destination.mode == "listener") {
-        destination.callers = std::max(0, destination.transition->callers.load(std::memory_order_relaxed));
+        destination.callers = std::max(0, transition.callers.load(std::memory_order_relaxed));
         relay_.setReceiverReady(programRoute(output), destination.callers > 0);
         output.state = destination.callers > 0 ? tr("Sending") : tr("Waiting");
+        if (!destination.callers)
+            destination.kbps = 0;
     } else if (sent > 0) {
         destination.progress.start();
         output.state = tr("Sending");

@@ -17,11 +17,12 @@ from verify_scene import frame, sample
 FREQUENCIES = (440, 620, 910, 1250)
 
 
-def wait_for_marker(path, marker, sender):
-    deadline = time.monotonic() + 22
+def wait_for_marker(path, marker, sender, timeout=22):
+    deadline = time.monotonic() + timeout
     while marker not in path.read_text(encoding="utf-8").splitlines():
         if sender.poll() is not None or time.monotonic() >= deadline:
-            raise RuntimeError(f"Sender did not report {marker}. See {path.with_suffix('.log')}")
+            raise RuntimeError(f"Sender did not report {marker}. Last stages:\n{path.read_text(encoding='utf-8')}"
+                               f"See {path.with_suffix('.log')}")
         time.sleep(0.1)
 
 
@@ -68,8 +69,8 @@ def verify(binary, directory):
     with ExitStack() as active:
         stdout = active.enter_context(status.open("w"))
         stderr = active.enter_context(status.with_suffix(".log").open("w"))
-        sender = active.enter_context(subprocess.Popen(command, env=media_environment() | {"QT_FORCE_STDERR_LOGGING": "1"},
-                                                       stdout=stdout, stderr=stderr))
+        environment = media_environment() | {"QT_FORCE_STDERR_LOGGING": "1", "LIVEFORGE_TRACE_SHUTDOWN": "1"}
+        sender = active.enter_context(subprocess.Popen(command, env=environment, stdout=stdout, stderr=stderr))
         active.callback(kill_if_running, sender)
 
         def receive(index, name, duration):
@@ -90,7 +91,8 @@ def verify(binary, directory):
         for target, process, _ in captures:
             if process.wait(timeout=24) != 0:
                 raise RuntimeError(f"Receiver failed. See {target.with_suffix('.log')}")
-        if sender.wait(timeout=20) != 0:
+        wait_for_marker(status, "SRT_ROUTES_FINALIZED", sender, timeout=35)
+        if sender.wait(timeout=12) != 0:
             raise RuntimeError(f"Sender failed. See {status.with_suffix('.log')}")
     report = {target.name: verify_capture(target, bus, 2.0) for target, _, bus in captures}
     recording = directory / "program-00000.mkv"
