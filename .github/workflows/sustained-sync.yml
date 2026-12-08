@@ -12,7 +12,7 @@ on:
         description: Program/ISO pulses, Program audio delay, Clip audio, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, clip-audio, clip-iso, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt, installed-windows]
+        options: [sync, bank-sync, audio-delay, clip-audio, clip-iso, clip-iso-ubuntu, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt, installed-windows]
       installer_run:
         description: Installer workflow run ID for the Windows installed-app retest
         type: string
@@ -90,6 +90,39 @@ jobs:
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
       - name: Compile release binary
         run: cmake --preset release && cmake --build --preset release
+      - name: Compare Clip picture timing on the same Ubuntu runner
+        if: ${{ inputs.workload == 'clip-iso-ubuntu' }}
+        env:
+          LIVEFORGE_TRACE_CLIP_ISO_VIDEO: '1'
+          QT_FORCE_STDERR_LOGGING: '1'
+          VIDEO_RATE: ${{ inputs.video_rate }}
+        run: |
+          set -o pipefail
+          mkdir -p build/clip-iso
+          failed=0
+          for lead in 0 20; do
+            export LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS="$lead"
+            for trial in 1 2; do
+              directory="build/clip-iso/lead-$lead-$trial"
+              python3 -u tools/verify_iso.py build/liveforge "$directory" \
+                2>&1 | tee "$directory.log" || { if [[ "$lead" == '20' ]]; then failed=1; fi; }
+            done
+            directory="build/clip-iso/sync-$lead"
+            python3 -u tools/verify_sync.py build/liveforge "$directory" \
+              --seconds 17 --period 5 --first-pulse 4 --video-rate "$VIDEO_RATE" --compare-iso-audio \
+              2>&1 | tee "$directory.log" || { if [[ "$lead" == '20' ]]; then failed=1; fi; }
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && inputs.workload == 'clip-iso-ubuntu' }}
+        with:
+          name: ubuntu-clip-iso-traces
+          path: |
+            build/clip-iso/*.log
+            build/clip-iso/*/clip-*.log
+            build/clip-iso/*/*.timeline.json
+            build/clip-iso/*/*-00000.mkv
+            build/clip-iso/sync-*/sync-report.json
       - name: Verify SRT recovery and multitrack recording
         if: ${{ inputs.workload == 'output-regression' }}
         run: |
