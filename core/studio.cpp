@@ -947,6 +947,9 @@ bool Studio::start()
         "input-selector name=preview sync-streams=false ! %1 ! tee name=preview_video "
         "preview_video. ! queue max-size-buffers=2 leaky=downstream ! valve name=preview_display_gate drop=true "
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=preview_display_view sync=false async=false max-buffers=1 drop=true "
+        "preview_video. ! valve name=srt_preview_gate drop=true drop-mode=forward-sticky-events "
+        "! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+        "! intervideosink channel=lf-srt-preview sync=false async=false "
         "intervideosrc channel=lf-graphic timeout=18446744073709551615 ! %3 "
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%4 "
         "appsrc name=graphic format=time is-live=true do-timestamp=true max-buffers=1 leaky-type=downstream "
@@ -1763,6 +1766,10 @@ void Studio::removeScene(int slot)
     const int index = sceneIndex(slot);
     if (index < 0 || scenes_[index].id.isEmpty() || sceneOrder_.size() == 1 || !pipeline_)
         return;
+    if (routedSrtUses(slot)) {
+        report(tr("Stop the SRT route using this scene before removing it."));
+        return;
+    }
     if (sourceOnAir(slot) || transitioning()) {
         report(tr("Take the scene off Program before removing it."));
         return;
@@ -2428,7 +2435,8 @@ void Studio::updateSceneActivity(bool refresh)
     for (int index = 0; index < int(scenes_.size()); ++index) {
         auto &entry = scenes_[index];
         const auto slot = sceneSlots[index];
-        const bool active = !entry.id.isEmpty() && (usesSource(preview_, slot) || sourceOnAir(slot) || usesSource(inputViewerSlot_, slot));
+        const bool active = !entry.id.isEmpty()
+            && (usesSource(preview_, slot) || sourceOnAir(slot) || usesSource(inputViewerSlot_, slot) || routedSrtUses(slot));
         if (!refresh && active == entry.active)
             continue;
         entry.active = active;
@@ -7297,6 +7305,10 @@ QVariantList Studio::srtDestinations() const
                                   {"endpoint", destination.endpoint}, {"mode", destination.mode},
                                   {"error", destination.error}, {"kbps", destination.kbps},
                                   {"bytes", qint64(destination.bytes)}, {"videoFrames", qint64(frames)},
+                                  {"videoSource", destination.videoSource},
+                                  {"videoName", destination.videoSlot >= 0 ? inputName(destination.videoSlot)
+                                      : destination.videoSource == "preview" ? tr("Preview") : tr("Program")},
+                                  {"sharedVideoEncoder", destination.videoSource == "program"},
                                   {"audioBus", output.audioBus}, {"callers", destination.callers}});
     }
     return result;
@@ -7309,7 +7321,88 @@ int Studio::activeSrtDestinations() const
     }));
 }
 
-void Studio::startSrtDestination(int index, const QString &url, const QString &requestedMode, int audioBus)
+int Studio::srtVideoSlot(const QString &source) const
+{
+    for (int slot = 0; slot < sceneSource; ++slot) {
+        if (source == QStringLiteral("builtin:%1").arg(slot))
+            return slot;
+    }
+    for (const int index : sceneOrder_) {
+        if (scenes_[index].id == source)
+            return sceneSlots[index];
+    }
+    for (const auto &input : mediaInputs_) {
+        if (input->id == source && input->bin && !input->audioOnly)
+            return input->slot;
+    }
+    return -1;
+}
+
+bool Studio::routedSrtUses(int source) const
+{
+    return std::any_of(srtDestinations_.cbegin(), srtDestinations_.cend(), [this, source](const auto &destination) {
+        return destination.videoTap && destination.videoSlot >= 0 && usesSource(destination.videoSlot, source);
+    });
+}
+
+void Studio::updateSrtVideoTaps()
+{
+    const bool previewRouted = std::any_of(srtDestinations_.cbegin(), srtDestinations_.cend(), [](const auto &destination) {
+        return destination.videoTap && destination.videoSource == "preview";
+    });
+    auto *gate = element(pipeline_, "srt_preview_gate");
+    g_object_set(gate, "drop", !previewRouted, nullptr);
+    gst_object_unref(gate);
+    updateSceneActivity();
+}
+
+bool Studio::startSrtVideoTap(SrtDestination &destination, int index)
+{
+    if (destination.videoSlot >= 0 && !ensureInputTap(destination.videoSlot))
+        return false;
+    const auto channel = destination.videoSlot >= 0 ? QStringLiteral("lf-canvas-%1").arg(destination.videoSlot)
+                                                     : QStringLiteral("lf-srt-preview");
+    const auto graph = QStringLiteral(
+        "intervideosrc name=srt_route_read channel=%1 timeout=1000000000 ! videoconvert ! %2 "
+        "! appsink name=srt_route_video sync=false async=false max-buffers=2 drop=true").arg(channel, LiveForgeMedia::videoCaps(videoRate_));
+    GError *error = nullptr;
+    auto *tap = gst_parse_bin_from_description(graph.toUtf8().constData(), FALSE, &error);
+    if (!tap || error || !gst_bin_add(GST_BIN(pipeline_), tap)) {
+        g_clear_error(&error);
+        if (tap)
+            gst_object_unref(tap);
+        return false;
+    }
+    auto *sink = GST_APP_SINK(element(tap, "srt_route_video"));
+    relay_.attachVideoRoute(index, sink);
+    gst_object_unref(sink);
+    auto *source = element(tap, "srt_route_read");
+    auto *pad = gst_element_get_static_pad(source, "src");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
+                      new InterVideoTiming{nullptr, GstClockTime(GST_SECOND) / videoRate_},
+                      [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
+    gst_object_unref(pad);
+    gst_object_unref(source);
+    destination.videoTap = tap;
+    updateSrtVideoTaps();
+    if (gst_element_sync_state_with_parent(tap))
+        return true;
+    stopSrtVideoTap(destination);
+    return false;
+}
+
+void Studio::stopSrtVideoTap(SrtDestination &destination)
+{
+    auto *tap = std::exchange(destination.videoTap, nullptr);
+    if (!tap)
+        return;
+    gst_element_set_state(tap, GST_STATE_NULL);
+    gst_bin_remove(GST_BIN(pipeline_), tap);
+    updateSrtVideoTaps();
+}
+
+void Studio::startSrtDestination(int index, const QString &url, const QString &requestedMode, int audioBus,
+                                 const QString &videoSource)
 {
     if (!pipeline_ || index < 0 || index >= int(srtDestinations_.size()))
         return;
@@ -7364,7 +7457,17 @@ void Studio::startSrtDestination(int index, const QString &url, const QString &r
         reject(tr("Choose an available audio bus."));
         return;
     }
+    int videoSlot = -1;
+    if (videoSource != "program" && videoSource != "preview") {
+        videoSlot = srtVideoSlot(videoSource);
+        if (videoSlot < 0) {
+            reject(tr("Choose Program, Preview or a loaded visual source."));
+            return;
+        }
+    }
     destination.output.audioBus = audioBus;
+    destination.videoSource = videoSource;
+    destination.videoSlot = videoSlot;
     destination.mode = mode;
     destination.error.clear();
     destination.endpoint = target.adjusted(QUrl::RemoveQuery | QUrl::RemovePath).toDisplayString();
@@ -7691,9 +7794,10 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         if (recording || stream || srt)
             output.programVideoCounts = std::make_shared<ProgramRelay::VideoCounts>();
         const auto audioDelay = GstClockTime(programAudioDelayMs_) * GST_MSECOND;
+        const int routedVideo = srt && srt->videoSource != "program" ? srtSlot : -1;
         if (!relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
                           output.audioBus, output.recordingProfile, !srtListener, audioDelay, sharedAac,
-                          paceRtmpAudio, output.programVideoCounts)) {
+                          paceRtmpAudio, output.programVideoCounts, routedVideo)) {
             releaseOutput(output);
             if (stream) {
                 stream->url.clear();
@@ -7705,6 +7809,12 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             output.state = tr("Error");
             report(tr("The Program encoder could not start."));
             emit outputError();
+            return;
+        }
+        if (routedVideo >= 0 && !startSrtVideoTap(*srt, routedVideo)) {
+            srtFailed(*srt);
+            srt->error = tr("The selected SRT video source could not start.");
+            report(srt->error);
             return;
         }
     }
@@ -7770,11 +7880,13 @@ void Studio::releaseOutput(Output &output)
     if (output.isoSourceTracks[0])
         output.isoHeldFrames = output.isoSourceTracks[0]->heldFrames();
     output.isoSourceTracks = {};
+    const int srtSlot = srtIndex(output);
+    auto *srt = srtSlot >= 0 ? &srtDestinations_[srtSlot] : nullptr;
+    if (srt)
+        stopSrtVideoTap(*srt);
     const auto route = programRoute(output);
     if (route >= 0)
         relay_.stop(route, false);
-    const int srtSlot = srtIndex(output);
-    auto *srt = srtSlot >= 0 ? &srtDestinations_[srtSlot] : nullptr;
     if (srt && srt->transition) {
         srt->retiring = std::exchange(srt->transition, {});
         srt->retiring->cancelled = true;
@@ -8690,6 +8802,17 @@ void Studio::tick()
         auto *item = message(pipeline_);
         if (!item) break;
         if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_ERROR) {
+            const auto routed = std::find_if(srtDestinations_.begin(), srtDestinations_.end(), [item](const auto &destination) {
+                auto *source = GST_MESSAGE_SRC(item);
+                return destination.videoTap && source
+                    && (source == GST_OBJECT(destination.videoTap)
+                        || gst_object_has_as_ancestor(source, GST_OBJECT(destination.videoTap)));
+            });
+            if (routed != srtDestinations_.end()) {
+                gst_message_unref(item);
+                srtFailed(*routed);
+                continue;
+            }
             if (handleOverlayError(item)) {
                 gst_message_unref(item);
                 continue;

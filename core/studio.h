@@ -520,7 +520,8 @@ public:
     Q_INVOKABLE void sendSrt(const QString &url, bool listen = false);
     Q_INVOKABLE void sendSrtMode(const QString &url, const QString &mode, int audioBus = 0);
     Q_INVOKABLE void stopSrt();
-    Q_INVOKABLE void startSrtDestination(int index, const QString &url, const QString &mode, int audioBus);
+    Q_INVOKABLE void startSrtDestination(int index, const QString &url, const QString &mode, int audioBus,
+                                         const QString &videoSource = QStringLiteral("program"));
     Q_INVOKABLE void stopSrtDestination(int index);
     Q_INVOKABLE void stopRecording();
     Q_INVOKABLE void stopBackupRecording();
@@ -1105,6 +1106,9 @@ private:
 
     struct SrtDestination {
         Output output;
+        GstElement *videoTap = nullptr;
+        QString videoSource = QStringLiteral("program");
+        int videoSlot = -1;
         SrtTransitionRef transition;
         SrtTransitionRef retiring;
         QString endpoint;
@@ -1144,6 +1148,11 @@ private:
     void pollStream(RtmpDestination &stream);
     void pollSrt(SrtDestination &destination);
     void srtFailed(SrtDestination &destination);
+    int srtVideoSlot(const QString &source) const;
+    bool startSrtVideoTap(SrtDestination &destination, int index);
+    void stopSrtVideoTap(SrtDestination &destination);
+    void updateSrtVideoTaps();
+    bool routedSrtUses(int source) const;
     void streamFailed(RtmpDestination &stream);
     void pollClip();
     void pollCamera(int slot);
@@ -1161,7 +1170,8 @@ private:
     void closeNdiOutput();
     void pollNdiOutput();
     friend bool verifyNdiOutput(Studio &studio, const QString &name, const QUrl &recording, const QUrl &auxiliary);
-    friend bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &recording, const QStringList &tones);
+    friend bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &recording,
+                               const QStringList &tones, bool routedVideo);
     void closeVirtualCamera();
     void pollVirtualCamera();
     friend bool verifyDeckLinkOutput(Studio &studio);

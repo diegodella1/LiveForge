@@ -913,7 +913,8 @@ static bool verifyMultitrackRecording(Studio &studio, const QString &directory, 
     return true;
 }
 
-bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &recording, const QStringList &tones)
+bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &recording,
+                     const QStringList &tones, bool routedVideo)
 {
     const std::array<int, 4> buses{0, 1, 2, 7};
     if (!studio.srtAvailable() || recording.isEmpty() || ports.size() != int(buses.size()) || tones.size() != 3)
@@ -941,6 +942,30 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
     studio.select(0);
     studio.take();
     studio.setTone(true);
+    QStringList videoSources{QStringLiteral("program"), QStringLiteral("program"),
+                             QStringLiteral("program"), QStringLiteral("program")};
+    int magenta = -1;
+    int green = -1;
+    if (routedVideo) {
+        const auto directory = QFileInfo(recording).absoluteDir();
+        const auto plate = [&](const QString &name, Qt::GlobalColor color) {
+            QImage fixture(640, 360, QImage::Format_RGB32);
+            fixture.fill(color);
+            const auto path = directory.filePath(name + ".png");
+            return fixture.save(path) ? studio.addMediaInput(QUrl::fromLocalFile(path)) : -1;
+        };
+        const int cyan = plate("cyan", Qt::cyan);
+        magenta = plate("magenta", Qt::magenta);
+        green = plate("green", Qt::green);
+        if (cyan < 0 || magenta < 0 || green < 0)
+            return fail("load distinct video fixtures");
+        studio.editScene(0);
+        studio.configureScene(green, -1, 40, 0, 0, 100);
+        videoSources[1] = QStringLiteral("preview");
+        videoSources[2] = studio.mediaInput(magenta)->id;
+        videoSources[3] = studio.scenes_[0].id;
+        studio.select(cyan);
+    }
     for (int index = 1; index < int(buses.size()); ++index) {
         const int slot = studio.addAudioInput(QUrl::fromLocalFile(tones[index - 1]));
         if (slot < 0)
@@ -955,7 +980,7 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
     studio.recordTo(QUrl::fromLocalFile(recording));
     const auto start = [&](int index) {
         studio.startSrtDestination(index, endpoints[index] + QStringLiteral("?latency=120"),
-                                   QStringLiteral("listener"), buses[index]);
+                                   QStringLiteral("listener"), buses[index], videoSources[index]);
     };
     for (int index = 0; index < int(buses.size()); ++index)
         start(index);
@@ -965,7 +990,9 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
                 return false;
             for (int index = 0; index < routes.size(); ++index) {
                 const auto item = routes[index].toMap();
-                if (item.value("state") != "Waiting" || item.value("audioBus") != buses[index])
+                if (item.value("state") != "Waiting" || item.value("audioBus") != buses[index]
+                    || item.value("videoSource") != videoSources[index]
+                    || item.value("sharedVideoEncoder").toBool() != (videoSources[index] == "program"))
                     return false;
             }
             return true;
@@ -988,9 +1015,12 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
         }, 12000))
         return fail("all four routes sending with metrics");
     qInfo().noquote() << QJsonDocument::fromVariant(studio.srtDestinations()).toJson(QJsonDocument::Compact);
+    if (routedVideo && studio.setMediaInputLoaded(magenta, false))
+        return fail("a routed source could be unloaded");
     if (!waitFor([&] { return status(1).value("state") == "Waiting"; }, 10000))
         return fail("receiver disconnected");
-    auto *pipeline = studio.srtDestinations_[1].output.pipeline;
+    auto &failedRoute = studio.srtDestinations_[1];
+    auto *pipeline = routedVideo ? failedRoute.videoTap : failedRoute.output.pipeline;
     auto *error = g_error_new_literal(GST_RESOURCE_ERROR, GST_RESOURCE_ERROR_WRITE, "simulated SRT output fault");
     gst_element_post_message(pipeline, gst_message_new_error(GST_OBJECT(pipeline), error, nullptr));
     g_error_free(error);
@@ -1003,6 +1033,8 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
                 && status(2).value("state") == "Sending" && status(3).value("state") == "Sending";
         }, 5000))
         return fail("one route failed without interrupting siblings");
+    if (routedVideo)
+        studio.select(green);
     start(1);
     if (!waitFor([&] { return status(1).value("state") == "Waiting"; }, 10000))
         return fail("restart on the same address");
@@ -2433,6 +2465,7 @@ int main(int argc, char **argv)
     const QCommandLineOption srt("local-srt", "Optional loopback SRT receiver for the smoke test.", "url");
     const QCommandLineOption srtListenerTest("srt-listener-test", "Verify loopback listeners while Program records.", "port");
     const QCommandLineOption srtRoutesTest("srt-routes-test", "Verify four parallel loopback senders and isolate a sender failure.", "port");
+    const QCommandLineOption srtVideoSourcesTest("srt-video-sources-test", "Choose distinct pictures in the parallel SRT test.");
     const QCommandLineOption multitrackRecordTest("multitrack-record-test", "Verify bus and source track routing through recording rollover.", "directory");
     const QCommandLineOption clip("clip", "Optional local video for the smoke or input canvas test.", "path");
     const QCommandLineOption disconnect("expect-stream-loss", "Require loopback receiver failure during the smoke test.");
@@ -2558,6 +2591,7 @@ int main(int argc, char **argv)
                        scopeProgram, multiviewSnapshot});
     parser.addOption(srtListenerTest);
     parser.addOption(srtRoutesTest);
+    parser.addOption(srtVideoSourcesTest);
     parser.addOption(multitrackRecordTest);
     const QCommandLineOption productionAudioTest("production-audio-test", "Measure production audio DSP and record a processing sequence.", "directory");
     parser.addOption(productionAudioTest);
@@ -2747,7 +2781,8 @@ int main(int argc, char **argv)
     if (parser.isSet(srtListenerTest))
         return probeSrtListener(studio, parser.value(srtListenerTest).toInt(), parser.value(recording), parser.value(bankFile)) ? 0 : 11;
     if (parser.isSet(srtRoutesTest))
-        return started && verifySrtRoutes(studio, parser.values(srtRoutesTest), parser.value(recording), parser.values(bankFile)) ? 0 : 11;
+        return started && verifySrtRoutes(studio, parser.values(srtRoutesTest), parser.value(recording),
+            parser.values(bankFile), parser.isSet(srtVideoSourcesTest)) ? 0 : 11;
     if (parser.isSet(multitrackRecordTest))
         return started && verifyMultitrackRecording(studio, parser.value(multitrackRecordTest),
                                                      parser.value(clip), parser.values(bankFile)) ? 0 : 11;

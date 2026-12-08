@@ -28,9 +28,10 @@ public:
     };
 
     void attach(GstElement *program);
+    void attachVideoRoute(int slot, GstAppSink *sink);
     bool start(int slot, GstElement *destination, GstClockTime origin, int audioBus, int profile,
                bool receiverReady, GstClockTime audioDelay, bool sharedAac, bool paceAudioWithVideo,
-               std::shared_ptr<VideoCounts> counts = {});
+               std::shared_ptr<VideoCounts> counts = {}, int routedVideo = -1);
     void setReceiverReady(int slot, bool ready);
     void stop(int slot, bool drain);
     enum class RawDestination { DeckLink, VirtualCamera, Ndi, Count };
@@ -50,7 +51,7 @@ private:
         GstAppSrc *audio = nullptr;
         GstClockTime origin = 0;
         GstClockTime firstVideoPts = GST_CLOCK_TIME_NONE;
-        int profile = -1;
+        int videoEncoder = -1;
         int audioBus = 0;
         bool receiverReady = true;
         GstClockTime audioDelay = 0;
@@ -72,7 +73,7 @@ private:
         GstAppSrc *input = nullptr;
         ProgramRelay *relay = nullptr;
         GstClockTime startPts = GST_CLOCK_TIME_NONE;
-        int profile = -1;
+        int index = -1;
         bool requestKeyframe = false;
         Track track = Track::EncodedVideo;
     };
@@ -81,13 +82,13 @@ private:
         int videoRoute = -1;
     };
 
-    bool prepareEncoder(int profile);
+    bool prepareEncoder(int encoderIndex, int profile);
     bool prepareAudioEncoder(int bus);
     bool openEncoder(Encoder &encoder, const QString &graph, const QString &caps, int index, Track track);
     Encoder detachEncoder(Encoder &encoder);
     static void closeEncoder(Encoder encoder);
     void pollEncoderFailure(const Encoder &encoder);
-    GstFlowReturn forward(GstAppSink *sink, Track track, int profile = -1);
+    GstFlowReturn forward(GstAppSink *sink, Track track, int index = -1);
     void forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts);
     void forwardAudio(Route &route, GstBuffer *buffer, GstClockTime pts, GstClockTime dts);
     static void flushPendingAudio(Route &route, GstClockTime through);
@@ -98,6 +99,7 @@ private:
     std::array<Route, static_cast<std::size_t>(RawDestination::Count)> rawRoutes_{};
     std::array<Route, 2 + LiveForgeMedia::srtDestinationCount + LiveForgeMedia::rtmpDestinationCount> routes_{};
     std::array<RecordingAudio, LiveForgeMedia::recordingDestinationCount> recordingAudio_{};
-    std::array<Encoder, LiveForgeMedia::recordingProfiles.size()> encoders_{};
+    static constexpr int programEncoderCount = int(LiveForgeMedia::recordingProfiles.size());
+    std::array<Encoder, programEncoderCount + LiveForgeMedia::srtDestinationCount> encoders_{};
     std::array<Encoder, 1 + LiveForgeMedia::auxiliaryBusCount> audioEncoders_{};
 };

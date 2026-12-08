@@ -64,9 +64,20 @@ void ProgramRelay::attach(GstElement *program)
     }
 }
 
-bool ProgramRelay::prepareEncoder(int profile)
+void ProgramRelay::attachVideoRoute(int slot, GstAppSink *sink)
 {
-    auto &encoder = encoders_[profile];
+    g_object_set_data(G_OBJECT(sink), "liveforge-srt-video-route", GINT_TO_POINTER(slot));
+    GstAppSinkCallbacks callbacks{};
+    callbacks.new_sample = +[](GstAppSink *tap, gpointer data) {
+        const auto route = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(tap), "liveforge-srt-video-route"));
+        return static_cast<ProgramRelay *>(data)->forward(tap, Track::RawVideo, route);
+    };
+    gst_app_sink_set_callbacks(sink, &callbacks, this, nullptr);
+}
+
+bool ProgramRelay::prepareEncoder(int encoderIndex, int profile)
+{
+    auto &encoder = encoders_[encoderIndex];
     if (encoder.pipeline)
         return true;
 
@@ -79,7 +90,7 @@ bool ProgramRelay::prepareEncoder(int profile)
     graph += QStringLiteral("! %1 ! h264parse config-interval=-1 ! %2 "
                             "! appsink name=encoded sync=false async=false")
                  .arg(LiveForgeMedia::h264Encoder(fps_, format), QString::fromLatin1(LiveForgeMedia::h264Caps));
-    return openEncoder(encoder, graph, LiveForgeMedia::videoCaps(fps_), profile, Track::EncodedVideo);
+    return openEncoder(encoder, graph, LiveForgeMedia::videoCaps(fps_), encoderIndex, Track::EncodedVideo);
 }
 
 bool ProgramRelay::prepareAudioEncoder(int bus)
@@ -111,12 +122,12 @@ bool ProgramRelay::openEncoder(Encoder &encoder, const QString &graph, const QSt
     gst_caps_unref(caps);
     auto *sink = GST_APP_SINK(gst_bin_get_by_name(GST_BIN(pipeline), "encoded"));
     encoder.relay = this;
-    encoder.profile = index;
+    encoder.index = index;
     encoder.track = track;
     GstAppSinkCallbacks callbacks{};
     callbacks.new_sample = +[](GstAppSink *sink, gpointer data) {
         auto &encoder = *static_cast<Encoder *>(data);
-        return encoder.relay->forward(sink, encoder.track, encoder.profile);
+        return encoder.relay->forward(sink, encoder.track, encoder.index);
     };
     gst_app_sink_set_callbacks(sink, &callbacks, &encoder, nullptr);
     gst_object_unref(sink);
@@ -134,17 +145,18 @@ bool ProgramRelay::openEncoder(Encoder &encoder, const QString &graph, const QSt
 
 bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin, int audioBus, int profile,
                          bool receiverReady, GstClockTime audioDelay, bool sharedAac, bool paceAudioWithVideo,
-                         std::shared_ptr<VideoCounts> counts)
+                         std::shared_ptr<VideoCounts> counts, int routedVideo)
 {
-    const bool videoWasOpen = encoders_[profile].pipeline;
-    if (!prepareEncoder(profile))
+    const int videoEncoder = routedVideo < 0 ? profile : programEncoderCount + routedVideo;
+    const bool videoWasOpen = encoders_[videoEncoder].pipeline;
+    if (!prepareEncoder(videoEncoder, profile))
         return false;
     if (sharedAac && !prepareAudioEncoder(audioBus)) {
         if (!videoWasOpen) {
             Encoder unused;
             {
                 std::lock_guard lock(mutex_);
-                unused = detachEncoder(encoders_[profile]);
+                unused = detachEncoder(encoders_[videoEncoder]);
             }
             closeEncoder(unused);
         }
@@ -156,12 +168,12 @@ bool ProgramRelay::start(int slot, GstElement *destination, GstClockTime origin,
     gst_app_src_set_max_buffers(video, videoQueueLimit);
     {
         std::lock_guard lock(mutex_);
-        routes_[slot] = {video, audio, origin, GST_CLOCK_TIME_NONE, profile, audioBus, receiverReady, audioDelay};
+        routes_[slot] = {video, audio, origin, GST_CLOCK_TIME_NONE, videoEncoder, audioBus, receiverReady, audioDelay};
         routes_[slot].audioQueueLimit = gst_app_src_get_max_buffers(audio);
         routes_[slot].videoCounts = std::move(counts);
         routes_[slot].sharedAac = sharedAac;
         routes_[slot].paceAudioWithVideo = paceAudioWithVideo;
-        auto &encoder = encoders_[profile];
+        auto &encoder = encoders_[videoEncoder];
         if (!GST_CLOCK_TIME_IS_VALID(encoder.startPts))
             encoder.startPts = origin;
     }
@@ -181,7 +193,7 @@ void ProgramRelay::setReceiverReady(int slot, bool ready)
         route.droppedPendingAudio = false;
         route.needsKeyframe = true;
         route.requestedKeyframe = true;
-        encoders_[route.profile].requestKeyframe = true;
+        encoders_[route.videoEncoder].requestKeyframe = true;
     } else {
         for (auto *buffer : route.pendingAudio)
             gst_buffer_unref(buffer);
@@ -196,11 +208,11 @@ void ProgramRelay::stop(int slot, bool drain)
     {
         std::lock_guard lock(mutex_);
         route = std::exchange(routes_[slot], {});
-        if (route.profile < 0)
+        if (route.videoEncoder < 0)
             return;
-        const auto stillUsing = [&route](const Route &other) { return other.profile == route.profile; };
+        const auto stillUsing = [&route](const Route &other) { return other.videoEncoder == route.videoEncoder; };
         if (std::none_of(routes_.begin(), routes_.end(), stillUsing))
-            videoEncoder = detachEncoder(encoders_[route.profile]);
+            videoEncoder = detachEncoder(encoders_[route.videoEncoder]);
         if (route.sharedAac && std::none_of(routes_.begin(), routes_.end(), [&route](const Route &other) {
                 return other.sharedAac && other.audioBus == route.audioBus;
             }))
@@ -344,7 +356,7 @@ void ProgramRelay::pollEncoderFailure(const Encoder &encoder)
         error = g_error_new_literal(GST_STREAM_ERROR, GST_STREAM_ERROR_FAILED,
                                     audio ? "Program audio encoder stopped." : "Program video encoder stopped.");
     for (const auto &route : routes_) {
-        if (route.video && (audio ? route.sharedAac && route.audioBus == encoder.profile : route.profile == encoder.profile)) {
+        if (route.video && (audio ? route.sharedAac && route.audioBus == encoder.index : route.videoEncoder == encoder.index)) {
             auto *source = GST_ELEMENT(route.video);
             gst_element_post_message(source, gst_message_new_error(GST_OBJECT(source), error, nullptr));
         }
@@ -369,7 +381,7 @@ void ProgramRelay::forwardEncoded(Route &route, GstBuffer *buffer, GstClockTime 
     if (route.needsKeyframe && delta) {
         // Leave room for the recovery keyframe before asking the shared encoder for it.
         if (!route.requestedKeyframe && queued < videoQueueLimit / 2) {
-            encoders_[route.profile].requestKeyframe = true;
+            encoders_[route.videoEncoder].requestKeyframe = true;
             route.requestedKeyframe = true;
         }
         return;
@@ -445,7 +457,7 @@ void ProgramRelay::forwardAudio(Route &route, GstBuffer *buffer, GstClockTime pt
     route.pendingAudio.push_back(withRunningTime(buffer, pts, dts, route.origin));
 }
 
-GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
+GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int index)
 {
     auto *sample = gst_app_sink_pull_sample(sink);
     if (!sample)
@@ -458,38 +470,44 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
         if (GST_CLOCK_TIME_IS_VALID(pts)) {
             std::lock_guard lock(mutex_);
             if (track == Track::RawVideo) {
-                for (auto &route : rawRoutes_) {
-                    if (!route.video || pts < route.origin)
-                        continue;
-                    const auto pushed = gst_app_src_push_buffer(route.video, withRunningTime(buffer, pts, dts, route.origin));
-                    if (route.audio && pushed == GST_FLOW_OK && !GST_CLOCK_TIME_IS_VALID(route.firstVideoPts)) {
-                        route.firstVideoPts = pts;
-                        flushPendingAudio(route, GST_CLOCK_TIME_NONE);
+                if (index < 0) {
+                    for (auto &route : rawRoutes_) {
+                        if (!route.video || pts < route.origin)
+                            continue;
+                        const auto pushed = gst_app_src_push_buffer(route.video, withRunningTime(buffer, pts, dts, route.origin));
+                        if (route.audio && pushed == GST_FLOW_OK && !GST_CLOCK_TIME_IS_VALID(route.firstVideoPts)) {
+                            route.firstVideoPts = pts;
+                            flushPendingAudio(route, GST_CLOCK_TIME_NONE);
+                        }
                     }
                 }
-                std::array<bool, LiveForgeMedia::recordingProfiles.size()> accepted{};
-                for (const auto &encoder : encoders_) {
+                const int first = index < 0 ? 0 : programEncoderCount + index;
+                const int end = index < 0 ? programEncoderCount : first + 1;
+                std::array<bool, programEncoderCount + LiveForgeMedia::srtDestinationCount> accepted{};
+                for (int encoderIndex = first; encoderIndex < end; ++encoderIndex) {
+                    const auto &encoder = encoders_[encoderIndex];
                     if (!encoder.input || !GST_CLOCK_TIME_IS_VALID(encoder.startPts) || pts < encoder.startPts)
                         continue;
-                    accepted[encoder.profile] =
+                    accepted[encoderIndex] =
                         gst_app_src_push_buffer(encoder.input, withRunningTime(buffer, pts, dts, 0)) == GST_FLOW_OK;
                 }
                 for (auto &route : routes_) {
-                    if (!route.videoCounts || !route.receiverReady || pts < route.origin)
+                    if (!route.videoCounts || !route.receiverReady || pts < route.origin
+                        || route.videoEncoder < first || route.videoEncoder >= end)
                         continue;
                     route.videoCounts->rawAtTap.fetch_add(1, std::memory_order_relaxed);
-                    if (accepted[route.profile])
+                    if (accepted[route.videoEncoder])
                         route.videoCounts->acceptedByEncoderInput.fetch_add(1, std::memory_order_relaxed);
                 }
             } else {
                 if (track == Track::Audio) {
                     for (auto &route : rawRoutes_) {
-                        if (route.audio && route.audioBus == profile && pts >= route.origin)
+                        if (route.audio && route.audioBus == index && pts >= route.origin)
                             forwardAudio(route, buffer, pts, dts);
                     }
                     for (auto &recording : recordingAudio_) {
                         for (auto &audioTrack : recording.tracks) {
-                            if (audioTrack.audioBus != profile || pts < audioTrack.origin)
+                            if (audioTrack.audioBus != index || pts < audioTrack.origin)
                                 continue;
                             if (recording.videoRoute >= 0 && !GST_CLOCK_TIME_IS_VALID(audioTrack.firstVideoPts)) {
                                 audioTrack.firstVideoPts = routes_[recording.videoRoute].firstVideoPts;
@@ -500,15 +518,15 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
                         }
                     }
                 }
-                if (track == Track::Audio && audioEncoders_[profile].input)
-                    gst_app_src_push_buffer(audioEncoders_[profile].input, withRunningTime(buffer, pts, dts, 0));
+                if (track == Track::Audio && audioEncoders_[index].input)
+                    gst_app_src_push_buffer(audioEncoders_[index].input, withRunningTime(buffer, pts, dts, 0));
                 for (auto &route : routes_) {
                     if (!route.video || !route.receiverReady || pts < route.origin)
                         continue;
                     if (track == Track::EncodedVideo) {
-                        if (route.profile == profile)
+                        if (route.videoEncoder == index)
                             forwardEncoded(route, buffer, pts, dts);
-                    } else if (route.audioBus == profile && route.sharedAac == (track == Track::EncodedAudio)) {
+                    } else if (route.audioBus == index && route.sharedAac == (track == Track::EncodedAudio)) {
                         if (route.sharedAac && !route.audioCapsSet) {
                             auto *caps = gst_sample_get_caps(sample);
                             if (!caps)

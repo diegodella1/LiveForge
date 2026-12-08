@@ -5,6 +5,7 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 ## Unreleased
 
 - Single-file WAV playback retains the decoder between loops to reduce gaps around file boundaries.
+- Each SRT destination can select Program, Preview, a loaded video input or a scene, with an independent choice of audio bus.
 - Rundowns can combine clips, supported transitions, overlay takes and hides, source and master audio changes, and waits. Inspect a dry run, edit future cues during playback and resume a saved cursor after restart.
 - ONVIF camera controls accept HTTP Digest challenges with SHA-256 or legacy MD5.
 - Camera PTZ controls for ONVIF UsernameToken and Sony-framed VISCA over UDP, with position, jog speed, preset confirmation and configurable Program movement inhibition.

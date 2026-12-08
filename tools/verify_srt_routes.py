@@ -32,7 +32,7 @@ def kill_if_running(process):
         process.kill()
 
 
-def verify_capture(path, bus, second):
+def verify_capture(path, bus, second, picture=None):
     streams = json.loads(run("ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path),
                              stdout=subprocess.PIPE).stdout)["streams"]
     video, = [stream for stream in streams if stream["codec_type"] == "video"]
@@ -40,8 +40,13 @@ def verify_capture(path, bus, second):
     assert (video["codec_name"], video["width"], video["height"]) == ("h264", 1920, 1080), path
     assert (audio["codec_name"], int(audio["sample_rate"]), audio["channels"]) == ("aac", 48000, 2), path
     image = frame(path, second)
-    colors = {sample(image, x, 35) for x in range(20, 320, 40)}
-    assert len(colors) >= 5 and any(max(color) > 160 for color in colors), (path, colors)
+    if picture is None:
+        colors = {sample(image, x, 35) for x in range(20, 320, 40)}
+        assert len(colors) >= 5 and any(max(color) > 160 for color in colors), (path, colors)
+    else:
+        for x in (40, 160, 280):
+            pixel = sample(image, x, 90)
+            assert all(value > 170 if expected else value < 45 for value, expected in zip(pixel, picture)), (path, x, pixel)
     amplitudes = levels(path, second, FREQUENCIES)
     wanted = amplitudes[bus]
     assert wanted > 600 and max(value for index, value in enumerate(amplitudes) if index != bus) < wanted * .1, (
@@ -50,7 +55,7 @@ def verify_capture(path, bus, second):
     return dict(zip(FREQUENCIES, amplitudes))
 
 
-def verify(binary, directory):
+def verify(binary, directory, routed_video=False):
     directory.mkdir(parents=True, exist_ok=False)
     paths = []
     for frequency in FREQUENCIES[1:]:
@@ -64,6 +69,8 @@ def verify(binary, directory):
             probe.bind(("127.0.0.1", 0))
         ports = [probe.getsockname()[1] for probe in sockets]
     command = [str(binary), "--record", str(directory / "program.mkv"), *paths]
+    if routed_video:
+        command.append("--srt-video-sources-test")
     for port in ports:
         command += ["--srt-routes-test", str(port)]
     status = directory / "sender.out"
@@ -108,7 +115,9 @@ def verify(binary, directory):
             raise
         if exit_code != 0:
             raise RuntimeError(f"Sender failed. See {status.with_suffix('.log')}")
-    report = {target.name: verify_capture(target, bus, 2.0) for target, _, bus in captures}
+    pictures = ((None, (0, 1, 1), (1, 0, 1), (0, 1, 0), (0, 1, 0)) if routed_video else (None,) * 5)
+    report = {target.name: verify_capture(target, bus, 2.0, picture)
+              for (target, _, bus), picture in zip(captures, pictures)}
     recording = directory / "program-00000.mkv"
     report["program_before"] = verify_capture(recording, 0, 3.0)
     report["program_after"] = verify_capture(recording, 0, 10.0)
@@ -122,5 +131,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--video-sources", action="store_true")
     args = parser.parse_args()
-    verify(args.binary.resolve(), args.directory.resolve())
+    verify(args.binary.resolve(), args.directory.resolve(), args.video_sources)

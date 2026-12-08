@@ -6827,18 +6827,23 @@ ApplicationWindow {
     ToolPanel {
         id: srtDialog
         objectName: "liveforgeSrtOutputs"
-        width: 520; height: 420
+        width: 520; height: 462
         title: "SRT outputs"
         property int destinationIndex: 0
         property var drafts: []
         readonly property var route: studio.srtDestinations[destinationIndex]
         readonly property bool canConfigure: !route.active && route.state !== "Stopping" && !route.closing
+        readonly property var videoSources: [{name: "Program", key: "program"}, {name: "Preview", key: "preview"}]
+            .concat(window.switcherSources.filter(input => !input.audioOnly && input.available !== false)
+                    .map(input => ({name: input.name, key: window.sourceKey(input)})))
         function selectDestination(index) {
-            drafts[destinationIndex] = { mode: srtMode.currentIndex, bus: srtAudioBus.currentIndex }
+            drafts[destinationIndex] = { mode: srtMode.currentIndex, bus: srtAudioBus.currentIndex,
+                                        video: srtVideoSource.currentValue }
             destinationIndex = index
-            const draft = drafts[index] || { mode: 0, bus: 0 }
+            const draft = drafts[index] || { mode: 0, bus: 0, video: "program" }
             srtMode.currentIndex = draft.mode
             srtAudioBus.currentIndex = draft.bus
+            srtVideoSource.currentIndex = Math.max(0, videoSources.findIndex(source => source.key === draft.video))
             srtDestination.clear()
         }
         onVisibleChanged: if (!visible && srtDestination) srtDestination.clear()
@@ -6876,6 +6881,18 @@ ApplicationWindow {
                 ]
             }
             RowLayout {
+                Label { text: "Video source" }
+                ComboBox {
+                    id: srtVideoSource
+                    Layout.fillWidth: true
+                    enabled: srtDialog.canConfigure
+                    model: srtDialog.videoSources
+                    textRole: "name"
+                    valueRole: "key"
+                    Accessible.name: "SRT video source"
+                }
+            }
+            RowLayout {
                 Label { text: "Audio bus" }
                 ComboBox {
                     id: srtAudioBus
@@ -6889,13 +6906,14 @@ ApplicationWindow {
                 ActionButton {
                     text: srtDialog.route.active ? "Stop" : "Start"
                     accent: srtDialog.route.state === "Sending"
-                    enabled: srtDialog.route.active || (srtDialog.canConfigure && srtDestination.text.trim().length > 0)
+                    enabled: srtDialog.route.active || (srtDialog.canConfigure && srtVideoSource.currentIndex >= 0
+                                                         && srtDestination.text.trim().length > 0)
                     onClicked: {
                         if (srtDialog.route.active) {
                             studio.stopSrtDestination(srtDialog.destinationIndex)
                         } else {
                             studio.startSrtDestination(srtDialog.destinationIndex, srtDestination.text,
-                                                       srtMode.currentValue, srtAudioBus.currentIndex)
+                                                       srtMode.currentValue, srtAudioBus.currentIndex, srtVideoSource.currentValue)
                             if (srtDialog.route.active)
                                 srtDestination.clear()
                         }
@@ -6913,7 +6931,8 @@ ApplicationWindow {
                 visible: srtDialog.route.endpoint.length > 0
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                text: "Program · shared H.264 encoder · " + studio.audioBusNames[srtDialog.route.audioBus]
+                text: srtDialog.route.videoName + " · " + (srtDialog.route.sharedVideoEncoder ? "shared H.264 encoder" : "H.264 encoder")
+                      + " · " + studio.audioBusNames[srtDialog.route.audioBus]
                       + " AAC · " + srtDialog.route.endpoint
             }
             Label {
