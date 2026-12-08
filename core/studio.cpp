@@ -767,6 +767,7 @@ Studio::~Studio()
     closeBusDeviceRoutes();
     closeMonitor(QStringLiteral("Idle"));
     closeDeckLinkOutput();
+    closeNdiOutput();
     closeVirtualCamera();
     timer_.stop();
     rundownTimer_.stop();
@@ -1411,7 +1412,7 @@ void Studio::configureTransitions(int milliseconds, bool fadeProgramAudio)
 
 void Studio::setProgramAudioDelay(int milliseconds)
 {
-    if (record_.pipeline || backupRecord_.pipeline || srt_.pipeline || deckLinkOutput_
+    if (record_.pipeline || backupRecord_.pipeline || srt_.pipeline || deckLinkOutput_ || ndiOutput_
         || std::any_of(streams_.cbegin(), streams_.cend(), [](const auto &stream) { return stream.output.pipeline; }))
         return;
     const int delay = std::clamp(milliseconds, 0, 500);
@@ -5735,7 +5736,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     if (!pipeline_ || !url.isLocalFile())
         return false;
     if (record_.pipeline || backupRecord_.pipeline || isoActive() || activeRtmpDestinations() || srt_.pipeline
-        || deckLinkOutput_ || virtualCamera_ || transitioning()) {
+        || deckLinkOutput_ || ndiOutput_ || virtualCamera_ || transitioning()) {
         report(tr("Stop active outputs and transitions before opening a project."));
         return false;
     }
@@ -6682,6 +6683,11 @@ bool Studio::ndiAvailable() const
     return missingFactories({"ndisrc", "ndisrcdemux"}).isEmpty();
 }
 
+bool Studio::ndiOutputAvailable() const
+{
+    return missingFactories({"ndisinkcombiner", "ndisink"}).isEmpty();
+}
+
 QVariantList Studio::runtimeChecks() const
 {
     QVariantList checks;
@@ -6704,6 +6710,7 @@ QVariantList Studio::runtimeChecks() const
 #endif
     components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
     components("ndi-input", tr("NDI input plugins"), false, {"ndisrc", "ndisrcdemux"});
+    components("ndi-output", tr("NDI output plugins"), false, {"ndisinkcombiner", "ndisink"});
     components("http", tr("HTTP media input"), false, {"souphttpsrc"});
     components("hls", tr("HLS input"), false, {"souphttpsrc", "hlsdemux", "tsdemux"});
     components("mpeg-program-stream", tr("MPEG-2 / AC-3 file input"), false,
@@ -8237,6 +8244,7 @@ void Studio::tick()
         return;
     }
     pollDeckLinkOutput();
+    pollNdiOutput();
     pollVirtualCamera();
     updateInputCameraMoves();
     closeIdleThumbnails();
@@ -8318,6 +8326,7 @@ void Studio::tick()
             closeGuestReturns();
             closeBusDeviceRoutes();
             closeDeckLinkOutput();
+            closeNdiOutput();
             closeVirtualCamera();
             stopRecording();
             stopBackupRecording();

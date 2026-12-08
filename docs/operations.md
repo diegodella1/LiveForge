@@ -317,6 +317,8 @@ Sending indicates media is being sent to the server. Confirm the public broadcas
 
 **Start SRT…** runs a separate H.264/AAC MPEG-TS output. Use Caller to connect to a receiver listening at `srt://host:port`, Listener to accept a receiver, or Rendezvous with the required `localport` URL parameter. **Waiting** means the listener is waiting for a receiver, including after disconnection. RTMP, SRT and recording can be controlled independently.
 
+In development builds with `ndisinkcombiner`, `ndisink`, and the optional NDI runtime, open **Stream → NDI output…** to name a Program sender and select Program audio or a stereo auxiliary bus. Open the named feed in an NDI receiver on the local network. The feed uses the studio frame rate and can run while RTMP, SRT and recording are active. Stop it from the same menu. System diagnostics lists the required output plugins. [GStreamer NDI output](https://gstreamer.freedesktop.org/documentation/ndi/ndisink.html)
+
 For LAN monitoring, select **Listener** and enter `srt://<studio-ip>:7001`, using the studio machine's LAN address. Match the audio bus to the monitoring feed. From the receiving computer, open `srt://<studio-ip>:7001?mode=caller` in an SRT-capable player. To check the endpoint with FFmpeg, capture five seconds and inspect the resulting file.
 
 ```sh

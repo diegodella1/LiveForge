@@ -60,6 +60,8 @@ class Studio final : public QObject {
     Q_PROPERTY(bool pdfAvailable READ pdfAvailable CONSTANT)
     Q_PROPERTY(bool omtAvailable READ omtAvailable CONSTANT)
     Q_PROPERTY(bool ndiAvailable READ ndiAvailable CONSTANT)
+    Q_PROPERTY(bool ndiOutputAvailable READ ndiOutputAvailable CONSTANT)
+    Q_PROPERTY(QString ndiOutputState READ ndiOutputState NOTIFY statusChanged)
     Q_PROPERTY(bool screenCaptureAvailable READ screenCaptureAvailable CONSTANT)
     Q_PROPERTY(int fadeMilliseconds READ fadeMilliseconds NOTIFY statusChanged)
     Q_PROPERTY(QString transitionStyle READ transitionStyle WRITE setTransitionStyle NOTIFY statusChanged)
@@ -478,6 +480,10 @@ public:
     Q_INVOKABLE QVariantList deckLinkOutputs() const;
     Q_INVOKABLE void startDeckLinkOutput(const QString &deviceId);
     Q_INVOKABLE void stopDeckLinkOutput();
+    bool ndiOutputAvailable() const;
+    QString ndiOutputState() const { return ndiOutputState_; }
+    Q_INVOKABLE void startNdiOutput(const QString &name, int audioBus);
+    Q_INVOKABLE void stopNdiOutput();
     bool virtualCameraAvailable() const;
     bool virtualCameraActive() const { return virtualCamera_ != nullptr; }
     Q_INVOKABLE void startVirtualCamera();
@@ -1101,6 +1107,9 @@ private:
     void startDeckLinkPipeline(GstElement *pipeline, const QString &name);
     void closeDeckLinkOutput();
     void pollDeckLinkOutput();
+    void closeNdiOutput();
+    void pollNdiOutput();
+    friend bool verifyNdiOutput(Studio &studio, const QString &name, const QUrl &recording, const QUrl &auxiliary);
     void closeVirtualCamera();
     void pollVirtualCamera();
     friend bool verifyDeckLinkOutput(Studio &studio);
@@ -1199,6 +1208,10 @@ private:
     QString deckLinkOutputName_;
     QString deckLinkOutputState_;
     QElapsedTimer deckLinkOpening_;
+    GstElement *ndiOutput_ = nullptr;
+    QString ndiOutputName_;
+    QString ndiOutputState_;
+    QElapsedTimer ndiOpening_;
     GstElement *virtualCamera_ = nullptr;
     int loudnessTarget_ = -23;
     int truePeakTarget_ = -1;

@@ -502,6 +502,7 @@ QByteArray RemoteControl::state() const
         {"transitioning", studio_.transitioning()}, {"blackedOut", studio_.blackedOut()},
         {"telestratorLive", studio_.telestratorLive()},
         {"record", studio_.recordState()}, {"rtmp", studio_.streamState()}, {"srt", studio_.srtState()},
+        {"ndi", studio_.ndiOutputState()},
         {"playlistRunning", studio_.playlistRunning()}, {"scheduleArmed", studio_.rundownArmed()},
         {"scheduleHeld", studio_.rundownHeld()}, {"locked", locked_},
         {"macroState", macroState_}, {"macroStep", int(macroStep_)}, {"macroTriggerId", macroTriggerId_},

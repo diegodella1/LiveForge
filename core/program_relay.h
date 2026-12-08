@@ -32,9 +32,9 @@ public:
                std::shared_ptr<VideoCounts> counts = {});
     void setReceiverReady(int slot, bool ready);
     void stop(int slot, bool drain);
-    enum class RawDestination { DeckLink, VirtualCamera, Count };
+    enum class RawDestination { DeckLink, VirtualCamera, Ndi, Count };
     void startRaw(RawDestination destination, GstAppSrc *video, GstAppSrc *audio,
-                  GstClockTime origin, GstClockTime audioDelay);
+                  GstClockTime origin, GstClockTime audioDelay, int audioBus = 0);
     void stopRaw(RawDestination destination);
     void poll();
     QVariantMap loudness() const { return loudness_.values(); }

@@ -242,6 +242,7 @@ ApplicationWindow {
     readonly property bool srtOutputActive: studio.srtState === "Starting" || studio.srtState === "Sending"
                                             || studio.srtState === "Waiting"
     readonly property int activeStreams: studio.activeRtmpDestinations + (srtOutputActive ? 1 : 0)
+                                         + (studio.ndiOutputState.length ? 1 : 0)
     readonly property var outputStates: {
         const states = [
             { name: "REC A", state: studio.recordState },
@@ -254,6 +255,8 @@ ApplicationWindow {
             if (index > 0 && (route.active || route.state === "Error"))
                 states.push({ name: "RTMP " + (index + 1), state: route.state })
         })
+        if (studio.ndiOutputState.length)
+            states.push({ name: "NDI", state: studio.ndiOutputState })
         return states
     }
 
@@ -2193,6 +2196,11 @@ ApplicationWindow {
                         enabled: studio.srtAvailable
                         onTriggered: window.srtOutputActive ? studio.stopSrt() : srtDialog.open()
                     }
+                    InputChoice {
+                        visible: studio.ndiOutputAvailable
+                        text: studio.ndiOutputState.length ? "Stop NDI output" : "NDI output…"
+                        onTriggered: studio.ndiOutputState.length ? studio.stopNdiOutput() : ndiOutputDialog.open()
+                    }
                 }
             }
         }
@@ -2206,7 +2214,8 @@ ApplicationWindow {
                     required property var modelData
                     text: modelData.name + " · " + modelData.state
                     color: modelData.state === "Error" ? window.red :
-                           modelData.state === "Recording" || modelData.state === "Sending" ? window.green : window.dim
+                           modelData.state === "Recording" || modelData.state === "Sending" || modelData.state === "On"
+                           ? window.green : window.dim
                     font.pixelSize: 12
                 }
             }
@@ -6288,6 +6297,46 @@ ApplicationWindow {
         }
     }
     Dialog {
+        id: ndiOutputDialog
+        anchors.centerIn: parent
+        width: Math.min(460, window.width - 40)
+        title: "NDI Program output"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: ndiOutputName.forceActiveFocus()
+        onAccepted: studio.startNdiOutput(ndiOutputName.text, ndiOutputBus.currentIndex)
+        Binding {
+            target: ndiOutputDialog.standardButton(Dialog.Ok)
+            property: "enabled"
+            value: ndiOutputName.text.trim().length > 0 && ndiOutputBus.currentIndex >= 0
+        }
+        contentItem: ColumnLayout {
+            Label { text: "Sender name" }
+            EditorField {
+                id: ndiOutputName
+                Layout.fillWidth: true
+                maximumLength: 80
+                text: "LiveForge Program"
+                Accessible.name: "NDI sender name"
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "Audio bus" }
+                ComboBox {
+                    id: ndiOutputBus
+                    Layout.fillWidth: true
+                    model: studio.audioBusNames
+                    Accessible.name: "NDI audio bus"
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: "Shares Program video and the selected stereo bus on the local network."
+                wrapMode: Text.WordWrap
+                color: window.dim
+            }
+        }
+    }
+    Dialog {
         id: deckLinkDialog
         anchors.centerIn: parent
         width: Math.min(460, window.width - 40)
@@ -7316,6 +7365,7 @@ ApplicationWindow {
             for (let index = 0; index < studio.rtmpDestinationLimit; ++index)
                 studio.stopRtmpDestination(index)
             studio.stopSrt()
+            studio.stopNdiOutput()
             studio.stopRecording()
             studio.stopBackupRecording()
             studio.stopIso()

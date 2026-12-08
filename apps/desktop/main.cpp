@@ -334,6 +334,49 @@ static bool waitFor(const auto &condition, int timeout)
     return condition();
 }
 
+bool verifyNdiOutput(Studio &studio, const QString &name, const QUrl &recording, const QUrl &auxiliary)
+{
+    if (!studio.ndiOutputAvailable() || !recording.isLocalFile())
+        return false;
+    int bus = 0;
+    if (!auxiliary.isEmpty()) {
+        bus = LiveForgeMedia::auxiliaryBusCount;
+        const auto source = studio.addAudioInput(auxiliary);
+        if (source < 0)
+            return false;
+        studio.setProgramSend(source, false);
+        studio.setBusSend(source, bus, true);
+        studio.playMediaInput(source, true);
+        if (!waitFor([&] { return studio.audioLevels().value(QString::number(source)).toDouble() > 0.02; }, 5000))
+            return false;
+    }
+    studio.setTone(true);
+    studio.select(0);
+    studio.take(false);
+    studio.recordTo(recording);
+    if (!waitFor([&] { return studio.recordState() == "Recording"; }, 5000))
+        return false;
+    studio.startNdiOutput(name, bus);
+    if (!waitFor([&] { return studio.ndiOutput_ && !studio.ndiOpening_.isValid(); }, 6000))
+        return false;
+    waitFor([] { return false; }, 2200);
+    if (!studio.ndiOutput_)
+        return false;
+
+    auto *error = g_error_new_literal(GST_RESOURCE_ERROR, GST_RESOURCE_ERROR_WRITE, "simulated NDI output fault");
+    gst_element_post_message(studio.ndiOutput_, gst_message_new_error(GST_OBJECT(studio.ndiOutput_), error, nullptr));
+    g_error_free(error);
+    if (!waitFor([&] { return studio.ndiOutputState().isEmpty(); }, 2000)
+        || !studio.notice().contains(QLatin1String("simulated NDI output fault")) || studio.recordState() != "Recording")
+        return false;
+    waitFor([] { return false; }, 1800);
+    studio.stopRecording();
+    if (!waitFor([&] { return studio.recordState() == "Idle"; }, 6000))
+        return false;
+    qInfo("PASS NDI output start, selectable audio bus and failure isolation during Program recording");
+    return true;
+}
+
 static bool probeAudioPlugin(Studio &studio, const QUrl &bundle, const QUrl &recording)
 {
     if (!studio.audioPluginAvailable() || !recording.isLocalFile())
@@ -2114,6 +2157,7 @@ int main(int argc, char **argv)
     const QCommandLineOption titleDataFeedTest("title-data-feed-test", "Verify HTTP title data and project restoration.");
     parser.addOption(titleDataFeedTest);
     const QCommandLineOption deckLinkTest("decklink-output-test", "Verify DeckLink output transport with software receivers.");
+    const QCommandLineOption ndiOutputTest("ndi-output-test", "Exercise an NDI Program sender and simulate an output failure.", "sender name");
     const QCommandLineOption virtualCameraProbe("virtual-camera-probe",
         "Expose Program color bars on the virtual camera for a software receiver.", "seconds");
     const QCommandLineOption virtualAudioProbe("virtual-audio-probe",
@@ -2121,7 +2165,7 @@ int main(int argc, char **argv)
     const QCommandLineOption videoDelayTest("video-delay-test", "Verify input video delay with a bank file and save its project.", "project");
     const QCommandLineOption pdfInputTest("pdf-input-test", "Verify native PDF page changes and project restoration.", "directory");
     parser.addOptions({inputCanvasTest, inputCameraTest, streamStatusTest, remoteControlTest, deckLinkTest, videoDelayTest, pdfInputTest});
-    parser.addOptions({virtualCameraProbe, virtualAudioProbe});
+    parser.addOptions({virtualCameraProbe, virtualAudioProbe, ndiOutputTest});
     const QCommandLineOption inputTransportTest("input-transport-test", "Verify input transport, take restart and media lists.", "directory");
     parser.addOption(inputTransportTest);
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
@@ -2212,7 +2256,8 @@ int main(int argc, char **argv)
     if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest
         || parser.isSet(remoteControlTest) || parser.isSet(titleDataFeedTest)
         || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
-        || parser.isSet(clipIsoTransportTest) || parser.isSet(audioPluginTest) || parser.isSet(deckLinkTest) || parser.isSet(virtualCameraProbe)) {
+        || parser.isSet(clipIsoTransportTest) || parser.isSet(audioPluginTest) || parser.isSet(deckLinkTest)
+        || parser.isSet(virtualCameraProbe) || parser.isSet(ndiOutputTest)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -2272,6 +2317,9 @@ int main(int argc, char **argv)
         return 1;
     if (parser.isSet(deckLinkTest))
         return started && verifyDeckLinkOutput(studio) ? 0 : 1;
+    if (parser.isSet(ndiOutputTest))
+        return started && verifyNdiOutput(studio, parser.value(ndiOutputTest), QUrl::fromLocalFile(parser.value(recording)),
+                                          parser.isSet(bankFile) ? QUrl::fromLocalFile(parser.value(bankFile)) : QUrl{}) ? 0 : 1;
     if (parser.isSet(virtualCameraProbe)) {
         bool valid = false;
         const auto seconds = parser.value(virtualCameraProbe).toInt(&valid);

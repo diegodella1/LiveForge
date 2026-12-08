@@ -218,7 +218,7 @@ void ProgramRelay::stop(int slot, bool drain)
 }
 
 void ProgramRelay::startRaw(RawDestination destination, GstAppSrc *video, GstAppSrc *audio,
-                            GstClockTime origin, GstClockTime audioDelay)
+                            GstClockTime origin, GstClockTime audioDelay, int audioBus)
 {
     stopRaw(destination);
     std::lock_guard lock(mutex_);
@@ -226,6 +226,7 @@ void ProgramRelay::startRaw(RawDestination destination, GstAppSrc *video, GstApp
     route.video = GST_APP_SRC(gst_object_ref(video));
     route.origin = origin;
     route.audioDelay = audioDelay;
+    route.audioBus = audioBus;
     if (audio) {
         route.audio = GST_APP_SRC(gst_object_ref(audio));
         route.audioQueueLimit = gst_app_src_get_max_buffers(audio);
@@ -443,9 +444,9 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
                         route.videoCounts->acceptedByEncoderInput.fetch_add(1, std::memory_order_relaxed);
                 }
             } else {
-                if (track == Track::Audio && profile == 0) {
+                if (track == Track::Audio) {
                     for (auto &route : rawRoutes_) {
-                        if (route.audio && pts >= route.origin)
+                        if (route.audio && route.audioBus == profile && pts >= route.origin)
                             forwardAudio(route, buffer, pts, dts);
                     }
                 }

@@ -12,6 +12,7 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 - Four independent RTMP/RTMPS destinations and one SRT destination can select their own audio buses. Loss and reconnection of a network source are tested while Program continues recording.
 - The **Network stream…** input accepts RTSP over TCP, SRT, RTMP/RTMPS playback, HTTP media and HLS playlists.
 - With the optional GStreamer NDI plugin and NDI runtime, **Network stream…** can discover and receive named NDI sources or connect to a direct NDI endpoint.
+- The optional NDI Program output in **Stream** publishes a named sender with stereo audio from Program or a selected Aux bus.
 - The studio can start at 1080p60 with `--video-rate 60`. Verification reports measure actual cadence and gaps under the selected workload.
 - Preview and Program expose a histogram, luma waveform and vectorscope. Video tally follows visible inputs through nested scenes and live overlays.
 - Added original local HTML templates for a lower third, ticker, clock and scoreboard.

@@ -182,7 +182,8 @@ function draw() {
         drawingStatus.textContent = drawingMessage;
     if (!canDraw && stroke)
         cancelDrawing();
-    byId("outputs").textContent = "Record A · " + state.record + "   RTMP · " + state.rtmp + "   SRT · " + state.srt;
+    byId("outputs").textContent = "Record A · " + state.record + "   RTMP · " + state.rtmp + "   SRT · " + state.srt
+        + (state.ndi ? "   NDI · " + state.ndi : "");
     const sources = byId("sources");
     for (const input of state.inputs) {
         let button = Array.from(sources.children).find(item => item.dataset.source === input.id);
