@@ -291,6 +291,7 @@ void Studio::applyInputCanvas(int slot) {
     if (layers.isEmpty()) return;
     const bool prescale = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_PRESCALE") == 1;
     const bool compactBrowserFeed = useCompactBrowserCanvas();
+    bool planarCanvas = !prescale && qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_A420") == 1;
     const auto camera = inputCameraMoves_.value(slot);
     const double maxCameraZoom = std::max({100.0, camera.pose.zoom, camera.to.zoom,
         layers.first().toMap().value("cameraZoom", 100).toDouble()});
@@ -325,6 +326,7 @@ void Studio::applyInputCanvas(int slot) {
             fullVideoSources.append(source);
         }
         const auto *input = mediaInput(source);
+        planarCanvas = planarCanvas && !crop && !finish.enabled();
         QSize size(1920, 1080);
         QString channel;
         switch (feed) {
@@ -352,6 +354,8 @@ void Studio::applyInputCanvas(int slot) {
         scaleLayers.append(prescale && overlay && !crop && !finish.enabled());
         structure += channel + (finish.shadowOpacity > 0 ? "s" : "") + (scaleLayers.back() ? "p," : ",");
     }
+    if (planarCanvas)
+        structure += "A420";
     auto *canvas = find(owner, name("canvas_mix_", slot));
     if (canvas && canvasStructures_.value(slot) != structure) { gst_object_unref(canvas); disconnectInputCanvas(slot); canvas = nullptr; }
     const bool newCanvas = !canvas;
@@ -369,10 +373,16 @@ void Studio::applyInputCanvas(int slot) {
             return finishes[index].shadowOpacity > 0
                 ? QStringLiteral(" ! videobox name=shadow_%1 border-alpha=0 ! video/x-raw,format=BGRA").arg(index) : QString{};
         };
+        const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
+        const auto outputCaps = LiveForgeMedia::videoCaps(videoRate_);
+        const auto mixCaps = planarCanvas
+            ? QString(outputCaps).replace(QStringLiteral("format=I420"), QStringLiteral("format=A420")) : alphaCaps;
+        if (planarCanvas)
+            qInfo() << "Canvas mixes layers in A420";
         QString graph = QStringLiteral("queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
             "! valve name=base_gate drop-mode=transform-to-gap "
-            "! videoconvert ! video/x-raw,format=BGRA ! videocrop name=crop_0%1 ! mixer.sink_0 ").arg(shadowBox(0));
-        const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
+            "! videoconvert ! video/x-raw,format=%1 ! videocrop name=crop_0%2 ! mixer.sink_0 ")
+            .arg(planarCanvas ? QStringLiteral("A420") : QStringLiteral("BGRA"), shadowBox(0));
         const auto *canvasInput = mediaInput(slot);
         const bool keepsAlpha = canvasInput && canvasInput->hasAlpha();
         const bool queueBeforeConversion = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_EARLY_QUEUE") == 1;
@@ -391,10 +401,11 @@ void Studio::applyInputCanvas(int slot) {
             // Like the direct file input, keep the last frame when playback pauses.
             const auto timeout = feeds[i] == CanvasFeed::File ? QStringLiteral("18446744073709551615")
                                                             : QStringLiteral("1000000000");
-            graph += QStringLiteral("intervideosrc channel=%1 timeout=%2 ! %3%4 ! videoconvert ! %5 "
+            const auto conversion = planarCanvas ? QString{} : QStringLiteral(" ! videoconvert ! %1")
+                .arg(scaleLayers[i] ? QStringLiteral("video/x-raw,format=BGRA") : layerCaps);
+            graph += QStringLiteral("intervideosrc channel=%1 timeout=%2 ! %3%4%5 "
                                     "! videocrop name=crop_%6%7%8 ! mixer.sink_%6 ")
-                .arg(feedChannels[i], timeout, inputCaps, (queueBeforeConversion ? queue : QString{}) + scaleStage,
-                     scaleLayers[i] ? QStringLiteral("video/x-raw,format=BGRA") : layerCaps)
+                .arg(feedChannels[i], timeout, inputCaps, (queueBeforeConversion ? queue : QString{}) + scaleStage, conversion)
                 .arg(i).arg(shadowBox(i), queueBeforeConversion ? QString{} : queue);
         }
         const auto outputQueue = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_OUTPUT_QUEUE") == 1
@@ -408,7 +419,7 @@ void Studio::applyInputCanvas(int slot) {
         // first input timestamp so it does not render from the start of the show.
         graph += QStringLiteral("compositor name=mixer background=%1 force-live=true start-time-selection=first ignore-inactive-pads=true "
                                 "! %2 %3! videoconvert name=canvas_convert %4! %5 ! identity name=canvas_end")
-            .arg(background, alphaCaps, outputQueue, conversionQos, keepsAlpha ? alphaCaps : LiveForgeMedia::videoCaps(videoRate_));
+            .arg(background, mixCaps, outputQueue, conversionQos, keepsAlpha ? alphaCaps : outputCaps);
         GError *error = nullptr;
         canvas = gst_parse_bin_from_description(graph.toUtf8().constData(), TRUE, &error);
         if (error || !canvas) {
