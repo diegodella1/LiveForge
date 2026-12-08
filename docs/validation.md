@@ -22,7 +22,11 @@ The local playlist suite at `ef8c39a` passed trim, preload, live edit, manual ad
 
 The Linux source build passed `--web-graphics-data-test` with Chromium and a loopback HTTP server. The test mapped a local CSV column to an HTML graphic property, verified an on-air change using Program pixels, and confirmed that duplicate columns preserved the previous picture. An independent graphic mapped a nested HTTP JSON field, kept its picture when that field disappeared, and resumed the saved feed after reopening the project. [HTML graphics data](operations.md#data-for-local-html-graphics)
 
+The Windows source runner passed the same HTML graphics test at `3133898`. [Windows graphics check](https://github.com/diegodella1/LiveForge/actions/runs/48157766427/job/147801715885)
+
 The optional NDI tally adapter passed a Linux test compiled against the published SDK headers and loaded against a test double. It requested metadata-only connections for a named sender and a direct endpoint, sent independent Preview and Program flags, and cleared tally when a sender left the active set or the adapter shut down. The real NDI runtime and sender still need an end-to-end check. [NDI input configuration](operations.md#cameras-screen-capture-and-network-inputs)
+
+The SDK-enabled Linux build now includes `--ndi-tally-test`. With test doubles for the NDI runtime and GStreamer NDI elements, it opened a named input, observed all four tally states at the sender interface, and verified the synthetic color in Program pixels. The standard build reported that SDK support was required and passed its existing nested-scene, transition and overlay tally test. The new probe is ready to run with the installed vendor runtime.
 
 ## Chroma spill reduction
 

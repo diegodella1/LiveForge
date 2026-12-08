@@ -1,8 +1,7 @@
 #include "ndi_tally.h"
+#include "ndi_runtime.h"
 
 #if defined(LIVEFORGE_NDI_TALLY)
-#include <Processing.NDI.Lib.h>
-
 #include <QDir>
 #include <QLibrary>
 #include <chrono>
@@ -11,10 +10,9 @@
 #include <thread>
 #include <utility>
 
-namespace {
 using namespace std::chrono_literals;
 
-const NDIlib_v6 *loadRuntime(QLibrary &library)
+const NDIlib_v6 *LiveForgeMedia::loadNdiRuntime(QLibrary &library)
 {
     library.setLoadHints(QLibrary::PreventUnloadHint);
     for (const int version : {6, 5}) {
@@ -45,7 +43,6 @@ const NDIlib_v6 *loadRuntime(QLibrary &library)
         library.unload();
     }
     return nullptr;
-}
 }
 
 struct NdiTally::Worker {
@@ -85,7 +82,7 @@ struct NdiTally::Worker {
             }
             previous = desired;
             if (!api && !desired.isEmpty())
-                api = loadRuntime(library);
+                api = LiveForgeMedia::loadNdiRuntime(library);
             if (!api)
                 continue;
             for (auto it = receivers.begin(); it != receivers.end();) {

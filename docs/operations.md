@@ -202,6 +202,8 @@ In development builds with the optional GStreamer NDI plugin and NDI runtime, op
 
 To build with native Preview and Program tally for NDI video inputs, set `LIVEFORGE_NDI_SDK_INCLUDE_DIR` at CMake configure time to the NDI 6 SDK include directory. At runtime, LiveForge looks for the separately installed NDI runtime in `NDI_RUNTIME_DIR_V6` or `NDI_RUNTIME_DIR_V5`, and on Linux in the standard library path. Tally follows the same source visibility as the LiveForge tally display, including sources nested in scenes. It uses a metadata-only NDI receiver alongside the video input. [NDI receiver tally](https://docs.ndi.video/all/developing-with-ndi/sdk/ndi-recv)
 
+Run `liveforge --ndi-tally-test` on an SDK-enabled build with the GStreamer NDI plugin and NDI runtime installed. It creates a temporary software sender and checks Preview, Program, both tallies together, and both off at the sender. The test also checks that the sender's picture reaches Program. It requires no physical camera.
+
 ### Camera PTZ
 
 In M6.8 and later, open **Tools → Camera PTZ…** and choose the video input that carries the camera. Choose **ONVIF** and enter the camera's PTZ service URL and media profile token. Fill in the camera username and password. In M6.9 and later, choose **WS-Security UsernameToken** or **HTTP Digest**. HTTP Digest accepts SHA-256 or legacy MD5 challenges with `qop=auth` and challenges that omit `qop`. [HTTP Digest specification](https://www.rfc-editor.org/rfc/rfc7616.html) Click **Apply**. Settings stay in the current project session. Open a different project to clear the stored credentials and camera associations. [ONVIF PTZ service specification](https://github.com/onvif/specs/blob/development/wsdl/ver20/ptz/wsdl/ptz.wsdl)

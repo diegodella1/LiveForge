@@ -2803,6 +2803,7 @@ int main(int argc, char **argv)
     parser.addOption(screenCaptureTest);
     const QCommandLineOption ndiOutputTest("ndi-output-test", "Exercise an NDI Program sender and simulate an output failure.", "sender name");
     const QCommandLineOption ndiInternalRouteTest("ndi-internal-route-test", "Publish an internal route during the NDI sender test.");
+    const QCommandLineOption ndiTallyTest("ndi-tally-test", "Verify Preview and Program tally at a synthetic NDI sender.");
     const QCommandLineOption virtualCameraProbe("virtual-camera-probe",
         "Expose Program color bars on the virtual camera for a software receiver.", "seconds");
     const QCommandLineOption virtualAudioProbe("virtual-audio-probe",
@@ -2810,7 +2811,7 @@ int main(int argc, char **argv)
     const QCommandLineOption videoDelayTest("video-delay-test", "Verify input video delay with a bank file and save its project.", "project");
     const QCommandLineOption pdfInputTest("pdf-input-test", "Verify native PDF page changes and project restoration.", "directory");
     parser.addOptions({inputCanvasTest, inputCameraTest, streamStatusTest, remoteControlTest, deckLinkTest, videoDelayTest, pdfInputTest});
-    parser.addOptions({virtualCameraProbe, virtualAudioProbe, ndiOutputTest, ndiInternalRouteTest});
+    parser.addOptions({virtualCameraProbe, virtualAudioProbe, ndiOutputTest, ndiInternalRouteTest, ndiTallyTest});
     const QCommandLineOption inputTransportTest("input-transport-test", "Verify input transport, take restart and media lists.", "directory");
     parser.addOption(inputTransportTest);
     const QCommandLineOption browserInteractionTest("browser-interaction-test", "Verify browser clicks, text, scrolling, zoom and audio.", "HTML fixture");
@@ -2925,7 +2926,7 @@ int main(int argc, char **argv)
         || parser.isSet(remoteControlTest) || parser.isSet(titleDataFeedTest)
         || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
         || parser.isSet(clipIsoTransportTest) || parser.isSet(audioPluginTest) || parser.isSet(deckLinkTest)
-        || parser.isSet(virtualCameraProbe) || parser.isSet(ndiOutputTest) || parser.isSet(srtRoutesTest)
+        || parser.isSet(virtualCameraProbe) || parser.isSet(ndiOutputTest) || parser.isSet(ndiTallyTest) || parser.isSet(srtRoutesTest)
         || parser.isSet(multitrackRecordTest) || parser.isSet(layerMatteTest)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
@@ -2990,6 +2991,8 @@ int main(int argc, char **argv)
         return started && verifyNdiOutput(studio, parser.value(ndiOutputTest), QUrl::fromLocalFile(parser.value(recording)),
                                           parser.isSet(bankFile) ? QUrl::fromLocalFile(parser.value(bankFile)) : QUrl{},
                                           parser.isSet(ndiInternalRouteTest)) ? 0 : 1;
+    if (parser.isSet(ndiTallyTest))
+        return started && verifyNdiTally(studio) ? 0 : 1;
     if (parser.isSet(virtualCameraProbe)) {
         bool valid = false;
         const auto seconds = parser.value(virtualCameraProbe).toInt(&valid);

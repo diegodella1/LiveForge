@@ -1,4 +1,5 @@
 #include "production_checks.h"
+#include "core/ndi_runtime.h"
 #include "core/studio.h"
 #include "remote_control.h"
 #include "ptz_control.h"
@@ -11,6 +12,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLibrary>
 #include <QNetworkAccessManager>
 #include <QNetworkDatagram>
 #include <QNetworkProxy>
@@ -18,11 +20,14 @@
 #include <QPageSize>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QTimer>
 #include <QUuid>
+#include <QUrlQuery>
 #include <QWebSocket>
 #include <QXmlStreamReader>
 #include <QtEndian>
@@ -222,6 +227,142 @@ bool verifyClipIsoTransport(Studio &studio, const QString &media, const QString 
     hold(300);
     studio.stopIso(clip);
     return step(wait([&] { return studio.isoState() == "Idle"; }, 6000), "paused ISO finalizes");
+}
+
+bool verifyNdiTally(Studio &studio)
+{
+#if defined(LIVEFORGE_NDI_TALLY)
+    if (!studio.ndiAvailable()) {
+        qWarning("NDI tally requires the optional GStreamer NDI input plugin.");
+        return false;
+    }
+    QLibrary library;
+    const auto *api = LiveForgeMedia::loadNdiRuntime(library);
+    if (!api || !api->send_create || !api->send_destroy || !api->send_get_source_name
+        || !api->send_send_video_v2 || !api->send_send_audio_v2 || !api->send_get_tally) {
+        qWarning("NDI tally requires a separately installed NDI runtime with sender and receiver support.");
+        return false;
+    }
+    const auto name = QStringLiteral("LiveForge tally check %1").arg(QUuid::createUuid().toString(QUuid::Id128)).toUtf8();
+    const NDIlib_send_create_t settings{name.constData(), nullptr, false, false};
+    const auto sender = api->send_create(&settings);
+    if (!sender) {
+        qWarning("Could not create the synthetic NDI sender.");
+        return false;
+    }
+    const auto destroy = qScopeGuard([&] { api->send_destroy(sender); });
+    const auto *source = api->send_get_source_name(sender);
+    if (!source || !source->p_ndi_name) {
+        qWarning("The synthetic NDI sender did not report its name.");
+        return false;
+    }
+
+    const QColor expected(36, 205, 77);
+    QImage picture(320, 180, QImage::Format_RGB32);
+    picture.fill(expected);
+    NDIlib_video_frame_v2_t frame{};
+    frame.xres = picture.width();
+    frame.yres = picture.height();
+    frame.FourCC = NDIlib_FourCC_type_BGRX;
+    frame.frame_rate_N = 30;
+    frame.frame_rate_D = 1;
+    frame.frame_format_type = NDIlib_frame_format_type_progressive;
+    frame.picture_aspect_ratio = 16.0f / 9.0f;
+    frame.p_data = picture.bits();
+    frame.line_stride_in_bytes = int(picture.bytesPerLine());
+    constexpr int audioFrames = 48000 / 30;
+    std::array<float, audioFrames * 2> silence{};
+    NDIlib_audio_frame_v2_t audio{};
+    audio.sample_rate = 48000;
+    audio.no_channels = 2;
+    audio.no_samples = audioFrames;
+    audio.p_data = silence.data();
+    audio.channel_stride_in_bytes = audioFrames * int(sizeof(float));
+    QTimer frames;
+    QObject::connect(&frames, &QTimer::timeout, &frames, [&] {
+        api->send_send_video_v2(sender, &frame);
+        api->send_send_audio_v2(sender, &audio);
+    });
+    frames.start(33);
+
+    QUrl address;
+    address.setScheme(QStringLiteral("ndi"));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("name"), QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(source->p_ndi_name))));
+    address.setQuery(query);
+    const int parked = studio.preview();
+    const int originalProgram = studio.program();
+    const int input = studio.addNetworkInput(address, true);
+    if (input < 0) {
+        qWarning().noquote() << "Could not open the synthetic NDI source." << studio.notice();
+        return false;
+    }
+    const auto remove = qScopeGuard([&] {
+        if (studio.program() == input) {
+            studio.select(originalProgram);
+            studio.take();
+        }
+        studio.select(parked);
+        studio.removeMediaInput(input);
+    });
+    NDIlib_tally_t tally{};
+    const auto waitTally = [&](bool program, bool preview) {
+        if (wait([&] {
+                api->send_get_tally(sender, &tally, 0);
+                return tally.on_program == program && tally.on_preview == preview;
+            }, 12000))
+            return true;
+        qWarning() << "NDI sender tally expected" << program << preview
+                   << "but received" << tally.on_program << tally.on_preview;
+        return false;
+    };
+    studio.select(input);
+    const auto receiving = [&] {
+        for (const auto &entry : studio.mediaInputs()) {
+            const auto row = entry.toMap();
+            if (row.value("slot").toInt() == input)
+                return row.value("available").toBool();
+        }
+        return false;
+    };
+    if (!wait(receiving, 18000)) {
+        qWarning().noquote() << "The synthetic NDI source did not deliver video." << studio.notice();
+        return false;
+    }
+    if (!waitTally(false, true))
+        return false;
+
+    bool receivedProgram = false;
+    QObject observer;
+    QObject::connect(&studio, &Studio::monitorFrame, &observer, [&](bool program, const QImage &image) {
+        if (program && !image.isNull()) {
+            const auto pixel = image.pixelColor(image.rect().center());
+            receivedProgram |= std::abs(pixel.red() - expected.red()) < 25 && std::abs(pixel.green() - expected.green()) < 25
+                && std::abs(pixel.blue() - expected.blue()) < 25;
+        }
+    });
+    studio.take();
+    if (!waitTally(true, false) || !wait([&] { return receivedProgram; }, 5000)) {
+        qWarning("The NDI source did not reach Program with the expected tally and picture.");
+        return false;
+    }
+    studio.select(input);
+    if (!waitTally(true, true))
+        return false;
+    studio.select(originalProgram);
+    studio.take();
+    if (!waitTally(false, true))
+        return false;
+    studio.select(parked);
+    if (!waitTally(false, false))
+        return false;
+    qInfo("PASS real NDI sender received Preview, Program, both and off; Program showed the synthetic video.");
+    return true;
+#else
+    Q_UNUSED(studio);
+    qWarning("Configure with LIVEFORGE_NDI_SDK_INCLUDE_DIR to enable the NDI tally test.");
+    return false;
+#endif
 }
 
 bool verifyTitleDataFeed(Studio &studio)
