@@ -19,6 +19,12 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 - Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
 - Windows and Ubuntu validation installers include SPDX inventories with package hashes and source revisions. See the [M6 validation plan](docs/plan-continuidad-m6.md) for the exact tested builds, open profile checks and hardware acceptance.
 
+## 0.36.0 M6.17 prerelease
+
+- Network decoders refresh pipeline latency as tracks reconnect. RTSP and HTTP checks verified picture and sound recovery during Program recording.
+- Opening a project closes the Internal routes editor so an edit from the previous project cannot be applied to the newly opened one.
+- The Windows and Ubuntu installers include their SPDX inventories and SHA-256 checksums. The camera-free M5 kit accompanies both. [M6.17 downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.17) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48072469539)
+
 ## 0.36.0 M6.16 prerelease
 
 - Four project-saved internal routes bind a picture to a stereo audio bus and can be published through SRT or optional NDI. SRT destinations using the same internal route share its encoder.

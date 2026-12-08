@@ -2,6 +2,8 @@
 
 ## Current source: 0.36.0
 
+M6.17 ships Windows x64 and Ubuntu 24.04 x64 installers from `851180e`. It includes network decoder latency updates on reconnect and closes the Internal routes editor on project switches. Both platform installer checks passed, and all eight uploaded assets matched the local SHA-256 digests. [M6.17 downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.17) [Installer verification and manifest](https://github.com/diegodella1/LiveForge/actions/runs/48072469539)
+
 M6.16 ships Windows x64 and Ubuntu 24.04 x64 installers from `9ba1bd1`, with SRT Multiview, four named internal routes and the camera-free M5 kit. Both platform installer checks passed, and all eight uploaded assets matched the local SHA-256 digests. The one-minute Production results below still leave M6 qualification open. [M6.16 downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.16) [Installer verification and manifest](https://github.com/diegodella1/LiveForge/actions/runs/48063849477)
 
 M6.15 ships Windows x64 and Ubuntu 24.04 x64 installers from `8fc8e4b`. It adds selectable SRT pictures, staged local HTML reload with the saved data, and standalone WAV decoder reuse. Both platforms passed the installer and software-only M5 checks. The new kit includes a Preview reload exercise alongside PTZ, mixed cues and TSL tally. All eight uploaded assets matched their local SHA-256 digests. [M6.15 downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.15) [Installer verification and manifest](https://github.com/diegodella1/LiveForge/actions/runs/48047382428)
