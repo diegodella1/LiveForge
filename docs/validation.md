@@ -226,6 +226,8 @@ A later Windows source run passed the direct selectable-route check with zero qu
 
 Both Windows trials with prioritized audio delivery passed the saved-route checks and measured zero quiet blocks. The controls measured zero and 10 ms respectively. The logs confirmed the change on the three local audio decoders in the fixture. Windows now uses that priority for local audio-only inputs. A follow-up run checks the default without the experimental setting. [Windows priority comparison](https://github.com/diegodella1/LiveForge/actions/runs/48105783549)
 
+Both default Windows retests measured zero quiet blocks and passed the saved-route checks. Their controls measured 660 and 10 ms after explicitly disabling audio delivery priority. The latest local Linux saved-route run also passed the stricter continuity check with zero quiet blocks. [Windows default retest](https://github.com/diegodella1/LiveForge/actions/runs/48107811633)
+
 ## Full 1080p60 Production comparison
 
 In the one-minute comparison, Ubuntu passed with automatic local-file decoder threading at 60.00 fps across all five outputs and a maximum A/V offset of 2.9 ms. With one decoder worker per file it passed at 59.93 fps and 10.29 ms. On Windows, the automatic setting delivered 48.49 to 48.75 fps with offsets up to 155.02 ms. The one-worker setting delivered 47.00 to 47.31 fps with no matched A/V pulses. Automatic decoder threading remains the default. [Ubuntu and Windows reports](https://github.com/diegodella1/LiveForge/actions/runs/48089968137)
