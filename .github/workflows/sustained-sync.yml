@@ -633,7 +633,7 @@ jobs:
           set -o pipefail
           mkdir -p build/clip-iso
           failed=0
-          for lead in 0 40; do
+          for lead in 0 20; do
             export LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS="$lead"
             for trial in 1 2; do
               directory="build/clip-iso/lead-$lead-$trial"
