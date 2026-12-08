@@ -517,6 +517,9 @@ jobs:
               directory="build/clip-audio/$route-delay-$delay"
               options=()
               if [[ -f "$fixture" ]]; then options=(--fixture "$fixture"); fi
+              if [[ "$delay" == '120' ]]; then
+                options+=(--audio-delay-baseline "build/clip-audio/$route-delay-0/sync-report.json")
+              fi
               if ! LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO="$clocked" \
                 python -u tools/verify_sync.py build/liveforge.exe "$directory" \
                   --seconds 22 --period 7 --first-pulse 4 --compare-iso-audio \

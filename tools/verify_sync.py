@@ -323,6 +323,19 @@ def analyze(directory, seconds, period, first_pulse, compare_iso, audio_delay_ms
     return result
 
 
+def measure_delay_increase(report, baseline):
+    parameters = ("seconds", "period", "first_pulse_seconds", "expected_at_least")
+    if (baseline.get("program_audio_delay_ms") != 0
+            or any(baseline.get(name) != report[name] for name in parameters)
+            or baseline.get("program_video", {}).get("fps") != report.get("program_video", {}).get("fps")):
+        raise ValueError("Use a zero-delay source ISO baseline from the same pulse fixture and video rate.")
+    reference = baseline.get("program_audio_minus_iso_audio_ms", [])
+    delayed = report.get("program_audio_minus_iso_audio_ms", [])
+    if len(reference) != len(delayed) or len(reference) < report["expected_at_least"]:
+        raise ValueError("The source ISO must match each Program audio pulse in both recordings.")
+    return [round(after - before, 2) for before, after in zip(reference, delayed)]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, nargs="?")
@@ -335,6 +348,8 @@ if __name__ == "__main__":
     parser.add_argument("--tolerance-ms", type=float, default=40,
                         help="Maximum A/V error from the configured Program delay or zero delay in the source ISO.")
     parser.add_argument("--program-audio-delay", type=int, default=0, metavar="MS")
+    parser.add_argument("--audio-delay-baseline", type=Path,
+                        help="Zero-delay sync-report.json with source ISO audio from the same fixture.")
     parser.add_argument("--compare-iso", action="store_true",
                         help="Record the input in parallel to locate flashes missing from Program.")
     parser.add_argument("--compare-iso-audio", action="store_true",
@@ -349,6 +364,11 @@ if __name__ == "__main__":
         parser.error("first pulse must fall between second 3 and three seconds before the end")
     if not 0 <= args.program_audio_delay <= 500:
         parser.error("Program audio delay must be between 0 and 500 ms")
+    if args.audio_delay_baseline and (not args.compare_iso_audio or not args.program_audio_delay
+                                     or not (args.analyze_only or args.fixture)):
+        parser.error("A delay baseline requires a positive Program delay, source ISO audio and the baseline fixture.")
+    if args.audio_delay_baseline and not args.audio_delay_baseline.is_file():
+        parser.error("the delay baseline report does not exist")
     if args.fixture is not None and not args.fixture.is_file():
         parser.error("the fixture file does not exist")
     compare_iso = args.compare_iso or args.compare_iso_audio
@@ -364,4 +384,11 @@ if __name__ == "__main__":
     errors = [abs(offset - args.program_audio_delay) for offset in report["audio_minus_video_ms"]]
     if args.compare_iso_audio:
         errors.extend(abs(offset) for offset in report["iso_audio_minus_video_ms"])
+    if args.audio_delay_baseline:
+        baseline = json.loads(args.audio_delay_baseline.read_text(encoding="utf-8"))
+        increases = measure_delay_increase(report, baseline)
+        report["program_audio_delay_increase_ms"] = increases
+        (args.directory / "sync-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(f"Program audio delay increase against source ISO: {min(increases):+.1f} to {max(increases):+.1f} ms")
+        errors.extend(abs(increase - args.program_audio_delay) for increase in increases)
     raise SystemExit(max(errors) > args.tolerance_ms)
