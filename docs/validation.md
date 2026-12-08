@@ -272,6 +272,8 @@ The updated default build passed the one-minute cadence and A/V checks on an Int
 
 The local recording split after about 2.3 seconds. The Production verifier now checks audio continuity across segment boundaries and requires coverage of the observation window. The updated check measured one quiet 10 ms block in the complete Program A recording and one in the SRT capture. It measured zero quiet blocks in a five-segment tone fixture and detected 480 ms of quiet audio in a later segment of the interruption fixture. A recording that ended after the first segment failed the coverage check.
 
+The same-runner Windows comparison on an Intel Family 6 Model 106 host tested sharing YUV planes in Program and the canvas together. The default measured 19.55–19.66 fps, up to 155.29 ms of A/V offset and 10,280 ms of quiet SRT audio. The combined trial measured 20.05–20.20 fps, missed expected A/V pulses and measured 6,930 ms of quiet SRT audio. The default remains in use. [Windows shared-plane comparison](https://github.com/diegodella1/LiveForge/actions/runs/48127363974)
+
 ## Streaming audio selection
 
 The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. The RTMP sender also delivered Aux 7 before and after a local receiver restart. The decoded network captures isolated the Aux 7 tone from the 440 Hz Program pilot. Recorder A isolated the Program pilot and finalized an 11.38-second recording during the RTMP reconnect test. Both RTMP captures and the local recording decoded successfully with increasing audio and video packet timestamps. Cancelling the RTMP retry prevented a second connection and finalized an 11.48-second Program recording.
