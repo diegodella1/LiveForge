@@ -248,6 +248,8 @@ Both hosted retests passed the route and multitrack checks with both paths. All 
 
 The Program tone stayed audible during all three quiet Aux 1 blocks in the remaining Windows gap. The Windows comparison now checks whether assigning the timestamped Aux 1 delivery queue the existing audio worker priority helps it deliver buffers before the mixer deadline. The trial keeps the same queue capacity, timestamps and mixer wait as the timestamped control.
 
+The local build passed multitrack rollover on repeat. Both attempts measured zero quiet intervals in the Aux 1 and Aux 7 loop samples. In the first attempt, the final Aux 7 packet ended 314 ms after the last Program picture and exceeded the 300 ms bound. The repeat measured 237 ms. [Audio priority comparison](https://github.com/diegodella1/LiveForge/actions/runs/48144708006)
+
 ## Full 1080p60 Production comparison
 
 In the one-minute comparison, Ubuntu passed with automatic local-file decoder threading at 60.00 fps across all five outputs and a maximum A/V offset of 2.9 ms. With one decoder worker per file it passed at 59.93 fps and 10.29 ms. On Windows, the automatic setting delivered 48.49 to 48.75 fps with offsets up to 155.02 ms. The one-worker setting delivered 47.00 to 47.31 fps with no matched A/V pulses. Automatic decoder threading remains the default. [Ubuntu and Windows reports](https://github.com/diegodella1/LiveForge/actions/runs/48089968137)
