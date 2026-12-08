@@ -77,10 +77,12 @@ public:
         const auto base = sink ? gst_element_get_base_time(sink) : GST_CLOCK_TIME_NONE;
         if (sink)
             gst_object_unref(sink);
-        if (!GST_CLOCK_TIME_IS_VALID(base) || !GST_CLOCK_TIME_IS_VALID(running)
-            || running >= GST_CLOCK_TIME_NONE - base || base + running < outputBase_)
+        const auto outputBase = GST_CLOCK_TIME_IS_VALID(outputBase_) ? outputBase_
+            : gst_element_get_base_time(GST_ELEMENT(destination_));
+        if (!GST_CLOCK_TIME_IS_VALID(base) || !GST_CLOCK_TIME_IS_VALID(outputBase) || !GST_CLOCK_TIME_IS_VALID(running)
+            || running >= GST_CLOCK_TIME_NONE - base || base + running < outputBase)
             return;
-        const auto pts = base + running - outputBase_ + presentationDelay_;
+        const auto pts = base + running - outputBase + presentationDelay_;
         auto *caps = gst_pad_get_current_caps(pad);
         if (!caps)
             return;
@@ -3890,6 +3892,27 @@ void Studio::configureAudioDeliveryPriority(GstElement *decoder)
 #else
     Q_UNUSED(decoder);
 #endif
+}
+
+void Studio::connectClockedFileAudio(MediaInput &input)
+{
+    auto *clock = gst_element_get_clock(pipeline_);
+    if (!clock)
+        clock = gst_system_clock_obtain();
+    gst_pipeline_use_clock(GST_PIPELINE(input.decoder), clock);
+    gst_object_unref(clock);
+
+    const auto name = QByteArray("input_audio_") + QByteArray::number(input.slot);
+    auto *destination = GST_APP_SRC(element(input.bin, name.constData()));
+    auto *track = new ClipIsoTrack(destination, GST_CLOCK_TIME_NONE, 0);
+    auto *sink = element(input.decoder, "picture");
+    // Feed decoded samples ahead of their presentation time. A preroll buffer
+    // must wait for playback, including after a seek while paused.
+    g_signal_connect_data(sink, "handoff", G_CALLBACK(+[](GstElement *, GstBuffer *buffer, GstPad *pad, gpointer data) {
+        static_cast<ClipIsoTrack *>(data)->forward(pad, buffer);
+    }), track, +[](gpointer data, GClosure *) { delete static_cast<ClipIsoTrack *>(data); }, GConnectFlags{});
+    gst_object_unref(sink);
+    qInfo() << "Local audio uses Studio timestamps on input" << input.slot;
 }
 
 GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool standby,

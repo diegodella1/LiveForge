@@ -507,6 +507,13 @@ bool Studio::attachMediaInput(MediaInput &input)
 {
     const auto videoChannel = channel(input.channelToken, 'v');
     const auto audioChannel = channel(input.channelToken, 'a');
+    input.clockedFileAudio = input.audioOnly && input.audioDevice.isEmpty() && mediaUrl(input).isLocalFile()
+        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLOCKED_FILE_AUDIO") == 1;
+    const auto audioSource = input.clockedFileAudio
+        ? QStringLiteral("appsrc name=input_audio_%1 is-live=true format=time block=false emit-signals=false "
+                         "max-bytes=0 max-buffers=32 leaky-type=downstream ").arg(input.slot)
+        : QStringLiteral("interaudiosrc name=input_audio_%1 channel=%2 latency-time=20000000 buffer-time=60000000 "
+                         "period-time=10000000 ").arg(QString::number(input.slot), audioChannel);
     const auto fullCaps = input.hasAlpha() ? LiveForgeMedia::alphaVideoCaps(videoRate_) : LiveForgeMedia::videoCaps(videoRate_);
     input.nativeFileVideo = useNativeFileVideo(input);
     input.fullVideoEnabled = true;
@@ -520,12 +527,12 @@ bool Studio::attachMediaInput(MediaInput &input)
         "! lfvideodelay name=input_video_delay ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=image allow-not-linked=true "
         "image. ! videocrop name=mix_crop_%6 ! queue name=main_out max-size-buffers=3 leaky=downstream "
         "image. %7! queue name=preview_out max-size-buffers=2 leaky=downstream "
-        "interaudiosrc name=input_audio_%6 channel=%3 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
+        "%3"
         "! audioconvert ! %4,format=F32LE ! lfaudioprocessor name=input_processor ! level name=input_meter interval=100000000 ! tee name=audio_tap "
         "audio_tap. ! volume name=input_trim ! volume name=input_gain mute=true ! queue name=audio_out max-size-time=200000000 leaky=downstream "
         "audio_tap. ! volume name=auxiliary_gain mute=true ! queue name=aux_out max-size-time=200000000 leaky=downstream "
     ).arg(videoChannel, fullCaps,
-          audioChannel, QString::fromLatin1(LiveForgeMedia::audio),
+          audioSource, QString::fromLatin1(LiveForgeMedia::audio),
           input.network ? QStringLiteral("1000000000") : QStringLiteral("18446744073709551615"), QString::number(input.slot),
           input.hasAlpha() ? QStringLiteral("! queue max-size-buffers=2 leaky=downstream "
                                             "! valve name=preview_convert_gate drop=true drop-mode=forward-sticky-events "
@@ -778,11 +785,13 @@ void Studio::openMediaInput(MediaInput &input)
         const auto audioDecoder = ndi ? ndiDecoder : decoder + QStringLiteral(" name=decoder caps=audio/x-raw ");
         const auto source = input.audioDevice.isEmpty() ? audioDecoder + audioPad + QStringLiteral(" ! queue name=") + audioDelivery
                                                         : QStringLiteral("identity name=capture_in");
+        const auto async = input.audioLoopPreroll ? QStringLiteral("true") : QStringLiteral("false");
+        const auto sink = input.clockedFileAudio
+            ? QStringLiteral("fakesink name=picture sync=true signal-handoffs=true async=%1 ts-offset=-120000000").arg(async)
+            : QStringLiteral("interaudiosink name=picture channel=%1 async=%2").arg(channel(input.channelToken, 'a'), async);
         graph = QStringLiteral(
-            "%1 ! audioconvert name=audio_convert ! audioresample ! %2 %3"
-            "! interaudiosink name=picture channel=%4 async=%5")
-            .arg(source, QString::fromLatin1(LiveForgeMedia::audio), url.isLocalFile() ? sourceAudioPeriodStage() : QString{},
-                 channel(input.channelToken, 'a'), input.audioLoopPreroll ? QStringLiteral("true") : QStringLiteral("false"));
+            "%1 ! audioconvert name=audio_convert ! audioresample ! %2 %3! %4")
+            .arg(source, QString::fromLatin1(LiveForgeMedia::audio), url.isLocalFile() ? sourceAudioPeriodStage() : QString{}, sink);
     }
 
     GError *error = nullptr;
@@ -894,6 +903,8 @@ void Studio::openMediaInput(MediaInput &input)
         }, nullptr, nullptr);
     gst_object_unref(pad);
     gst_object_unref(picture);
+    if (input.clockedFileAudio)
+        connectClockedFileAudio(input);
     watchMediaPicture(input);
     input.state = input.network ? tr("Connecting") : tr("Loading");
     if (input.network) {

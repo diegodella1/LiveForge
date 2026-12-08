@@ -42,6 +42,10 @@ on:
         description: Use separate picture routes and record Aux 1 PCM in output-regression
         type: boolean
         default: false
+      compare_clocked_file_audio:
+        description: Compare timestamped local file audio with the default bridge in output-regression
+        type: boolean
+        default: false
       audio_file_loop_format:
         description: Audio fixture format for the file loop comparison
         type: choice
@@ -158,12 +162,19 @@ jobs:
         if: ${{ inputs.workload == 'output-regression' }}
         env:
           ROUTED_SRT_PICTURE: ${{ inputs.routed_srt_picture && '1' || '0' }}
+          COMPARE_CLOCKED_FILE_AUDIO: ${{ inputs.compare_clocked_file_audio && '1' || '0' }}
         run: |
           failed=0
           route_options=()
-          if [[ "$ROUTED_SRT_PICTURE" == '1' ]]; then route_options+=(--video-sources); fi
+          if [[ "$ROUTED_SRT_PICTURE" == '1' || "$COMPARE_CLOCKED_FILE_AUDIO" == '1' ]]; then route_options+=(--video-sources); fi
           python3 tools/verify_srt_routes.py build/liveforge build/srt-output-check "${route_options[@]}" || failed=1
           python3 tools/verify_multitrack_recording.py build/liveforge build/multitrack-recording || failed=1
+          if [[ "$COMPARE_CLOCKED_FILE_AUDIO" == '1' ]]; then
+            export LIVEFORGE_TEST_CLOCKED_FILE_AUDIO=1
+            python3 tools/verify_srt_routes.py build/liveforge build/srt-output-clocked --video-sources || failed=1
+            grep -F 'Local audio uses Studio timestamps' build/srt-output-clocked/sender.log || failed=1
+            python3 tools/verify_multitrack_recording.py build/liveforge build/multitrack-clocked --measure-audio-loops || failed=1
+          fi
           exit "$failed"
       - name: Compare audio file loop continuity
         if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'output-regression' && inputs.compare_audio_file_loops }}
@@ -190,8 +201,14 @@ jobs:
             build/srt-output-check/*.json
             build/srt-output-check/*.ts
             build/srt-output-check/*.mkv
+            build/srt-output-clocked/*.log
+            build/srt-output-clocked/*.json
+            build/srt-output-clocked/*.ts
+            build/srt-output-clocked/*.mkv
             build/multitrack-recording/*.log
             build/multitrack-recording/*.json
+            build/multitrack-clocked/*.log
+            build/multitrack-clocked/*.json
             build/audio-file-loops/*/*.log
             build/audio-file-loops/*/*.json
       - name: Check the 60 fps Program graph
@@ -757,12 +774,19 @@ jobs:
         if: ${{ inputs.workload == 'output-regression' }}
         env:
           ROUTED_SRT_PICTURE: ${{ inputs.routed_srt_picture && '1' || '0' }}
+          COMPARE_CLOCKED_FILE_AUDIO: ${{ inputs.compare_clocked_file_audio && '1' || '0' }}
         run: |
           failed=0
           route_options=()
-          if [[ "$ROUTED_SRT_PICTURE" == '1' ]]; then route_options+=(--video-sources); fi
+          if [[ "$ROUTED_SRT_PICTURE" == '1' || "$COMPARE_CLOCKED_FILE_AUDIO" == '1' ]]; then route_options+=(--video-sources); fi
           python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-check "${route_options[@]}" || failed=1
           python tools/verify_multitrack_recording.py build/liveforge.exe build/multitrack-recording || failed=1
+          if [[ "$COMPARE_CLOCKED_FILE_AUDIO" == '1' ]]; then
+            export LIVEFORGE_TEST_CLOCKED_FILE_AUDIO=1
+            python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-clocked --video-sources || failed=1
+            grep -F 'Local audio uses Studio timestamps' build/srt-output-clocked/sender.log || failed=1
+            python tools/verify_multitrack_recording.py build/liveforge.exe build/multitrack-clocked --measure-audio-loops || failed=1
+          fi
           exit "$failed"
       - name: Compare audio delivery priority during saved SRT route reconnects
         if: ${{ inputs.workload == 'srt-internal-audio-priority' }}
@@ -821,8 +845,14 @@ jobs:
             build/srt-output-check/*.json
             build/srt-output-check/*.ts
             build/srt-output-check/*.mkv
+            build/srt-output-clocked/*.log
+            build/srt-output-clocked/*.json
+            build/srt-output-clocked/*.ts
+            build/srt-output-clocked/*.mkv
             build/multitrack-recording/*.log
             build/multitrack-recording/*.json
+            build/multitrack-clocked/*.log
+            build/multitrack-clocked/*.json
             build/audio-file-loops/*/*.log
             build/audio-file-loops/*/*.json
       - name: Prepare the Windows loopback RTMP receiver
