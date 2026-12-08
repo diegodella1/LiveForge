@@ -1082,6 +1082,12 @@ bool Studio::start()
         report(tr("Media engine unavailable. %1").arg(error));
         return false;
     }
+    if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_TAP_QOS_OFF") == 1) {
+        auto *tap = element(pipeline_, "program_video_tap");
+        g_object_set(tap, "qos", FALSE, nullptr);
+        gst_object_unref(tap);
+        qInfo() << "Program video tap QoS feedback disabled";
+    }
     const auto setMixerLatency = [this](const char *name, int milliseconds) {
         if (milliseconds <= 0 || milliseconds > 200)
             return;
