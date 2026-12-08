@@ -314,7 +314,11 @@ Choose **Mezzanine 1080p** or **Mezzanine 720p** to record H.264 with an indepen
 
 In development builds, choose **Additional audio tracks** in Recorder A, Recorder B or the ISO dialog to save selected Program and Aux buses on separate tracks. The original Program, backup bus or source audio stays first when included. An ISO can record its selected buses with **Include source audio** cleared. Additional tracks use 48 kHz, 24-bit stereo PCM. Budget about 1.04 GB per additional track per hour alongside the primary recording estimate.
 
-Select **Measure write speed** in either storage panel to compare the destination with the estimated recording rate. LiveForge writes and flushes a temporary 16 MiB sample in the selected folder, then removes it. The result describes that short sample. Rehearse the intended output load to check sustained throughput.
+Storage estimates reserve 10% above the calculated audio and video rates. Select **Measure write speed** in either storage panel to compare the destination with that estimate. LiveForge writes and flushes a temporary 16 MiB sample in the selected folder, then removes it. Rehearse the intended output load to check sustained throughput.
+
+In **Tools → Prepare production…**, choose a profile, enter the number of independent encoders, and select **Measure encoders** before opening outputs. Count matching Program destinations once per profile, each ISO separately, and each independently encoded SRT picture separately. Two senders sharing the same named SRT route count as one. The check encodes two seconds of synthetic video per encoder and shows the slowest measured frame rate. It covers software H.264 and leaves composition, audio, network, and storage to the show rehearsal. The check cancels when a media output starts.
+
+Run `liveforge --video-rate 60 --check-encoder 0 --encoder-count 2` to save the same measurement as JSON. The zero-based profile values are 0 for 1080p, 1 for 720p, 2 for Mezzanine 1080p, and 3 for Mezzanine 720p.
 
 ### Aligning Program and ISO recordings
 

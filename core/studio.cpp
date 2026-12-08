@@ -1,5 +1,6 @@
 #include "studio.h"
 #include "canvas_finish.h"
+#include "encoder_preflight.h"
 #include "media_caps.h"
 #include "portable_project.h"
 #include "video_delay.h"
@@ -764,6 +765,14 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
         recordingWriteCheck_.insert("folder", folder);
         emit recordingWriteCheckChanged();
     });
+    connect(&encoderPreflightProbe_, &QFutureWatcher<QVariantMap>::finished, this, [this] {
+        encoderPreflight_ = encoderPreflightProbe_.result();
+        emit encoderPreflightChanged();
+    });
+    connect(this, &Studio::statusChanged, this, [this] {
+        if (encoderPreflightProbe_.isRunning() && hasActiveMediaOutputs())
+            encoderPreflightCancelled_.store(true, std::memory_order_relaxed);
+    });
     connect(&portableProjectExport_, &QFutureWatcher<QString>::finished, this, [this] {
         const auto result = portableProjectExport_.result();
         report(result.isEmpty() ? tr("Could not export the portable project. Check the selected assets and destination.")
@@ -794,6 +803,8 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
 
 Studio::~Studio()
 {
+    encoderPreflightCancelled_.store(true, std::memory_order_relaxed);
+    encoderPreflightProbe_.waitForFinished();
     stopAudioPlugin();
     if (ndiDiscovery_) {
         gst_device_provider_stop(ndiDiscovery_);
@@ -5946,8 +5957,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
 {
     if (!pipeline_ || !url.isLocalFile())
         return false;
-    if (record_.pipeline || backupRecord_.pipeline || isoActive() || activeRtmpDestinations() || activeSrtDestinations()
-        || deckLinkOutput_ || ndiOutput_ || virtualCamera_ || transitioning()) {
+    if (hasActiveMediaOutputs() || transitioning()) {
         report(tr("Stop active outputs and transitions before opening a project."));
         return false;
     }
@@ -7007,13 +7017,15 @@ QVariantMap Studio::recordingStorage(const QUrl &folder, int recordings, int pro
         return {{"error", tr("Choose a recording profile.")}};
     const auto &format = ::recordingProfiles[profile];
     const int audioBps = format.mezzanine ? mezzaninePcmBps : outputAudioBps;
+    constexpr int storageMarginPercent = 10;
     const qint64 bytesPerHour = (qint64(format.videoKbps) * 1000 + audioBps) * 3600 / 8
-                               * std::clamp(recordings, 1, recorderLimit());
+                               * std::clamp(recordings, 1, recorderLimit()) * (100 + storageMarginPercent) / 100;
     const auto available = storage.bytesAvailable();
     const auto minutes = qint64(available / (bytesPerHour / 60.0));
     const QLocale locale;
     return {{"folder", QDir::toNativeSeparators(directory.absoluteFilePath())},
             {"bytesPerSecond", bytesPerHour / 3600}, {"writeRate", locale.formattedDataSize(bytesPerHour / 3600)},
+            {"marginPercent", storageMarginPercent},
             {"available", locale.formattedDataSize(available)},
             {"perHour", locale.formattedDataSize(bytesPerHour)},
             {"hours", locale.toString(minutes / 60)}, {"minutes", locale.toString(minutes % 60)}};
@@ -7055,6 +7067,33 @@ void Studio::checkRecordingWrite(const QUrl &folder)
                 {"rate", QLocale().formattedDataSize(qint64(rate))}};
     }));
     emit recordingWriteCheckChanged();
+}
+
+bool Studio::hasActiveMediaOutputs() const
+{
+    return record_.pipeline || backupRecord_.pipeline || isoActive() || activeRtmpDestinations()
+        || activeSrtDestinations() || deckLinkOutput_ || ndiOutput_ || virtualCamera_;
+}
+
+int Studio::encoderPreflightLimit() const
+{
+    return LiveForgeMedia::encoderPreflightLimit;
+}
+
+void Studio::checkEncoders(int profile, int encoders)
+{
+    if (encoderPreflight_.value("pending").toBool() || hasActiveMediaOutputs())
+        return;
+    encoderPreflightCancelled_.store(false, std::memory_order_relaxed);
+    encoderPreflight_ = {{"pending", true}, {"profile", profile}, {"encoders", encoders}};
+    encoderPreflightProbe_.setFuture(QtConcurrent::run(
+        [fps = videoRate_, profile, encoders, cancelled = &encoderPreflightCancelled_] {
+            auto result = LiveForgeMedia::measureH264Encoding(fps, profile, encoders, cancelled);
+            result.insert("profile", profile);
+            result.insert("encoders", encoders);
+            return result;
+        }));
+    emit encoderPreflightChanged();
 }
 
 void Studio::recordBackupTo(const QUrl &url, bool auxiliary, int profile)
@@ -7792,6 +7831,7 @@ void Studio::startSrtDestination(int index, const QString &url, const QString &r
 void Studio::startOutput(Output &output, bool recording, const QString &destination,
                          const QString &isoChannel, const QString &isoAudioChannel)
 {
+    encoderPreflightCancelled_.store(true, std::memory_order_relaxed);
     const int srtSlot = srtIndex(output);
     auto *srt = srtSlot >= 0 ? &srtDestinations_[srtSlot] : nullptr;
     const bool srtListener = srt && srt->mode == "listener";

@@ -71,9 +71,9 @@ inline constexpr std::array recordingProfiles{
     RecordingProfile{1280, 720, 45000, true},
 };
 
-inline QString h264Encoder(int fps, const RecordingProfile &profile)
+inline QString h264Encoder(int fps, const RecordingProfile &profile, const QString &name = QStringLiteral("video_encoder"))
 {
-    return QStringLiteral("x264enc name=video_encoder tune=zerolatency speed-preset=ultrafast key-int-max=%1 bitrate=%2")
-        .arg(profile.mezzanine ? 1 : fps * 2).arg(profile.videoKbps);
+    return QStringLiteral("x264enc name=%1 tune=zerolatency speed-preset=ultrafast key-int-max=%2 bitrate=%3")
+        .arg(name).arg(profile.mezzanine ? 1 : fps * 2).arg(profile.videoKbps);
 }
 }

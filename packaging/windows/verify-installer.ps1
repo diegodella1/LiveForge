@@ -1,4 +1,4 @@
-param([string] $PortableFixture, [string] $MediaTools)
+param([string] $PortableFixture, [string] $MediaTools, [switch] $CheckEncoder)
 
 $ErrorActionPreference = 'Stop'
 
@@ -97,6 +97,14 @@ $writeCheck = New-Item -ItemType Directory -Path (Join-Path $work.FullName 'writ
 Invoke-LiveForge '--check-recording-write write-check'
 if (Get-ChildItem $writeCheck.FullName -Force) {
     throw 'The recording write check left a temporary file behind.'
+}
+if ($CheckEncoder) {
+    Invoke-LiveForge '--check-encoder 1 --encoder-count 2' 'installed-encoder'
+    $encoderCheck = Get-Content "$work/installed-encoder-out.log" -Raw | ConvertFrom-Json
+    if (!$encoderCheck.finished -or @($encoderCheck.frames).Count -ne 2 -or
+            $encoderCheck.frames[0] -ne 60 -or $encoderCheck.frames[1] -ne 60 -or $encoderCheck.slowestFps -le 0) {
+        throw 'The installed app did not measure both independent H.264 encoders.'
+    }
 }
 foreach ($graphic in @('lower-third', 'ticker', 'clock', 'scoreboard')) {
     $source = Join-Path $PSScriptRoot "../../assets/$graphic.html"

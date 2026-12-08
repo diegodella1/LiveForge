@@ -1,5 +1,6 @@
 #include "automation_script.h"
 #include "production_checks.h"
+#include "core/encoder_preflight.h"
 #include "core/media_caps.h"
 #include "core/portable_project.h"
 #include "core/studio.h"
@@ -2768,6 +2769,10 @@ int main(int argc, char **argv)
     parser.addOption(productionCompositionTest);
     const QCommandLineOption recordingWriteCheck("check-recording-write", "Measure recording-folder write speed and report it as JSON.", "directory");
     parser.addOption(recordingWriteCheck);
+    const QCommandLineOption encoderCheck("check-encoder", "Measure simultaneous software H.264 encoders and report JSON.", "profile (0–3)");
+    const QCommandLineOption encoderCount("encoder-count", "Number of independent encoders to measure.", "count", "1");
+    const QCommandLineOption encoderPanelTest("encoder-panel-test", "Verify the production panel starts the selected encoder sample.");
+    parser.addOptions({encoderCheck, encoderCount, encoderPanelTest});
     const QCommandLineOption videoRate("video-rate", "Set the video engine to 30 or 60 fps at startup.", "fps", "30");
     parser.addOption(videoRate);
     parser.process(app);
@@ -2775,6 +2780,19 @@ int main(int argc, char **argv)
     if (requestedRate != "30" && requestedRate != "60") {
         std::fputs("--video-rate must be 30 or 60.\n", stderr);
         return 2;
+    }
+    if (parser.isSet(encoderCheck)) {
+        bool validProfile, validCount;
+        const int profile = parser.value(encoderCheck).toInt(&validProfile);
+        const int count = parser.value(encoderCount).toInt(&validCount);
+        if (!validProfile || !validCount || profile < 0 || profile >= int(LiveForgeMedia::recordingProfiles.size())
+            || count < 1 || count > LiveForgeMedia::encoderPreflightLimit) {
+            std::fputs("Choose a valid encoder profile and count.\n", stderr);
+            return 2;
+        }
+        const auto result = LiveForgeMedia::measureH264Encoding(requestedRate.toInt(), profile, count);
+        std::fputs(QJsonDocument::fromVariant(result).toJson().constData(), stdout);
+        return result.value("finished").toBool() ? 0 : 1;
     }
 
     std::optional<QTemporaryDir> fixtureSettings;
@@ -4793,6 +4811,49 @@ int main(int argc, char **argv)
         }
         if (!parser.isSet(snapshot) && !parser.isSet(multiviewSnapshot))
             return 0;
+    }
+    if (parser.isSet(encoderPanelTest)) {
+        auto *root = engine.rootObjects().constFirst();
+        auto *panel = root->findChild<QObject *>(QStringLiteral("liveforgeProductionCheck"));
+        auto *profile = root->findChild<QObject *>(QStringLiteral("liveforgePreflightProfile"));
+        auto *count = root->findChild<QObject *>(QStringLiteral("liveforgePreflightEncoderCount"));
+        auto *measure = root->findChild<QObject *>(QStringLiteral("liveforgeMeasureEncoders"));
+        if (!panel || !profile || !count || !measure || !QMetaObject::invokeMethod(panel, "open")
+            || !profile->setProperty("currentIndex", 1) || !count->setProperty("value", 2)
+            || !measure->property("enabled").toBool() || !QMetaObject::invokeMethod(measure, "clicked")
+            || !waitFor([&] { return !studio.encoderPreflight().value("pending").toBool(); }, 15000)) {
+            qWarning("Encoder preflight panel could not start and finish the sample.");
+            return 28;
+        }
+        const auto result = studio.encoderPreflight();
+        const auto expectedFrames = requestedRate.toInt() * 2;
+        if (!result.value("finished").toBool() || result.value("profile").toInt() != 1
+            || result.value("frames").toList() != QVariantList{expectedFrames, expectedFrames}) {
+            qWarning() << "Encoder preflight panel measured unexpected results:" << result;
+            return 28;
+        }
+        qInfo("PASS production panel measured both selected encoders");
+        if (!parser.isSet(snapshot)) {
+            QTemporaryDir output;
+            if (!output.isValid())
+                return 28;
+            const auto storage = studio.recordingStorage(QUrl::fromLocalFile(output.path()), 1, 1);
+            if (storage.value("marginPercent").toInt() != 10 || storage.value("bytesPerSecond").toLongLong() != 361350
+                || !QMetaObject::invokeMethod(measure, "clicked"))
+                return 28;
+            studio.recordTo(QUrl::fromLocalFile(output.filePath("program.mkv")));
+            if (!waitFor([&] {
+                    return studio.encoderPreflight().value("cancelled").toBool() && studio.recordState() == "Recording";
+                }, 8000) || measure->property("enabled").toBool()) {
+                qWarning() << "Encoder preflight did not yield to Program recording:" << studio.encoderPreflight();
+                return 28;
+            }
+            studio.stopRecording();
+            if (!waitFor([&] { return studio.recordState() == "Idle"; }, 8000))
+                return 28;
+            qInfo("PASS storage reserve and encoder preflight cancellation during recording startup");
+            return 0;
+        }
     }
     if (parser.isSet(showSceneLayouts)
         && !QMetaObject::invokeMethod(engine.rootObjects().constFirst(), "openSceneLayouts", Q_ARG(int, 0)))

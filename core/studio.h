@@ -125,6 +125,9 @@ class Studio final : public QObject {
     Q_PROPERTY(int recorderLimit READ recorderLimit CONSTANT)
     Q_PROPERTY(QStringList recordingProfiles READ recordingProfiles CONSTANT)
     Q_PROPERTY(QVariantMap recordingWriteCheck READ recordingWriteCheck NOTIFY recordingWriteCheckChanged)
+    Q_PROPERTY(bool hasActiveMediaOutputs READ hasActiveMediaOutputs NOTIFY statusChanged)
+    Q_PROPERTY(QVariantMap encoderPreflight READ encoderPreflight NOTIFY encoderPreflightChanged)
+    Q_PROPERTY(int encoderPreflightLimit READ encoderPreflightLimit CONSTANT)
     Q_PROPERTY(QString streamState READ streamState NOTIFY statusChanged)
     Q_PROPERTY(QString streamError READ streamError NOTIFY statusChanged)
     Q_PROPERTY(double streamKbps READ streamKbps NOTIFY statusChanged)
@@ -542,6 +545,10 @@ public:
     Q_INVOKABLE QVariantMap recordingStorage(const QUrl &folder, int recordings, int profile = 0) const;
     QVariantMap recordingWriteCheck() const { return recordingWriteCheck_; }
     Q_INVOKABLE void checkRecordingWrite(const QUrl &folder);
+    bool hasActiveMediaOutputs() const;
+    int encoderPreflightLimit() const;
+    QVariantMap encoderPreflight() const { return encoderPreflight_; }
+    Q_INVOKABLE void checkEncoders(int profile, int encoders);
     Q_INVOKABLE QVariantList runtimeChecks() const;
     Q_INVOKABLE void renameBuiltInInput(int slot, const QString &name);
     QStringList builtInInputNames() const;
@@ -580,6 +587,7 @@ signals:
     void statusChanged();
     void meterChanged();
     void recordingWriteCheckChanged();
+    void encoderPreflightChanged();
     void audioSettingsChanged();
     void inputFramingChanged();
     void inputCanvasesChanged();
@@ -1440,6 +1448,9 @@ private:
     QFutureWatcher<qint64> inputDurationProbe_;
     QVariantMap recordingWriteCheck_;
     QFutureWatcher<QVariantMap> recordingWriteProbe_;
+    QVariantMap encoderPreflight_;
+    std::atomic_bool encoderPreflightCancelled_{false};
+    QFutureWatcher<QVariantMap> encoderPreflightProbe_;
     QFutureWatcher<QString> portableProjectExport_;
     QFutureWatcher<QPair<QUrl, QByteArray>> portableProjectOpen_;
     QByteArray portableProjectOpenBaseline_;

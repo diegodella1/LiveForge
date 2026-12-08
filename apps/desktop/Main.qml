@@ -6620,8 +6620,9 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 visible: recordingStorageDialog.storageInfo.available !== undefined
-                text: "%1 free · about %2 per hour\nEstimated recording time %3 h %4 min"
+                text: "%1 free · about %2 per hour with %3% reserve\nEstimated recording time %4 h %5 min"
                     .arg(recordingStorageDialog.storageInfo.available || "").arg(recordingStorageDialog.storageInfo.perHour || "")
+                    .arg(recordingStorageDialog.storageInfo.marginPercent || "")
                     .arg(recordingStorageDialog.storageInfo.hours || "").arg(recordingStorageDialog.storageInfo.minutes || "")
                 wrapMode: Text.Wrap
             }
@@ -7061,6 +7062,7 @@ ApplicationWindow {
 
     Dialog {
         id: productionCheck
+        objectName: "liveforgeProductionCheck"
         anchors.centerIn: parent
         width: Math.min(660, window.width - 40)
         height: Math.min(525, window.height - 52)
@@ -7123,9 +7125,10 @@ ApplicationWindow {
                     }
                     ComboBox {
                         id: checkProfile
+                        objectName: "liveforgePreflightProfile"
                         Layout.fillWidth: true
                         model: studio.recordingProfiles
-                        Accessible.name: "Recording profile for the estimate"
+                        Accessible.name: "Recording profile"
                         onActivated: productionCheck.refresh()
                     }
                     SpinBox {
@@ -7140,8 +7143,9 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: productionCheck.storage.error ||
                           (productionCheck.storage.available === undefined ? "Choose a recording folder to estimate capacity."
-                           : "%1 free · %2 per hour · %3 h %4 min".arg(productionCheck.storage.available)
-                               .arg(productionCheck.storage.perHour).arg(productionCheck.storage.hours)
+                           : "%1 free · %2 per hour with %3% reserve · %4 h %5 min".arg(productionCheck.storage.available)
+                               .arg(productionCheck.storage.perHour).arg(productionCheck.storage.marginPercent)
+                               .arg(productionCheck.storage.hours)
                                .arg(productionCheck.storage.minutes))
                     wrapMode: Text.WordWrap
                     color: productionCheck.storage.error ? window.red : window.dim
@@ -7150,6 +7154,47 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     folder: productionCheck.folder
                     estimate: productionCheck.storage
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: "Software H.264 encoder capacity"
+                    font.weight: Font.DemiBold
+                    color: window.ink
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: "Independent encoders" }
+                    SpinBox {
+                        id: checkEncoders
+                        objectName: "liveforgePreflightEncoderCount"
+                        from: 1
+                        to: studio.encoderPreflightLimit
+                        enabled: !studio.encoderPreflight.pending
+                        Accessible.name: "Number of independent encoders to test"
+                    }
+                    ActionButton {
+                        objectName: "liveforgeMeasureEncoders"
+                        compact: true
+                        text: studio.encoderPreflight.pending ? "Measuring…" : "Measure encoders"
+                        enabled: !studio.encoderPreflight.pending && !studio.hasActiveMediaOutputs && checkProfile.currentIndex >= 0
+                        onClicked: studio.checkEncoders(checkProfile.currentIndex, checkEncoders.value)
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    readonly property var result: studio.encoderPreflight
+                    visible: studio.hasActiveMediaOutputs || (!result.pending &&
+                        result.profile === checkProfile.currentIndex && result.encoders === checkEncoders.value)
+                    text: studio.hasActiveMediaOutputs ? "Stop active outputs to measure encoder capacity."
+                          : result.error || (result.finished
+                            ? "%1 fps on the slowest encoder · %2 fps target · %3"
+                                .arg(Number(result.slowestFps).toFixed(1)).arg(result.targetFps)
+                                .arg(result.meetsTarget ? "Target met" : "Below target")
+                            : "%1 fps on the slowest encoder when the sample timed out."
+                                .arg(Number(result.slowestFps).toFixed(1)))
+                    color: studio.hasActiveMediaOutputs ? window.dim : result.meetsTarget ? window.green : window.red
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
                 }
                 Label {
                     Layout.fillWidth: true

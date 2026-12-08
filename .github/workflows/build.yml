@@ -68,6 +68,7 @@ jobs:
           check input-camera env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
             timeout --kill-after=5s 75s build/liveforge --input-camera-test build/input-camera
           check video-tally env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --video-tally-test
+          check encoder-preflight env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --encoder-panel-test
           check remote-controls env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
             build/liveforge --remote-control-test
           check midi-panel node tools/verify_midi_panel.js
@@ -259,6 +260,8 @@ jobs:
           mkdir -p build/installed-write-check
           QT_QPA_PLATFORM=offscreen /usr/bin/liveforge --check-recording-write build/installed-write-check
           rmdir build/installed-write-check
+          QT_QPA_PLATFORM=offscreen /usr/bin/liveforge --check-encoder 1 --encoder-count 2 > build/installed-encoder.json
+          jq -e '.finished and .frames == [60, 60] and .slowestFps > 0' build/installed-encoder.json
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge \
             --project examples/first-show/First-show.lfproject --ui-snapshot build/installed.png
           test -s build/installed.png
@@ -316,6 +319,7 @@ jobs:
             build/installed-graphics/*.log
             build/installed-graphics/*-00000.mkv
             build/installed-graphics/report.json
+            build/installed-encoder.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.upgrade.outcome == 'success' }}
@@ -694,7 +698,10 @@ jobs:
         env:
           LIVEFORGE_TEST_MSYS2_ROOT: ${{ steps.media-tools.outputs.msys2-location }}
         run: |
-          $options = @{ MediaTools = (Join-Path $env:LIVEFORGE_TEST_MSYS2_ROOT 'ucrt64/bin') }
+          $options = @{
+            MediaTools = (Join-Path $env:LIVEFORGE_TEST_MSYS2_ROOT 'ucrt64/bin')
+            CheckEncoder = $true
+          }
           if (Test-Path 'dist/portable-fixture') {
             $options.PortableFixture = (Resolve-Path 'dist/portable-fixture').Path
           }
@@ -711,6 +718,7 @@ jobs:
             ${{ runner.temp }}/liveforge-installed/installed-graphics/*-00000.mkv
             ${{ runner.temp }}/liveforge-installed/installed-graphics/report.json
             ${{ runner.temp }}/liveforge-installed/installed-m5-*.log
+            ${{ runner.temp }}/liveforge-installed/installed-encoder*.log
             ${{ runner.temp }}/liveforge-installed/installed-rundown/*.rundown
           if-no-files-found: ignore
   verify-release-manifest:

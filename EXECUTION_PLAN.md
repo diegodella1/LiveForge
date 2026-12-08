@@ -10,7 +10,7 @@ Channel evidence comes from the analyzed 8 h 40 min recording and a separate one
 
 | Area | Available for testing | Remaining work |
 | --- | --- | --- |
-| Show preparation | Missing-media checks, runtime diagnostics, storage estimates, a short destination write-speed probe, project recovery and relinking | Sustained write-speed and per-destination encoder-capacity measurement |
+| Show preparation | Missing-media checks, runtime diagnostics, storage estimates, short write-speed and software H.264 capacity probes, project recovery and relinking | Sustained destination throughput and hardware encoder-session qualification |
 | Inputs and playback | Windows video/web/display fixes, up to 16 loaded inputs, audio-only sources, per-input transport, image/audio/video lists, seeks and durations | Wider codec/device qualification, configurable source profiles, sustained high-load measurements |
 | Composition | Six scenes, nesting/cycle rejection, scene color/key/LUT controls with green/blue despill, stinger/motion/UUID-based Merge transitions and direct 1–8 overlay takes, an HTML ticker, input viewers and ten input overlay layers with transforms/crop, safe-area guides in Preview and the input viewer | GPU rendering and the remaining advanced effects |
 | Audio | Source/master gain and mute, independent Program and seven nameable auxiliary buses with independent per-send level and pre/post-fader taps, selectable device outputs, per-input and per-bus stereo channel maps, Follow video, PFL/AFL, Program delay and loudness/true-peak meters, four mix-minus returns, source/master EQ/dynamics and separately identified PCM tracks in Program and ISO recordings | Multichannel routing, isolated plugin compatibility and hardware validation |
