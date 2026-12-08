@@ -179,7 +179,7 @@ def verify_chroma(binary, directory, env, collect_hang):
         with subprocess.Popen(command, env={**env, "QT_FORCE_STDERR_LOGGING": "1", "LIVEFORGE_TRACE_SHUTDOWN": "1"},
                               stdout=output, stderr=subprocess.STDOUT) as process:
             try:
-                status = process.wait(timeout=28)
+                status = process.wait(timeout=38)
             except subprocess.TimeoutExpired:
                 try:
                     if collect_hang:
@@ -197,7 +197,7 @@ def verify_chroma(binary, directory, env, collect_hang):
     }, saved
     print("PASS green and blue chroma keys and despill, project reload, Program protection and key disable")
     with (directory / "layer-matte.log").open("wb") as output:
-        run(str(binary.resolve()), "--project", str(chroma_project), "--layer-matte-test",
+        run(str(binary.resolve()), "--layer-matte-test", str(chroma_project),
             "--ui-snapshot", str(directory / "layer-matte.png"), env=env | {"QT_FORCE_STDERR_LOGGING": "1"},
             stdout=output, stderr=subprocess.STDOUT, timeout=45)
     print("PASS scene inspector matte, layer changes and color Program output")

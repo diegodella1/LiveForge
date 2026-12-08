@@ -39,7 +39,6 @@
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/audio/audio.h>
-#include <gst/base/gstbasetransform.h>
 #include <gst/pbutils/pbutils.h>
 #include <gst/video/video.h>
 #if defined(Q_OS_WIN)
@@ -2675,7 +2674,6 @@ bool Studio::applyScene(int index, bool geometryOnly)
             auto *caps = useLuma ? gst_caps_from_string("video/x-raw,format=(string){AYUV,BGRA}")
                 : useDespill ? gst_caps_from_string("video/x-raw,format=BGRA") : gst_caps_new_any();
             g_object_set(matte, "caps", caps, nullptr);
-            gst_base_transform_reconfigure_src(GST_BASE_TRANSFORM(filter));
             gst_caps_unref(caps);
             gst_object_unref(matte);
         }
@@ -3886,12 +3884,8 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
     auto *sink = element(candidate, "clip_sink");
     bool overrideVideoLead = false;
     const auto requestedVideoLead = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS", &overrideVideoLead);
-#if defined(Q_OS_WIN)
     // Give the Program compositor time to sample the decoded picture from the Clip bridge.
     constexpr int defaultClipVideoLeadMs = 20;
-#else
-    constexpr int defaultClipVideoLeadMs = 0;
-#endif
     const auto videoLead = overrideVideoLead ? requestedVideoLead : defaultClipVideoLeadMs;
     if (!trimmed && !standby && videoLead > 0)
         gst_base_sink_set_ts_offset(GST_BASE_SINK(sink), -GstClockTimeDiff(videoLead) * GstClockTimeDiff(GST_MSECOND));

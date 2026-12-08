@@ -1688,6 +1688,7 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     if (background < 0)
         return false;
     studio.loadClip(local(clip));
+    studio.setInputLoop(2, true);
     studio.editScene(0);
     const int sceneSlot = studio.sceneEditorSlot();
     studio.configureScene(background, -1, 40, 0, 0, 100);
@@ -1709,22 +1710,23 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     if (studio.layerChroma()[2].toMap().value("despill").toInt() != 100)
         return false;
     studio.setLayerDespill(2, 0);
-    QColor backdrop, subject, unkeyed;
-    const auto previewFrame = QObject::connect(&studio, &Studio::monitorFrame, &studio,
+    QColor backdrop, subject, unkeyed, greenFringe;
+    QObject frames;
+    QObject::connect(&studio, &Studio::monitorFrame, &frames,
         [&](bool program, const QImage &frame) {
-            if (program || frame.isNull())
+            if (program || studio.preview() != sceneSlot || frame.isNull())
                 return;
             const int y = frame.height() * 4 / 9;
             backdrop = frame.pixelColor(frame.width() * 3 / 16, y);
             subject = frame.pixelColor(frame.width() / 2, y);
             unkeyed = frame.pixelColor(frame.width() * 13 / 16, y);
+            greenFringe = frame.pixelColor(frame.width() * 136 / 320, frame.height() / 6);
         });
     const bool keyed = waitFor([&] {
         return studio.sourceState() == "Clip playing" && backdrop.red() > 180 && backdrop.green() > 180
             && backdrop.blue() < 32 && subject.red() > 180 && subject.green() < 32 && subject.blue() < 32
             && unkeyed.red() < 32 && unkeyed.green() < 32 && unkeyed.blue() > 180;
     }, 5000);
-    QObject::disconnect(previewFrame);
     if (!keyed) {
         qWarning() << "Chroma Preview did not show the restored composition" << backdrop << subject << unkeyed;
         return false;
@@ -1743,7 +1745,8 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     studio.take();
     studio.editScene(0);
     studio.setLayerDespill(2, 100);
-    waitFor([] { return false; }, 250);
+    if (!waitFor([&] { return greenFringe.red() > 150 && std::abs(greenFringe.green() - greenFringe.red()) <= 12; }, 5000))
+        return false;
     studio.take();
     waitFor([] { return false; }, 1400);
     qInfo("Chroma probe: switching to the blue key");
@@ -1753,7 +1756,11 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     studio.tuneLayerChroma(2, 2, 100, 100);
     studio.adjustLayerChroma(2, 2, 28);
     const bool blueSelected = studio.layerChroma()[2].toMap().value("mode").toInt() == 2;
-    waitFor([] { return false; }, 250);
+    if (!waitFor([&] {
+        return backdrop.red() < 35 && backdrop.green() > 180 && backdrop.blue() < 35
+            && unkeyed.red() > 180 && unkeyed.green() > 180 && unkeyed.blue() < 35;
+    }, 5000))
+        return false;
     studio.take();
     waitFor([] { return false; }, 1800);
     qInfo("Chroma probe: disabling the key");
@@ -1761,7 +1768,11 @@ static bool probeLayerChroma(Studio &studio, const QString &clip, const QString 
     studio.take();
     studio.editScene(0);
     studio.adjustLayerChroma(2, 0, 28);
-    waitFor([] { return false; }, 250);
+    if (!waitFor([&] {
+        return backdrop.red() < 35 && backdrop.green() > 180 && backdrop.blue() < 35
+            && unkeyed.red() < 35 && unkeyed.green() < 35 && unkeyed.blue() > 180;
+    }, 5000))
+        return false;
     studio.take();
     waitFor([] { return false; }, 1800);
     qInfo("Chroma probe: finalizing the recording");
@@ -2496,7 +2507,7 @@ int main(int argc, char **argv)
     const QCommandLineOption bankFile("bank-file", "Input-bank fixture used by the smoke test.", "path");
     const QCommandLineOption layerTest("layer-test", "Exercise extra layer order during the input-bank smoke test.");
     const QCommandLineOption showLayers("show-layers", "Open the layers editor for desktop UI inspection.");
-    const QCommandLineOption layerMatteTest("layer-matte-test", "Verify the scene inspector matte with the chroma test project.");
+    const QCommandLineOption layerMatteTest("layer-matte-test", "Verify the scene inspector matte with the chroma test project.", "project");
     parser.addOption(layerMatteTest);
     const QCommandLineOption showOverlays("show-overlays", "Open the overlays editor for desktop UI inspection.");
     const QCommandLineOption showTelestrator("show-telestrator", "Open the telestrator for desktop UI inspection.");
@@ -2566,7 +2577,7 @@ int main(int argc, char **argv)
         || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
         || parser.isSet(clipIsoTransportTest) || parser.isSet(audioPluginTest) || parser.isSet(deckLinkTest)
         || parser.isSet(virtualCameraProbe) || parser.isSet(ndiOutputTest) || parser.isSet(srtRoutesTest)
-        || parser.isSet(multitrackRecordTest)) {
+        || parser.isSet(multitrackRecordTest) || parser.isSet(layerMatteTest)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -4515,6 +4526,8 @@ int main(int argc, char **argv)
         }
     }
     if (parser.isSet(layerMatteTest)) {
+        qInfo("Layer matte probe: opening the chroma fixture");
+        studio.openProject(QUrl::fromLocalFile(QFileInfo(parser.value(layerMatteTest)).absoluteFilePath()));
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         return window && studio.hasProject() && probeLayerMatte(studio, *window, parser.value(snapshot)) ? 0 : 17;
     }
