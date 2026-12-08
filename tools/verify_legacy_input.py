@@ -24,6 +24,15 @@ def record(binary, directory, clip, name, runtime_environment):
     return directory / f"{name}-00000.mkv"
 
 
+def has_combing(frame, row_width):
+    rows = [sum(frame[start:start + row_width]) / row_width
+            for start in range(0, len(frame), row_width)]
+    changes = [after - before for before, after in zip(rows, rows[1:])]
+    # The woven fixture leaves repeated light and dark rows even after scaling.
+    # A startup frame can contain a few broad bands without that pattern.
+    return min(sum(change > 20 for change in changes), sum(change < -20 for change in changes)) >= 4
+
+
 def check_interlaced(binary, directory, mode, order, runtime_environment):
     clip = directory / f"{mode}.vob"
     pattern = ("nullsrc=size=720x576:rate=50:duration=10,"
@@ -43,7 +52,7 @@ def check_interlaced(binary, directory, mode, order, runtime_environment):
     pixels = 16 * 48
     frames = [picture[index:index + pixels] for index in range(0, len(picture), pixels)]
     assert len(frames) >= 45 and len(picture) % pixels == 0, (mode, len(frames))
-    combed = sum(max(frame) - min(frame) > 20 for frame in frames)
+    combed = sum(has_combing(frame, 16) for frame in frames)
     dark = sum(40 < sum(frame) / pixels < 100 for frame in frames)
     bright = sum(150 < sum(frame) / pixels < 235 for frame in frames)
     assert combed == 0 and min(dark, bright) >= 10, (mode, combed, dark, bright)

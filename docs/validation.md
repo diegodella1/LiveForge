@@ -82,6 +82,8 @@ The software playback path took a synthetic unencrypted 720×480 MPEG-2/AC-3 VOB
 
 The local PAL 720×576, 25 fps MPEG-2/MP2 Program Stream fixture also passed. Its Program recording showed the expected cyan picture and 1000 Hz tone at second four. See `build/local/m6-legacy-mpg/`.
 
+The Windows recording at `f164b69` contained 20 dark and 37 bright fields in the two-second top-field-first sample. One startup frame had broad horizontal bands that tripped the previous pixel-range check. The revised verifier checks for repeated light and dark rows. It found zero combed frames in the saved recording, and distinguished deliberately woven footage from deinterlaced footage in both field orders after scaling to 1080p. [Windows recording evidence](https://github.com/diegodella1/LiveForge/actions/runs/48075775257/artifacts/16176611753)
+
 Both source suites passed at `1309259`, including the independent Program drawing check. The authored VOB recorded with the Windows source build and with the clean Ubuntu installation. The clean Windows installer verified component availability. Both installer jobs passed recording, update and removal. [Ubuntu verification](https://github.com/diegodella1/LiveForge/actions/runs/47592750388/job/145902655277) [Windows file and drawing checks](https://github.com/diegodella1/LiveForge/actions/runs/47592750388/job/145902654953) [Windows installer](https://github.com/diegodella1/LiveForge/actions/runs/47592750388/job/145905142024)
 
 ## ISO continuity, Multiview and safe areas
