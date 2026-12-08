@@ -12,7 +12,7 @@ on:
         description: Program, Aux and ISO sync, Clip audio, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, aux-sync, audio-delay, clip-audio, clip-iso, clip-iso-ubuntu, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-canvas-a420, production-canvas-share-yuv, production-rtmp-video-queue, production-compact-browser-a420, production-program-audio-margin, production-freeze-bars, production-decoder-workers, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt, installed-windows]
+        options: [sync, bank-sync, aux-sync, audio-delay, clip-audio, clip-iso, clip-iso-ubuntu, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, srt-internal-audio-priority, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-canvas-a420, production-canvas-share-yuv, production-rtmp-video-queue, production-compact-browser-a420, production-program-audio-margin, production-freeze-bars, production-decoder-workers, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt, installed-windows]
       installer_run:
         description: Installer workflow run ID for the Windows installed-app retest
         type: string
@@ -87,7 +87,7 @@ jobs:
   ubuntu-software:
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.workload != 'omt'
-      && inputs.workload != 'rtmp-reconnect'
+      && inputs.workload != 'rtmp-reconnect' && inputs.workload != 'srt-internal-audio-priority'
       && inputs.workload != 'production-windows'
       && inputs.workload != 'installed-windows'
       && inputs.workload != 'clip-audio' && inputs.workload != 'clip-iso'
@@ -692,9 +692,9 @@ jobs:
     name: ${{ inputs.workload == 'base' && 'windows-base' || startsWith(inputs.workload, 'production-') && 'windows-production' || inputs.workload == 'aux-sync' && 'windows-aux-sync' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || inputs.workload == 'output-regression' && 'windows-output-regression' || 'windows-audio-delay' }}
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "production-windows", "production-canvas-convert", "production-canvas-prescale", "production-canvas-a420", "production-canvas-share-yuv", "production-rtmp-video-queue", "production-compact-browser-a420", "production-program-audio-margin", "production-freeze-bars", "production-decoder-workers"]'), inputs.workload)
+      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "srt-internal-audio-priority", "production-windows", "production-canvas-convert", "production-canvas-prescale", "production-canvas-a420", "production-canvas-share-yuv", "production-rtmp-video-queue", "production-compact-browser-a420", "production-program-audio-margin", "production-freeze-bars", "production-decoder-workers"]'), inputs.workload)
     runs-on: windows-2025
-    timeout-minutes: ${{ inputs.workload == 'base' && (inputs.minutes == '120' && 155 || 55) || 15 }}
+    timeout-minutes: ${{ inputs.workload == 'base' && (inputs.minutes == '120' && 155 || 55) || inputs.workload == 'srt-internal-audio-priority' && 22 || 15 }}
     defaults:
       run:
         shell: msys2 {0}
@@ -737,6 +737,34 @@ jobs:
           python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-check || failed=1
           python tools/verify_multitrack_recording.py build/liveforge.exe build/multitrack-recording || failed=1
           exit "$failed"
+      - name: Compare audio delivery priority during saved SRT route reconnects
+        if: ${{ inputs.workload == 'srt-internal-audio-priority' }}
+        env:
+          LIVEFORGE_TRACE_CLIP_AUDIO: '1'
+          QT_FORCE_STDERR_LOGGING: '1'
+        run: |
+          set -o pipefail
+          failed=0
+          trial=0
+          for priority in 0 1 1 0; do
+            trial=$((trial + 1))
+            directory="build/srt-audio-priority-$trial-$priority"
+            LIVEFORGE_TEST_BANK_AUDIO_PRIORITY="$priority" \
+              python -u tools/verify_srt_routes.py build/liveforge.exe "$directory" --internal-routes \
+              2>&1 | tee "$directory.log" || failed=1
+            if [[ "$priority" == 1 ]]; then
+              grep -F 'Prioritized audio transport bank_audio_delivery_' "$directory/sender.log" || failed=1
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'srt-internal-audio-priority' }}
+        with:
+          name: windows-srt-audio-priority
+          path: |
+            build/srt-audio-priority-*.log
+            build/srt-audio-priority-*/report.json
+            build/srt-audio-priority-*/sender.log
       - name: Compare audio file loop continuity
         if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'output-regression' && inputs.compare_audio_file_loops }}
         env:

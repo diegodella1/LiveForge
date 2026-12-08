@@ -1024,6 +1024,7 @@ private:
     static bool isNetworkStream(const QUrl &url);
     const char *mpegDeinterlacingStage(const QUrl &url) const;
     static QString sourceAudioPeriodStage();
+    static void configureAudioDeliveryPriority(GstElement *decoder);
     bool setMediaLocation(MediaInput &input, const QUrl &url, bool explicitNetwork);
     int addMediaInput(const QUrl &url, bool load, bool explicitNetwork);
     static QUrl mediaUrl(const MediaInput &input);

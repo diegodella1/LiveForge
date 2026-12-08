@@ -717,6 +717,7 @@ void Studio::openMediaInput(MediaInput &input)
     // automatic network buffering can wait indefinitely on a low-bitrate feed.
     const auto decoder = QString::fromLatin1(rtmp ? LiveForgeMedia::rtmpDecoder : LiveForgeMedia::decoder);
     const auto audioSink = QByteArray("bank_audio_out_") + QByteArray::number(input.slot);
+    const auto audioDelivery = QStringLiteral("bank_audio_delivery_%1").arg(input.slot);
     const auto pictureChannel = channel(input.channelToken, 'v');
     input.nativeFileVideo = useNativeFileVideo(input);
     const auto pictureCaps = input.nativeFileVideo ? LiveForgeMedia::nativeVideoCaps(videoRate_)
@@ -752,17 +753,17 @@ void Studio::openMediaInput(MediaInput &input)
     const auto audioPad = ndi ? QStringLiteral("decoder.audio") : QStringLiteral("decoder.");
     const auto audioOutput = QStringLiteral(
         "! audio/x-raw ! audioconvert ! audioresample ! %1 %2! tee name=audio_output "
-        "audio_output. ! queue ! interaudiosink name=%3 channel=%4 async=false "
+        "audio_output. ! queue name=%5 ! interaudiosink name=%3 channel=%4 async=false "
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(QString::fromLatin1(LiveForgeMedia::audio), sourceAudioPeriodStage(), QString::fromLatin1(audioSink),
-          channel(input.channelToken, 'a'));
+          channel(input.channelToken, 'a'), audioDelivery);
     auto graph = (ndi ? ndiDecoder : decoder + QStringLiteral(" name=decoder caps=\"video/x-raw; audio/x-raw\" "))
         + QStringLiteral("%1 ! queue ! video/x-raw ! videoconvert ! %2%3%4 ! queue ")
               .arg(videoPad, QString::fromLatin1(mpegDeinterlacingStage(url)), videoOutput, audioPad) + audioOutput;
 
     if (input.audioOnly) {
         const auto audioDecoder = ndi ? ndiDecoder : decoder + QStringLiteral(" name=decoder caps=audio/x-raw ");
-        const auto source = input.audioDevice.isEmpty() ? audioDecoder + audioPad + QStringLiteral(" ! queue")
+        const auto source = input.audioDevice.isEmpty() ? audioDecoder + audioPad + QStringLiteral(" ! queue name=") + audioDelivery
                                                         : QStringLiteral("identity name=capture_in");
         graph = QStringLiteral(
             "%1 ! audioconvert name=audio_convert ! audioresample ! %2 %3"
@@ -781,6 +782,8 @@ void Studio::openMediaInput(MediaInput &input)
         report(input.loadError);
         return;
     }
+    if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_BANK_AUDIO_PRIORITY") == 1)
+        configureAudioDeliveryPriority(input.decoder);
     if (!input.audioDevice.isEmpty()) {
         GstElement *capture = nullptr;
         if (input.audioDevice == "default" || input.audioDevice == "system") {

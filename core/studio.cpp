@@ -280,7 +280,8 @@ GstBusSyncReply prioritizeAudioTransport(GstBus *, GstMessage *message, gpointer
         return GST_BUS_PASS;
     const auto *name = GST_ELEMENT_NAME(owner);
     if (qstrcmp(name, "clip_audio_program_delivery") != 0 && qstrcmp(name, "clip_audio_iso_delivery") != 0
-        && !g_str_has_prefix(name, "clip_audio_receive_") && !g_str_has_prefix(name, "input_audio_"))
+        && !g_str_has_prefix(name, "clip_audio_receive_") && !g_str_has_prefix(name, "input_audio_")
+        && !g_str_has_prefix(name, "bank_audio_delivery_"))
         return GST_BUS_PASS;
 
     // Late readers overrun the inter-audio adapter, then fill missing periods with silence.
@@ -3876,6 +3877,17 @@ QString Studio::sourceAudioPeriodStage()
     return {};
 }
 
+void Studio::configureAudioDeliveryPriority(GstElement *decoder)
+{
+#if defined(Q_OS_WIN)
+    auto *bus = gst_element_get_bus(decoder);
+    gst_bus_set_sync_handler(bus, prioritizeAudioTransport, nullptr, nullptr);
+    gst_object_unref(bus);
+#else
+    Q_UNUSED(decoder);
+#endif
+}
+
 GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool standby,
                             std::atomic<guint32> &sequence)
 {
@@ -3905,11 +3917,7 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
             report(error);
         return nullptr;
     }
-#if defined(Q_OS_WIN)
-    auto *bus = gst_element_get_bus(candidate);
-    gst_bus_set_sync_handler(bus, prioritizeAudioTransport, nullptr, nullptr);
-    gst_object_unref(bus);
-#endif
+    configureAudioDeliveryPriority(candidate);
     auto *decoder = element(candidate, "decoder");
     g_object_set(decoder, "uri", url.toEncoded().constData(), nullptr);
     gst_object_unref(decoder);
