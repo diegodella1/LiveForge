@@ -692,6 +692,9 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
     connect(this, &Studio::statusChanged, this, &Studio::transportChanged);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::transportChanged);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::refreshInputCanvases);
+    for (const auto changed : {&Studio::multiviewSourcesChanged, &Studio::sceneCatalogChanged, &Studio::mediaInputsChanged}) {
+        connect(this, changed, this, [this] { multiviewOutputDirty_ = multiviewOutput_ != nullptr; });
+    }
     transportTimer_.setInterval(250);
     connect(&transportTimer_, &QTimer::timeout, this, &Studio::transportChanged);
     transportTimer_.start();
@@ -920,6 +923,9 @@ bool Studio::start()
         "processing-deadline=0 max-buffers=4 drop=true "
         "program. ! queue max-size-buffers=2 leaky=downstream ! valve name=display_gate drop=true "
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=display_view sync=false async=false max-buffers=1 drop=true "
+        "program. ! valve name=srt_program_gate drop=true drop-mode=forward-sticky-events "
+        "! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+        "! intervideosink channel=lf-srt-program sync=false async=false "
         "audiomixer name=audio_mix force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
         "! audioconvert ! %2,format=F32LE ! volume name=master ! lfaudioprocessor name=master_processor "
         "! volume name=blackout_gain ! lfaudioprocessor name=program_channel_map ! level name=master_meter interval=100000000 ! audioconvert ! audio/x-raw,format=F32LE ! tee name=program_audio "
@@ -2436,7 +2442,8 @@ void Studio::updateSceneActivity(bool refresh)
         auto &entry = scenes_[index];
         const auto slot = sceneSlots[index];
         const bool active = !entry.id.isEmpty()
-            && (usesSource(preview_, slot) || sourceOnAir(slot) || usesSource(inputViewerSlot_, slot) || routedSrtUses(slot));
+            && (usesSource(preview_, slot) || sourceOnAir(slot) || usesSource(inputViewerSlot_, slot)
+                || routedSrtUses(slot) || multiviewUses(slot));
         if (!refresh && active == entry.active)
             continue;
         entry.active = active;
@@ -7298,6 +7305,8 @@ QVariantList Studio::srtDestinations() const
     QVariantList result;
     for (const auto &destination : srtDestinations_) {
         const auto &output = destination.output;
+        const auto pictureName = destination.videoSource == "multiview" ? tr("Multiview")
+            : destination.videoSource == "preview" ? tr("Preview") : tr("Program");
         const auto frames = output.programVideoCounts
             ? output.programVideoCounts->acceptedByOutputInput.load(std::memory_order_relaxed) : 0;
         result.append(QVariantMap{{"state", output.state}, {"active", output.pipeline != nullptr},
@@ -7306,8 +7315,7 @@ QVariantList Studio::srtDestinations() const
                                   {"error", destination.error}, {"kbps", destination.kbps},
                                   {"bytes", qint64(destination.bytes)}, {"videoFrames", qint64(frames)},
                                   {"videoSource", destination.videoSource},
-                                  {"videoName", destination.videoSlot >= 0 ? inputName(destination.videoSlot)
-                                      : destination.videoSource == "preview" ? tr("Preview") : tr("Program")},
+                                  {"videoName", destination.videoSlot >= 0 ? inputName(destination.videoSlot) : pictureName},
                                   {"sharedVideoEncoder", destination.videoSource == "program"},
                                   {"audioBus", output.audioBus}, {"callers", destination.callers}});
     }
@@ -7347,30 +7355,194 @@ bool Studio::routedSrtUses(int source) const
 
 void Studio::updateSrtVideoTaps()
 {
-    const bool previewRouted = std::any_of(srtDestinations_.cbegin(), srtDestinations_.cend(), [](const auto &destination) {
-        return destination.videoTap && destination.videoSource == "preview";
-    });
-    auto *gate = element(pipeline_, "srt_preview_gate");
-    g_object_set(gate, "drop", !previewRouted, nullptr);
-    gst_object_unref(gate);
+    const auto routed = [this](const QString &source) {
+        return std::any_of(srtDestinations_.cbegin(), srtDestinations_.cend(), [&](const auto &destination) {
+            return destination.videoTap && destination.videoSource == source;
+        });
+    };
+    if (multiviewOutput_ && !routed(QStringLiteral("multiview"))) {
+        release(multiviewOutput_);
+        multiviewOutputCells_.clear();
+        multiviewOutputDirty_ = false;
+    }
+    auto *preview = element(pipeline_, "srt_preview_gate");
+    g_object_set(preview, "drop", !multiviewOutput_ && !routed(QStringLiteral("preview")), nullptr);
+    gst_object_unref(preview);
+    auto *program = element(pipeline_, "srt_program_gate");
+    g_object_set(program, "drop", !multiviewOutput_, nullptr);
+    gst_object_unref(program);
     updateSceneActivity();
+}
+
+bool Studio::multiviewUses(int source) const
+{
+    return std::any_of(multiviewOutputCells_.cbegin(), multiviewOutputCells_.cend(), [this, source](const auto &cell) {
+        return cell.slot >= 0 && usesSource(cell.slot, source);
+    });
+}
+
+bool Studio::refreshMultiviewOutput()
+{
+    QList<MultiviewOutputCell> cells;
+    if (multiviewSources_.isEmpty()) {
+        for (int slot = 0; slot < sceneSource; ++slot)
+            cells.append(MultiviewOutputCell{slot});
+        for (int index : sceneOrder_)
+            cells.append(MultiviewOutputCell{sceneSlots[index]});
+        for (const auto &input : mediaInputs_) {
+            if (input->loaded)
+                cells.append(MultiviewOutputCell{input->bin && !input->audioOnly ? input->slot : -1});
+        }
+    } else {
+        for (const auto &key : multiviewSources_)
+            cells.append(MultiviewOutputCell{srtVideoSlot(key)});
+    }
+    for (auto &cell : cells) {
+        if (cell.slot >= 0 && !ensureInputTap(cell.slot))
+            cell.slot = -1;
+        if (const auto *input = mediaInput(cell.slot))
+            cell.alpha = input->hasAlpha();
+    }
+    const auto sameSource = [](const auto &first, const auto &second) {
+        return first.slot == second.slot && first.alpha == second.alpha;
+    };
+    if (multiviewOutput_ && std::ranges::equal(multiviewOutputCells_, cells, sameSource))
+        return true;
+
+    constexpr int columns = 4;
+    constexpr int columnWidth = 1920 / columns;
+    const int rows = std::max(1, (int(cells.size()) + columns - 1) / columns);
+    const int width = std::min(columnWidth, (540 / rows) * 16 / 9) & ~1;
+    const int height = (width * 9 / 16) & ~1;
+    const auto cellBounds = [&](int index) {
+        return QRect((index % columns) * columnWidth + (columnWidth - width) / 2,
+                     540 + (540 - rows * height) / 2 + (index / columns) * height, width, height);
+    };
+
+    if (multiviewOutput_ && multiviewOutputCells_.size() == cells.size()) {
+        // Moving current pictures can keep the live compositor and its negotiated pads.
+        auto previous = multiviewOutputCells_;
+        for (auto &cell : cells) {
+            const auto match = std::find_if(previous.cbegin(), previous.cend(), [&](const auto &candidate) {
+                return sameSource(cell, candidate);
+            });
+            if (match == previous.cend())
+                break;
+            cell.pad = match->pad;
+            previous.erase(match);
+        }
+        if (previous.isEmpty()) {
+            auto *grid = element(multiviewOutput_, "grid");
+            for (int index = 0; index < cells.size(); ++index) {
+                if (cells[index].pad >= 0) {
+                    const auto padName = QByteArray("sink_") + QByteArray::number(cells[index].pad);
+                    auto *pad = gst_element_get_static_pad(grid, padName.constData());
+                    const auto bounds = cellBounds(index);
+                    g_object_set(pad, "xpos", bounds.x(), "ypos", bounds.y(), nullptr);
+                    gst_object_unref(pad);
+                }
+            }
+            gst_object_unref(grid);
+            multiviewOutputCells_ = cells;
+            return true;
+        }
+    }
+
+    QString graph = QStringLiteral("compositor name=grid background=black force-live=true ignore-inactive-pads=true ");
+    QString inputs;
+    const auto addCell = [&](int pad, const QString &channel, const QRect &bounds, bool canHaveAlpha) {
+        auto caps = LiveForgeMedia::videoCaps(videoRate_, bounds.width(), bounds.height());
+        if (canHaveAlpha)
+            caps.replace(QStringLiteral("format=I420"), QStringLiteral("format=A420"));
+        graph += QStringLiteral("sink_%1::xpos=%2 sink_%1::ypos=%3 ")
+                     .arg(pad).arg(bounds.x()).arg(bounds.y());
+        // LiveForge's source pipelines already provide fallback pictures. Retain
+        // the last composed source frame across a short rendering backlog.
+        inputs += QStringLiteral("intervideosrc channel=%1 timeout=18446744073709551615 ! videoscale add-borders=true ! videoconvert "
+                                 "! %2 ! grid.sink_%3 ")
+                      .arg(channel, caps).arg(pad);
+    };
+    addCell(0, QStringLiteral("lf-srt-preview"), {0, 0, 960, 540}, false);
+    addCell(1, QStringLiteral("lf-srt-program"), {960, 0, 960, 540}, false);
+    for (int index = 0; index < cells.size(); ++index) {
+        auto &cell = cells[index];
+        if (cell.slot >= 0) {
+            cell.pad = index + 2;
+            addCell(cell.pad, QStringLiteral("lf-canvas-%1").arg(cell.slot), cellBounds(index), cell.alpha);
+        }
+    }
+    // Blend the transparent cells onto the black canvas before converting to the encoder's I420.
+    graph += QStringLiteral("! video/x-raw,format=A420 ! videoconvert ! %1 "
+                            "! intervideosink channel=lf-srt-multiview sync=false async=false ")
+                 .arg(LiveForgeMedia::videoCaps(videoRate_)) + inputs;
+    GError *error = nullptr;
+    auto *output = gst_parse_launch_full(graph.toUtf8().constData(), nullptr, GST_PARSE_FLAG_FATAL_ERRORS, &error);
+    if (!output || error) {
+        qWarning().noquote() << (error ? QString::fromUtf8(error->message) : tr("Could not build Multiview output."));
+        g_clear_error(&error);
+        if (output)
+            gst_object_unref(output);
+        return false;
+    }
+    // The route readers keep their clocks and sockets while the cell layout changes.
+    release(multiviewOutput_);
+    multiviewOutput_ = output;
+    multiviewOutputCells_ = cells;
+    if (gst_element_set_state(output, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE) {
+        updateSceneActivity();
+        return true;
+    }
+    release(multiviewOutput_);
+    multiviewOutputCells_.clear();
+    return false;
+}
+
+void Studio::pollMultiviewOutput()
+{
+    if (!multiviewOutput_)
+        return;
+    bool failed = std::exchange(multiviewOutputDirty_, false) && !refreshMultiviewOutput();
+    for (int count = 0; multiviewOutput_ && !failed && count < 128; ++count) {
+        auto *item = message(multiviewOutput_);
+        if (!item)
+            break;
+        if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_ERROR) {
+            qWarning().noquote() << "Multiview output:" << diagnostic(item);
+            failed = true;
+        } else if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_EOS) {
+            failed = true;
+        }
+        gst_message_unref(item);
+    }
+    if (!failed)
+        return;
+    for (auto &destination : srtDestinations_) {
+        if (destination.videoTap && destination.videoSource == "multiview")
+            srtFailed(destination, tr("Could not render Multiview for this SRT output."));
+    }
 }
 
 bool Studio::startSrtVideoTap(SrtDestination &destination, int index)
 {
     if (destination.videoSlot >= 0 && !ensureInputTap(destination.videoSlot))
         return false;
+    const bool multiview = destination.videoSource == "multiview";
+    if (multiview && !multiviewOutput_ && !refreshMultiviewOutput())
+        return false;
     const auto channel = destination.videoSlot >= 0 ? QStringLiteral("lf-canvas-%1").arg(destination.videoSlot)
-                                                     : QStringLiteral("lf-srt-preview");
+        : multiview ? QStringLiteral("lf-srt-multiview") : QStringLiteral("lf-srt-preview");
+    const auto timeout = multiview ? QStringLiteral("18446744073709551615") : QStringLiteral("1000000000");
     const auto graph = QStringLiteral(
-        "intervideosrc name=srt_route_read channel=%1 timeout=1000000000 ! videoconvert ! %2 "
-        "! appsink name=srt_route_video sync=false async=false max-buffers=2 drop=true").arg(channel, LiveForgeMedia::videoCaps(videoRate_));
+        "intervideosrc name=srt_route_read channel=%1 timeout=%2 ! videoconvert ! %3 "
+        "! appsink name=srt_route_video sync=false async=false max-buffers=2 drop=true")
+        .arg(channel, timeout, LiveForgeMedia::videoCaps(videoRate_));
     GError *error = nullptr;
     auto *tap = gst_parse_bin_from_description(graph.toUtf8().constData(), FALSE, &error);
     if (!tap || error || !gst_bin_add(GST_BIN(pipeline_), tap)) {
         g_clear_error(&error);
         if (tap)
             gst_object_unref(tap);
+        updateSrtVideoTaps();
         return false;
     }
     auto *sink = GST_APP_SINK(element(tap, "srt_route_video"));
@@ -7458,10 +7630,10 @@ void Studio::startSrtDestination(int index, const QString &url, const QString &r
         return;
     }
     int videoSlot = -1;
-    if (videoSource != "program" && videoSource != "preview") {
+    if (videoSource != "program" && videoSource != "preview" && videoSource != "multiview") {
         videoSlot = srtVideoSlot(videoSource);
         if (videoSlot < 0) {
-            reject(tr("Choose Program, Preview or a loaded visual source."));
+            reject(tr("Choose Program, Preview, Multiview or a loaded visual source."));
             return;
         }
     }
@@ -8009,13 +8181,14 @@ void Studio::stopSrtDestination(int index)
     emit statusChanged();
 }
 
-void Studio::srtFailed(SrtDestination &destination)
+void Studio::srtFailed(SrtDestination &destination, const QString &reason)
 {
     releaseOutput(destination.output);
     destination.output.state = tr("Error");
     destination.kbps = 0;
     destination.callers = 0;
-    destination.error = tr("SRT stopped sending. Check the receiver, destination and connection settings.");
+    destination.error = reason.isEmpty()
+        ? tr("SRT stopped sending. Check the receiver, destination and connection settings.") : reason;
     report(destination.error);
     emit outputError();
 }
@@ -8790,6 +8963,7 @@ void Studio::tick()
     pollIsolatedRecordings();
     for (auto &stream : streams_)
         pollStream(stream);
+    pollMultiviewOutput();
     for (auto &destination : srtDestinations_)
         pollSrt(destination);
     pollMonitor();

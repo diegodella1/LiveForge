@@ -1080,7 +1080,8 @@ bool Studio::needsFullVideo(const MediaInput &input) const
     if (!input.receivedPicture.load(std::memory_order_acquire) || !canvasReferences(slot)
         || slot == preview_ || slot == program_ || (transitioning() && slot == fadeTarget_)
         || slot == inputViewerSlot_ || input.videoDelayMs || inputCanvases_.contains(QString::number(slot))
-        || thumbnailRequests_.contains(slot) || overlayReferences(slot) || overlayInputLive(slot, true) || routedSrtUses(slot))
+        || thumbnailRequests_.contains(slot) || overlayReferences(slot) || overlayInputLive(slot, true)
+        || routedSrtUses(slot) || multiviewUses(slot))
         return true;
     if (std::any_of(scenes_.cbegin(), scenes_.cend(), [slot](const auto &scene) {
         return !scene.id.isEmpty() && scene.references(slot);

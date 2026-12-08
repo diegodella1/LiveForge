@@ -944,8 +944,10 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
     studio.setTone(true);
     QStringList videoSources{QStringLiteral("program"), QStringLiteral("program"),
                              QStringLiteral("program"), QStringLiteral("program")};
+    int cyan = -1;
     int magenta = -1;
     int green = -1;
+    QString translucent;
     if (routedVideo) {
         const auto directory = QFileInfo(recording).absoluteDir();
         const auto plate = [&](const QString &name, Qt::GlobalColor color) {
@@ -954,11 +956,16 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
             const auto path = directory.filePath(name + ".png");
             return fixture.save(path) ? studio.addMediaInput(QUrl::fromLocalFile(path)) : -1;
         };
-        const int cyan = plate("cyan", Qt::cyan);
+        cyan = plate("cyan", Qt::cyan);
         magenta = plate("magenta", Qt::magenta);
         green = plate("green", Qt::green);
-        if (cyan < 0 || magenta < 0 || green < 0)
+        QImage tint(640, 360, QImage::Format_ARGB32);
+        tint.fill(QColor(255, 255, 255, 128));
+        const auto tintPath = directory.filePath(QStringLiteral("translucent.png"));
+        const int tintSlot = tint.save(tintPath) ? studio.addMediaInput(QUrl::fromLocalFile(tintPath)) : -1;
+        if (cyan < 0 || magenta < 0 || green < 0 || tintSlot < 0)
             return fail("load distinct video fixtures");
+        translucent = studio.mediaInput(tintSlot)->id;
         studio.editScene(0);
         studio.configureScene(green, -1, 40, 0, 0, 100);
         videoSources[1] = QStringLiteral("preview");
@@ -1033,15 +1040,27 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
                 && status(2).value("state") == "Sending" && status(3).value("state") == "Sending";
         }, 5000))
         return fail("one route failed without interrupting siblings");
-    if (routedVideo)
+    if (routedVideo) {
         studio.select(green);
+        studio.setMultiviewSources({videoSources[2], videoSources[3], {}, translucent});
+        videoSources[1] = QStringLiteral("multiview");
+    }
     start(1);
-    if (!waitFor([&] { return status(1).value("state") == "Waiting"; }, 10000))
+    if (!waitFor([&] { return status(1).value("state") == "Waiting" && status(1).value("videoSource") == videoSources[1]; }, 10000))
         return fail("restart on the same address");
     marker("SRT_ROUTE_RESTARTED");
     if (!waitFor([&] { return status(1).value("state") == "Sending"; }, 9000))
         return fail("restarted route feeds the second receiver");
     marker("SRT_REPLACEMENT_SENDING");
+    if (routedVideo) {
+        waitFor([] { return false; }, 3500);
+        auto *compositor = studio.multiviewOutput_;
+        studio.select(cyan);
+        studio.setMultiviewSources({videoSources[3], videoSources[2], {}, translucent});
+        if (!waitFor([&] { return !studio.multiviewOutputDirty_; }, 1200) || studio.multiviewOutput_ != compositor
+            || status(1).value("state") != "Sending" || studio.recordState() != "Recording")
+            return fail("update the connected Multiview without interrupting Program recording");
+    }
     if (!waitFor([&] {
             const auto routes = studio.srtDestinations();
             return std::all_of(routes.cbegin(), routes.cend(), [](const auto &item) {
@@ -1052,6 +1071,8 @@ bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &re
     marker("SRT_RECEIVERS_DISCONNECTED");
     for (int index = 0; index < int(buses.size()); ++index)
         studio.stopSrtDestination(index);
+    if (studio.multiviewOutput_)
+        return fail("release the shared Multiview when its last route stops");
     studio.stopRecording();
     if (!waitFor([&] {
         const auto routes = studio.srtDestinations();

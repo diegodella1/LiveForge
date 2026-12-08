@@ -6833,7 +6833,8 @@ ApplicationWindow {
         property var drafts: []
         readonly property var route: studio.srtDestinations[destinationIndex]
         readonly property bool canConfigure: !route.active && route.state !== "Stopping" && !route.closing
-        readonly property var videoSources: [{name: "Program", key: "program"}, {name: "Preview", key: "preview"}]
+        readonly property var videoSources: [{name: "Program", key: "program"}, {name: "Preview", key: "preview"},
+                                              {name: "Multiview", key: "multiview"}]
             .concat(window.switcherSources.filter(input => !input.audioOnly && input.available !== false)
                     .map(input => ({name: input.name, key: window.sourceKey(input)})))
         function selectDestination(index) {

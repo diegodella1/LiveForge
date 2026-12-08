@@ -4,6 +4,7 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 
 ## Unreleased
 
+- SRT can send a Multiview picture with live Preview and Program and the project's assigned input cells.
 - Rundowns can combine clips, supported transitions, overlay takes and hides, source and master audio changes, and waits. Inspect a dry run, edit future cues during playback and resume a saved cursor after restart.
 - ONVIF camera controls accept HTTP Digest challenges with SHA-256 or legacy MD5.
 - Camera PTZ controls for ONVIF UsernameToken and Sony-framed VISCA over UDP, with position, jog speed, preset confirmation and configurable Program movement inhibition.

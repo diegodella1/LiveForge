@@ -13,9 +13,40 @@ from verify_av import run
 from verify_input_audio import levels
 from verify_playlist import media_environment
 from verify_scene import frame, sample
+from verify_sync import ordered_video_packet_metrics
 
 
 FREQUENCIES = (440, 620, 910, 1250)
+
+
+def matches_color(pixel, picture):
+    return all(value > 170 if expected else value < 45 for value, expected in zip(pixel, picture))
+
+
+def verify_multiview(path):
+    sample_rate = 5
+    size = 320 * 180 * 3
+    frames = run("ffmpeg", "-v", "error", "-i", str(path), "-an", "-vf", f"fps={sample_rate},scale=320:180",
+                 "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-", stdout=subprocess.PIPE).stdout
+    assert frames and len(frames) % size == 0, path
+    measurements = {}
+    for phase, start, end, preview, cells in (
+        ("before", 1.0, 3.0, (0, 1, 0), ((1, 0, 1), (0, 1, 0))),
+        ("after", 4.6, 9.4, (0, 1, 1), ((0, 1, 0), (1, 0, 1))),
+    ):
+        matches = []
+        for index in range(round(start * sample_rate), min(round(end * sample_rate), len(frames) // size)):
+            image = memoryview(frames)[index * size:(index + 1) * size]
+            bars = {sample(image, x, 22) for x in range(170, 320, 20)}
+            expected_cells = zip((40, 120, 200), (*cells, (0, 0, 0)))
+            if (matches_color(sample(image, 80, 45), preview)
+                and len(bars) >= 5 and any(max(color) > 160 for color in bars)
+                and all(matches_color(sample(image, x, 135), color) for x, color in expected_cells)
+                and all(105 < value < 150 for value in sample(image, 280, 135))):
+                matches.append(index / sample_rate)
+        assert len(matches) >= 3, (path, phase, matches)
+        measurements[phase] = matches
+    return measurements
 
 
 def wait_for_marker(path, marker, sender, timeout=22):
@@ -39,14 +70,16 @@ def verify_capture(path, bus, second, picture=None):
     audio, = [stream for stream in streams if stream["codec_type"] == "audio"]
     assert (video["codec_name"], video["width"], video["height"]) == ("h264", 1920, 1080), path
     assert (audio["codec_name"], int(audio["sample_rate"]), audio["channels"]) == ("aac", 48000, 2), path
-    image = frame(path, second)
-    if picture is None:
-        colors = {sample(image, x, 35) for x in range(20, 320, 40)}
-        assert len(colors) >= 5 and any(max(color) > 160 for color in colors), (path, colors)
-    else:
-        for x in (40, 160, 280):
-            pixel = sample(image, x, 90)
-            assert all(value > 170 if expected else value < 45 for value, expected in zip(pixel, picture)), (path, x, pixel)
+    if picture != "multiview":
+        # A short transport stream may have a single IDR on a slower encoder.
+        image = frame(path, second, decode_from_start=True)
+        if picture is None:
+            colors = {sample(image, x, 35) for x in range(20, 320, 40)}
+            assert len(colors) >= 5 and any(max(color) > 160 for color in colors), (path, colors)
+        else:
+            for x in (40, 160, 280):
+                pixel = sample(image, x, 90)
+                assert matches_color(pixel, picture), (path, x, pixel)
     amplitudes = levels(path, second, FREQUENCIES)
     wanted = amplitudes[bus]
     assert wanted > 600 and max(value for index, value in enumerate(amplitudes) if index != bus) < wanted * .1, (
@@ -95,7 +128,7 @@ def verify(binary, directory, routed_video=False):
         wait_for_marker(status, "SRT_ROUTES_READY", sender)
         captures = [receive(index, f"srt-{index + 1}", 5 if index == 1 else 14) for index in range(len(ports))]
         wait_for_marker(status, "SRT_ROUTE_RESTARTED", sender)
-        captures.append(receive(1, "srt-2-restarted", 5))
+        captures.append(receive(1, "srt-2-restarted", 10 if routed_video else 5))
         for target, process, _ in captures:
             if process.wait(timeout=24) != 0:
                 raise RuntimeError(f"Receiver failed. See {target.with_suffix('.log')}")
@@ -115,12 +148,25 @@ def verify(binary, directory, routed_video=False):
             raise
         if exit_code != 0:
             raise RuntimeError(f"Sender failed. See {status.with_suffix('.log')}")
-    pictures = ((None, (0, 1, 1), (1, 0, 1), (0, 1, 0), (0, 1, 0)) if routed_video else (None,) * 5)
+    pictures = ((None, (0, 1, 1), (1, 0, 1), (0, 1, 0), "multiview") if routed_video else (None,) * 5)
     report = {target.name: verify_capture(target, bus, 2.0, picture)
               for (target, _, bus), picture in zip(captures, pictures)}
+    if routed_video:
+        report["multiview_layout_samples"] = verify_multiview(captures[-1][0])
+        report["multiview_after_edit"] = verify_capture(captures[-1][0], 1, 8.0, "multiview")
+        for capture, picture in zip(captures[2:4], pictures[2:4]):
+            target, _, bus = capture
+            report[f"{target.name}_during_multiview"] = verify_capture(target, bus, 11.0, picture)
+        print("PASS Multiview layout and live changes, including transparency and overlapping routes")
     recording = directory / "program-00000.mkv"
     report["program_before"] = verify_capture(recording, 0, 3.0)
     report["program_after"] = verify_capture(recording, 0, 10.0)
+    if routed_video:
+        cadence = {path.name: ordered_video_packet_metrics([path], 30) for path in (captures[-1][0], recording)}
+        report["video_cadence"] = cadence
+        for name, measurements in cadence.items():
+            print(f"{name}: {measurements['observed_fps']:.3f} fps, "
+                  f"largest frame interval {measurements['largest_interval_ms']:.1f} ms")
     timeline = json.loads((directory / "program.timeline.json").read_text(encoding="utf-8"))
     assert timeline["state"] == "closed" and timeline["segments"][0]["file"] == recording.name, timeline
     (directory / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

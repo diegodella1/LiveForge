@@ -12,9 +12,12 @@ from verify_av import run, trace_hang
 from verify_input_audio import levels, recording_pcm, tone_levels, tone_spectrum
 
 
-def frame(file, seconds):
+def frame(file, seconds, *, decode_from_start=False):
+    media = ["-i", str(file)]
+    seek = ["-ss", str(seconds)]
+    source = media + seek if decode_from_start else seek + media
     return run(
-        "ffmpeg", "-v", "error", "-ss", str(seconds), "-i", str(file),
+        "ffmpeg", "-v", "error", *source,
         "-frames:v", "1", "-vf", "scale=320:180", "-pix_fmt", "rgb24",
         "-f", "rawvideo", "-", stdout=subprocess.PIPE,
     ).stdout

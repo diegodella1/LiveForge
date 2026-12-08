@@ -1147,12 +1147,15 @@ private:
     bool isRecordingPathInUse(const QString &location) const;
     void pollStream(RtmpDestination &stream);
     void pollSrt(SrtDestination &destination);
-    void srtFailed(SrtDestination &destination);
+    void srtFailed(SrtDestination &destination, const QString &reason = {});
     int srtVideoSlot(const QString &source) const;
     bool startSrtVideoTap(SrtDestination &destination, int index);
     void stopSrtVideoTap(SrtDestination &destination);
     void updateSrtVideoTaps();
     bool routedSrtUses(int source) const;
+    bool refreshMultiviewOutput();
+    void pollMultiviewOutput();
+    bool multiviewUses(int source) const;
     void streamFailed(RtmpDestination &stream);
     void pollClip();
     void pollCamera(int slot);
@@ -1298,6 +1301,14 @@ private:
     std::vector<std::unique_ptr<MediaInput>> mediaInputs_;
     std::array<QString, 5> builtInInputNames_;
     QStringList multiviewSources_;
+    struct MultiviewOutputCell {
+        int slot = -1;
+        int pad = -1;
+        bool alpha = false;
+    };
+    GstElement *multiviewOutput_ = nullptr;
+    QList<MultiviewOutputCell> multiviewOutputCells_;
+    bool multiviewOutputDirty_ = false;
     QVariantList savedSceneLayouts_;
     QElapsedTimer fade_;
     double mixAmount_ = 1.0;
