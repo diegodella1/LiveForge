@@ -22,7 +22,7 @@ The local playlist suite at `ef8c39a` passed trim, preload, live edit, manual ad
 
 The Linux source build passed `--web-graphics-data-test` with Chromium and a loopback HTTP server. The test mapped a local CSV column to an HTML graphic property, verified an on-air change using Program pixels, and confirmed that duplicate columns preserved the previous picture. An independent graphic mapped a nested HTTP JSON field, kept its picture when that field disappeared, and resumed the saved feed after reopening the project. [HTML graphics data](operations.md#data-for-local-html-graphics)
 
-The Windows source runner passed the same HTML graphics test at `3133898`. [Windows graphics check](https://github.com/diegodella1/LiveForge/actions/runs/48157766427/job/147801715885)
+The Windows and Ubuntu source runners passed the same HTML graphics test at `3133898`. A subsequent Linux regression also verified that portable exports retain both last-valid graphics snapshots and omit the local CSV source, the HTTP feed, and its test token from the project and manifest. [Windows graphics check](https://github.com/diegodella1/LiveForge/actions/runs/48157766427/job/147801715885) [Ubuntu graphics check](https://github.com/diegodella1/LiveForge/actions/runs/48157766427/job/147801715107)
 
 The updated M5 kit includes a CSV scoreboard, a JSON feed exercise, and the camera-free NDI tally instructions. A temporary ZIP passed integrity and inventory checks. The bundled scoreboard rendered over Program in all 28 sampled frames of a short Linux recording, with the background visible outside the graphic. The documented CSV field mapping and the scoreboard's update handler also passed a local check. [M5 rehearsal guide](../examples/m5-rehearsal/README.md)
 

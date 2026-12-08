@@ -1543,7 +1543,7 @@ static bool probeWebGraphicsData(Studio &studio)
             });
         }
     });
-    const auto address = QStringLiteral("http://127.0.0.1:%1/score").arg(server.serverPort());
+    const auto address = QStringLiteral("http://127.0.0.1:%1/score?token=fixture-only-feed-token").arg(server.serverPort());
     if (!studio.linkWebInputData(secondId, address, false, R"({"color":"/score/color","marker":"marker"})")
         || !waitFor([&] { return dataStatus(secondId) == "Data ready" && pixel(second, Qt::yellow); }, 14000))
         return failure("live HTTP link");
@@ -1561,7 +1561,32 @@ static bool probeWebGraphicsData(Studio &studio)
     if (!waitFor([&] { return dataStatus(secondId) == "Data ready" && pixel(second, Qt::green); }, 6500)
         || requests <= beforeResume)
         return failure("resumed HTTP feed");
-    qInfo("PASS live CSV on Program, HTTP JSON refresh, source isolation and saved last valid graphics data");
+
+    const QDir folder(directory.path());
+    const auto portableFolders = [&] { return folder.entryList({"LiveForge-Project-*"}, QDir::Dirs); };
+    studio.exportPortableProject(QUrl::fromLocalFile(folder.absolutePath()), {directory.filePath("graphic.html")});
+    if (!waitFor([&] { return !portableFolders().isEmpty(); }, 5000))
+        return failure("portable graphics export");
+    const auto portablePath = folder.filePath(portableFolders().first());
+    QFile portableProject(portablePath + "/project.lfproject");
+    QFile portableManifest(portablePath + "/manifest.json");
+    if (!portableProject.open(QIODevice::ReadOnly) || !portableManifest.open(QIODevice::ReadOnly))
+        return failure("portable graphics metadata");
+    const auto storedProject = portableProject.readAll();
+    const auto storedManifest = portableManifest.readAll();
+    if (storedProject.contains("fixture-only-feed-token") || storedManifest.contains("fixture-only-feed-token")
+        || storedProject.contains("score.csv") || storedManifest.contains("score.csv"))
+        return failure("portable graphics export leaked a live feed reference");
+    const auto entries = QJsonDocument::fromJson(storedProject).object().value("inputs").toArray();
+    if (entries.size() != 2)
+        return failure("portable graphics input inventory");
+    for (const auto &entry : entries) {
+        const auto source = entry.toObject();
+        const auto expected = source.value("id") == firstId ? QStringLiteral("#ff0000") : QStringLiteral("#00ff00");
+        if (source.contains("webDataFeed") || source.value("webData").toObject().value("color") != expected)
+            return failure("portable graphics export did not preserve the last valid snapshot");
+    }
+    qInfo("PASS live CSV on Program, HTTP JSON refresh, source isolation, saved snapshots and portable feed isolation");
     return true;
 }
 
@@ -2923,7 +2948,7 @@ int main(int argc, char **argv)
     std::optional<QTemporaryDir> fixtureSettings;
     const bool portabilityTest = parser.isSet(projectPortability) || parser.isSet(writePortableFixture);
     if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest
-        || parser.isSet(remoteControlTest) || parser.isSet(titleDataFeedTest)
+        || parser.isSet(remoteControlTest) || parser.isSet(titleDataFeedTest) || parser.isSet(webGraphicsDataTest)
         || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
         || parser.isSet(clipIsoTransportTest) || parser.isSet(audioPluginTest) || parser.isSet(deckLinkTest)
         || parser.isSet(virtualCameraProbe) || parser.isSet(ndiOutputTest) || parser.isSet(ndiTallyTest) || parser.isSet(srtRoutesTest)
