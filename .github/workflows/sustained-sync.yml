@@ -412,7 +412,7 @@ jobs:
             values=(0 1)
             seconds=30
             extra+=(--measure-av)
-            if [[ "$WORKLOAD" == production-canvas-prescale || "$WORKLOAD" == production-canvas-a420 || "$WORKLOAD" == production-compact-browser-a420 || "$WORKLOAD" == production-program-audio-margin || "$WORKLOAD" == production-freeze-bars || "$WORKLOAD" == production-decoder-workers ]]; then
+            if [[ "$WORKLOAD" == production-canvas-convert || "$WORKLOAD" == production-canvas-prescale || "$WORKLOAD" == production-canvas-a420 || "$WORKLOAD" == production-compact-browser-a420 || "$WORKLOAD" == production-program-audio-margin || "$WORKLOAD" == production-freeze-bars || "$WORKLOAD" == production-decoder-workers ]]; then
               # Compare against the current compact-source and paced-audio defaults.
               unset LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO
               unset LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS LIVEFORGE_TEST_COMPACT_FILE_CANVAS
@@ -673,7 +673,7 @@ jobs:
     name: ${{ inputs.workload == 'base' && 'windows-base' || startsWith(inputs.workload, 'production-') && 'windows-production' || inputs.workload == 'aux-sync' && 'windows-aux-sync' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || inputs.workload == 'output-regression' && 'windows-output-regression' || 'windows-audio-delay' }}
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "production-windows", "production-canvas-prescale", "production-canvas-a420", "production-compact-browser-a420", "production-program-audio-margin", "production-freeze-bars", "production-decoder-workers"]'), inputs.workload)
+      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "production-windows", "production-canvas-convert", "production-canvas-prescale", "production-canvas-a420", "production-compact-browser-a420", "production-program-audio-margin", "production-freeze-bars", "production-decoder-workers"]'), inputs.workload)
     runs-on: windows-2025
     timeout-minutes: ${{ inputs.workload == 'base' && (inputs.minutes == '120' && 155 || 55) || 15 }}
     defaults:
@@ -913,7 +913,11 @@ jobs:
           profiles=("$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
           toggle=LIVEFORGE_TEST_CANVAS_PRESCALE
           variant_label=prescale
-          if [[ "$WORKLOAD" == production-canvas-prescale ]]; then
+          if [[ "$WORKLOAD" == production-canvas-convert ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_CANVAS_CONVERT_QOS_OFF
+            variant_label=canvas-convert
+          elif [[ "$WORKLOAD" == production-canvas-prescale ]]; then
             profiles=(::0 ::1)
           elif [[ "$WORKLOAD" == production-canvas-a420 ]]; then
             profiles=(::0 ::1)
