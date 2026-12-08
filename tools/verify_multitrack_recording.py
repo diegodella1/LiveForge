@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Check track identity, audio isolation, and timestamp alignment across MKV segments."""
 import argparse
+from array import array
 import json
 from pathlib import Path
 import subprocess
 
 from verify_av import run
-from verify_input_audio import recording_pcm, tone, tone_levels
+from verify_input_audio import recording_pcm, tone, tone_levels, tone_spectrum
 from verify_playlist import media_environment
 
 
@@ -20,7 +21,7 @@ TRACKS = {
 }
 
 
-def segment_tracks(recording, expected, use_tones):
+def segment_tracks(recording, expected, use_tones, origin_ns):
     result = json.loads(run(
         "ffprobe", "-v", "error", "-show_streams", "-show_packets", "-show_entries",
         "stream=index,codec_type,codec_name,sample_rate,channels:packet=stream_index,pts_time,duration_time",
@@ -47,8 +48,16 @@ def segment_tracks(recording, expected, use_tones):
             pcm = recording_pcm(recording, 0.30, track=index)
             amplitudes = dict(zip(FREQUENCIES, tone_levels(pcm, FREQUENCIES)))
             wanted = amplitudes[frequency]
-            assert wanted > 650 and all(value < wanted * .1 for tone_hz, value in amplitudes.items()
-                                        if tone_hz != frequency), (recording, index, amplitudes)
+            if wanted <= 650 or any(value >= wanted * .1 for tone_hz, value in amplitudes.items()
+                                    if tone_hz != frequency):
+                samples = array("h", pcm)
+                first_audio_on_clock = origin_ns / 1e9 + times[0][0]
+                print(f"{recording.name}, audio track {index}, first audio on recording clock {first_audio_on_clock:.6f}s")
+                for first in range(0, len(samples), 960):
+                    amplitude, phase = tone_spectrum(samples[first:first + 960], (frequency,))[0]
+                    print(f"  decoded offset {0.30 + first / 48000:.3f}s, "
+                          f"{frequency} Hz amplitude {amplitude:.0f}, phase {phase:+.1f} degrees")
+                raise AssertionError((recording, index, amplitudes))
             measurement["tones"] = amplitudes
         measurements.append(measurement)
     return measurements
@@ -86,7 +95,7 @@ def verify(binary, directory, fps):
         assert all(track["name"] == {1: "Talkback", 7: "Music"}[track.get("bus")]
                    for track in tracks if track.get("bus") in (1, 7)), tracks
         report[name] = {
-            segment["file"]: segment_tracks(directory / segment["file"], expected, index < 2)
+            segment["file"]: segment_tracks(directory / segment["file"], expected, index < 2, metadata["offset_ns"])
             for index, segment in enumerate(metadata["segments"])
         }
         assert all(any("tones" in track for track in measurements) for measurements in list(report[name].values())[:2]), name
