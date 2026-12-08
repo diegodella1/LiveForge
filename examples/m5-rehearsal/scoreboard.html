@@ -19,12 +19,16 @@
   <span class="period" id="period">Second half</span>
 </aside>
 <script>
-  const data = window.liveforge?.data;
-  for (const key of ["home", "away", "homeScore", "awayScore", "period"]) {
-    const value = data?.[key];
-    if (typeof value === "string" || typeof value === "number") {
-      document.getElementById(key).textContent = value;
+  function updateScoreboard() {
+    const data = window.liveforge?.data;
+    for (const key of ["home", "away", "homeScore", "awayScore", "period"]) {
+      const value = data?.[key];
+      if (typeof value === "string" || typeof value === "number") {
+        document.getElementById(key).textContent = value;
+      }
     }
   }
+  updateScoreboard();
+  window.addEventListener("liveforge-data", updateScoreboard);
 </script>
 </html>

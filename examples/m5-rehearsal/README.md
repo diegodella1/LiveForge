@@ -10,7 +10,7 @@ Extract the entire kit into a writable folder. Open `Channel-rehearsal.lfproject
 2. Run [Mixed rundown cues](#mixed-rundown-cues) with `Mixed-cue-rehearsal.lfproject`. After the scheduled show finishes, reopen the project to check that its confirmed events stay complete.
 3. Try the [macro triggers](#optional-macro-trigger-check), then check the remote panel and [TSL tally](#tsl-tally-without-hardware) over loopback.
 4. Run [PTZ without a camera](#ptz-without-a-camera) with `PTZ-rehearsal.lfproject` and the bundled simulator. Python 3 is required for the simulator and TSL listener.
-5. Rehearse the title and scoreboard updates and record your observations in [RESULTS.md](RESULTS.md).
+5. Rehearse the title and [live scoreboard](#live-html-scoreboard-feeds) updates and record your observations in [RESULTS.md](RESULTS.md).
 
 ## Rehearsal
 
@@ -37,6 +37,23 @@ With Python 3 available, open a terminal in the extracted kit. Run `python3 -m h
 Add `scoreboard.html` through **Add input… → Local HTML…**, select it for Preview, and open **Interact with page**. Choose **Load JSON…** and select `scoreboard.json`. Check that Preview displays North 4, South 3 and `Final`. Take that source to Program. Edit `homeScore` in `scoreboard.json`, prepare a second copy of the HTML source with the edited data, and check that only Preview updates before the take. Use **Clear data** on the spare copy to check that the template defaults return.
 
 While the spare copy is in Preview, load the revised JSON again. In `scoreboard.html`, change the definition of `.period` from `background: #a6e8ca` to `background: #ffc766`. Click **Reload** for the spare copy. Check that its period label changes color with the revised score still visible. Check that the copy on Program keeps its existing color and score.
+
+### Live HTML scoreboard feeds
+
+Use a fresh copy of the kit. Add `scoreboard.html` as a local HTML input, put it in Preview, and open **Interact with page → Link data feed…**. Choose `scoreboard.csv` with format **CSV**. Paste this mapping so the graphic reads the supplied column names.
+
+```json
+{"home":"home_team","away":"away_team","homeScore":"home_points","awayScore":"away_points","period":"status"}
+```
+
+1. When Preview shows North 4, South 3 and `Final`, take it to Program. In `scoreboard.csv`, replace the `4` in the second row with `5`. Save the file and check that the Program score updates in a few seconds.
+2. Rename the `home_points` header to `other`, save, and check that Program keeps North 5. Restore the header, change `5` to `6`, and check that Program updates again.
+3. Start the loopback server from the [HTTP title feed check](#optional-http-title-feed-check). Add a second copy of `scoreboard.html` and link it to `http://127.0.0.1:8765/scoreboard.json` as **JSON**. Leave the mapping blank. The second copy should show North 4 while the CSV copy stays at North 6.
+4. Save and reopen the project with the server running. The HTTP copy should retain its last score and show **Graphics data feed paused**. Edit `homeScore` in `scoreboard.json` and choose **Start feed**. Check that only the HTTP copy updates. Stop the server and check that the HTTP copy keeps its last valid score.
+
+### Optional native NDI tally check
+
+If you have a build with the NDI SDK option and the separately installed NDI runtime and GStreamer plugin, run `liveforge --ndi-tally-test` on Ubuntu or `liveforge.exe --ndi-tally-test` on Windows. The check creates its own software sender, verifies its Preview and Program flags, and checks the Program picture. Record the runtime version and the command output. [NDI tally setup](https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/operations.md#cameras-screen-capture-and-network-inputs)
 
 ### Optional macro check
 

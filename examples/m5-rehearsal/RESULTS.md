@@ -17,8 +17,11 @@
 | JSON update, invalid edit, and CSV | | |
 | HTTP title feed, nested fields, and last valid title | | |
 | Local HTML scoreboard Preview, take, off-air reload, data isolation, and reset | | |
+| Live CSV scoreboard mapping, Program refresh, invalid header, and recovery | | |
+| HTTP JSON scoreboard isolation, saved snapshot, manual resume, and server shutdown | | |
 | Remote panel and tally | | |
 | TSL loopback tally, simultaneous Program and Preview, and service interruption | | |
+| Optional native NDI tally and Program picture with the vendor runtime | | |
 | MIDI binding, feedback, and reconnect | | |
 | Remote macro | | |
 | Program-change macro trigger | | |
