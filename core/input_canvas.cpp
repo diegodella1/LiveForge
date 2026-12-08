@@ -16,42 +16,15 @@ struct CanvasAlphaStrip {
     GstBaseTransform parent;
     GstVideoInfo alpha;
     GstVideoInfo opaque;
-    bool reportedMode;
-    bool pooledCopy;
+    bool reportedShared;
 };
 struct CanvasAlphaStripClass { GstBaseTransformClass parent; };
 
 G_DEFINE_TYPE(CanvasAlphaStrip, canvas_alpha_strip, GST_TYPE_BASE_TRANSFORM)
 
-GstFlowReturn copyCanvasYuvPlanes(const CanvasAlphaStrip &strip, GstBuffer *input, GstBuffer *output)
-{
-    GstVideoFrame source;
-    if (!gst_video_frame_map(&source, &strip.alpha, input, GST_MAP_READ))
-        return GST_FLOW_ERROR;
-    GstVideoFrame destination;
-    if (!gst_video_frame_map(&destination, &strip.opaque, output, GST_MAP_WRITE)) {
-        gst_video_frame_unmap(&source);
-        return GST_FLOW_ERROR;
-    }
-    for (guint plane = 0; plane < 3; ++plane) {
-        const auto *from = static_cast<const guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(&source, plane));
-        auto *to = static_cast<guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(&destination, plane));
-        const auto width = GST_VIDEO_FRAME_COMP_WIDTH(&destination, plane);
-        const auto height = GST_VIDEO_FRAME_COMP_HEIGHT(&destination, plane);
-        for (gint row = 0; row < height; ++row)
-            std::memcpy(to + row * GST_VIDEO_FRAME_PLANE_STRIDE(&destination, plane),
-                        from + row * GST_VIDEO_FRAME_PLANE_STRIDE(&source, plane), width);
-    }
-    gst_video_frame_unmap(&destination);
-    gst_video_frame_unmap(&source);
-    return GST_FLOW_OK;
-}
-
 GstFlowReturn stripCanvasAlpha(GstBaseTransform *transform, GstBuffer *input, GstBuffer **output)
 {
     auto *strip = reinterpret_cast<CanvasAlphaStrip *>(transform);
-    if (strip->pooledCopy)
-        return GST_BASE_TRANSFORM_CLASS(canvas_alpha_strip_parent_class)->prepare_output_buffer(transform, input, output);
     const auto *meta = gst_buffer_get_video_meta(input);
     bool sharedLayout = gst_buffer_get_size(input) >= strip->alpha.size
         && (!meta || (meta->format == GST_VIDEO_FORMAT_A420 && meta->n_planes == 4));
@@ -66,8 +39,8 @@ GstFlowReturn stripCanvasAlpha(GstBaseTransform *transform, GstBuffer *input, Gs
             // Keep the compositor from recycling its buffer while Program reads the shared planes.
             gst_buffer_add_parent_buffer_meta(*output, input);
             gst_buffer_copy_into(*output, input, GstBufferCopyFlags(GST_BUFFER_COPY_FLAGS | GST_BUFFER_COPY_TIMESTAMPS), 0, -1);
-            if (!strip->reportedMode) {
-                strip->reportedMode = true;
+            if (!strip->reportedShared) {
+                strip->reportedShared = true;
                 qInfo() << "Canvas shares opaque YUV output planes";
             }
             return GST_FLOW_OK;
@@ -75,11 +48,27 @@ GstFlowReturn stripCanvasAlpha(GstBaseTransform *transform, GstBuffer *input, Gs
     }
 
     // Nonstandard strides use a row copy into a canonical I420 buffer.
+    GstVideoFrame source;
+    if (!gst_video_frame_map(&source, &strip->alpha, input, GST_MAP_READ))
+        return GST_FLOW_ERROR;
     auto *buffer = gst_buffer_new_allocate(nullptr, strip->opaque.size, nullptr);
-    if (!buffer || copyCanvasYuvPlanes(*strip, input, buffer) != GST_FLOW_OK) {
+    GstVideoFrame destination;
+    if (!buffer || !gst_video_frame_map(&destination, &strip->opaque, buffer, GST_MAP_WRITE)) {
         gst_clear_buffer(&buffer);
+        gst_video_frame_unmap(&source);
         return GST_FLOW_ERROR;
     }
+    for (guint plane = 0; plane < 3; ++plane) {
+        auto *from = static_cast<const guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(&source, plane));
+        auto *to = static_cast<guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(&destination, plane));
+        const auto width = GST_VIDEO_FRAME_COMP_WIDTH(&destination, plane);
+        const auto height = GST_VIDEO_FRAME_COMP_HEIGHT(&destination, plane);
+        for (gint row = 0; row < height; ++row)
+            std::memcpy(to + row * GST_VIDEO_FRAME_PLANE_STRIDE(&destination, plane),
+                        from + row * GST_VIDEO_FRAME_PLANE_STRIDE(&source, plane), width);
+    }
+    gst_video_frame_unmap(&destination);
+    gst_video_frame_unmap(&source);
     gst_buffer_copy_into(buffer, input, GstBufferCopyFlags(GST_BUFFER_COPY_FLAGS | GST_BUFFER_COPY_TIMESTAMPS), 0, -1);
     *output = buffer;
     return GST_FLOW_OK;
@@ -118,50 +107,13 @@ void canvas_alpha_strip_class_init(CanvasAlphaStripClass *klass)
         return gst_video_info_from_caps(&strip->alpha, in) && gst_video_info_from_caps(&strip->opaque, out)
             && strip->alpha.width == strip->opaque.width && strip->alpha.height == strip->opaque.height;
     };
-    transform->get_unit_size = +[](GstBaseTransform *, GstCaps *caps, gsize *size) -> gboolean {
-        GstVideoInfo info;
-        if (!gst_video_info_from_caps(&info, caps))
-            return FALSE;
-        *size = info.size;
-        return TRUE;
-    };
-    transform->decide_allocation = +[](GstBaseTransform *element, GstQuery *query) -> gboolean {
-        const auto *strip = reinterpret_cast<const CanvasAlphaStrip *>(element);
-        if (strip->pooledCopy && gst_query_get_n_allocation_pools(query) == 0) {
-            GstCaps *caps = nullptr;
-            gst_query_parse_allocation(query, &caps, nullptr);
-            if (!caps)
-                return FALSE;
-            auto *pool = gst_video_buffer_pool_new();
-            auto *config = gst_buffer_pool_get_config(pool);
-            const auto size = guint(strip->opaque.size);
-            gst_buffer_pool_config_set_params(config, caps, size, 0, 0);
-            const bool configured = gst_buffer_pool_set_config(pool, config);
-            if (configured)
-                gst_query_add_allocation_pool(query, pool, size, 0, 0);
-            gst_object_unref(pool);
-            if (!configured)
-                return FALSE;
-        }
-        return GST_BASE_TRANSFORM_CLASS(canvas_alpha_strip_parent_class)->decide_allocation(element, query);
-    };
     transform->prepare_output_buffer = stripCanvasAlpha;
-    transform->transform = +[](GstBaseTransform *element, GstBuffer *input, GstBuffer *output) {
-        auto &strip = *reinterpret_cast<CanvasAlphaStrip *>(element);
-        if (!strip.pooledCopy)
-            return GST_FLOW_OK;
-        if (!strip.reportedMode) {
-            strip.reportedMode = true;
-            qInfo() << "Canvas alpha strip copies YUV into reusable output buffers";
-        }
-        return copyCanvasYuvPlanes(strip, input, output);
-    };
+    transform->transform = +[](GstBaseTransform *, GstBuffer *, GstBuffer *) { return GST_FLOW_OK; };
 }
 
 void canvas_alpha_strip_init(CanvasAlphaStrip *strip)
 {
-    strip->reportedMode = false;
-    strip->pooledCopy = qEnvironmentVariableIntValue("LIVEFORGE_TEST_POOL_CANVAS_YUV") == 1;
+    strip->reportedShared = false;
     gst_base_transform_set_in_place(GST_BASE_TRANSFORM(strip), FALSE);
     gst_base_transform_set_qos_enabled(GST_BASE_TRANSFORM(strip), TRUE);
 }
@@ -563,8 +515,7 @@ void Studio::applyInputCanvas(int slot) {
             "! valve name=base_gate drop-mode=transform-to-gap "
             "! videoconvert ! %1 ! videocrop name=crop_0%2 ! mixer.sink_0 ").arg(baseCaps, shadowBox(0));
         QString canvasConverter = QStringLiteral("videoconvert");
-        if (planarCanvas && !keepsAlpha && (qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_SHARE_YUV") == 1
-            || qEnvironmentVariableIntValue("LIVEFORGE_TEST_POOL_CANVAS_YUV") == 1)
+        if (planarCanvas && !keepsAlpha && qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_SHARE_YUV") == 1
             && registerCanvasAlphaStrip())
             canvasConverter = QStringLiteral("lfcanvasalphastrip");
         const bool queueBeforeConversion = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_EARLY_QUEUE") == 1;
