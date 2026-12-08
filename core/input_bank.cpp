@@ -2017,8 +2017,10 @@ bool Studio::pollMediaInput(MediaInput &input)
     if (!input.decoder)
         return false;
     auto *bus = gst_element_get_bus(input.decoder);
+    bool networkLatencyChanged = false;
     while (auto *message = gst_bus_pop(bus)) {
         const auto type = GST_MESSAGE_TYPE(message);
+        networkLatencyChanged |= type == GST_MESSAGE_LATENCY;
         if (input.screen && (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS)) {
             GError *error = nullptr;
             if (type == GST_MESSAGE_ERROR)
@@ -2072,6 +2074,10 @@ bool Studio::pollMediaInput(MediaInput &input)
         gst_message_unref(message);
     }
     gst_object_unref(bus);
+    // The decoder has its own clocked sinks and bus. A reconnect can negotiate
+    // the video and audio paths at different times and change their latency.
+    if (input.network && input.decoder && networkLatencyChanged)
+        gst_bin_recalculate_latency(GST_BIN(input.decoder));
     if (input.decoder && !input.paused && input.audioLoopPreroll) {
         GstState state;
         if (gst_element_get_state(input.decoder, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS
