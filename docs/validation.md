@@ -621,6 +621,8 @@ A local RTMP trace measured the same flash at the input bridge and Program compo
 
 In the paired Ubuntu CI run at 1080p30, the offset reduced the largest reconnect error from 43.52 to 26.90 ms. Both Windows RTMP trials passed. A local compiled 1080p30 trial with the offset had a 109.00 ms opening error and passed after reconnect at 10.00 ms. At 1080p60, the local offset improved recovery from 64.02 to 37.21 ms and missed the opening limit at 57.04 ms. A separate encode of the same audio to PCM and AAC showed 21.33 ms of AAC delay. The results keep the RTMP offset experimental. [Ubuntu timing comparison](https://github.com/diegodella1/LiveForge/actions/runs/48134618808) [Windows timing comparison](https://github.com/diegodella1/LiveForge/actions/runs/48134609930)
 
+Advancing AAC packet timestamps by the measured delay in two local 1080p60 trials kept the recovered offsets within 24 ms. The opening audio led by 83.67 and 99.50 ms on the first matched pulses. The trial with the picture offset enabled also showed this early audio, so a fixed adjustment on either media path is insufficient for the opening check.
+
 ## Installer component inventory
 
 - The 0.27 release workflow generated a separate SPDX 2.3 document for each installer and included the document hashes in the release manifest. The Ubuntu document records the installed required dependency closure. The Windows document records the MSYS2 package owners represented in the staged payload and the NSIS package used for the setup stub. [0.27.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.27.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47262288588)
