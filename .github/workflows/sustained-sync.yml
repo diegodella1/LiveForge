@@ -521,6 +521,7 @@ jobs:
         env:
           LIVEFORGE_TRACE_CLIP_ISO_VIDEO: '1'
           QT_FORCE_STDERR_LOGGING: '1'
+          VIDEO_RATE: ${{ inputs.video_rate }}
         run: |
           set -o pipefail
           mkdir -p build/clip-iso
@@ -534,7 +535,7 @@ jobs:
             done
             directory="build/clip-iso/sync-$lead"
             python -u tools/verify_sync.py build/liveforge.exe "$directory" \
-              --seconds 17 --period 5 --first-pulse 4 --compare-iso-audio \
+              --seconds 17 --period 5 --first-pulse 4 --video-rate "$VIDEO_RATE" --compare-iso-audio \
               2>&1 | tee "$directory.log" || failed=1
           done
           exit "$failed"
