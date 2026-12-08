@@ -16,7 +16,7 @@ Windows CI at `6ed1ffa` passed the same Program recording drawing check. [Window
 
 ## Installed HTML graphics
 
-`python3 tools/verify_installed_graphics.py LIVEFORGE GRAPHICS_DIRECTORY OUTPUT_DIRECTORY` records the installed lower third, ticker, clock and scoreboard over a synthetic magenta clip. The verifier checks that the expected graphic is visible, the background stays visible at five points outside it, and the lower third, ticker and clock change over time while the scoreboard remains steady. Use a new output directory. Each platform's clean-install CI job retains its measurements, recordings and app logs. Windows selects the native Qt platform and keeps the FFmpeg tools off the application PATH. [HTML graphics controls](operations.md#html-graphics-templates)
+`python3 tools/verify_installed_graphics.py LIVEFORGE GRAPHICS_DIRECTORY OUTPUT_DIRECTORY` records the installed lower third, ticker, clock and scoreboard over a synthetic magenta clip. The verifier checks that the expected graphic is visible and the clip stays visible at five points outside it. The clock and lower third must change over time, and the scoreboard must remain steady. A separate recording measures the browser's reduced-motion preference to determine whether the ticker should animate. Use a new output directory. Each platform's clean-install CI job retains its measurements, recordings and app logs. Windows selects the native Qt platform and keeps the FFmpeg tools off the application PATH. [HTML graphics controls](operations.md#html-graphics-templates) [Reduced-motion preference](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/%40media/prefers-reduced-motion)
 
 ## Legacy file playback
 

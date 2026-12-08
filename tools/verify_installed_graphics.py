@@ -5,11 +5,12 @@ import json
 from pathlib import Path
 import subprocess
 
-from verify_av import run
+from verify_av import pixel, run
 from verify_playlist import fixture, media_environment
 
 
 WIDTH, HEIGHT = 480, 270
+BACKGROUND_POINTS = ((30, 65), (450, 65), (30, 195), (450, 195), (240, 135))
 TEMPLATES = {
     # Expected area in the downscaled recording, including room for font differences.
     "lower-third": ((15, 199, 215, 257), True),
@@ -17,6 +18,37 @@ TEMPLATES = {
     "clock": ((315, 12, 465, 64), True),
     "scoreboard": ((15, 12, 245, 64), False),
 }
+
+
+def record(binary, directory, background, name, graphic, environment):
+    trace = directory / f"{name}.log"
+    try:
+        with trace.open("wb") as log:
+            run(str(binary), "--smoke", "9", "--clip", str(background), "--overlay", str(graphic),
+                "--record", str(directory / f"{name}.mkv"), env=environment,
+                stdout=log, stderr=subprocess.STDOUT, timeout=35)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        print(trace.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
+        raise
+    return directory / f"{name}-00000.mkv"
+
+
+def reduced_motion(binary, directory, background, environment):
+    graphic = directory / "motion-preference.html"
+    graphic.write_text("""<!doctype html><meta charset="utf-8">
+<style>
+html { background: blue; }
+@media (prefers-reduced-motion: reduce) { html { background: lime; } }
+</style>
+""", encoding="utf-8")
+    recording = record(binary, directory, background, "motion-preference", graphic, environment)
+    color = pixel(recording, 6)
+    if len(color) == 3 and color[0] < 65:
+        if color[1] > 180 and color[2] < 65:
+            return True
+        if color[2] > 180 and color[1] < 65:
+            return False
+    raise RuntimeError(f"The browser motion preference could not be read from the recording: {list(color)}")
 
 
 def measure(recording, region):
@@ -32,8 +64,7 @@ def measure(recording, region):
     graphic_frames = []
     for start in range(0, len(data), stride):
         frame = memoryview(data)[start:start + stride]
-        outside = ((30, 65), (450, 65), (30, 195), (450, 195), (240, 135))
-        for x, y in outside:
+        for x, y in BACKGROUND_POINTS:
             offset = (y * WIDTH + x) * 3
             red, green, blue = frame[offset:offset + 3]
             if red < 180 or green > 55 or blue < 180:
@@ -64,16 +95,10 @@ def verify(binary, graphics, directory, runtime_path=None, qt_platform="offscree
         graphic = graphics / f"{name}.html"
         if not graphic.is_file():
             raise FileNotFoundError(graphic)
-        trace = directory / f"{name}.log"
-        try:
-            with trace.open("wb") as log:
-                run(str(binary), "--smoke", "9", "--clip", str(background), "--overlay", str(graphic),
-                    "--record", str(directory / f"{name}.mkv"), env=environment,
-                    stdout=log, stderr=subprocess.STDOUT, timeout=35)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            print(trace.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
-            raise
-        result = measure(directory / f"{name}-00000.mkv", region)
+        result = measure(record(binary, directory, background, name, graphic, environment), region)
+        if name == "ticker":
+            result["prefers_reduced_motion"] = reduced_motion(binary, directory, background, environment)
+            animated = not result["prefers_reduced_motion"]
         report[name] = result
         (directory / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         if result["visible_samples"] < 6 or (result["largest_changed_pixels"] >= 14) != animated:
