@@ -4,6 +4,14 @@ Use the installers from the same prerelease as this kit. Choose `LiveForge-0.36.
 
 Extract the entire kit into a writable folder. Open `Channel-rehearsal.lfproject` from LiveForge’s **Project** menu. The schedule opens disarmed. The project includes two short clips, a green fallback slate and sample title data. The middle clip is intentionally missing. Keep the supplied files together and use a fresh extracted copy for each platform.
 
+## Camera-free test order
+
+1. Run **Dry run**, **Playback and fallback**, and **Live schedule and hold** with `Channel-rehearsal.lfproject`.
+2. Run [Mixed rundown cues](#mixed-rundown-cues) with `Mixed-cue-rehearsal.lfproject`. After the scheduled show finishes, reopen the project to check that its confirmed events stay complete.
+3. Try the [macro triggers](#optional-macro-trigger-check), then check the remote panel and [TSL tally](#tsl-tally-without-hardware) over loopback.
+4. Run [PTZ without a camera](#ptz-without-a-camera) with `PTZ-rehearsal.lfproject` and the bundled simulator. Python 3 is required for the simulator and TSL listener.
+5. Rehearse the title and scoreboard updates and record your observations in [RESULTS.md](RESULTS.md).
+
 ## Rehearsal
 
 1. **Dry run.** Open **Tools → Playlist… → Dry run…**. Check that Opening is readable and trimmed from 1.000 to 6.500 seconds, the middle clip is missing, and Resume is readable. Open **Schedule… → Dry run…** and check that the two starts share the same stored UTC time, Hard appears before Soft, and the selected start shows the expected playlist actions. Program and playlist transport should stay unchanged.
@@ -57,7 +65,9 @@ Use a fresh Channel project and remote session for a clip-end event. Send `@remo
 
 Open a fresh copy of `Mixed-cue-rehearsal.lfproject`. In **Tools → Playlist… → Dry run…**, check the slide, overlay, wait, gain change, trimmed clip, overlay hide and final cut. The dry run leaves Program idle. Choose the first cue and click **Play on Program**. During the eight-second wait, select the later gain cue and change 45% to 30%. Try editing the active wait and check that its controls are disabled. Watch the title appear over the fallback slate, the clip take with the revised gain, the title disappear and the gain return to 100%. The final color bars are followed by the previous Program source.
 
-In a fresh copy, open **Schedule… → Dry run…**. Check that Hard starts at the slide and Soft at the wait, with Hard first for their shared UTC time. Pick the Hard start, move it a minute ahead, and keep its two-minute late window. Enable **Arm schedule** and **Hold starts when this project opens**, then save, close and reopen before the due time. Release the hold after the due time. The slide should start once and the remaining events should follow in order. Disarm and save when finished.
+In a fresh copy, open **Schedule… → Dry run…**. Check that Hard starts at the slide and Soft at the wait, with Hard first for their shared UTC time. Pick the Hard start, move it a minute ahead, and keep its two-minute late window. Enable **Arm schedule** and **Hold starts when this project opens**, then save, close and reopen before the due time. Release the hold after the due time. The slide should start once and the remaining events should follow in order.
+
+When the run finishes, close and reopen the project again while the Hard start is still within its late window. Release **Hold starts**. Open **Schedule…** and confirm that the Hard start still reads **Started**. Check that the rundown stays stopped and that the slide, title and gain change do not run again. Disarm and save when finished.
 
 ### PTZ without a camera
 

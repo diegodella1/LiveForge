@@ -25,6 +25,7 @@
 | Clip-end macro trigger and manual skip | | |
 | Mixed rundown transitions, overlays, audio, waits, and future edits | | |
 | Scheduled mixed cues, Hard/Soft order, startup hold and release | | |
+| Completed scheduled rundown stays stopped after reopening and releasing hold | | |
 | Simulated ONVIF position, jog, Stop, preset recall and Program block | | |
 | Simulated Sony VISCA position, jog, Stop, preset recall and Program block | | |
 | Optional physical PTZ model and firmware check | | |
