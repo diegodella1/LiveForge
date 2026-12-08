@@ -1424,10 +1424,8 @@ void Studio::finishTake()
 void Studio::updateMix(double amount)
 {
     mixAmount_ = amount;
-    if (mergeActive_ && transitioning()) {
-        applyScene(sceneIndex(program_), true);
-        applyScene(sceneIndex(fadeTarget_), true);
-    }
+    if (mergeActive_ && transitioning())
+        applyMergeGeometry();
     updateSceneActivity();
     auto *compositor = element(pipeline_, "mix");
     const auto updatePad = [&](int index, int padIndex) {
@@ -1447,6 +1445,12 @@ void Studio::updateMix(double amount)
     for (int slot = 0; slot < int(camera_.size()); ++slot)
         updateCameraAudio(slot);
     updateMediaMix(amount);
+}
+
+void Studio::applyMergeGeometry()
+{
+    applyScene(sceneIndex(program_), true);
+    applyScene(sceneIndex(fadeTarget_), true);
 }
 
 void Studio::updateTransitionPad(GstPad *pad, int source, double amount)
@@ -7918,8 +7922,14 @@ void Studio::tick()
         const double amount = double(fade_.elapsed()) / fadeDuration_;
         if (amount >= 1)
             finishTake();
-        else
+        else if (mergeSingleScene_) {
+            // The same visible sources remain on air until the final take.
+            // Keep the existing mix and update only the animated scene geometry.
+            mixAmount_ = amount;
+            applyMergeGeometry();
+        } else {
             updateMix(amount);
+        }
     }
     pollMicrophone();
     pollMediaInputs();

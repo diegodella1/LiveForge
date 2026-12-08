@@ -1091,6 +1091,7 @@ private:
     static QString thumbnailBranch(const QString &tee, const QString &suffix);
     void finishTake();
     bool applyScene(int index, bool geometryOnly = false);
+    void applyMergeGeometry();
     bool connectNestedScene(int scene, int branch, int source);
     void disconnectNestedScene(int scene, int branch);
     void clearNestedSceneLinks();
