@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
+#include <QNetworkDatagram>
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QPageSize>
@@ -23,12 +24,14 @@
 #include <QThread>
 #include <QWebSocket>
 #include <QXmlStreamReader>
+#include <QtEndian>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -434,6 +437,119 @@ static bool verifyOnvifPtz(Studio &studio)
     return true;
 }
 
+static bool verifyViscaPtz(Studio &studio)
+{
+    QUdpSocket camera;
+    if (!camera.bind(QHostAddress(QHostAddress::LocalHost), 0))
+        return false;
+
+    const auto reset = QByteArray::fromHex("01");
+    const auto panTiltInquiry = QByteArray::fromHex("81090612ff");
+    const auto zoomInquiry = QByteArray::fromHex("81090447ff");
+    const auto panTiltJog = QByteArray::fromHex("8101060106080202ff");
+    const auto zoomJog = QByteArray::fromHex("8101040723ff");
+    const auto panTiltStop = QByteArray::fromHex("8101060101010303ff");
+    const auto zoomStop = QByteArray::fromHex("8101040700ff");
+    const auto store = QByteArray::fromHex("8101043f0102ff");
+    const auto recall = QByteArray::fromHex("8101043f0202ff");
+    const auto cancel = QByteArray::fromHex("8121ff");
+    QList<QByteArray> commands;
+    bool packetError = false;
+    bool dropZoomStop = true;
+    bool holdRecall = false;
+    quint32 previous = 0;
+    QObject::connect(&camera, &QUdpSocket::readyRead, &camera, [&] {
+        while (camera.hasPendingDatagrams()) {
+            const auto request = camera.receiveDatagram();
+            const auto frame = request.data();
+            if (frame.size() < 9 || qFromBigEndian<quint16>(frame.constData() + 2) != frame.size() - 8) {
+                packetError = true;
+                continue;
+            }
+            const auto payload = frame.mid(8);
+            const auto type = qFromBigEndian<quint16>(frame.constData());
+            const auto sequence = qFromBigEndian<quint32>(frame.constData() + 4);
+            commands.append(payload);
+            if (payload == reset) {
+                packetError |= type != 0x0200;
+                previous = sequence;
+            } else {
+                packetError |= sequence != previous + 1
+                    || type != (payload == panTiltInquiry || payload == zoomInquiry ? 0x0110 : 0x0100);
+                previous = sequence;
+            }
+            const auto reply = [&](quint16 responseType, const QByteArray &bytes) {
+                auto header = frame.left(8);
+                qToBigEndian(responseType, header.data());
+                qToBigEndian(quint16(bytes.size()), header.data() + 2);
+                camera.writeDatagram(header + bytes, request.senderAddress(), request.senderPort());
+            };
+            if (payload == reset) {
+                reply(0x0201, reset);
+            } else if (payload == panTiltInquiry) {
+                reply(0x0111, QByteArray::fromHex("90500f0f0f0f0f00000102ff"));
+            } else if (payload == zoomInquiry) {
+                reply(0x0111, QByteArray::fromHex("905000010203ff"));
+            } else if (payload == cancel) {
+                reply(0x0111, QByteArray::fromHex("906104ff"));
+            } else if (payload == zoomStop && std::exchange(dropZoomStop, false)) {
+                continue;
+            } else {
+                reply(0x0111, QByteArray::fromHex("9041ff"));
+                if (payload != recall || !holdRecall)
+                    reply(0x0111, QByteArray::fromHex("9051ff"));
+            }
+        }
+    });
+
+    PtzControl control(studio);
+    const auto source = control.sources().value(0).toMap();
+    const auto id = source.value("id").toString();
+    const int slot = source.value("slot").toInt();
+    const auto take = [&](int input) {
+        studio.select(input);
+        studio.take(0);
+    };
+    const auto settled = [&] { return wait([&] { return !control.busy() && !control.moving(); }, 3500); };
+    const auto failed = [&] (const char *step) {
+        qWarning() << "VISCA check failed at" << step << control.message() << commands;
+        return false;
+    };
+    take(1);
+    if (!control.selectSource(id) || !control.configureVisca("127.0.0.1", camera.localPort(), true)
+        || !control.refreshPosition() || !settled() || commands != QList<QByteArray>{reset, panTiltInquiry, zoomInquiry}
+        || control.position().value("pan").toInt() != -1 || control.position().value("tilt").toInt() != 18
+        || control.position().value("zoom").toInt() != 291 || control.presets().size() != 16)
+        return failed("position inquiry");
+    if (control.storePreset("17") || !control.storePreset("3") || !settled() || commands.last() != store
+        || !control.prepareRecall("3"))
+        return failed("preset storage");
+    take(slot);
+    if (!control.blocked() || control.confirmRecall() || control.jog(.25, 0, 0) || commands.last() != store)
+        return failed("Program inhibit");
+    take(1);
+    if (!control.jog(.25, -.33, 0) || !wait([&] { return commands.last() == panTiltJog; }, 1000))
+        return failed("pan/tilt jog");
+    take(slot);
+    if (!settled() || commands.last() != panTiltStop)
+        return failed("Program pan/tilt Stop");
+    take(1);
+    if (!control.jog(0, 0, .4) || !settled() || !commands.contains(zoomJog) || commands.count(zoomStop) != 2)
+        return failed("timed zoom Stop retry");
+    if (!control.prepareRecall("3") || !control.confirmRecall() || !settled() || commands.last() != recall)
+        return failed("preset recall");
+    holdRecall = true;
+    const int count = commands.size();
+    if (!control.prepareRecall("3") || !control.confirmRecall()
+        || !wait([&] { return commands.size() > count; }, 1000) || !control.moving())
+        return failed("pending recall");
+    take(slot);
+    if (!settled() || commands.mid(count) != QList<QByteArray>{recall, cancel, panTiltStop, zoomStop} || packetError)
+        return failed("Program preset cancel");
+    qInfo("PASS VISCA UDP framing, camera position, jog, lost Stop retry, numbered presets and on-air cancel");
+    return true;
+}
+
 bool verifyRemoteControls(Studio &studio)
 {
     QTcpServer probe;
@@ -836,7 +952,7 @@ bool verifyRemoteControls(Studio &studio)
     if (!request({}, true, 200, "macroTriggers", QJsonArray{}))
         return false;
     qInfo("PASS macro trigger authorization, clip end, transitions, state changes, one-shot time, debounce and recursion protection");
-    return verifyOnvifPtz(studio);
+    return verifyOnvifPtz(studio) && verifyViscaPtz(studio);
 }
 
 bool verifyVideoDelay(Studio &studio, const QString &media, const QString &project)

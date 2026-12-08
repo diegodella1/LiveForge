@@ -6696,12 +6696,15 @@ ApplicationWindow {
         objectName: "liveforgeCameraPtz"
         anchors.centerIn: parent
         width: Math.min(560, window.width - 40)
-        title: "ONVIF camera PTZ"
+        title: "Camera PTZ"
         standardButtons: Dialog.Close
         readonly property bool canMove: cameraPtz.configured && !cameraPtz.busy && !cameraPtz.moving && !cameraPtz.blocked
         function loadSettings() {
             const settings = cameraPtz.settings
-            ptzEndpoint.text = settings.endpoint
+            ptzProtocol.currentIndex = settings.visca ? 1 : 0
+            ptzAddress.text = settings.visca ? settings.address : ""
+            ptzPort.value = settings.port
+            ptzEndpoint.text = settings.visca ? "" : settings.endpoint
             ptzProfile.text = settings.profile
             ptzUser.text = settings.username
             ptzPassword.text = ""
@@ -6733,9 +6736,37 @@ ApplicationWindow {
                 Accessible.name: "Video input to control"
                 onActivated: if (cameraPtz.selectSource(currentValue)) ptzDialog.loadSettings()
             }
+            ComboBox {
+                id: ptzProtocol
+                Layout.fillWidth: true
+                model: ["ONVIF", "VISCA over IP (Sony UDP)"]
+                Accessible.name: "Camera control protocol"
+                enabled: !cameraPtz.busy && !cameraPtz.moving
+            }
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
+                visible: ptzProtocol.currentIndex === 1
+                Label { text: "Camera IPv4 address" }
+                TextField {
+                    id: ptzAddress
+                    Layout.fillWidth: true
+                    Accessible.name: "VISCA camera IPv4 address"
+                }
+                Label { text: "UDP port" }
+                SpinBox {
+                    id: ptzPort
+                    from: 1
+                    to: 65535
+                    value: 52381
+                    editable: true
+                    Accessible.name: "VISCA UDP port"
+                }
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                visible: ptzProtocol.currentIndex === 0
                 Label { text: "PTZ service URL" }
                 TextField {
                     id: ptzEndpoint
@@ -6764,7 +6795,10 @@ ApplicationWindow {
                     text: "Apply"
                     enabled: ptzSource.currentIndex >= 0 && !cameraPtz.busy && !cameraPtz.moving
                     onClicked: {
-                        if (cameraPtz.configure(ptzEndpoint.text, ptzProfile.text, ptzUser.text, ptzPassword.text, ptzInhibit.checked))
+                        const applied = ptzProtocol.currentIndex === 1
+                            ? cameraPtz.configureVisca(ptzAddress.text, ptzPort.value, ptzInhibit.checked)
+                            : cameraPtz.configure(ptzEndpoint.text, ptzProfile.text, ptzUser.text, ptzPassword.text, ptzInhibit.checked)
+                        if (applied)
                             ptzPassword.text = ""
                     }
                 }
@@ -6801,7 +6835,7 @@ ApplicationWindow {
                     }
                 }
                 Item { Layout.fillWidth: true }
-                ActionButton { compact: true; text: "Stop"; enabled: cameraPtz.configured; onClicked: cameraPtz.stop() }
+                ActionButton { compact: true; text: "Stop"; enabled: cameraPtz.configured && (!cameraPtz.settings.visca || cameraPtz.moving); onClicked: cameraPtz.stop() }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -6816,9 +6850,10 @@ ApplicationWindow {
                     elide: Text.ElideRight
                     text: {
                         const p = cameraPtz.position
-                        const coords = [p.pan !== undefined ? "Pan " + p.pan.toFixed(2) : "",
-                                        p.tilt !== undefined ? "Tilt " + p.tilt.toFixed(2) : "",
-                                        p.zoom !== undefined ? "Zoom " + p.zoom.toFixed(2) : ""]
+                        const digits = cameraPtz.settings.visca ? 0 : 2
+                        const coords = [p.pan !== undefined ? "Pan " + p.pan.toFixed(digits) : "",
+                                        p.tilt !== undefined ? "Tilt " + p.tilt.toFixed(digits) : "",
+                                        p.zoom !== undefined ? "Zoom " + p.zoom.toFixed(digits) : ""]
                         const motion = [p.panTiltState || "", p.zoomState || ""].filter(value => value.length)
                         return coords.concat(motion).filter(value => value.length).join(" · ")
                     }
@@ -6837,6 +6872,7 @@ ApplicationWindow {
                 ActionButton {
                     compact: true
                     text: "Read presets"
+                    visible: !cameraPtz.settings.visca
                     enabled: cameraPtz.configured && !cameraPtz.busy
                     onClicked: cameraPtz.refreshPresets()
                 }
@@ -6849,6 +6885,7 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
+                visible: !cameraPtz.settings.visca
                 TextField {
                     id: ptzPresetName
                     Layout.fillWidth: true
@@ -6861,6 +6898,13 @@ ApplicationWindow {
                     enabled: cameraPtz.configured && !cameraPtz.busy && !cameraPtz.moving && ptzPresetName.text.trim().length > 0
                     onClicked: if (cameraPtz.storePreset(ptzPresetName.text)) ptzPresetName.clear()
                 }
+            }
+            ActionButton {
+                compact: true
+                text: "Store in selected slot"
+                visible: cameraPtz.settings.visca
+                enabled: cameraPtz.configured && !cameraPtz.busy && !cameraPtz.moving && ptzPreset.currentIndex >= 0
+                onClicked: cameraPtz.storePreset(ptzPreset.currentValue)
             }
             Label {
                 Layout.fillWidth: true

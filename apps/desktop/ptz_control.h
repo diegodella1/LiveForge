@@ -5,6 +5,7 @@
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QTimer>
+#include <QUdpSocket>
 #include <QUrl>
 #include <QVariant>
 #include <functional>
@@ -36,7 +37,7 @@ public:
     QString sourceId() const { return selected_; }
     QVariantMap settings() const;
     bool configured() const { return cameras_.contains(selected_) && sourceSlot() >= 0; }
-    bool busy() const { return reply_ != nullptr; }
+    bool busy() const { return reply_ || viscaOperation_ != Visca::Idle; }
     bool moving() const { return motion_ != Motion::Idle; }
     bool blocked() const;
     QString message() const { return message_; }
@@ -47,6 +48,7 @@ public:
     Q_INVOKABLE bool selectSource(const QString &id);
     Q_INVOKABLE bool configure(const QUrl &endpoint, const QString &profile, const QString &username,
                                const QString &password, bool inhibit);
+    Q_INVOKABLE bool configureVisca(const QString &address, int port, bool inhibit);
     Q_INVOKABLE bool refreshPosition();
     Q_INVOKABLE bool refreshPresets();
     Q_INVOKABLE bool jog(double pan, double tilt, double zoom);
@@ -67,6 +69,14 @@ private:
         bool inhibit = true;
     };
     enum class Motion { Idle, Jog, Preset };
+    enum class Visca { Idle, PanTiltPosition, ZoomPosition, PanTiltJog, ZoomJog, Store, Recall, Cancel, PanTiltStop, ZoomStop };
+    bool usingVisca() const;
+    bool sendVisca(Visca operation, const QByteArray &payload);
+    bool writeVisca(quint16 type, const QByteArray &payload);
+    void receiveVisca();
+    void finishVisca(bool ok);
+    void stopVisca();
+    void clearVisca();
     int sourceSlot() const;
     void reconcileSource();
     void resetProject();
@@ -85,6 +95,17 @@ private:
     QNetworkAccessManager network_;
     QNetworkReply *reply_ = nullptr;
     QByteArray response_;
+    QUdpSocket viscaSocket_;
+    QByteArray viscaPayload_;
+    Visca viscaOperation_ = Visca::Idle;
+    quint32 viscaSequence_ = 0;
+    int viscaMotionSocket_ = 0;
+    bool viscaMotionIssued_ = false;
+    bool viscaResetting_ = false;
+    bool viscaReady_ = false;
+    bool viscaRetriedStop_ = false;
+    bool viscaStopFailed_ = false;
+    bool viscaZoomJog_ = false;
     QTimer requestDeadline_, moveDeadline_, statusPoll_;
     QElapsedTimer motionElapsed_;
     QHash<QString, Camera> cameras_;

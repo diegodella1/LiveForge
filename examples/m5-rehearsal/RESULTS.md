@@ -5,6 +5,7 @@
 - Test date and timezone
 - Browser and version, if used
 - MIDI controller model, if used
+- PTZ camera model, firmware, and protocol, if used
 
 | Check | Pass / Fail / Skipped | Observations |
 | --- | --- | --- |
@@ -20,5 +21,6 @@
 | MIDI binding, feedback, and reconnect | | |
 | Remote macro | | |
 | Program-change macro trigger | | |
+| PTZ read, jog, Stop, presets, and on-Program protection | | |
 
 For each failure, record the steps, expected result and observed result. Include a screenshot or short recording if available. Keep access codes and account credentials out of this file and any attachments.

@@ -3,13 +3,16 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QNetworkDatagram>
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QUuid>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
+#include <QtEndian>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -23,6 +26,33 @@ constexpr auto base64Type = "http://docs.oasis-open.org/wss/2004/01/oasis-200401
 constexpr qsizetype responseLimit = 128 * 1024;
 constexpr int jogDeadlineMs = 1200;
 constexpr int presetDeadlineMs = 20000;
+constexpr int viscaJogMs = 600;
+constexpr int viscaStopReplyMs = 350;
+constexpr int viscaPresetCount = 16;
+constexpr quint16 viscaCommand = 0x0100;
+constexpr quint16 viscaInquiry = 0x0110;
+constexpr quint16 viscaReply = 0x0111;
+constexpr quint16 viscaControl = 0x0200;
+constexpr quint16 viscaControlReply = 0x0201;
+const auto viscaPanTiltStop = QByteArray::fromHex("8101060101010303ff");
+const auto viscaZoomStop = QByteArray::fromHex("8101040700ff");
+
+QByteArray viscaBytes(std::initializer_list<char> bytes)
+{
+    return QByteArray(bytes.begin(), qsizetype(bytes.size()));
+}
+
+std::optional<int> viscaPosition(QByteArrayView digits, bool signedValue)
+{
+    int value = 0;
+    for (auto digit : digits) {
+        if (quint8(digit) > 0x0f)
+            return std::nullopt;
+        value = value * 16 + digit;
+    }
+    const int limit = 1 << (digits.size() * 4);
+    return signedValue && value >= limit / 2 ? value - limit : value;
+}
 
 bool element(const QXmlStreamReader &xml, const char *ns, const char *name)
 {
@@ -59,7 +89,13 @@ PtzControl::PtzControl(Studio &studio) : studio_(studio)
 {
     network_.setProxy(QNetworkProxy::NoProxy);
     requestDeadline_.setSingleShot(true);
-    connect(&requestDeadline_, &QTimer::timeout, this, [this] { if (reply_) reply_->abort(); });
+    connect(&requestDeadline_, &QTimer::timeout, this, [this] {
+        if (reply_)
+            reply_->abort();
+        else if (viscaOperation_ != Visca::Idle)
+            finishVisca(false);
+    });
+    connect(&viscaSocket_, &QUdpSocket::readyRead, this, &PtzControl::receiveVisca);
     moveDeadline_.setSingleShot(true);
     connect(&moveDeadline_, &QTimer::timeout, this, &PtzControl::stop);
     statusPoll_.setSingleShot(true);
@@ -80,6 +116,16 @@ PtzControl::PtzControl(Studio &studio) : studio_(studio)
 
 PtzControl::~PtzControl()
 {
+    if (usingVisca() && viscaMotionIssued_) {
+        const auto sendStop = [this](const QByteArray &payload) {
+            ++viscaSequence_;
+            writeVisca(viscaCommand, payload);
+        };
+        if (motion_ == Motion::Preset && viscaMotionSocket_)
+            sendStop(viscaBytes({char(0x81), char(0x20 | viscaMotionSocket_), char(0xff)}));
+        sendStop(viscaPanTiltStop);
+        sendStop(viscaZoomStop);
+    }
     if (reply_) {
         reply_->disconnect(this);
         reply_->abort();
@@ -123,6 +169,7 @@ QVariantMap PtzControl::settings() const
 {
     const auto &camera = cameras_.value(selected_);
     return {{"endpoint", camera.endpoint.toString()}, {"profile", camera.profile}, {"username", camera.username},
+            {"visca", usingVisca()}, {"address", camera.endpoint.host()}, {"port", usingVisca() ? camera.endpoint.port() : 52381},
             {"hasPassword", !camera.password.isEmpty()}, {"inhibit", camera.inhibit}};
 }
 
@@ -160,6 +207,7 @@ void PtzControl::resetProject()
 
 void PtzControl::clearSelection()
 {
+    clearVisca();
     if (resetPending_) {
         cameras_.clear();
         selected_.clear();
@@ -182,6 +230,8 @@ bool PtzControl::selectSource(const QString &id)
     if (selected_ != id) {
         selected_ = id;
         clearSelection();
+        if (usingVisca())
+            refreshPresets();
     }
     return true;
 }
@@ -206,6 +256,31 @@ bool PtzControl::configure(const QUrl &endpoint, const QString &profile, const Q
     return true;
 }
 
+bool PtzControl::configureVisca(const QString &address, int port, bool inhibit)
+{
+    if (busy() || moving() || resetPending_ || sourceSlot() < 0)
+        return false;
+    const QHostAddress camera(address.trimmed());
+    if (camera.protocol() != QAbstractSocket::IPv4Protocol || camera.isMulticast()
+        || camera == QHostAddress::AnyIPv4 || camera == QHostAddress::Broadcast || port < 1 || port > 65535) {
+        setMessage(tr("Enter the camera's unicast IPv4 address and UDP port."));
+        return false;
+    }
+    QUrl endpoint;
+    endpoint.setScheme(QStringLiteral("visca"));
+    endpoint.setHost(camera.toString());
+    endpoint.setPort(port);
+    cameras_.insert(selected_, {endpoint, {}, {}, {}, inhibit});
+    clearSelection();
+    refreshPresets();
+    return true;
+}
+
+bool PtzControl::usingVisca() const
+{
+    return cameras_.value(selected_).endpoint.scheme() == "visca";
+}
+
 bool PtzControl::canMove() const
 {
     return configured() && !busy() && !moving() && !blocked() && !resetPending_;
@@ -213,12 +288,26 @@ bool PtzControl::canMove() const
 
 bool PtzControl::refreshPosition()
 {
-    return configured() && send(QStringLiteral("GetStatus"));
+    if (!configured())
+        return false;
+    if (usingVisca())
+        return !moving() && sendVisca(Visca::PanTiltPosition, QByteArray::fromHex("81090612ff"));
+    return send(QStringLiteral("GetStatus"));
 }
 
 bool PtzControl::refreshPresets()
 {
-    return configured() && send(QStringLiteral("GetPresets"));
+    if (!configured())
+        return false;
+    if (!usingVisca())
+        return send(QStringLiteral("GetPresets"));
+    // VISCA exposes numbered slots, including slots that have never been stored.
+    if (presets_.isEmpty())
+        for (int number = 1; number <= viscaPresetCount; ++number)
+            presets_.append(QVariantMap{{"id", QString::number(number)}, {"name", tr("Slot %1").arg(number)}});
+
+    emit changed();
+    return true;
 }
 
 bool PtzControl::jog(double pan, double tilt, double zoom)
@@ -226,6 +315,21 @@ bool PtzControl::jog(double pan, double tilt, double zoom)
     const auto valid = [](double speed) { return std::isfinite(speed) && speed >= -1.0 && speed <= 1.0; };
     if (!canMove() || !valid(pan) || !valid(tilt) || !valid(zoom) || (pan == 0.0 && tilt == 0.0 && zoom == 0.0))
         return false;
+    if (usingVisca()) {
+        if (zoom != 0 && (pan != 0 || tilt != 0))
+            return false;
+        viscaZoomJog_ = zoom != 0;
+        motion_ = Motion::Jog;
+        const auto speed = [](double axis) { return char(std::max(1, qRound(std::abs(axis) * 24))); };
+        const bool issued = viscaZoomJog_
+            ? sendVisca(Visca::ZoomJog, viscaBytes({char(0x81), 1, 4, 7,
+                        char((zoom > 0 ? 0x20 : 0x30) | qRound(7 * std::abs(zoom))), char(0xff)}))
+            : sendVisca(Visca::PanTiltJog, viscaBytes({char(0x81), 1, 6, 1, speed(pan), speed(tilt),
+                        char(pan < 0 ? 1 : pan > 0 ? 2 : 3), char(tilt > 0 ? 1 : tilt < 0 ? 2 : 3), char(0xff)}));
+        if (!issued)
+            finishMotion();
+        return issued;
+    }
     motion_ = Motion::Jog;
     const bool issued = send(QStringLiteral("ContinuousMove"), [=](QXmlStreamWriter &xml) {
         xml.writeStartElement("tptz:Velocity");
@@ -252,6 +356,10 @@ void PtzControl::stop()
 {
     if (!cameras_.contains(selected_))
         return;
+    if (usingVisca()) {
+        stopVisca();
+        return;
+    }
     if (busy()) {
         if (!stopInFlight_)
             stopPending_ = true;
@@ -269,6 +377,12 @@ void PtzControl::stop()
 bool PtzControl::storePreset(const QString &name)
 {
     const auto label = name.trimmed();
+    if (usingVisca()) {
+        bool valid = false;
+        const int slot = label.toInt(&valid);
+        return configured() && !moving() && valid && slot >= 1 && slot <= viscaPresetCount
+            && sendVisca(Visca::Store, viscaBytes({char(0x81), 1, 4, 0x3f, 1, char(slot - 1), char(0xff)}));
+    }
     return configured() && !moving() && !label.isEmpty() && label.size() <= 64
         && send(QStringLiteral("SetPreset"), [&label](QXmlStreamWriter &xml) { xml.writeTextElement("tptz:PresetName", label); });
 }
@@ -305,6 +419,13 @@ bool PtzControl::confirmRecall()
         return false;
     }
     motion_ = Motion::Preset;
+    if (usingVisca()) {
+        const bool issued = sendVisca(Visca::Recall,
+            viscaBytes({char(0x81), 1, 4, 0x3f, 2, char(token.toInt() - 1), char(0xff)}));
+        if (!issued)
+            finishMotion();
+        return issued;
+    }
     motionElapsed_.start();
     const bool issued = send(QStringLiteral("GotoPreset"), [&token](QXmlStreamWriter &xml) {
         xml.writeTextElement("tptz:PresetToken", token);
@@ -322,6 +443,249 @@ void PtzControl::cancelRecall()
         pendingToken_.clear();
         emit changed();
     }
+}
+
+void PtzControl::clearVisca()
+{
+    stopPending_ = false;
+    if (viscaOperation_ != Visca::Idle)
+        requestDeadline_.stop();
+    viscaOperation_ = Visca::Idle;
+    viscaReady_ = false;
+    viscaResetting_ = false;
+    viscaSocket_.close();
+    viscaSequence_ = 0;
+}
+
+bool PtzControl::writeVisca(quint16 type, const QByteArray &payload)
+{
+    const auto endpoint = cameras_.value(selected_).endpoint;
+    QByteArray frame(8, '\0');
+    qToBigEndian(type, frame.data());
+    qToBigEndian(quint16(payload.size()), frame.data() + 2);
+    qToBigEndian(viscaSequence_, frame.data() + 4);
+    frame += payload;
+    return viscaSocket_.writeDatagram(frame, QHostAddress(endpoint.host()), quint16(endpoint.port())) == frame.size();
+}
+
+bool PtzControl::sendVisca(Visca operation, const QByteArray &payload)
+{
+    if (busy())
+        return false;
+    viscaOperation_ = operation;
+    viscaPayload_ = payload;
+    if (!viscaReady_) {
+        if (viscaSocket_.state() == QAbstractSocket::UnconnectedState && !viscaSocket_.bind(QHostAddress(QHostAddress::AnyIPv4), 0)) {
+            viscaOperation_ = Visca::Idle;
+            setMessage(tr("The VISCA camera connection could not be opened."));
+            return false;
+        }
+        viscaResetting_ = true;
+        viscaSequence_ = 0;
+        if (writeVisca(viscaControl, QByteArray(1, '\x01'))) {
+            requestDeadline_.start(800);
+            emit changed();
+            return true;
+        }
+        viscaResetting_ = false;
+        viscaOperation_ = Visca::Idle;
+        setMessage(tr("The VISCA camera connection could not be opened."));
+        return false;
+    }
+
+    ++viscaSequence_;
+    const bool inquiry = operation == Visca::PanTiltPosition || operation == Visca::ZoomPosition;
+    if (!writeVisca(inquiry ? viscaInquiry : viscaCommand, payload)) {
+        viscaOperation_ = Visca::Idle;
+        setMessage(tr("The VISCA camera command could not be sent."));
+        return false;
+    }
+
+    switch (operation) {
+    case Visca::Recall:
+        viscaMotionIssued_ = true;
+        motionElapsed_.start();
+        moveDeadline_.start(presetDeadlineMs);
+        requestDeadline_.start(presetDeadlineMs);
+        break;
+    case Visca::PanTiltJog:
+    case Visca::ZoomJog:
+        viscaMotionIssued_ = true;
+        moveDeadline_.start(viscaJogMs);
+        requestDeadline_.start(viscaJogMs);
+        break;
+    case Visca::Cancel:
+    case Visca::PanTiltStop:
+    case Visca::ZoomStop:
+        requestDeadline_.start(viscaStopReplyMs);
+        break;
+    default:
+        requestDeadline_.start(1200);
+        break;
+    }
+    emit changed();
+    return true;
+}
+
+void PtzControl::receiveVisca()
+{
+    while (viscaSocket_.hasPendingDatagrams()) {
+        const auto datagram = viscaSocket_.receiveDatagram(25);
+        if (viscaOperation_ == Visca::Idle)
+            continue;
+        const auto endpoint = cameras_.value(selected_).endpoint;
+        if (datagram.senderAddress() != QHostAddress(endpoint.host()) || datagram.senderPort() != endpoint.port())
+            continue;
+        const auto frame = datagram.data();
+        if (frame.size() < 9 || frame.size() > 24 || qFromBigEndian<quint16>(frame.constData() + 2) != frame.size() - 8
+            || qFromBigEndian<quint32>(frame.constData() + 4) != viscaSequence_)
+            continue;
+        const quint16 type = qFromBigEndian<quint16>(frame.constData());
+        const QByteArrayView payload(frame.constData() + 8, frame.size() - 8);
+        if (viscaResetting_) {
+            if (type != viscaControlReply || payload != QByteArrayView("\x01", 1))
+                continue;
+            viscaResetting_ = false;
+            viscaReady_ = true;
+            requestDeadline_.stop();
+            const auto operation = std::exchange(viscaOperation_, Visca::Idle);
+            const auto request = viscaPayload_;
+            if (!sendVisca(operation, request) && moving())
+                finishMotion();
+            continue;
+        }
+        if (type == viscaControl && payload == QByteArrayView("\x0f\x01", 2)) {
+            // A socket or camera restart can invalidate the sequence. Stop retries use a new handshake.
+            viscaReady_ = false;
+            finishVisca(false);
+            continue;
+        }
+        if (type != viscaReply || payload.size() < 3 || quint8(payload[0]) != 0x90 || quint8(payload.back()) != 0xff)
+            continue;
+
+        const int response = quint8(payload[1]);
+        const int kind = response & 0xf0;
+        if (kind == 0x40 && payload.size() == 3) {
+            if (viscaOperation_ == Visca::Recall) {
+                viscaMotionSocket_ = response & 0x0f;
+                if (stopPending_)
+                    stopVisca();
+            }
+            continue;
+        }
+        if (kind == 0x60 && payload.size() == 4) {
+            const bool canceled = viscaOperation_ == Visca::Cancel && (response & 0x0f) == viscaMotionSocket_
+                && quint8(payload[2]) == 0x04;
+            finishVisca(canceled);
+            continue;
+        }
+        if (viscaOperation_ == Visca::PanTiltPosition && response == 0x50
+            && (payload.size() == 11 || payload.size() == 12)) {
+            const auto pan = viscaPosition(payload.sliced(2, payload.size() - 7), true);
+            const auto tilt = viscaPosition(payload.sliced(payload.size() - 5, 4), true);
+            if (pan && tilt) {
+                position_.insert("pan", *pan);
+                position_.insert("tilt", *tilt);
+                position_.remove("zoom");
+                finishVisca(true);
+            }
+        } else if (viscaOperation_ == Visca::ZoomPosition && response == 0x50 && payload.size() == 7) {
+            if (const auto zoom = viscaPosition(payload.sliced(2, 4), false)) {
+                position_.insert("zoom", *zoom);
+                finishVisca(true);
+            }
+        } else if (kind == 0x50 && payload.size() == 3 && (response & 0x0f)
+                   && viscaOperation_ != Visca::PanTiltPosition && viscaOperation_ != Visca::ZoomPosition) {
+            finishVisca(true);
+        }
+    }
+}
+
+void PtzControl::stopVisca()
+{
+    const bool stopping = viscaOperation_ == Visca::Cancel || viscaOperation_ == Visca::PanTiltStop
+        || viscaOperation_ == Visca::ZoomStop;
+    if (!moving() || stopping)
+        return;
+    if (viscaResetting_ && !viscaMotionIssued_) {
+        clearVisca();
+        finishMotion();
+        if (resetPending_)
+            clearSelection();
+        return;
+    }
+    // Give the recall ACK time to identify its camera socket. A known socket can be canceled.
+    if (viscaOperation_ == Visca::Recall && !viscaMotionSocket_ && !motionElapsed_.hasExpired(viscaStopReplyMs)) {
+        stopPending_ = true;
+        moveDeadline_.start(std::max(1, viscaStopReplyMs - int(motionElapsed_.elapsed())));
+        return;
+    }
+    stopPending_ = false;
+    moveDeadline_.stop();
+    requestDeadline_.stop();
+    viscaOperation_ = Visca::Idle;
+    viscaRetriedStop_ = false;
+    viscaStopFailed_ = motion_ == Motion::Preset && !viscaMotionSocket_;
+    if (motion_ == Motion::Preset && viscaMotionSocket_) {
+        if (sendVisca(Visca::Cancel, viscaBytes({char(0x81), char(0x20 | viscaMotionSocket_), char(0xff)})))
+            return;
+        viscaStopFailed_ = true;
+    }
+    const auto operation = motion_ == Motion::Jog && viscaZoomJog_ ? Visca::ZoomStop : Visca::PanTiltStop;
+    if (!sendVisca(operation, operation == Visca::ZoomStop ? viscaZoomStop : viscaPanTiltStop)) {
+        viscaOperation_ = operation;
+        finishVisca(false);
+    }
+}
+
+void PtzControl::finishVisca(bool ok)
+{
+    requestDeadline_.stop();
+    const auto operation = std::exchange(viscaOperation_, Visca::Idle);
+    const bool stopping = operation == Visca::Cancel || operation == Visca::PanTiltStop || operation == Visca::ZoomStop;
+    const bool awaitingReset = std::exchange(viscaResetting_, false);
+    if (stopping) {
+        const auto previous = viscaPayload_;
+        if (!ok && !std::exchange(viscaRetriedStop_, true) && sendVisca(operation, previous))
+            return;
+        viscaStopFailed_ |= !ok;
+        viscaRetriedStop_ = false;
+        const auto next = operation == Visca::Cancel ? Visca::PanTiltStop
+            : (operation == Visca::PanTiltStop && motion_ == Motion::Preset ? Visca::ZoomStop : Visca::Idle);
+        if (next != Visca::Idle) {
+            if (sendVisca(next, next == Visca::ZoomStop ? viscaZoomStop : viscaPanTiltStop))
+                return;
+            viscaStopFailed_ = true;
+        }
+        if (!viscaStopFailed_)
+            finishMotion();
+        if (resetPending_) {
+            finishMotion();
+            clearSelection();
+        }
+        setMessage(viscaStopFailed_ ? tr("Camera stop could not be confirmed.") : QString{});
+        return;
+    }
+    if (awaitingReset || !ok) {
+        setMessage(tr("The VISCA camera did not confirm the request."));
+        if (moving()) {
+            if (viscaMotionIssued_)
+                stopVisca();
+            else
+                finishMotion();
+        }
+    } else {
+        message_.clear();
+        if (operation == Visca::PanTiltPosition && sendVisca(Visca::ZoomPosition, QByteArray::fromHex("81090447ff")))
+            return;
+        if (operation == Visca::Recall) {
+            stopPending_ = false;
+            finishMotion();
+        }
+    }
+    if (resetPending_)
+        clearSelection();
+    emit changed();
 }
 
 bool PtzControl::send(const QString &operation, const std::function<void(QXmlStreamWriter &)> &fields)
@@ -515,6 +879,8 @@ void PtzControl::finishMotion()
     moveDeadline_.stop();
     statusPoll_.stop();
     motion_ = Motion::Idle;
+    viscaMotionSocket_ = 0;
+    viscaMotionIssued_ = false;
     emit changed();
 }
 
