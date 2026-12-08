@@ -587,7 +587,7 @@ The development build covers a small portion of P0. Complete source lifecycle an
 
 ## M6 guest screen-share audio and reconnection
 
-The local screen capture check took a fixed 24 fps source to Preview and Program in a 60 fps studio. A simulated loss of capture permission displayed a black placeholder and made the capture picker available again. Reselecting the source recovered the picture on the same input during the same recording. The 1920 × 1080 H.264 file confirmed all three picture phases at a nominal 60 fps. Capture permissions in the actual desktop picker and meeting clients still require a live rehearsal.
+The screen capture check took a fixed 24 fps source to Preview and Program in a 60 fps studio on Ubuntu and Windows. A simulated loss of capture permission displayed a black placeholder and made the capture picker available again. Reselecting the source recovered the picture on the same input during the same recording. The local 1920 × 1080 H.264 file confirmed all three picture phases at a nominal 60 fps. Capture permissions in the actual desktop picker and meeting clients still require a live rehearsal. [Ubuntu screen capture check](https://github.com/diegodella1/LiveForge/actions/runs/48126611751/job/147691208117) [Windows screen capture check](https://github.com/diegodella1/LiveForge/actions/runs/48126611751/job/147691208081)
 
 The local four-return fixture passed with a separate screen-share audio input excluded from its owner's return. It added and cleared a different share exclusion with the return running. Removing an excluded input stopped the affected returns while the others and Program kept running. [Guest return controls](operations.md#guest-returns)
 
@@ -610,6 +610,8 @@ The local clocked readiness trial showed 45 of 45 opening frames, with 15.06 ms 
 Both retests using the Windows default showed 45 of 45 opening frames and kept Program recording and the isolated guest return running during reconnect. The worst A/V offset was 36.96 ms at opening and 5.71 ms after recovery. The same run passed the SRT input reconnect and continuous guest audio checks. [Windows default reconnect retests](https://github.com/diegodella1/LiveForge/actions/runs/48123422699)
 
 The later Windows installer suite again recorded all 45 opening frames, with a 46.58 ms opening A/V offset. The fixture now starts the synthetic tone on a 30 fps picture boundary. Direct source measurement reduced the fixture's own offset from −15.94 ms to +0.73 ms. With the aligned fixture, both local trials kept the guest return active and showed all 45 opening frames. One trial measured 44.15 ms at opening. The other measured 33.44 ms at opening and 18.27 ms after reconnect. The 40 ms limit remains in place. [Windows installer suite](https://github.com/diegodella1/LiveForge/actions/runs/48126611751/job/147691208081)
+
+The next focused Windows run used the original fixture. Both RTMP trials showed all 45 opening frames. The recovered offset reached 44.00 ms in one trial and 0.25 ms in the other. SRT and both RTMP trials passed the continuous guest return check. In two local trials with the aligned fixture, releasing RTMP audio 20 ms earlier produced 49.73 and 24.13 ms after recovery. The decoder keeps its existing timing. [Focused Windows reconnect retest](https://github.com/diegodella1/LiveForge/actions/runs/48129879278)
 
 ## Installer component inventory
 
