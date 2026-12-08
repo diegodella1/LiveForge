@@ -11,12 +11,12 @@ from verify_playlist import media_environment
 from verify_scene import frame, sample
 
 
-def record(binary, directory, clip, name):
+def record(binary, directory, clip, name, runtime_environment):
     trace = directory / ("recording.log" if name == "program" else f"{name}.log")
     try:
         with trace.open("wb") as log:
             run(str(binary.resolve()), "--smoke", "8", "--clip", str(clip),
-                "--record", str(directory / f"{name}.mkv"), env=media_environment(),
+                "--record", str(directory / f"{name}.mkv"), env=runtime_environment,
                 stdout=log, stderr=subprocess.STDOUT, timeout=30)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         print(trace.read_text(encoding="utf-8", errors="replace"), end="")
@@ -24,7 +24,7 @@ def record(binary, directory, clip, name):
     return directory / f"{name}-00000.mkv"
 
 
-def check_interlaced(binary, directory, mode, order):
+def check_interlaced(binary, directory, mode, order, runtime_environment):
     clip = directory / f"{mode}.vob"
     pattern = ("nullsrc=size=720x576:rate=50:duration=10,"
                "geq=lum='if(eq(mod(N,2),0),203,62)':cb=128:cr=128,"
@@ -36,7 +36,7 @@ def check_interlaced(binary, directory, mode, order):
                 "stream=field_order", "-of", "json", str(clip), stdout=subprocess.PIPE).stdout
     fixture_order = json.loads(probe)["streams"][0]["field_order"]
     assert fixture_order == order, (mode, fixture_order)
-    recording = record(binary, directory, clip, mode)
+    recording = record(binary, directory, clip, mode, runtime_environment)
     picture = run("ffmpeg", "-v", "error", "-ss", "2", "-i", str(recording), "-t", "2",
                   "-an", "-vf", "crop=16:48,format=gray", "-f", "rawvideo", "-",
                   stdout=subprocess.PIPE).stdout
@@ -50,23 +50,27 @@ def check_interlaced(binary, directory, mode, order):
     print(f"PASS {mode} VOB produced distinct dark and bright progressive fields ({dark} / {bright})")
 
 
-def verify(binary, directory):
+def verify(binary, directory, runtime_path=None):
     directory.mkdir(parents=True, exist_ok=False)
+    runtime_environment = media_environment()
+    if runtime_path is not None:
+        runtime_environment['PATH'] = runtime_path
     clip = directory / "authored.vob"
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=magenta:s=720x480:r=30000/1001",
         "-f", "lavfi", "-i", "sine=frequency=750:sample_rate=48000", "-t", "12", "-target", "ntsc-dvd", str(clip))
-    recording = record(binary, directory, clip, "program")
+    recording = record(binary, directory, clip, "program", runtime_environment)
     red, green, blue = sample(frame(recording, 4), 160, 90)
     tone, = levels(recording, 4, (750,), align_to_recording=True)
     assert min(red, blue) > 175 and green < 50 and tone > 800, (red, green, blue, tone)
     print("PASS authored DVD-format VOB picture and AC-3 tone recorded on Program")
-    check_interlaced(binary, directory, "interleave_top", "tt")
-    check_interlaced(binary, directory, "interleave_bottom", "bb")
+    check_interlaced(binary, directory, "interleave_top", "tt", runtime_environment)
+    check_interlaced(binary, directory, "interleave_bottom", "bb", runtime_environment)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--runtime-path", help="Set PATH for LiveForge only, leaving the test tools on PATH.")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve())
+    verify(args.binary, args.directory.resolve(), args.runtime_path)

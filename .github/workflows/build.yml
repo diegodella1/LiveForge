@@ -229,6 +229,8 @@ jobs:
           test -s build/installed.png
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --pdf-input-test build/installed-pdf
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --input-canvas-test build/installed-canvas
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge \
+            --input-canvas-test build/installed-opaque-canvas --clip build/canvas-base.mp4
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --input-camera-test build/installed-camera
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 /usr/bin/liveforge --remote-control-test
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
@@ -595,14 +597,30 @@ jobs:
         with:
           name: portable-project-fixture
           path: dist/portable-fixture
+      - uses: msys2/setup-msys2@v2
+        id: media-tools
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-ffmpeg
       - name: Verify clean install, recording, upgrade and uninstall
         shell: pwsh
+        env:
+          LIVEFORGE_TEST_MSYS2_ROOT: ${{ steps.media-tools.outputs.msys2-location }}
         run: |
+          $options = @{ MediaTools = (Join-Path $env:LIVEFORGE_TEST_MSYS2_ROOT 'ucrt64/bin') }
           if (Test-Path 'dist/portable-fixture') {
-            ./packaging/windows/verify-installer.ps1 -PortableFixture (Resolve-Path 'dist/portable-fixture').Path
-          } else {
-            ./packaging/windows/verify-installer.ps1
+            $options.PortableFixture = (Resolve-Path 'dist/portable-fixture').Path
           }
+          ./packaging/windows/verify-installer.ps1 @options
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-installed-playback
+          path: |
+            ${{ runner.temp }}/liveforge-installed/installed-legacy/*.log
+            ${{ runner.temp }}/liveforge-installed/installed-legacy/*.mkv
+            ${{ runner.temp }}/liveforge-installed/installed-opaque-canvas/layer-finish-failure.png
+          if-no-files-found: ignore
   verify-release-manifest:
     needs: [ubuntu, windows, verify-windows-installer]
     runs-on: ubuntu-24.04

@@ -1,4 +1,4 @@
-param([string] $PortableFixture)
+param([string] $PortableFixture, [string] $MediaTools)
 
 $ErrorActionPreference = 'Stop'
 
@@ -47,6 +47,10 @@ if (!(Test-Path (Join-Path $menu 'LiveForge.lnk'))) {
 }
 
 $work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'liveforge-installed')
+$testPath = $env:Path
+if ($MediaTools) {
+    $testPython = (Get-Command python.exe -CommandType Application).Source
+}
 $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
 $env:QT_QPA_PLATFORM = 'windows'
 $env:QT_QUICK_BACKEND = 'software'
@@ -54,7 +58,9 @@ $env:QT_FORCE_STDERR_LOGGING = '1'
 $env:QT_DEBUG_PLUGINS = '1'
 $env:QML_IMPORT_TRACE = '1'
 $env:GST_DEBUG = 'GST_REGISTRY:4,GST_PLUGIN_LOADING:4'
-Remove-Item Env:QT_PLUGIN_PATH, Env:QML_IMPORT_PATH, Env:QML2_IMPORT_PATH, Env:GST_PLUGIN_PATH, Env:GST_PLUGIN_PATH_1_0 -ErrorAction SilentlyContinue
+$env:GST_REGISTRY = Join-Path $work.FullName 'gstreamer-registry.bin'
+Remove-Item Env:QT_PLUGIN_PATH, Env:QML_IMPORT_PATH, Env:QML2_IMPORT_PATH, Env:GST_PLUGIN_PATH, Env:GST_PLUGIN_PATH_1_0, `
+    Env:GST_PLUGIN_SYSTEM_PATH, Env:GST_PLUGIN_SYSTEM_PATH_1_0 -ErrorAction SilentlyContinue
 
 function Invoke-LiveForge([string] $Arguments) {
     Write-Host "Running LiveForge $Arguments"
@@ -108,6 +114,24 @@ Invoke-LiveForge '--project-history history.liveforge'
 Invoke-LiveForge '--project-portability-test'
 Invoke-LiveForge '--pdf-input-test installed-pdf'
 Invoke-LiveForge '--input-canvas-test installed-canvas'
+if ($MediaTools) {
+    $appPath = $env:Path
+    $debug = $env:GST_DEBUG
+    try {
+        $env:Path = "$MediaTools;$testPath"
+        $env:GST_DEBUG = '2'
+        $script = Join-Path $PSScriptRoot '../../tools/verify_legacy_input.py'
+        & $testPython -u $script $binary "$work/installed-legacy" --runtime-path $appPath
+        if ($LASTEXITCODE -ne 0) { throw 'Installed MPEG-2 and AC-3 playback verification failed.' }
+        & (Join-Path $MediaTools 'ffmpeg.exe') -v error -f lavfi -i 'color=red:s=640x360:r=30' `
+            -t 90 -threads 2 -c:v libx264 -preset ultrafast "$work/opaque-canvas-base.mp4"
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create the opaque canvas test video.' }
+    } finally {
+        $env:Path = $appPath
+        $env:GST_DEBUG = $debug
+    }
+    Invoke-LiveForge '--input-canvas-test installed-opaque-canvas --clip opaque-canvas-base.mp4'
+}
 Invoke-LiveForge '--input-camera-test installed-camera'
 Invoke-LiveForge '--remote-control-test'
 if ($PortableFixture) {
