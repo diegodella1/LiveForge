@@ -818,6 +818,17 @@ void Studio::openMediaInput(MediaInput &input)
         }
     }
     auto *reader = gst_bin_get_by_name(GST_BIN(input.decoder), "decoder");
+    const int videoDecoderWorkers = qEnvironmentVariableIntValue("LIVEFORGE_TEST_FILE_DECODER_THREADS");
+    if (input.nativeFileVideo && videoDecoderWorkers > 0 && videoDecoderWorkers <= 8) {
+        g_signal_connect(input.decoder, "deep-element-added", G_CALLBACK(+[](GstBin *, GstBin *, GstElement *child, gpointer data) {
+            auto *factory = gst_element_get_factory(child);
+            if (!factory || qstrcmp(GST_OBJECT_NAME(factory), "avdec_h264") != 0)
+                return;
+            const int workers = GPOINTER_TO_INT(data);
+            g_object_set(child, "max-threads", workers, nullptr);
+            qInfo() << "Local H.264 decoder workers:" << workers;
+        }), GINT_TO_POINTER(videoDecoderWorkers));
+    }
     if (input.network && url.scheme() == "rtsp") {
         g_signal_connect(reader, "source-setup", G_CALLBACK(+[](GstElement *, GstElement *source, gpointer) {
             gst_util_set_object_arg(G_OBJECT(source), "protocols", "tcp");
