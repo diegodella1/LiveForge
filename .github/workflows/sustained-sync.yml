@@ -633,8 +633,12 @@ jobs:
           set -o pipefail
           mkdir -p build/clip-iso
           failed=0
-          for lead in 0 20; do
-            export LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS="$lead"
+          for lead in 0 default; do
+            if [[ "$lead" == 'default' ]]; then
+              unset LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS
+            else
+              export LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS="$lead"
+            fi
             for trial in 1 2; do
               directory="build/clip-iso/lead-$lead-$trial"
               python -u tools/verify_iso.py build/liveforge.exe "$directory" \

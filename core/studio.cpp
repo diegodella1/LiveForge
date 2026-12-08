@@ -3780,7 +3780,15 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
     if (lane == 0 && !standby && qEnvironmentVariableIntValue("LIVEFORGE_TRACE_CLIP_ISO_VIDEO") == 1)
         watchVideoMarker(candidate, "clip_sink", "sink", "ISO", "clip-decoder", QPointF(.5, .5));
     auto *sink = element(candidate, "clip_sink");
-    const auto videoLead = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS");
+    bool overrideVideoLead = false;
+    const auto requestedVideoLead = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS", &overrideVideoLead);
+#if defined(Q_OS_WIN)
+    // Give the Program compositor time to sample the decoded picture from the Clip bridge.
+    constexpr int defaultClipVideoLeadMs = 20;
+#else
+    constexpr int defaultClipVideoLeadMs = 0;
+#endif
+    const auto videoLead = overrideVideoLead ? requestedVideoLead : defaultClipVideoLeadMs;
     if (!trimmed && !standby && videoLead > 0)
         gst_base_sink_set_ts_offset(GST_BASE_SINK(sink), -GstClockTimeDiff(videoLead) * GstClockTimeDiff(GST_MSECOND));
     if (trimmed && !standby)
