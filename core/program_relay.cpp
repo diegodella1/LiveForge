@@ -248,6 +248,44 @@ void ProgramRelay::stopRaw(RawDestination destination)
         gst_buffer_unref(buffer);
 }
 
+void ProgramRelay::startRecordingAudio(int slot, GstElement *destination, GstClockTime origin, int videoRoute,
+                                       int audioBuses, GstClockTime programDelay)
+{
+    RecordingAudio recording;
+    recording.videoRoute = videoRoute;
+    for (int bus = 0; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+        if (!(audioBuses & (1 << bus)))
+            continue;
+        const auto name = QByteArray("record_audio_bus_") + QByteArray::number(bus);
+        auto *input = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(destination), name.constData()));
+        auto &track = recording.tracks.emplace_back();
+        track.audio = input;
+        track.audioBus = bus;
+        track.origin = origin;
+        track.audioQueueLimit = gst_app_src_get_max_buffers(input);
+        track.firstVideoPts = videoRoute >= 0 ? GST_CLOCK_TIME_NONE : origin;
+        track.audioDelay = bus == 0 ? programDelay : 0;
+    }
+    std::lock_guard lock(mutex_);
+    recordingAudio_[slot] = std::move(recording);
+}
+
+void ProgramRelay::stopRecordingAudio(int slot, bool drain)
+{
+    RecordingAudio recording;
+    {
+        std::lock_guard lock(mutex_);
+        recording = std::exchange(recordingAudio_[slot], {});
+    }
+    for (auto &track : recording.tracks) {
+        if (drain)
+            gst_app_src_end_of_stream(track.audio);
+        gst_object_unref(track.audio);
+        for (auto *buffer : track.pendingAudio)
+            gst_buffer_unref(buffer);
+    }
+}
+
 ProgramRelay::Encoder ProgramRelay::detachEncoder(Encoder &encoder)
 {
     const auto detached = encoder;
@@ -448,6 +486,18 @@ GstFlowReturn ProgramRelay::forward(GstAppSink *sink, Track track, int profile)
                     for (auto &route : rawRoutes_) {
                         if (route.audio && route.audioBus == profile && pts >= route.origin)
                             forwardAudio(route, buffer, pts, dts);
+                    }
+                    for (auto &recording : recordingAudio_) {
+                        for (auto &audioTrack : recording.tracks) {
+                            if (audioTrack.audioBus != profile || pts < audioTrack.origin)
+                                continue;
+                            if (recording.videoRoute >= 0 && !GST_CLOCK_TIME_IS_VALID(audioTrack.firstVideoPts)) {
+                                audioTrack.firstVideoPts = routes_[recording.videoRoute].firstVideoPts;
+                                if (GST_CLOCK_TIME_IS_VALID(audioTrack.firstVideoPts))
+                                    flushPendingAudio(audioTrack, GST_CLOCK_TIME_NONE);
+                            }
+                            forwardAudio(audioTrack, buffer, pts, dts);
+                        }
                     }
                 }
                 if (track == Track::Audio && audioEncoders_[profile].input)

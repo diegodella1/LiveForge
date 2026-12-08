@@ -84,6 +84,7 @@ jobs:
           check recording-segments python3 tools/verify_av.py build/liveforge --directory build/recording-segments --segments
           check mezzanine python3 tools/verify_av.py build/liveforge --directory build/mezzanine-check --mezzanine
           check dual-record python3 tools/verify_dual_record.py build/liveforge build/dual-record
+          check multitrack-recording python3 tools/verify_multitrack_recording.py build/liveforge build/multitrack-recording
           check iso python3 tools/verify_iso.py build/liveforge build/iso-check
           check iso-live-clock python3 tools/verify_iso.py build/liveforge build/iso-live-clock --clock-stall-only
           check concurrent-streams python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
@@ -199,6 +200,9 @@ jobs:
             build/scene-check/chroma-program*.mkv
             build/scene-check/chroma-program.timeline.json
             build/recording-segments/*.timeline.json
+            build/multitrack-recording/*.timeline.json
+            build/multitrack-recording/native.log
+            build/multitrack-recording/report.json
             build/mezzanine-check/*.timeline.json
             build/input-audio-gst.log
             build/guest-returns-gst.log
@@ -438,6 +442,9 @@ jobs:
       - name: Verify independent Program recorders and sink failure isolation
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record
+      - name: Verify multitrack Program and ISO recording across rollovers
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_multitrack_recording.py build/liveforge.exe build/multitrack-recording
       - name: Verify audio routing and bus channel maps
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         env:
@@ -572,6 +579,9 @@ jobs:
             build/legacy-input/*.log
             build/legacy-input/*.mkv
             build/dual-record/*.timeline.json
+            build/multitrack-recording/*.timeline.json
+            build/multitrack-recording/native.log
+            build/multitrack-recording/report.json
             build/input-audio-gst.log
             build/guest-returns-gst.log
             build/guest-returns-check/routing.log

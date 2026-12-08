@@ -1,5 +1,9 @@
 # Development validation
 
+## Multitrack recording
+
+`python3 tools/verify_multitrack_recording.py LIVEFORGE OUTPUT_DIRECTORY` records four Matroska outputs from distinct audio fixtures. It checks track order and codecs, decodes identifying tones, and verifies track boundaries across segmented Program A, Recorder B, a source ISO and an ISO with bus audio only. It also checks the shared recording clock and confirms that renaming a bus mid-session preserves the recorded track label. Local tests inspected 15 segments at 30 fps and 11 at 60 fps. The largest absolute differences between first audio and video timestamps were 19 ms and 15 ms respectively. The largest end differences were 107 ms and 114 ms. These measurements compare packet boundaries. [Recording controls and timeline](operations.md#recording) [GStreamer segment muxer](https://gstreamer.freedesktop.org/documentation/multifile/splitmuxsink.html)
+
 ## Recording storage and fault isolation
 
 The clean Ubuntu and Windows installers from `a1350db` ran the storage write probe and passed the cleanup check. The Ubuntu runner measured 182.42 MiB/s for the temporary 16 MiB sample. The Ubuntu package also returned an error for an absent directory in a separate container probe and left that path absent. Windows CI passed the two-recorder test, including continued 1080p video and audio on Recorder A after Recorder B could not open its destination. [Ubuntu installer log](https://github.com/diegodella1/LiveForge/actions/runs/47586107905/job/145881386790) [Windows recorder log](https://github.com/diegodella1/LiveForge/actions/runs/47586107905/job/145881386532) [Windows installer log](https://github.com/diegodella1/LiveForge/actions/runs/47586107905/job/145884669589)

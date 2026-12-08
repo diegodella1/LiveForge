@@ -1414,6 +1414,9 @@ void Studio::configureTransitions(int milliseconds, bool fadeProgramAudio)
 void Studio::setProgramAudioDelay(int milliseconds)
 {
     if (record_.pipeline || backupRecord_.pipeline || activeSrtDestinations() || deckLinkOutput_ || ndiOutput_
+        || std::any_of(isolated_.cbegin(), isolated_.cend(), [](const auto &output) {
+            return output.pipeline && (output.additionalAudioBuses & 1);
+        })
         || std::any_of(streams_.cbegin(), streams_.cend(), [](const auto &stream) { return stream.output.pipeline; }))
         return;
     const int delay = std::clamp(milliseconds, 0, 500);
@@ -2885,9 +2888,19 @@ double Studio::auxiliarySendGain(int slot, const InputAudio &settings, int bus) 
 bool Studio::auxiliaryOnAir(int slot, const InputAudio &settings) const
 {
     const auto usesInput = [&](const Output &output) {
-        return output.pipeline && output.audioBus > 0 && auxiliarySendGain(slot, settings, output.audioBus) > 0.0;
+        if (!output.pipeline)
+            return false;
+        if (output.audioBus > 0 && auxiliarySendGain(slot, settings, output.audioBus) > 0.0)
+            return true;
+        if (output.additionalAudioBuses) {
+            for (int bus = 1; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+                if ((output.additionalAudioBuses & (1 << bus)) && auxiliarySendGain(slot, settings, bus) > 0.0)
+                    return true;
+            }
+        }
+        return false;
     };
-    return usesInput(backupRecord_)
+    return usesInput(record_) || usesInput(backupRecord_) || std::any_of(isolated_.cbegin(), isolated_.cend(), usesInput)
         || std::any_of(srtDestinations_.cbegin(), srtDestinations_.cend(), [&](const auto &destination) {
             return usesInput(destination.output);
         })
@@ -6740,9 +6753,9 @@ QVariantList Studio::runtimeChecks() const
     return checks;
 }
 
-void Studio::recordTo(const QUrl &url, int profile)
+void Studio::recordTo(const QUrl &url, int profile, int additionalAudioBuses)
 {
-    recordVideoTo(record_, url, {}, false, {}, -1, profile);
+    recordVideoTo(record_, url, {}, 0, {}, -1, profile, additionalAudioBuses);
 }
 
 QVariantMap Studio::recordingSegmentLimits() const
@@ -6830,7 +6843,7 @@ void Studio::recordBackupTo(const QUrl &url, bool auxiliary, int profile)
     recordBackupBus(url, auxiliary ? 1 : 0, profile);
 }
 
-void Studio::recordIsoTo(const QUrl &url, int source, bool includeAudio, int profile)
+void Studio::recordIsoTo(const QUrl &url, int source, bool includeAudio, int profile, int additionalAudioBuses)
 {
     if (source < clipSource || isoActive(source)) {
         report(tr("This source already has an active ISO, or cannot be recorded in isolation."));
@@ -6865,7 +6878,8 @@ void Studio::recordIsoTo(const QUrl &url, int source, bool includeAudio, int pro
         report(tr("Load the selected video or camera before recording ISO."));
         return;
     }
-    recordVideoTo(*available, url, videoChannel, false, includeAudio ? audioChannel : QString{}, source, profile);
+    recordVideoTo(*available, url, videoChannel, 0, includeAudio ? audioChannel : QString{}, source, profile,
+                  additionalAudioBuses);
 }
 
 bool Studio::isoActive(int source) const
@@ -6896,6 +6910,7 @@ QVariantList Studio::isolatedRecordings() const
         path.chop(QStringLiteral("-%05d.mkv").size());
         path.replace(QStringLiteral("%%"), QStringLiteral("%"));
         recordings.append(QVariantMap{{"source", output.source}, {"audio", output.sourceAudio},
+                                      {"audioTracks", int(output.timelineAudioTracks.size())},
                                       {"height", ::recordingProfiles[output.recordingProfile].height},
                                       {"state", output.state}, {"path", QDir::toNativeSeparators(path)}});
     }
@@ -6911,19 +6926,23 @@ bool Studio::isRecordingPathInUse(const QString &location) const
         || std::any_of(isolated_.begin(), isolated_.end(), usesLocation);
 }
 
-void Studio::recordBackupBus(const QUrl &url, int bus, int profile)
+void Studio::recordBackupBus(const QUrl &url, int bus, int profile, int additionalAudioBuses)
 {
     if (bus >= 0 && bus <= LiveForgeMedia::auxiliaryBusCount)
-        recordVideoTo(backupRecord_, url, {}, bus, {}, -1, profile);
+        recordVideoTo(backupRecord_, url, {}, bus, {}, -1, profile, additionalAudioBuses);
 }
 
 void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel, int audioBus,
-                           const QString &isoAudioChannel, int source, int profile)
+                           const QString &isoAudioChannel, int source, int profile, int additionalAudioBuses)
 {
     if (!pipeline_ || output.pipeline || !url.isLocalFile() || url.toLocalFile().isEmpty())
         return;
     if (!validRecordingProfile(profile)) {
         report(tr("Choose a recording profile."));
+        return;
+    }
+    if (additionalAudioBuses < 0 || additionalAudioBuses >= (1 << (1 + LiveForgeMedia::auxiliaryBusCount))) {
+        report(tr("Choose available audio buses for the recording."));
         return;
     }
     QFileInfo target(url.toLocalFile());
@@ -6961,6 +6980,7 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.isoHeldFrames = 0;
     output.clipIsoAudioMuted = true;
     output.audioBus = audioBus;
+    output.additionalAudioBuses = isoChannel.isEmpty() ? additionalAudioBuses & ~(1 << audioBus) : additionalAudioBuses;
     output.recordingProfile = profile;
     output.videoStats = std::make_unique<RecordingVideoStats>(videoRate_);
     output.programVideoCounts.reset();
@@ -6969,6 +6989,26 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.timelineOrigin = GST_CLOCK_TIME_NONE;
     output.timelineStop = GST_CLOCK_TIME_NONE;
     output.timelineSegments = {};
+    output.timelineAudioTracks = {};
+    const auto names = audioBusNames();
+    const auto addBus = [&](int bus, const QString &codec) {
+        output.timelineAudioTracks.append(QJsonObject{{"index", int(output.timelineAudioTracks.size())}, {"kind", "bus"},
+                                                      {"bus", bus}, {"name", names[bus]}, {"codec", codec}});
+    };
+    const auto primaryCodec = ::recordingProfiles[profile].mezzanine ? QStringLiteral("pcm_s24le") : QStringLiteral("aac");
+    if (isoChannel.isEmpty()) {
+        addBus(audioBus, primaryCodec);
+    } else if (output.sourceAudio) {
+        const auto *input = mediaInput(source);
+        const auto id = input ? input->id : QStringLiteral("builtin:%1").arg(source);
+        output.timelineAudioTracks.append(QJsonObject{{"index", 0}, {"kind", "source"}, {"source_slot", source},
+                                                      {"source_id", id}, {"name", output.timelineSource},
+                                                      {"codec", primaryCodec}});
+    }
+    for (int bus = 0; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+        if (output.additionalAudioBuses & (1 << bus))
+            addBus(bus, QStringLiteral("pcm_s24le"));
+    }
     output.recordingEos = false;
     output.segmentTime = quint64(segmentSeconds_) * GST_SECOND;
     output.segmentBytes = quint64(segmentMebibytes_) * 1024 * 1024;
@@ -7220,7 +7260,8 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     graph += QStringLiteral("! h264parse name=output_video config-interval=-1 "
                             "! queue max-size-time=1000000000 ! %1 ")
                  .arg(srt ? QStringLiteral("mux.") : QStringLiteral("mux.video"));
-    if (isoChannel.isEmpty() || !isoAudioChannel.isEmpty()) {
+    const bool primaryAudio = isoChannel.isEmpty() || !isoAudioChannel.isEmpty();
+    if (primaryAudio) {
         if (isoChannel.isEmpty()) {
             // Recording can wait up to eight seconds for the opening video keyframe.
             // Keep its matching 10 ms audio buffers while the encoder starts.
@@ -7255,9 +7296,24 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         }
     }
     if (recording) {
+        QString padMap = QStringLiteral("x-pad-map,video=video_0");
+        int track = primaryAudio ? 1 : 0;
+        if (primaryAudio)
+            padMap += QStringLiteral(",audio_0=audio_0");
+        for (int bus = 0; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+            if (!(output.additionalAudioBuses & (1 << bus)))
+                continue;
+            graph += QStringLiteral("appsrc name=record_audio_bus_%1 format=time is-live=true block=false emit-signals=false "
+                                    "max-bytes=0 max-buffers=256 leaky-type=downstream caps=\"%3,format=F32LE\" "
+                                    "! audioconvert ! audio/x-raw,format=S24LE ! queue max-size-time=1000000000 ! mux.audio_%2 ")
+                         .arg(bus).arg(track).arg(QString::fromLatin1(audio));
+            padMap += QStringLiteral(",audio_%1=audio_%1").arg(track++);
+        }
         graph += QStringLiteral("splitmuxsink name=mux muxer-factory=matroskamux "
                                 "async-finalize=true message-forward=true max-size-time=%1 max-size-bytes=%2")
             .arg(output.segmentTime).arg(output.segmentBytes);
+        if (output.additionalAudioBuses)
+            graph += QStringLiteral(" muxer-pad-map=\"%1\"").arg(padMap);
     } else if (srt) {
         graph += QStringLiteral("mpegtsmux name=mux alignment=7 "
                                 "! srtsink name=destination sync=false async=false");
@@ -7446,12 +7502,24 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         output.isoSourceProbes[1] = forwardIsoSource(clip_, "clip_audio_iso", output.isoSourceTracks[1]);
         output.decoderTimestamps = output.isoSourceProbes[0].second && output.isoSourceProbes[1].second;
     }
-    if (recording)
+    if (recording) {
         output.opening.start();
+        if (route >= 0)
+            output.timelineOrigin = gst_element_get_current_running_time(pipeline_);
+        if (output.additionalAudioBuses) {
+            if (!GST_CLOCK_TIME_IS_VALID(output.timelineOrigin)) {
+                releaseOutput(output);
+                output.state = tr("Error");
+                report(tr("The recording could not synchronize its audio tracks with the studio clock."));
+                emit outputError();
+                return;
+            }
+            relay_.startRecordingAudio(recordingSlot(output), output.pipeline, output.timelineOrigin, route,
+                                       output.additionalAudioBuses, GstClockTime(programAudioDelayMs_) * GST_MSECOND);
+        }
+    }
     if (route >= 0) {
-        const auto now = gst_element_get_current_running_time(pipeline_);
-        if (recording)
-            output.timelineOrigin = now;
+        const auto now = recording ? output.timelineOrigin : gst_element_get_current_running_time(pipeline_);
         if (recording || stream || srt)
             output.programVideoCounts = std::make_shared<ProgramRelay::VideoCounts>();
         const auto audioDelay = GstClockTime(programAudioDelayMs_) * GST_MSECOND;
@@ -7497,6 +7565,18 @@ int Studio::programRoute(const Output &output) const
     return streamIndex >= 0 ? 2 + LiveForgeMedia::srtDestinationCount + streamIndex : -1;
 }
 
+int Studio::recordingSlot(const Output &output) const
+{
+    if (&output == &record_)
+        return 0;
+    if (&output == &backupRecord_)
+        return 1;
+    const auto slot = std::find_if(isolated_.cbegin(), isolated_.cend(), [&](const auto &candidate) {
+        return &candidate == &output;
+    });
+    return slot == isolated_.cend() ? -1 : 2 + int(slot - isolated_.cbegin());
+}
+
 int Studio::rtmpIndex(const Output &output) const
 {
     const auto stream = std::find_if(streams_.cbegin(), streams_.cend(), [&](const auto &candidate) {
@@ -7516,6 +7596,8 @@ int Studio::srtIndex(const Output &output) const
 void Studio::releaseOutput(Output &output)
 {
     output.opening.invalidate();
+    if (output.additionalAudioBuses)
+        relay_.stopRecordingAudio(recordingSlot(output), false);
     disconnectIsoSource(output.isoSourceProbes);
     if (output.isoSourceTracks[0])
         output.isoHeldFrames = output.isoSourceTracks[0]->heldFrames();
@@ -7563,6 +7645,8 @@ void Studio::stopOutput(Output &output)
             output.timelineStop = now - output.timelineOrigin;
     }
     const auto route = programRoute(output);
+    if (output.additionalAudioBuses)
+        relay_.stopRecordingAudio(recordingSlot(output), true);
     if (route >= 0) {
         relay_.stop(route, true);
     } else {
@@ -7965,7 +8049,8 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
     QJsonObject metadata{{"version", 1}, {"clock_id", recordingClockId_},
                          {"clock_utc", recordingClockUtc_}, {"offset_ns", qint64(output.timelineOrigin)},
                          {"source", output.timelineSource}, {"source_slot", output.source}, {"audio", audioRoute},
-                         {"state", state}, {"video", videoInfo}, {"segment_limits", limits}, {"segments", segments}};
+                         {"audio_tracks", output.timelineAudioTracks}, {"state", state}, {"video", videoInfo},
+                         {"segment_limits", limits}, {"segments", segments}};
     if (output.decoderTimestamps)
         metadata.insert("timestamp_source", QStringLiteral("decoder"));
     const auto lastSegment = segments.last().toObject();

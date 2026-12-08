@@ -17,7 +17,7 @@ def tone(file, color, frequency, seconds=12):
         "-t", str(seconds), "-c:v", "libx264", "-c:a", "aac", str(file))
 
 
-def recording_pcm(file, second, channel=None, *, align_to_recording=False):
+def recording_pcm(file, second, channel=None, *, align_to_recording=False, track=None):
     # When comparing with picture, preserve the audio start offset and any
     # gaps instead of treating the first decoded audio sample as time zero.
     filters = ["aresample=48000:async=1:first_pts=0"] if align_to_recording else []
@@ -25,7 +25,8 @@ def recording_pcm(file, second, channel=None, *, align_to_recording=False):
     filters.append(f"atrim=start_sample={start_sample}:end_sample={start_sample + 9600}")
     if channel is not None:
         filters.append(f"pan=mono|c0=c{channel}")
-    return run("ffmpeg", "-v", "error", "-i", str(file), "-vn", "-af", ",".join(filters),
+    track_options = ["-map", f"0:a:{track}"] if track is not None else []
+    return run("ffmpeg", "-v", "error", "-i", str(file), *track_options, "-vn", "-af", ",".join(filters),
                "-ar", "48000", "-ac", "1", "-f", "s16le", "-", stdout=subprocess.PIPE).stdout
 
 

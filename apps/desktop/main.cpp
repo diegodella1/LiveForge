@@ -829,6 +829,69 @@ static bool probeSrtListener(Studio &studio, int port, const QString &recording,
     return waitFor([&] { return studio.recordState() == "Idle" && studio.srtState() == "Idle"; }, 7500);
 }
 
+static bool verifyMultitrackRecording(Studio &studio, const QString &directory, const QString &clip, const QStringList &tones)
+{
+    const QDir files(directory);
+    if (clip.isEmpty() || tones.size() != 2 || !files.exists() || !studio.configureRecordingSegments(3, 0))
+        return false;
+    const auto recording = [&](const QString &name) { return QUrl::fromLocalFile(files.filePath(name + ".mkv")); };
+    const auto fail = [&](const char *stage) {
+        qWarning() << "Multitrack recording:" << stage << studio.recordState() << studio.backupRecordState()
+                   << studio.isolatedRecordings() << studio.notice();
+        return false;
+    };
+    studio.select(0);
+    studio.take();
+    studio.setTone(true);
+    studio.renameAudioBus(1, "Talkback");
+    studio.renameAudioBus(7, "Music");
+    for (const int bus : {1, 7}) {
+        const int slot = studio.addAudioInput(QUrl::fromLocalFile(tones[bus == 1 ? 0 : 1]));
+        if (slot < 0)
+            return fail("load audio fixture");
+        studio.setProgramSend(slot, false);
+        studio.setBusSend(slot, bus, true);
+        studio.setInputLoop(slot, true);
+        studio.playInput(slot, true);
+        if (!waitFor([&] { return studio.audioLevels().value(QString::number(slot)).toDouble() > .05; }, 6000))
+            return fail("audio fixture never played");
+    }
+    const auto clipUrl = QUrl::fromLocalFile(clip);
+    studio.loadClip(clipUrl);
+    const int source = studio.addMediaInput(clipUrl);
+    if (source < 0 || !waitFor([&] { return studio.sourceState() == "Clip playing"; }, 7000))
+        return fail("clip not ready");
+    studio.setProgramSend(source, false);
+    constexpr int programBus = 1;
+    constexpr int talkbackBus = 1 << 1;
+    constexpr int musicBus = 1 << 7;
+    studio.recordTo(recording("program"), 0, programBus | talkbackBus | musicBus);
+    studio.recordBackupBus(recording("backup"), 7, 3, programBus | musicBus);
+    studio.recordIsoTo(recording("clip"), 2, true, 1, talkbackBus | musicBus);
+    studio.recordIsoTo(recording("bus-only"), source, false, 1, talkbackBus);
+    const auto activeIsos = [&] {
+        const auto isos = studio.isolatedRecordings();
+        return isos.size() == 2 && std::all_of(isos.cbegin(), isos.cend(), [](const auto &entry) {
+            return entry.toMap().value("state") == "Recording";
+        });
+    };
+    if (!waitFor([&] { return studio.recordState() == "Recording" && studio.backupRecordState() == "Recording" && activeIsos(); },
+                 11000))
+        return fail("all recorders ready");
+    studio.renameAudioBus(7, "Renamed during recording");
+    waitFor([] { return false; }, 7100);
+    studio.stopBackupRecording();
+    if (!waitFor([&] { return studio.backupRecordState() == "Idle"; }, 10000)
+        || studio.recordState() != "Recording" || !activeIsos())
+        return fail("backup finalized independently");
+    studio.stopIso();
+    studio.stopRecording();
+    if (!waitFor([&] { return studio.recordState() == "Idle" && studio.isoState() == "Idle"; }, 10000))
+        return fail("finalize all recorders");
+    qInfo("PASS multiple audio tracks, recording rollover, and independent recorder finalization");
+    return true;
+}
+
 bool verifySrtRoutes(Studio &studio, const QStringList &ports, const QString &recording, const QStringList &tones)
 {
     const std::array<int, 4> buses{0, 1, 2, 7};
@@ -2214,6 +2277,7 @@ int main(int argc, char **argv)
     const QCommandLineOption srt("local-srt", "Optional loopback SRT receiver for the smoke test.", "url");
     const QCommandLineOption srtListenerTest("srt-listener-test", "Verify loopback listeners while Program records.", "port");
     const QCommandLineOption srtRoutesTest("srt-routes-test", "Verify four parallel loopback senders and isolate a sender failure.", "port");
+    const QCommandLineOption multitrackRecordTest("multitrack-record-test", "Verify bus and source track routing through recording rollover.", "directory");
     const QCommandLineOption clip("clip", "Optional local video for the smoke or input canvas test.", "path");
     const QCommandLineOption disconnect("expect-stream-loss", "Require loopback receiver failure during the smoke test.");
     const QCommandLineOption recoverStream("expect-stream-recovery", "Require a loopback reconnect while recording continues.");
@@ -2336,6 +2400,7 @@ int main(int argc, char **argv)
                        scopeProgram, multiviewSnapshot});
     parser.addOption(srtListenerTest);
     parser.addOption(srtRoutesTest);
+    parser.addOption(multitrackRecordTest);
     const QCommandLineOption productionAudioTest("production-audio-test", "Measure production audio DSP and record a processing sequence.", "directory");
     parser.addOption(productionAudioTest);
     const QCommandLineOption audioPluginTest("audio-plugin-test", "Record a test bundle before and after a worker failure.", "bundle");
@@ -2369,7 +2434,8 @@ int main(int argc, char **argv)
         || parser.isSet(remoteControlTest) || parser.isSet(titleDataFeedTest)
         || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
         || parser.isSet(clipIsoTransportTest) || parser.isSet(audioPluginTest) || parser.isSet(deckLinkTest)
-        || parser.isSet(virtualCameraProbe) || parser.isSet(ndiOutputTest) || parser.isSet(srtRoutesTest)) {
+        || parser.isSet(virtualCameraProbe) || parser.isSet(ndiOutputTest) || parser.isSet(srtRoutesTest)
+        || parser.isSet(multitrackRecordTest)) {
         fixtureSettings.emplace();
         if (!fixtureSettings->isValid())
             return 33;
@@ -2524,6 +2590,9 @@ int main(int argc, char **argv)
         return probeSrtListener(studio, parser.value(srtListenerTest).toInt(), parser.value(recording), parser.value(bankFile)) ? 0 : 11;
     if (parser.isSet(srtRoutesTest))
         return started && verifySrtRoutes(studio, parser.values(srtRoutesTest), parser.value(recording), parser.values(bankFile)) ? 0 : 11;
+    if (parser.isSet(multitrackRecordTest))
+        return started && verifyMultitrackRecording(studio, parser.value(multitrackRecordTest),
+                                                     parser.value(clip), parser.values(bankFile)) ? 0 : 11;
     if (parser.isSet(sceneColorTest))
         return probeLayerColor(studio, parser.value(clip), parser.value(libraryImage),
                                parser.value(sceneColorTest), parser.value(recording)) ? 0 : 11;

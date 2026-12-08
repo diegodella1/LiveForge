@@ -469,7 +469,7 @@ public:
     Q_INVOKABLE void startBusDeviceRoute(int bus, int device);
     Q_INVOKABLE void stopBusDeviceRoute(int bus);
     bool probeBusDeviceRoute(int bus, const QString &path);
-    Q_INVOKABLE void recordBackupBus(const QUrl &url, int bus, int profile);
+    Q_INVOKABLE void recordBackupBus(const QUrl &url, int bus, int profile, int additionalAudioBuses = 0);
     Q_INVOKABLE void setAuxiliaryPreFader(int slot, bool enabled);
     Q_INVOKABLE void setBusPreFader(int slot, int bus, bool enabled);
     Q_INVOKABLE void setBusLevel(int slot, int bus, double level);
@@ -503,9 +503,10 @@ public:
     bool probeGuestReturn(int route, int exclude, const QString &path);
     bool probeMonitor(int slot, bool afterFader = false);
     bool probeAuxiliaryMonitor();
-    Q_INVOKABLE void recordTo(const QUrl &url, int profile = 0);
+    Q_INVOKABLE void recordTo(const QUrl &url, int profile = 0, int additionalAudioBuses = 0);
     Q_INVOKABLE void recordBackupTo(const QUrl &url, bool auxiliary = false, int profile = 0);
-    Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false, int profile = 0);
+    Q_INVOKABLE void recordIsoTo(const QUrl &url, int source, bool includeAudio = false, int profile = 0,
+                                 int additionalAudioBuses = 0);
     Q_INVOKABLE QVariantMap recordingSegmentLimits() const;
     Q_INVOKABLE bool configureRecordingSegments(int seconds, int mebibytes);
     Q_INVOKABLE void stopIso(int source = -1);
@@ -1047,6 +1048,7 @@ private:
         bool decoderTimestamps = false;
         bool clipIsoAudioMuted = true;
         int audioBus = 0;
+        int additionalAudioBuses = 0;
         int recordingProfile = 0;
         std::unique_ptr<RecordingVideoStats> videoStats;
         std::shared_ptr<ProgramRelay::VideoCounts> programVideoCounts;
@@ -1055,6 +1057,7 @@ private:
         GstClockTime timelineOrigin = GST_CLOCK_TIME_NONE;
         GstClockTime timelineStop = GST_CLOCK_TIME_NONE;
         QJsonArray timelineSegments;
+        QJsonArray timelineAudioTracks;
         quint64 segmentTime = 0;
         quint64 segmentBytes = 0;
         bool timelineWarning = false;
@@ -1112,7 +1115,8 @@ private:
     void updateTransitionPad(GstPad *pad, int source, double amount);
     void report(const QString &notice);
     void recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel = {},
-                       int audioBus = 0, const QString &isoAudioChannel = {}, int source = -1, int profile = 0);
+                       int audioBus = 0, const QString &isoAudioChannel = {}, int source = -1, int profile = 0,
+                       int additionalAudioBuses = 0);
     void startOutput(Output &output, bool recording, const QString &destination,
                      const QString &isoChannel = {}, const QString &isoAudioChannel = {});
     void pollRecording(Output &output);
@@ -1227,6 +1231,7 @@ private:
     void stopOutput(Output &output);
     void releaseOutput(Output &output);
     int programRoute(const Output &output) const;
+    int recordingSlot(const Output &output) const;
     int rtmpIndex(const Output &output) const;
     int srtIndex(const Output &output) const;
     bool joinSource(GstElement *&source, const QString &description,
@@ -1438,7 +1443,7 @@ private:
     QElapsedTimer lastCameraScan_;
     Output record_;
     Output backupRecord_;
-    std::array<Output, 4> isolated_{};
+    std::array<Output, LiveForgeMedia::isolatedRecorderCount> isolated_{};
     QString recordingClockId_;
     QString recordingClockUtc_;
     int segmentSeconds_ = 60;

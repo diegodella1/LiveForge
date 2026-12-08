@@ -4729,7 +4729,35 @@ ApplicationWindow {
         fileMode: FileDialog.SaveFile
         defaultSuffix: "mkv"
         nameFilters: ["Matroska video (*.mkv)"]
-        onAccepted: studio.recordTo(selectedFile, programRecordProfile.currentIndex)
+        onAccepted: studio.recordTo(selectedFile, programRecordProfile.currentIndex, programRecordBuses.selectedBuses)
+    }
+    component RecordingBusTracks: ColumnLayout {
+        id: busOptions
+        property int excludedBus: -1
+        property int choices: 0
+        readonly property int selectedBuses: excludedBus < 0 ? choices : choices & ~(1 << excludedBus)
+        Label { text: "Additional audio tracks" }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 2
+            Repeater {
+                model: studio.audioBusNames
+                delegate: CheckBox {
+                    required property int index
+                    required property string modelData
+                    Layout.fillWidth: true
+                    enabled: index !== busOptions.excludedBus
+                    checked: index !== busOptions.excludedBus && (busOptions.choices & (1 << index)) !== 0
+                    text: modelData
+                    onToggled: {
+                        if (checked)
+                            busOptions.choices |= 1 << index
+                        else
+                            busOptions.choices &= ~(1 << index)
+                    }
+                }
+            }
+        }
     }
     Dialog {
         id: programRecordOptions
@@ -4749,10 +4777,18 @@ ApplicationWindow {
             }
         }
         onAccepted: recordDialog.open()
-        contentItem: ComboBox {
-            id: programRecordProfile
-            model: studio.recordingProfiles
-            Accessible.name: "Recorder A video profile"
+        contentItem: ColumnLayout {
+            ComboBox {
+                id: programRecordProfile
+                Layout.fillWidth: true
+                model: studio.recordingProfiles
+                Accessible.name: "Recorder A video profile"
+            }
+            RecordingBusTracks {
+                id: programRecordBuses
+                Layout.fillWidth: true
+                excludedBus: 0
+            }
         }
     }
     Dialog {
@@ -6444,6 +6480,11 @@ ApplicationWindow {
                 visible: backupAudio.currentIndex === 1
                 text: "Send enabled microphone to Aux 1"
             }
+            RecordingBusTracks {
+                id: backupRecordBuses
+                Layout.fillWidth: true
+                excludedBus: backupAudio.currentIndex
+            }
         }
     }
     FileDialog {
@@ -6457,7 +6498,8 @@ ApplicationWindow {
                 studio.auxiliaryClip = backupClip.checked
                 studio.auxiliaryMic = backupMic.checked
             }
-            studio.recordBackupBus(selectedFile, backupAudio.currentIndex, backupProfile.currentIndex)
+            studio.recordBackupBus(selectedFile, backupAudio.currentIndex, backupProfile.currentIndex,
+                                   backupRecordBuses.selectedBuses)
         }
     }
     component RecordingWriteCheck: ColumnLayout {
@@ -6585,8 +6627,9 @@ ApplicationWindow {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: modelData.height + "p · " +
-                                  (modelData.audio ? "Source audio · " : "Video only · ") + modelData.path
+                            text: modelData.height + "p · " + (modelData.audioTracks === 1 ? "1 audio track"
+                                  : modelData.audioTracks > 1 ? modelData.audioTracks + " audio tracks" : "Video only")
+                                  + " · " + modelData.path
                             textFormat: Text.PlainText
                             color: window.dim
                             elide: Text.ElideMiddle
@@ -6621,6 +6664,7 @@ ApplicationWindow {
                         isoFileDialog.source = isoSource.currentValue
                         isoFileDialog.audio = isoAudio.checked
                         isoFileDialog.profile = isoProfile.currentIndex
+                        isoFileDialog.additionalAudioBuses = isoRecordBuses.selectedBuses
                         isoFileDialog.open()
                     }
                 }
@@ -6635,6 +6679,10 @@ ApplicationWindow {
                 id: isoAudio
                 text: "Include source audio when available"
             }
+            RecordingBusTracks {
+                id: isoRecordBuses
+                Layout.fillWidth: true
+            }
             Label {
                 visible: isoSourceDialog.sources.length === 0
                 text: "Load another video or camera to start an isolated recording."
@@ -6648,11 +6696,12 @@ ApplicationWindow {
         property int source: -1
         property bool audio: false
         property int profile: 0
+        property int additionalAudioBuses: 0
         title: "Save the isolated recording"
         fileMode: FileDialog.SaveFile
         defaultSuffix: "mkv"
         nameFilters: ["Matroska video (*.mkv)"]
-        onAccepted: studio.recordIsoTo(selectedFile, source, audio, profile)
+        onAccepted: studio.recordIsoTo(selectedFile, source, audio, profile, additionalAudioBuses)
     }
     ToolPanel {
         id: streamDialog

@@ -8,6 +8,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <vector>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 
@@ -36,6 +37,9 @@ public:
     void startRaw(RawDestination destination, GstAppSrc *video, GstAppSrc *audio,
                   GstClockTime origin, GstClockTime audioDelay, int audioBus = 0);
     void stopRaw(RawDestination destination);
+    void startRecordingAudio(int slot, GstElement *destination, GstClockTime origin, int videoRoute,
+                             int audioBuses, GstClockTime programDelay);
+    void stopRecordingAudio(int slot, bool drain);
     void poll();
     QVariantMap loudness() const { return loudness_.values(); }
     void resetLoudness() { loudness_.reset(); }
@@ -72,6 +76,10 @@ private:
         bool requestKeyframe = false;
         Track track = Track::EncodedVideo;
     };
+    struct RecordingAudio {
+        std::vector<Route> tracks;
+        int videoRoute = -1;
+    };
 
     bool prepareEncoder(int profile);
     bool prepareAudioEncoder(int bus);
@@ -89,6 +97,7 @@ private:
     std::mutex mutex_;
     std::array<Route, static_cast<std::size_t>(RawDestination::Count)> rawRoutes_{};
     std::array<Route, 2 + LiveForgeMedia::srtDestinationCount + LiveForgeMedia::rtmpDestinationCount> routes_{};
+    std::array<RecordingAudio, LiveForgeMedia::recordingDestinationCount> recordingAudio_{};
     std::array<Encoder, LiveForgeMedia::recordingProfiles.size()> encoders_{};
     std::array<Encoder, 1 + LiveForgeMedia::auxiliaryBusCount> audioEncoders_{};
 };
