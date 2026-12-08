@@ -228,6 +228,8 @@ Both Windows trials with prioritized audio delivery passed the saved-route check
 
 Both default Windows retests measured zero quiet blocks and passed the saved-route checks. Their controls measured 660 and 10 ms after explicitly disabling audio delivery priority. The latest local Linux saved-route run also passed the stricter continuity check with zero quiet blocks. [Windows default retest](https://github.com/diegodella1/LiveForge/actions/runs/48107811633)
 
+The later Windows source suite passed the saved-route and four-guest checks. The Ubuntu suite's replacement Aux 1 capture also measured zero quiet blocks. Its cold scene route was black at two seconds and had the expected green picture by 2.5 seconds, where it remained through the later samples. The same saved route passed all picture and continuity checks on the local Linux rerun. [Source checks and captures](https://github.com/diegodella1/LiveForge/actions/runs/48107757197)
+
 ## Full 1080p60 Production comparison
 
 In the one-minute comparison, Ubuntu passed with automatic local-file decoder threading at 60.00 fps across all five outputs and a maximum A/V offset of 2.9 ms. With one decoder worker per file it passed at 59.93 fps and 10.29 ms. On Windows, the automatic setting delivered 48.49 to 48.75 fps with offsets up to 155.02 ms. The one-worker setting delivered 47.00 to 47.31 fps with no matched A/V pulses. Automatic decoder threading remains the default. [Ubuntu and Windows reports](https://github.com/diegodella1/LiveForge/actions/runs/48089968137)
@@ -261,6 +263,8 @@ The follow-up default runs recorded all four sync pulses and zero quiet 10 ms bl
 Disabling quality-of-service feedback from the clocked Program video sink reduced cadence from 41.32–41.72 to 33.43–33.75 fps on Windows and from 38.03–38.06 to around 1 fps on Ubuntu. The sink dropped many more late frames and the recordings missed more audio. The comparison confirms that the mixer needs feedback to shed overdue work under load. [Program video feedback comparison](https://github.com/diegodella1/LiveForge/actions/runs/48114524656)
 
 Sharing the opaque output planes of the Program mixer increased Windows cadence from 56.50–56.70 to 58.62–58.84 fps on the same runner. The largest measured A/V offset rose from 11.75 to 41.48 ms. Ubuntu passed both runs. Its default reached 59.83–59.85 fps and up to 18.62 ms, while the shared-plane run reached 59.74 fps and up to 23.40 ms. Both platforms recorded zero quiet blocks in Program A and SRT with either setting. The Program option remains experimental. The verifier now samples nine seconds at each end of the capture to require two pulses per full sample without counting events clipped by the sample boundaries. [Program plane sharing comparison](https://github.com/diegodella1/LiveForge/actions/runs/48116508177)
+
+With the longer sampling windows, the default Ubuntu build met the one-minute requirements. Every output measured at least 59.801 fps and matched at least four pulses. Maximum A/V offset was 21.65 ms, with zero quiet audio in Program A and SRT. The same build on a Windows AMD Family 25 Model 1 runner measured 39.13–39.43 fps, a maximum A/V offset of 82.17 ms, and 3,540 ms of quiet audio in both Program A and SRT. The Windows full-workload check remains open. [Ubuntu strict Production run](https://github.com/diegodella1/LiveForge/actions/runs/48118742295) [Windows strict Production run](https://github.com/diegodella1/LiveForge/actions/runs/48118749449)
 
 ## Streaming audio selection
 
@@ -582,6 +586,8 @@ The focused Windows run kept the unrelated reference audible in all 66 checked a
 Two default Windows runs showed the expected picture for 14–15 of the first 45 frames. Accepting late frames at the decoder's clocked picture sink also showed the expected picture for 14 frames. The fault occurs before the planned disconnect. The same fixture passed 45/45 frames locally on Linux. [Windows picture deadline comparison](https://github.com/diegodella1/LiveForge/actions/runs/48115510588)
 
 One Windows trial presented all 45 opening frames when both RTMP video sinks delivered frames as they arrived. The clocked controls showed 13 and 18 frames respectively. The follow-up keeps the ISO sink clocked and measures the offset of a flash and audio pulse in the opening and recovered Program recordings. [Windows picture clock comparison](https://github.com/diegodella1/LiveForge/actions/runs/48117068431)
+
+Releasing just the primary sink's clock still left the opening picture incomplete on Windows. A local trace showed six seconds between the start of transport and the first decoded frame even with the input type supplied explicitly. The GStreamer FLV demuxer can wait six seconds before declaring its tracks complete. Giving the audio and video tracks separate decoders reduced time to the first picture to about one second locally and preserved all 45 opening frames. The opening A/V offset measured 18.06 ms, and one recovered pulse reached 44.90 ms. [Windows picture and sync trial](https://github.com/diegodella1/LiveForge/actions/runs/48118663296) [GStreamer FLV demuxer source](https://github.com/GStreamer/gstreamer/blob/1.28.9/subprojects/gst-plugins-good/gst/flv/gstflvdemux.c)
 
 ## Installer component inventory
 

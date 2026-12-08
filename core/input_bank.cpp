@@ -717,6 +717,7 @@ void Studio::openMediaInput(MediaInput &input)
     // An RTMP playback endpoint is already a live stream. The URI decoder's
     // automatic network buffering can wait indefinitely on a low-bitrate feed.
     const auto decoder = QString::fromLatin1(rtmp ? LiveForgeMedia::rtmpDecoder : LiveForgeMedia::decoder);
+    const bool splitRtmp = rtmp && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_SPLIT_DECODERS") == 1;
     const auto audioSink = QByteArray("bank_audio_out_") + QByteArray::number(input.slot);
     const auto audioDelivery = QStringLiteral("bank_audio_delivery_%1").arg(input.slot);
     const auto pictureChannel = channel(input.channelToken, 'v');
@@ -752,17 +753,30 @@ void Studio::openMediaInput(MediaInput &input)
         }
     }
     const auto ndiDecoder = QStringLiteral("ndisrc name=ndi_input ! ndisrcdemux name=decoder ");
-    const auto videoPad = ndi ? QStringLiteral("decoder.video") : QStringLiteral("decoder.");
-    const auto audioPad = ndi ? QStringLiteral("decoder.audio") : QStringLiteral("decoder.");
+    const auto videoPad = splitRtmp ? QStringLiteral("rtmp_video_decoder.")
+                                   : ndi ? QStringLiteral("decoder.video") : QStringLiteral("decoder.");
+    const auto audioPad = splitRtmp ? QStringLiteral("rtmp_audio_decoder.")
+                                   : ndi ? QStringLiteral("decoder.audio") : QStringLiteral("decoder.");
     const auto audioOutput = QStringLiteral(
         "! audio/x-raw ! audioconvert ! audioresample ! %1 %2! tee name=audio_output "
         "audio_output. ! queue name=%5 ! interaudiosink name=%3 channel=%4 async=false "
         "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
     ).arg(QString::fromLatin1(LiveForgeMedia::audio), sourceAudioPeriodStage(), QString::fromLatin1(audioSink),
           channel(input.channelToken, 'a'), audioDelivery);
-    auto graph = (ndi ? ndiDecoder : decoder + QStringLiteral(" name=decoder caps=\"video/x-raw; audio/x-raw\" "))
-        + QStringLiteral("%1 ! queue ! video/x-raw ! videoconvert ! %2%3%4 ! queue ")
-              .arg(videoPad, QString::fromLatin1(mpegDeinterlacingStage(url)), videoOutput, audioPad) + audioOutput;
+    auto graph = ndi ? ndiDecoder : decoder + QStringLiteral(" name=decoder caps=\"video/x-raw; audio/x-raw\" ");
+    if (splitRtmp) {
+        // Each track can start decoding as soon as the live demuxer finds it.
+        auto trackDecoder = QStringLiteral("decodebin");
+#if defined(Q_OS_WIN)
+        trackDecoder += QStringLiteral(" force-sw-decoders=true");
+#endif
+        graph = QStringLiteral("rtmp2src name=rtmp_input ! flvdemux name=rtmp_demux "
+                                "queue name=rtmp_video ! %1 name=rtmp_video_decoder caps=video/x-raw "
+                                "queue name=rtmp_audio ! %1 name=rtmp_audio_decoder caps=audio/x-raw ")
+                    .arg(trackDecoder);
+    }
+    graph += QStringLiteral("%1 ! queue ! video/x-raw ! videoconvert ! %2%3%4 ! queue ")
+                 .arg(videoPad, QString::fromLatin1(mpegDeinterlacingStage(url)), videoOutput, audioPad) + audioOutput;
 
     if (input.audioOnly) {
         const auto audioDecoder = ndi ? ndiDecoder : decoder + QStringLiteral(" name=decoder caps=audio/x-raw ");
@@ -863,6 +877,23 @@ void Studio::openMediaInput(MediaInput &input)
         gst_base_src_set_live(GST_BASE_SRC(source), TRUE);
         g_object_set(source, "location", uri.constData(), nullptr);
         gst_object_unref(source);
+        if (splitRtmp) {
+            auto *demux = gst_bin_get_by_name(GST_BIN(input.decoder), "rtmp_demux");
+            g_signal_connect(demux, "pad-added", G_CALLBACK(+[](GstElement *, GstPad *pad, gpointer graph) {
+                const auto *name = GST_PAD_NAME(pad);
+                const auto *branch = g_str_has_prefix(name, "video") ? "rtmp_video"
+                                   : g_str_has_prefix(name, "audio") ? "rtmp_audio" : nullptr;
+                if (!branch)
+                    return;
+                auto *queue = gst_bin_get_by_name(GST_BIN(graph), branch);
+                auto *sink = gst_element_get_static_pad(queue, "sink");
+                if (!gst_pad_is_linked(sink))
+                    gst_pad_link(pad, sink);
+                gst_object_unref(sink);
+                gst_object_unref(queue);
+            }), input.decoder);
+            gst_object_unref(demux);
+        }
     } else if (reader) {
         g_object_set(reader, "uri", uri.constData(), nullptr);
     }
