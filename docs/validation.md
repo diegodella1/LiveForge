@@ -591,7 +591,7 @@ Releasing just the primary sink's clock still left the opening picture incomplet
 
 On Windows, separate decoding also shortened the initial wait. The sink dropped its first 15 buffers and reported zero rendered frames before the planned disconnect, despite continuing to receive RTMP packets. The trial showed 17 of 45 opening frames and restored the picture on the replacement connection. The follow-up checks that the clocked sink has rendered a frame before marking the input as receiving. [Windows separate decoder comparison](https://github.com/diegodella1/LiveForge/actions/runs/48120281020)
 
-The local clocked readiness trial showed 45 of 45 opening frames, with 15.06 ms of opening A/V offset and 32.06 ms after reconnect. The guest return passed the continuous audio check. [Windows readiness comparison](https://github.com/diegodella1/LiveForge/actions/runs/48122026125)
+The local clocked readiness trial showed 45 of 45 opening frames, with 15.06 ms of opening A/V offset and 32.06 ms after reconnect. The Windows trial also showed 45 of 45 opening frames, with 1.13 ms of opening offset and 22.63 ms after recovery. Its two controls showed 15 and 12 opening frames. Guest audio passed the continuous check in all three Windows trials. Windows now requires a rendered RTMP frame before marking the input as receiving. [Windows readiness comparison](https://github.com/diegodella1/LiveForge/actions/runs/48122026125)
 
 ## Installer component inventory
 

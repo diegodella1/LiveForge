@@ -2156,10 +2156,21 @@ bool Studio::pollMediaInput(MediaInput &input)
             gst_object_unref(picture);
             return std::pair{rendered, dropped};
         };
-        static const bool requireRtmpPicture = qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_RENDERED_READY") == 1;
+        static const bool requireRtmpPicture = [] {
+            bool overridden = false;
+            const auto setting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_RENDERED_READY", &overridden);
+            if (overridden)
+                return setting == 1;
+#if defined(Q_OS_WIN)
+            return true;
+#else
+            return false;
+#endif
+        }();
         bool waitingForRtmpPicture = false;
         if (requireRtmpPicture && last && input.decoder && input.state == tr("Connecting")) {
             const auto scheme = mediaUrl(input).scheme();
+            // A preroll buffer can reach a clocked sink without being presented.
             if (scheme == "rtmp" || scheme == "rtmps")
                 waitingForRtmpPicture = pictureStats().first == 0;
         }
