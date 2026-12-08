@@ -83,6 +83,8 @@ def verify(binary, directory):
         delay = (iso_time["offset_ns"] - main_time["offset_ns"]) / 1_000_000_000
         assert 0.5 < delay < 1.6, delay
         if options:
+            if env.get("LIVEFORGE_TEST_DIRECT_CLIP_ISO", "1") == "1":
+                assert iso_time.get("timestamp_source") == "decoder", iso_time
             assert peak(isolated, 1) > 250, "Source tone was absent from the ISO"
             assert peak(program, 0.5) < 100, "ISO source leaked into Program before the take"
             assert peak(program, 3) > 250, "Source tone was absent while the clip was on Program"

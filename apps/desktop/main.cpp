@@ -3910,7 +3910,7 @@ int main(int argc, char **argv)
                 });
             }
         } else if (!browserScenario && !audioScenario) {
-            const bool prewarmIsoClip = parser.isSet(clip) && !libraryScenario && keepIso && isoWithAudio
+            const bool prewarmIsoClip = parser.isSet(clip) && !libraryScenario && isoTest && isoWithAudio
                 && LiveForgeMedia::useDecoderClipIsoTimestamps();
             if (prewarmIsoClip) {
                 studio.loadClip(QUrl::fromLocalFile(parser.value(clip)));

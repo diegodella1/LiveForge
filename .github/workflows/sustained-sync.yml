@@ -503,6 +503,29 @@ jobs:
               --seconds 22 --period 7 --first-pulse 4 --compare-iso-audio --video-rate 60 \
               2>&1 | tee build/clip-audio/sync.log || failed=1
           exit "$failed"
+      - name: Compare configured delay against the same source ISO
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'clip-audio' }}
+        run: |
+          set -o pipefail
+          mkdir -p build/clip-audio
+          failed=0
+          fixture=build/clip-audio/legacy-delay-0/flash-beep.mp4
+          for route in legacy clocked; do
+            clocked=0
+            if [[ "$route" == 'clocked' ]]; then clocked=1; fi
+            for delay in 0 120; do
+              directory="build/clip-audio/$route-delay-$delay"
+              options=()
+              if [[ -f "$fixture" ]]; then options=(--fixture "$fixture"); fi
+              if ! LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO="$clocked" \
+                python -u tools/verify_sync.py build/liveforge.exe "$directory" \
+                  --seconds 22 --period 7 --first-pulse 4 --compare-iso-audio \
+                  --program-audio-delay "$delay" "${options[@]}" 2>&1 | tee "$directory.log"; then
+                if [[ "$route" == 'clocked' ]]; then failed=1; fi
+              fi
+            done
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.workload == 'clip-audio' }}
         with:
