@@ -390,14 +390,15 @@ void Studio::applyInputCanvas(int slot) {
         const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
         const auto outputCaps = LiveForgeMedia::videoCaps(videoRate_);
         const auto mixCaps = planarCanvas ? LiveForgeMedia::planarAlphaVideoCaps(videoRate_) : alphaCaps;
+        const auto *canvasInput = mediaInput(slot);
+        const bool keepsAlpha = canvasInput && canvasInput->hasAlpha();
+        // Let the compositor add an opaque alpha plane for YUV base video.
+        const auto baseCaps = planarCanvas && !keepsAlpha ? outputCaps : alphaCaps;
         if (planarCanvas)
             qInfo() << "Canvas mixes layers in A420";
         QString graph = QStringLiteral("queue name=base_queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
             "! valve name=base_gate drop-mode=transform-to-gap "
-            "! videoconvert ! video/x-raw,format=%1 ! videocrop name=crop_0%2 ! mixer.sink_0 ")
-            .arg(planarCanvas ? QStringLiteral("A420") : QStringLiteral("BGRA"), shadowBox(0));
-        const auto *canvasInput = mediaInput(slot);
-        const bool keepsAlpha = canvasInput && canvasInput->hasAlpha();
+            "! videoconvert ! %1 ! videocrop name=crop_0%2 ! mixer.sink_0 ").arg(baseCaps, shadowBox(0));
         const bool queueBeforeConversion = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CANVAS_EARLY_QUEUE") == 1;
         const bool planarBrowserFeed = usePlanarCompactBrowserCanvas();
         if (planarBrowserFeed && compactBrowserCount)
