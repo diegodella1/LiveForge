@@ -873,7 +873,15 @@ static bool verifyMultitrackRecording(Studio &studio, const QString &directory, 
     studio.loadClip(clipUrl);
     const int source = studio.addMediaInput(clipUrl);
     if (source < 0 || !waitFor([&] { return studio.sourceState() == "Clip playing"; }, 7000))
-        return fail("clip not ready");
+        return fail("Clip slot not ready");
+    if (!waitFor([&] {
+        const auto inputs = studio.mediaInputs();
+        return std::any_of(inputs.cbegin(), inputs.cend(), [&](const auto &value) {
+            const auto input = value.toMap();
+            return input.value("slot").toInt() == source && input.value("playlistFallbackReady").toBool();
+        });
+    }, 7000))
+        return fail("library source has no decoded picture");
     studio.setProgramSend(source, false);
     constexpr int programBus = 1;
     constexpr int talkbackBus = 1 << 1;

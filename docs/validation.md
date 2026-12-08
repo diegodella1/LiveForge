@@ -26,6 +26,8 @@ A looping Clip project could stall on open when the mixer meter read tried to se
 
 Both CI platforms passed the 30 fps multitrack test at `ceabcd0`. The Windows job reported the multitrack result separately from its SRT shutdown failure. [Ubuntu and Windows reports](https://github.com/diegodella1/LiveForge/actions/runs/48019920040)
 
+On a later Windows run the multitrack probe asked for the library ISO after the built-in Clip began playing and before the independent library decoder returned a picture. The probe now waits for both sources. Both local trials started and finalized all four recordings. One recorded a brief Aux 7 dropout and phase change in the second Recorder B segment. The simultaneous Program and Clip ISO tracks carried the tone through that window. The repeat passed the original 30 fps timing and audio checks. [Windows verification](https://github.com/diegodella1/LiveForge/actions/runs/48031638131/job/147357856252)
+
 ## Recording storage and fault isolation
 
 The clean Ubuntu and Windows installers from `a1350db` ran the storage write probe and passed the cleanup check. The Ubuntu runner measured 182.42 MiB/s for the temporary 16 MiB sample. The Ubuntu package also returned an error for an absent directory in a separate container probe and left that path absent. Windows CI passed the two-recorder test, including continued 1080p video and audio on Recorder A after Recorder B could not open its destination. [Ubuntu installer log](https://github.com/diegodella1/LiveForge/actions/runs/47586107905/job/145881386790) [Windows recorder log](https://github.com/diegodella1/LiveForge/actions/runs/47586107905/job/145881386532) [Windows installer log](https://github.com/diegodella1/LiveForge/actions/runs/47586107905/job/145884669589)
