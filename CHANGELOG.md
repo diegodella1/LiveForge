@@ -4,6 +4,7 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 
 ## Unreleased
 
+- The Aux 1 mixer allows 20 ms for late audio buffers to reduce short audio dropouts during concurrent output.
 - Prepare production measures capacity for independent software H.264 encoders. Recording storage estimates include a 10% reserve.
 - Rundowns can combine clips, supported transitions, overlay takes and hides, source and master audio changes, and waits. Inspect a dry run, edit future cues during playback and resume a saved cursor after restart.
 - ONVIF camera controls accept HTTP Digest challenges with SHA-256 or legacy MD5.

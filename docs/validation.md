@@ -218,6 +218,8 @@ With a 20 ms mixer wait, Ubuntu measured −12.4 ms and Windows measured −18.4
 
 Both local SRT reconnect trials with the 20 ms wait had zero quiet 10 ms blocks in the decoded 8.5-second observation window. The three controls had 50, 50 and 110 ms of quiet audio in the same window. The hosted comparison now runs the SRT reconnect check at both settings and reports the quiet intervals alongside picture and bus isolation. [SRT verifier](../tools/verify_srt_routes.py)
 
+The hosted SRT receivers measured 30.000 fps with zero quiet audio blocks in all four replacement captures, including both settings on each platform. The 20 ms setting also matched every pulse in the separate 1080p60 recording, with a maximum offset of 0.9 ms on Ubuntu and 6.0 ms on Windows. Aux 1 now uses the 20 ms wait by default. [Ubuntu reconnect and sync reports](https://github.com/diegodella1/LiveForge/actions/runs/48088270511/artifacts/16180139384) [Windows reconnect and sync reports](https://github.com/diegodella1/LiveForge/actions/runs/48088270511/artifacts/16181131757)
+
 ## Streaming audio selection
 
 The Omarchy loopback SRT listener delivered H.264 video and the 1250 Hz Aux 7 tone to two successive callers. The RTMP sender also delivered Aux 7 before and after a local receiver restart. The decoded network captures isolated the Aux 7 tone from the 440 Hz Program pilot. Recorder A isolated the Program pilot and finalized an 11.38-second recording during the RTMP reconnect test. Both RTMP captures and the local recording decoded successfully with increasing audio and video packet timestamps. Cancelling the RTMP retry prevented a second connection and finalized an 11.48-second Program recording.
