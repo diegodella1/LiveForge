@@ -1625,8 +1625,18 @@ static bool probeNestedScenes(Studio &studio, const QString &clip, const QString
 
 static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString &recording, bool limitRetries)
 {
-    if (!studio.acceptsNetworkAddress(address) || address.host() != "127.0.0.1" || recording.isEmpty())
+    const bool discoverNdi = address.scheme() == "ndi" && address.host().isEmpty();
+    if (!studio.acceptsNetworkAddress(address) || (!discoverNdi && address.host() != "127.0.0.1") || recording.isEmpty())
         return false;
+    if (discoverNdi && (!studio.startNdiDiscovery() || !waitFor([&] {
+            const auto sources = studio.ndiSources();
+            return std::any_of(sources.cbegin(), sources.cend(), [&](const auto &entry) {
+                return QUrl(entry.toMap().value("url").toString()) == address;
+            });
+        }, 8000))) {
+        qWarning("The named NDI source did not appear in discovery");
+        return false;
+    }
     if (address.scheme() == "http") {
         const QUrl https("https://example.invalid/live.m3u8");
         const int web = studio.addMediaInput(https, false);
@@ -1642,6 +1652,26 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
         studio.removeMediaInput(copy);
         studio.removeMediaInput(network);
         studio.removeMediaInput(web);
+
+        const QUrl namedNdi("ndi:?name=Studio%20%28Slides%20%26%20Audio%29");
+        const QUrl ndiEndpoint("ndi://127.0.0.1:5961");
+        const int ndi = studio.addNetworkInput(namedNdi, false);
+        const auto ndiProject = QUrl::fromLocalFile(recording + ".ndi.liveforge");
+        studio.setNetworkRetryLimit(ndi, 1);
+        studio.saveProject(ndiProject);
+        studio.openProject(ndiProject);
+        const auto ndiSource = studio.mediaInputs().value(0).toMap();
+        if (ndi < 0 || !studio.acceptsNetworkAddress(ndiEndpoint)
+            || studio.acceptsNetworkAddress(QUrl("ndi://127.0.0.1"))
+            || studio.acceptsNetworkAddress(QUrl("ndi:?name=first&name=second"))
+            || studio.acceptsNetworkAddress(QUrl("ndi://secret@127.0.0.1:5961"))
+            || !ndiSource.value("network").toBool() || ndiSource.value("networkRetryLimit").toInt() != 1
+            || ndiSource.value("name").toString() != "Studio (Slides & Audio)"
+            || QUrl(ndiSource.value("path").toString()) != namedNdi) {
+            qWarning("NDI addresses or the saved network input did not round-trip");
+            return false;
+        }
+        studio.removeMediaInput(ndi);
     }
     const auto project = QUrl::fromLocalFile(recording + ".liveforge");
     const int slot = studio.addNetworkInput(address, false);

@@ -751,6 +751,10 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
 Studio::~Studio()
 {
     stopAudioPlugin();
+    if (ndiDiscovery_) {
+        gst_device_provider_stop(ndiDiscovery_);
+        gst_object_unref(ndiDiscovery_);
+    }
     const bool traceShutdown = qEnvironmentVariableIsSet("LIVEFORGE_TRACE_SHUTDOWN");
     const auto trace = [traceShutdown](const char *step) {
         if (traceShutdown)
@@ -6673,6 +6677,11 @@ QStringList Studio::recordingProfiles() const
     return labels;
 }
 
+bool Studio::ndiAvailable() const
+{
+    return missingFactories({"ndisrc", "ndisrcdemux"}).isEmpty();
+}
+
 QVariantList Studio::runtimeChecks() const
 {
     QVariantList checks;
@@ -6694,6 +6703,7 @@ QVariantList Studio::runtimeChecks() const
     components("virtual-camera", tr("PipeWire virtual camera"), false, {"pipewiresink"});
 #endif
     components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
+    components("ndi-input", tr("NDI input plugins"), false, {"ndisrc", "ndisrcdemux"});
     components("http", tr("HTTP media input"), false, {"souphttpsrc"});
     components("hls", tr("HLS input"), false, {"souphttpsrc", "hlsdemux", "tsdemux"});
     components("mpeg-program-stream", tr("MPEG-2 / AC-3 file input"), false,

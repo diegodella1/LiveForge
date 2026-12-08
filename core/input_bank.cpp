@@ -299,8 +299,20 @@ bool Studio::isRemotePage(const QUrl &url)
 
 bool Studio::isNetworkStream(const QUrl &url)
 {
-    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
-        || url.hasFragment())
+    if (!url.isValid() || !url.userInfo().isEmpty() || url.hasFragment())
+        return false;
+    if (url.scheme() == "ndi") {
+        if (!url.path().isEmpty() || (!url.host().isEmpty() && url.port() < 1))
+            return false;
+        if (!url.hasQuery())
+            return !url.host().isEmpty();
+        const auto names = QUrlQuery(url).queryItems(QUrl::FullyDecoded);
+        if (names.size() != 1 || names.first().first != "name")
+            return false;
+        const auto &name = names.first().second;
+        return !name.trimmed().isEmpty() && name.size() <= 256 && !name.contains(QChar::Null);
+    }
+    if (url.host().isEmpty())
         return false;
     if (url.scheme() == "rtsp")
         return url.port(554) > 0 && !url.hasQuery();
@@ -684,6 +696,13 @@ void Studio::openMediaInput(MediaInput &input)
         openOmtInput(input);
         return;
     }
+    const bool ndi = input.network && url.scheme() == "ndi";
+    if (ndi && !ndiAvailable()) {
+        input.state = tr("Disconnected");
+        input.loadError = tr("NDI input requires the optional GStreamer NDI plugin and NDI runtime.");
+        report(input.loadError);
+        return;
+    }
     const bool rtmp = input.network && (url.scheme() == "rtmp" || url.scheme() == "rtmps");
     // An RTMP playback endpoint is already a live stream. The URI decoder's
     // automatic network buffering can wait indefinitely on a low-bitrate feed.
@@ -719,22 +738,27 @@ void Studio::openMediaInput(MediaInput &input)
                 + QStringLiteral("compact_file_pixels. ! %1 ! ").arg(pictureQueue) + videoOutput;
         }
     }
-    auto graph = QStringLiteral(
-        "%1 name=decoder caps=\"video/x-raw; audio/x-raw\" "
-        "decoder. ! queue ! video/x-raw ! videoconvert ! %2%3"
-        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %4 %5! tee name=audio_output "
-        "audio_output. ! queue ! interaudiosink name=%6 channel=%7 async=false "
-        "audio_output. ! queue ! interaudiosink channel=%7-iso async=false"
-    ).arg(decoder, QString::fromLatin1(mpegDeinterlacingStage(url)), videoOutput, QString::fromLatin1(LiveForgeMedia::audio),
-          sourceAudioPeriodStage(), QString::fromLatin1(audioSink), channel(input.channelToken, 'a'));
+    const auto ndiDecoder = QStringLiteral("ndisrc name=ndi_input ! ndisrcdemux name=decoder ");
+    const auto videoPad = ndi ? QStringLiteral("decoder.video") : QStringLiteral("decoder.");
+    const auto audioPad = ndi ? QStringLiteral("decoder.audio") : QStringLiteral("decoder.");
+    const auto audioOutput = QStringLiteral(
+        "! audio/x-raw ! audioconvert ! audioresample ! %1 %2! tee name=audio_output "
+        "audio_output. ! queue ! interaudiosink name=%3 channel=%4 async=false "
+        "audio_output. ! queue ! interaudiosink channel=%4-iso async=false"
+    ).arg(QString::fromLatin1(LiveForgeMedia::audio), sourceAudioPeriodStage(), QString::fromLatin1(audioSink),
+          channel(input.channelToken, 'a'));
+    auto graph = (ndi ? ndiDecoder : decoder + QStringLiteral(" name=decoder caps=\"video/x-raw; audio/x-raw\" "))
+        + QStringLiteral("%1 ! queue ! video/x-raw ! videoconvert ! %2%3%4 ! queue ")
+              .arg(videoPad, QString::fromLatin1(mpegDeinterlacingStage(url)), videoOutput, audioPad) + audioOutput;
 
     if (input.audioOnly) {
+        const auto audioDecoder = ndi ? ndiDecoder : decoder + QStringLiteral(" name=decoder caps=audio/x-raw ");
+        const auto source = input.audioDevice.isEmpty() ? audioDecoder + audioPad + QStringLiteral(" ! queue")
+                                                        : QStringLiteral("identity name=capture_in");
         graph = QStringLiteral(
             "%1 ! audioconvert name=audio_convert ! audioresample ! %2 %3"
             "! interaudiosink name=picture channel=%4 async=false")
-            .arg(input.audioDevice.isEmpty() ? QStringLiteral("%1 name=decoder caps=audio/x-raw decoder. ! queue").arg(decoder)
-                                             : QStringLiteral("identity name=capture_in"),
-                 QString::fromLatin1(LiveForgeMedia::audio), url.isLocalFile() ? sourceAudioPeriodStage() : QString{},
+            .arg(source, QString::fromLatin1(LiveForgeMedia::audio), url.isLocalFile() ? sourceAudioPeriodStage() : QString{},
                  channel(input.channelToken, 'a'));
     }
 
@@ -792,7 +816,18 @@ void Studio::openMediaInput(MediaInput &input)
         }), nullptr);
     }
     const auto uri = url.toEncoded();
-    if (rtmp) {
+    if (ndi) {
+        auto *source = gst_bin_get_by_name(GST_BIN(input.decoder), "ndi_input");
+        const auto name = QUrlQuery(url).queryItemValue(QStringLiteral("name"), QUrl::FullyDecoded).toUtf8();
+        const auto address = url.authority(QUrl::FullyEncoded).toUtf8();
+        if (!name.isEmpty())
+            g_object_set(source, "ndi-name", name.constData(), nullptr);
+        if (!address.isEmpty())
+            g_object_set(source, "url-address", address.constData(), nullptr);
+        if (input.audioOnly)
+            g_object_set(source, "bandwidth", 10, nullptr);
+        gst_object_unref(source);
+    } else if (rtmp) {
         auto *source = gst_bin_get_by_name(GST_BIN(input.decoder), "rtmp_input");
         gst_base_src_set_live(GST_BASE_SRC(source), TRUE);
         g_object_set(source, "location", uri.constData(), nullptr);
@@ -834,6 +869,19 @@ void Studio::openMediaInput(MediaInput &input)
         input.networkTimer.start();
     }
     if (gst_element_set_state(input.decoder, input.paused ? GST_STATE_PAUSED : GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        if (ndi) {
+            auto *bus = gst_element_get_bus(input.decoder);
+            auto *message = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR);
+            GError *error = nullptr;
+            if (message) {
+                gst_message_parse_error(message, &error, nullptr);
+                gst_message_unref(message);
+            }
+            gst_object_unref(bus);
+            input.loadError = error ? QString::fromUtf8(error->message) : tr("Could not start the NDI source.");
+            g_clear_error(&error);
+            report(input.loadError);
+        }
         closeDecoder(input.decoder);
         input.state = tr("Error");
     }
@@ -1490,6 +1538,52 @@ int Studio::addNetworkInput(const QUrl &url, bool load)
     return addMediaInput(url, load, true);
 }
 
+bool Studio::startNdiDiscovery()
+{
+    if (ndiDiscovery_)
+        return true;
+    if (!ndiAvailable())
+        return false;
+    auto *provider = gst_device_provider_factory_get_by_name("ndideviceprovider");
+    if (!provider)
+        return false;
+    if (!gst_device_provider_start(provider)) {
+        gst_object_unref(provider);
+        return false;
+    }
+    // Poll the device list directly. Discovery changes do not need a second queue of bus messages.
+    auto *bus = gst_device_provider_get_bus(provider);
+    gst_bus_set_flushing(bus, TRUE);
+    gst_object_unref(bus);
+    ndiDiscovery_ = provider;
+    return true;
+}
+
+QVariantList Studio::ndiSources() const
+{
+    if (!ndiDiscovery_)
+        return {};
+    QMap<QString, QVariantMap> sources;
+    auto *devices = gst_device_provider_get_devices(ndiDiscovery_);
+    for (auto *item = devices; item; item = item->next) {
+        auto *display = gst_device_get_display_name(GST_DEVICE(item->data));
+        const auto name = QString::fromUtf8(display);
+        g_free(display);
+        QUrl url;
+        url.setScheme(QStringLiteral("ndi"));
+        QUrlQuery query;
+        query.addQueryItem(QStringLiteral("name"), QString::fromLatin1(QUrl::toPercentEncoding(name)));
+        url.setQuery(query);
+        if (isNetworkStream(url))
+            sources.insert(name, {{"name", name}, {"url", QString::fromUtf8(url.toEncoded())}});
+    }
+    g_list_free_full(devices, gst_object_unref);
+    QVariantList result;
+    for (const auto &source : sources)
+        result.append(source);
+    return result;
+}
+
 int Studio::addMediaInput(const QUrl &url, bool load, bool explicitNetwork)
 {
     if (!pipeline_)
@@ -1506,6 +1600,11 @@ int Studio::addMediaInput(const QUrl &url, bool load, bool explicitNetwork)
     input->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     input->state = tr("In library");
     input->name = (url.isLocalFile() ? QFileInfo(input->path).completeBaseName() : url.host()).left(80);
+    if (url.scheme() == "ndi") {
+        const auto name = QUrlQuery(url).queryItemValue(QStringLiteral("name"), QUrl::FullyDecoded);
+        if (!name.isEmpty())
+            input->name = name.left(80);
+    }
     if (input->name.isEmpty())
         input->name = tr("Media %1").arg(slot - firstMediaSlot + 1);
     mediaInputs_.push_back(std::move(input));

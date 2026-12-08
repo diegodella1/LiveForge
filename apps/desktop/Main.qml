@@ -3044,7 +3044,22 @@ ApplicationWindow {
         width: 460
         title: inputId ? "Change network stream" : "Add network stream"
         property string inputId: ""
+        property bool discoveringNdi: false
+        property string ndiStatus: ""
+        property var ndiChoices: []
         onOpened: networkAddress.forceActiveFocus()
+        Timer {
+            running: networkAddressDialog.visible && networkAddressDialog.discoveringNdi
+            interval: 1000
+            repeat: true
+            triggeredOnStart: true
+            onTriggered: {
+                const sources = studio.ndiSources()
+                if (JSON.stringify(sources) !== JSON.stringify(networkAddressDialog.ndiChoices))
+                    networkAddressDialog.ndiChoices = sources
+                networkAddressDialog.ndiStatus = sources.length ? "" : "Looking for NDI sources…"
+            }
+        }
         footer: DialogButtonBox {
             ActionButton {
                 text: "Cancel"
@@ -3086,6 +3101,35 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 placeholderText: "rtsp://host/path, srt://host:port, or https://host/live.m3u8"
                 Accessible.name: "Network stream address"
+            }
+            RowLayout {
+                visible: studio.ndiAvailable
+                Layout.fillWidth: true
+                ActionButton {
+                    text: "Find NDI sources"
+                    enabled: !networkAddressDialog.discoveringNdi
+                    onClicked: {
+                        networkAddressDialog.discoveringNdi = studio.startNdiDiscovery()
+                        if (!networkAddressDialog.discoveringNdi)
+                            networkAddressDialog.ndiStatus = "NDI discovery is unavailable. Check the NDI runtime and plugin."
+                    }
+                }
+                ComboBox {
+                    Layout.fillWidth: true
+                    visible: count > 0
+                    model: networkAddressDialog.ndiChoices
+                    textRole: "name"
+                    valueRole: "url"
+                    Accessible.name: "Discovered NDI source"
+                    onActivated: networkAddress.text = currentValue
+                }
+            }
+            Label {
+                visible: networkAddressDialog.ndiStatus.length > 0
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: window.dim
+                text: networkAddressDialog.ndiStatus
             }
             CheckBox {
                 id: networkAudioOnly

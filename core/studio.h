@@ -59,6 +59,7 @@ class Studio final : public QObject {
     Q_PROPERTY(bool htmlAvailable READ htmlAvailable CONSTANT)
     Q_PROPERTY(bool pdfAvailable READ pdfAvailable CONSTANT)
     Q_PROPERTY(bool omtAvailable READ omtAvailable CONSTANT)
+    Q_PROPERTY(bool ndiAvailable READ ndiAvailable CONSTANT)
     Q_PROPERTY(bool screenCaptureAvailable READ screenCaptureAvailable CONSTANT)
     Q_PROPERTY(int fadeMilliseconds READ fadeMilliseconds NOTIFY statusChanged)
     Q_PROPERTY(QString transitionStyle READ transitionStyle WRITE setTransitionStyle NOTIFY statusChanged)
@@ -211,6 +212,7 @@ public:
     bool htmlAvailable() const;
     bool pdfAvailable() const;
     bool omtAvailable() const;
+    bool ndiAvailable() const;
     int fadeMilliseconds() const { return configuredFadeMilliseconds_; }
     bool blackoutAudio() const { return blackoutAudio_; }
     bool blackedOut() const { return blackedOut_; }
@@ -327,6 +329,8 @@ public:
     void setProgramAudioDelay(int milliseconds);
     Q_INVOKABLE int addMediaInput(const QUrl &url, bool load = true);
     Q_INVOKABLE int addNetworkInput(const QUrl &url, bool load = true);
+    Q_INVOKABLE bool startNdiDiscovery();
+    Q_INVOKABLE QVariantList ndiSources() const;
     Q_INVOKABLE void setNetworkRetryLimit(int slot, int limit);
     Q_INVOKABLE void retryNetworkInput(int slot);
     Q_INVOKABLE int addScreenInput(bool cursor = true);
@@ -1408,4 +1412,5 @@ private:
     bool srtListener_ = false;
     QList<GstDevice *> devices_;
     QList<GstDevice *> audioDevices_;
+    GstDeviceProvider *ndiDiscovery_ = nullptr;
 };
