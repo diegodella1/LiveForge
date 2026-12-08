@@ -2419,6 +2419,11 @@ int main(int argc, char **argv)
                        << studio.notice();
         }
         if (!check(renderedShadow, "shadow outside the unchanged source bounds")) return 40;
+        if (!check(studio.editInputLayer(base, 1, {{"shadowOpacity",0}})
+            && waitFor([&] { return pixel(1640,800,Qt::red) && pixel(1300,800,Qt::blue); }, 5000)
+            && studio.editInputLayer(base, 1, {{"shadowOpacity",50}})
+            && waitFor([&] { return pixel(1640,800,QColor(127,0,0)) && pixel(1300,800,Qt::blue); }, 5000),
+            "remove and restore a live shadow")) return 40;
         if (!check(studio.editInputLayer(base, 1, {{"scale",20}})
             && waitFor([&] { return pixel(1544,800,QColor(127,0,0)) && pixel(1570,800,Qt::red)
                                   && pixel(1300,800,Qt::blue); }, 5000)

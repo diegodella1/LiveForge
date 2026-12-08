@@ -496,6 +496,20 @@ void Studio::applyInputCanvas(int slot) {
         }
         gst_object_ref(canvas);
         auto *raw = find(owner, name("canvas_raw_", slot));
+        if (raw) {
+            auto *input = gst_element_get_static_pad(raw, "sink");
+            if (!g_object_get_data(G_OBJECT(input), "liveforge-canvas-fixed-caps")) {
+                // Upstream already produces fixed-size studio frames. A canvas
+                // crop or shadow can renegotiate within the canvas independently.
+                gst_pad_add_probe(input, GST_PAD_PROBE_TYPE_EVENT_UPSTREAM,
+                    +[](GstPad *pad, GstPadProbeInfo *info, gpointer) {
+                        return GST_EVENT_TYPE(gst_pad_probe_info_get_event(info)) == GST_EVENT_RECONFIGURE
+                            && gst_pad_has_current_caps(pad) ? GST_PAD_PROBE_DROP : GST_PAD_PROBE_OK;
+                    }, nullptr, nullptr);
+                g_object_set_data(G_OBJECT(input), "liveforge-canvas-fixed-caps", GINT_TO_POINTER(1));
+            }
+            gst_object_unref(input);
+        }
         auto *selector = find(owner, name("canvas_output_", slot));
         auto *out = selector ? gst_element_request_pad_simple(selector, "sink_%u") : nullptr;
         auto *src = gst_element_get_static_pad(canvas, "src");
