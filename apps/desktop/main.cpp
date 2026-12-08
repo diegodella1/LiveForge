@@ -19,6 +19,7 @@
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -2212,6 +2213,13 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && qstrcmp(argv[1], LiveForgeAutomation::workerArgument) == 0)
         return LiveForgeAutomation::runScriptWorker();
+#if defined(Q_OS_WIN)
+    const bool traceShutdown = qEnvironmentVariableIsSet("LIVEFORGE_TRACE_SHUTDOWN");
+    const auto qtShutdown = qScopeGuard([traceShutdown] {
+        if (traceShutdown)
+            std::fputs("Qt shutdown: complete\n", stderr);
+    });
+#endif
     QGuiApplication app(argc, argv);
     std::unique_ptr<StartupScreen> splash;
     if (argc == 1 || app.arguments().contains(QStringLiteral("--project")) || app.arguments().contains(QStringLiteral("--loading-snapshot"))) {
@@ -2237,6 +2245,16 @@ int main(int argc, char **argv)
     // The app owns its command line. Do not forward destination URLs to GStreamer.
     gst_init(nullptr, nullptr);
 #if defined(Q_OS_WIN)
+    // Drain GStreamer resources before Windows enters DLL process detach.
+    const auto gstShutdown = qScopeGuard([traceShutdown] {
+        if (traceShutdown) {
+            std::fputs("GStreamer shutdown: starting\n", stderr);
+            std::fflush(stderr);
+        }
+        gst_deinit();
+        if (traceShutdown)
+            std::fputs("GStreamer shutdown: complete\n", stderr);
+    });
     // Keep automatic metadata discovery on the same software path as playback.
     // Discoverer creates its own decodebin and cannot inherit uridecodebin's
     // force-sw-decoders setting; D3D decoders can stall its worker on CPU caps.

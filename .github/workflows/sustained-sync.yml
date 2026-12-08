@@ -569,6 +569,9 @@ jobs:
             mingw-w64-ucrt-x86_64-gst-plugins-good mingw-w64-ucrt-x86_64-gst-plugins-bad
             mingw-w64-ucrt-x86_64-gst-plugins-ugly mingw-w64-ucrt-x86_64-gst-libav
             mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-python
+      - name: Install the debugger for output shutdown traces
+        if: ${{ inputs.workload == 'output-regression' }}
+        run: pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-gdb
       - name: Compile release binary
         id: compile
         run: cmake --preset release && cmake --build --preset release

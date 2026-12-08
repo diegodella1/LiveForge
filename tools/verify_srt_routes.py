@@ -4,6 +4,7 @@ import argparse
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import time
@@ -92,7 +93,20 @@ def verify(binary, directory):
             if process.wait(timeout=24) != 0:
                 raise RuntimeError(f"Receiver failed. See {target.with_suffix('.log')}")
         wait_for_marker(status, "SRT_ROUTES_FINALIZED", sender, timeout=35)
-        if sender.wait(timeout=12) != 0:
+        try:
+            exit_code = sender.wait(timeout=12)
+        except subprocess.TimeoutExpired:
+            debugger = shutil.which("gdb")
+            if debugger:
+                with (directory / "sender-backtrace.log").open("wb") as log:
+                    try:
+                        subprocess.run([debugger, "-nx", "-batch", "-p", str(sender.pid),
+                                        "-ex", "thread apply all bt", "-ex", "detach"],
+                                       stdout=log, stderr=subprocess.STDOUT, timeout=12)
+                    except subprocess.TimeoutExpired:
+                        log.write(b"\nDebugger attach timed out.\n")
+            raise
+        if exit_code != 0:
             raise RuntimeError(f"Sender failed. See {status.with_suffix('.log')}")
     report = {target.name: verify_capture(target, bus, 2.0) for target, _, bus in captures}
     recording = directory / "program-00000.mkv"
