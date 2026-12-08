@@ -13,17 +13,20 @@ from verify_av import run
 from verify_input_audio import levels
 
 
-def receiver_command(port, target, nginx, mediamtx):
+def receiver_command(port, target, nginx, mediamtx, segment_duration=None):
     if mediamtx:
         config = target.with_suffix(".yml")
+        recording = {
+            "source": "publisher", "record": True,
+            "recordPath": (target.parent / "%path" / "%s-%f").as_posix(),
+            "recordPartDuration": "100ms", "recordDeleteAfter": "0s",
+        }
+        if segment_duration:
+            recording["recordSegmentDuration"] = segment_duration
         config.write_text(json.dumps({
             "rtmp": True, "rtmpAddress": f"127.0.0.1:{port}",
             "rtsp": False, "hls": False, "webrtc": False, "srt": False, "moq": False,
-            "paths": {f"live/{target.stem}": {
-                "source": "publisher", "record": True,
-                "recordPath": (target.parent / "%path" / "%s-%f").as_posix(),
-                "recordPartDuration": "100ms", "recordDeleteAfter": "0s",
-            }},
+            "paths": {f"live/{target.stem}": recording},
         }), encoding="utf-8")
         return [str(mediamtx.resolve()), str(config)]
     if not nginx:
@@ -67,8 +70,8 @@ rtmp {{
 
 
 @contextmanager
-def receiver(port, target, nginx, mediamtx=None):
-    command = receiver_command(port, target, nginx, mediamtx)
+def receiver(port, target, nginx, mediamtx=None, *, segment_duration=None):
+    command = receiver_command(port, target, nginx, mediamtx, segment_duration)
     with target.with_suffix(".log").open("wb") as log, subprocess.Popen(
         command, stdout=log if mediamtx else None, stderr=log
     ) as process:

@@ -120,8 +120,9 @@ def segment_duration(path):
     return duration
 
 
-def check_picture(path, production=False):
-    timestamp = min(2.0, segment_duration(path) / 3)
+def check_picture(path, production=False, timestamp=None):
+    if timestamp is None:
+        timestamp = min(2.0, segment_duration(path) / 3)
     picture = frame(path, timestamp)
     assert len(picture) == 320 * 180 * 3, f"No complete video frame in {path.name} at {timestamp:.3f} s"
     if production:
@@ -142,8 +143,8 @@ def check_picture(path, production=False):
         assert all(value > 160 if bright else value < 80 for value, bright in zip(rgb, expected)), (path, point, rgb)
 
 
-def browser_motion(path, production=False):
-    pictures = run("ffmpeg", "-v", "error", "-i", str(path), "-t", "8",
+def browser_motion(path, production=False, timestamp=0):
+    pictures = run("ffmpeg", "-v", "error", "-ss", str(timestamp), "-i", str(path), "-t", "8",
                    "-vf", "fps=2,scale=320:180", "-pix_fmt", "rgb24",
                    "-f", "rawvideo", "-", stdout=subprocess.PIPE).stdout
     frame_size = 320 * 180 * 3
@@ -271,11 +272,32 @@ def summarize(segments, seconds, production=False):
             motion[segment.name] = browser_motion(segment, production)
         if motion[segment.name]["sampled_frames"] >= 8:
             break
+    if not production and len(segments) == 1 and seconds >= 60:
+        segment = segments[0]
+        duration = segment_duration(segment)
+        for label, timestamp in (("middle", duration / 2), ("end", duration - 9)):
+            check_picture(segment, timestamp=timestamp)
+            motion[f"{segment.name} {label}"] = browser_motion(segment, timestamp=timestamp)
     timing["browser_motion"] = motion
     return timing
 
 
-def verify(binary, directory, seconds):
+def wait_for_mediamtx_recording(process, log, deadline):
+    while True:
+        if "[recorder] recording stopped" in log.read_text(encoding="utf-8", errors="replace"):
+            return True
+        if process.poll() is not None or time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+
+
+def stop_process(process):
+    if process.poll() is None:
+        process.kill()
+        process.wait()
+
+
+def verify(binary, directory, seconds, mediamtx=None):
     directory.mkdir(parents=True, exist_ok=False)
     system = profile_environment(directory)
     env = media_environment()
@@ -288,27 +310,35 @@ def verify(binary, directory, seconds):
         port = probe.getsockname()[1]
     url = f"rtmp://127.0.0.1:{port}/live/base"
     recording = directory / "base.mkv"
-    with (directory / "receiver.log").open("wb") as receiver_log, (directory / "liveforge.log").open("wb") as app_log:
-        receiver = subprocess.Popen([
-            "ffmpeg", "-hide_banner", "-nostdin", "-listen", "1", "-i", url, "-c", "copy",
-            "-f", "segment", "-segment_time", "60", str(directory / "stream-%03d.mkv"),
-        ], stderr=receiver_log)
+    with ExitStack() as cleanup:
+        if mediamtx:
+            target = directory / "base.flv"
+            # MediaMTX rebases each file to zero. One file preserves transport PTS across the full run.
+            receiver = cleanup.enter_context(rtmp_receiver(port, target, None, mediamtx, segment_duration="3h"))
+            capture_pattern = "live/base/*.mp4"
+            system["rtmp_recording_backend"] = "MediaMTX fragmented MP4"
+        else:
+            receiver_log = cleanup.enter_context((directory / "receiver.log").open("wb"))
+            receiver = cleanup.enter_context(subprocess.Popen([
+                "ffmpeg", "-hide_banner", "-nostdin", "-listen", "1", "-i", url, "-c", "copy",
+                "-f", "segment", "-segment_time", "60", str(directory / "stream-%03d.mkv"),
+            ], stderr=receiver_log))
+            cleanup.callback(stop_process, receiver)
+            capture_pattern = "stream-*.mkv"
+        app_log = cleanup.enter_context((directory / "liveforge.log").open("wb"))
+        command = [str(binary.resolve()), "--base-profile", str(seconds), "--record", str(recording), "--local-rtmp", url]
+        for video in videos:
+            command += ["--bank-file", str(video)]
+        for page in pages:
+            command += ["--browser-source", str(page)]
         try:
-            command = [str(binary.resolve()), "--base-profile", str(seconds), "--record", str(recording), "--local-rtmp", url]
-            for video in videos:
-                command += ["--bank-file", str(video)]
-            for page in pages:
-                command += ["--browser-source", str(page)]
-            try:
-                run(*command, env=env, timeout=seconds + 65, stdout=app_log, stderr=app_log)
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                print((directory / "liveforge.log").read_text(encoding="utf-8", errors="replace"), end="", flush=True)
-                raise
-            assert receiver.wait(timeout=10) == 0, "RTMP receiver did not finalize"
-        finally:
-            if receiver.poll() is None:
-                receiver.kill()
-                receiver.wait()
+            run(*command, env=env, timeout=seconds + 65, stdout=app_log, stderr=app_log)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            print((directory / "liveforge.log").read_text(encoding="utf-8", errors="replace"), end="", flush=True)
+            raise
+        finalized = (wait_for_mediamtx_recording(receiver, target.with_suffix(".log"), time.monotonic() + 10)
+                     if mediamtx else receiver.wait(timeout=10) == 0)
+        assert finalized, "RTMP receiver did not finalize"
 
     manifest = json.loads(recording.with_suffix(".timeline.json").read_text())
     assert manifest["state"] == "closed", manifest
@@ -316,7 +346,7 @@ def verify(binary, directory, seconds):
         "requested_seconds": seconds,
         **system,
         "program": summarize([directory / item["file"] for item in manifest["segments"]], seconds),
-        "rtmp": summarize(sorted(directory.glob("stream-*.mkv")), seconds),
+        "rtmp": summarize(sorted(directory.glob(capture_pattern)), seconds),
         "program_video": manifest["video"],
         "program_video_tail_gap_ns": manifest["video_tail_gap_ns"],
     }
@@ -518,11 +548,6 @@ def verify_production(binary, directory, seconds, measure_av=False, mediamtx=Non
     for page in pages:
         command += ["--browser-source", str(page)]
 
-    def stop_process(process):
-        if process.poll() is None:
-            process.kill()
-            process.wait()
-
     capture_inputs = {
         "rtmp-1": ["-listen", "1", "-i", rtmp_urls[0]],
         "rtmp-2": ["-listen", "1", "-i", rtmp_urls[1]],
@@ -564,11 +589,7 @@ def verify_production(binary, directory, seconds, measure_av=False, mediamtx=Non
                 if status != 0 and receiver.poll() is None and not any(directory.glob(capture_patterns[output])):
                     continue
                 if output in media_mtx_logs:
-                    log = media_mtx_logs[output]
-                    finalized = "[recorder] recording stopped" in log.read_text(encoding="utf-8", errors="replace")
-                    while not finalized and receiver.poll() is None and time.monotonic() < deadline:
-                        time.sleep(0.1)
-                        finalized = "[recorder] recording stopped" in log.read_text(encoding="utf-8", errors="replace")
+                    finalized = wait_for_mediamtx_recording(receiver, media_mtx_logs[output], deadline)
                 else:
                     try:
                         finalized = receiver.wait(timeout=max(0, deadline - time.monotonic())) == 0
@@ -599,7 +620,7 @@ if __name__ == "__main__":
     parser.add_argument("--seconds", type=int, help="Capture duration. Defaults to 60 for Production and 7200 for Base.")
     parser.add_argument("--production", action="store_true", help="Use the eight-source Production workload at 1080p60.")
     parser.add_argument("--measure-av", action="store_true", help="Measure flash/beep alignment in a short Production run.")
-    parser.add_argument("--mediamtx", type=Path, help="Use MediaMTX to receive and record the two Production RTMP streams.")
+    parser.add_argument("--mediamtx", type=Path, help="Use MediaMTX to receive and record RTMP streams.")
     args = parser.parse_args()
     maximum = PRODUCTION_SECONDS if args.production else 7200
     default_seconds = 60 if args.production else maximum
@@ -608,10 +629,10 @@ if __name__ == "__main__":
         parser.error(f"--seconds must be between 10 and {maximum} for the selected workload")
     if args.measure_av and not args.production:
         parser.error("--measure-av requires --production")
-    if args.mediamtx and (not args.production or not args.mediamtx.is_file()):
-        parser.error("--mediamtx requires --production and a MediaMTX executable")
+    if args.mediamtx and not args.mediamtx.is_file():
+        parser.error("--mediamtx requires a MediaMTX executable")
     if args.production:
         verify_production(args.binary, args.directory.resolve(), seconds,
                           args.measure_av or seconds == PRODUCTION_SECONDS, args.mediamtx)
     else:
-        verify(args.binary, args.directory.resolve(), seconds)
+        verify(args.binary, args.directory.resolve(), seconds, args.mediamtx)

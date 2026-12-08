@@ -489,6 +489,16 @@ jobs:
       - name: Compile release binary
         id: compile
         run: cmake --preset release && cmake --build --preset release
+      - name: Prepare the Windows loopback RTMP receiver
+        if: ${{ inputs.workload == 'base' || inputs.workload == 'rtmp-reconnect' || inputs.workload == 'production-windows' }}
+        run: |
+          set -euo pipefail
+          archive=build/mediamtx_v1.22.1_windows_amd64.zip
+          curl -fsSL --retry 2 --max-time 120 \
+            https://github.com/bluenviron/mediamtx/releases/download/v1.22.1/mediamtx_v1.22.1_windows_amd64.zip \
+            -o "$archive"
+          printf '%s  %s\n' 6e089bab90e6bc95ac1493665935c27c6f0c317df085785f14ed704c366b80a2 "$archive" | sha256sum -c -
+          python -m zipfile -e "$archive" build/ingest-service
       - name: Record and stream the Windows Base workload
         if: ${{ inputs.workload == 'base' }}
         env:
@@ -496,7 +506,8 @@ jobs:
         run: |
           set -o pipefail
           python -u tools/verify_base_profile.py build/liveforge.exe build/base-profile \
-            --seconds "$RECORDING_SECONDS" 2>&1 | tee build/base-profile.log
+            --seconds "$RECORDING_SECONDS" --mediamtx build/ingest-service/mediamtx.exe \
+            2>&1 | tee build/base-profile.log
       - uses: actions/upload-artifact@v4
         if: ${{ always() && inputs.workload == 'base' }}
         with:
@@ -563,16 +574,6 @@ jobs:
             build/clip-audio/*/*.log
             build/clip-audio/*/*.json
             build/clip-audio/*/nested-00000.mkv
-      - name: Prepare the Windows loopback RTMP receiver
-        if: ${{ inputs.workload == 'rtmp-reconnect' || inputs.workload == 'production-windows' }}
-        run: |
-          set -euo pipefail
-          archive=build/mediamtx_v1.22.1_windows_amd64.zip
-          curl -fsSL --retry 2 --max-time 120 \
-            https://github.com/bluenviron/mediamtx/releases/download/v1.22.1/mediamtx_v1.22.1_windows_amd64.zip \
-            -o "$archive"
-          printf '%s  %s\n' 6e089bab90e6bc95ac1493665935c27c6f0c317df085785f14ed704c366b80a2 "$archive" | sha256sum -c -
-          python -m zipfile -e "$archive" build/ingest-service
       - name: Check the Windows Production workload and A/V sync for one minute
         if: ${{ inputs.workload == 'production-windows' }}
         env:
