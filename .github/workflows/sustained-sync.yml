@@ -72,6 +72,10 @@ on:
         description: Compare RTMP audio pacing with a fixed Program format on the same Windows runner
         type: boolean
         default: false
+      compare_windows_shared_yuv:
+        description: Compare shared YUV planes on the current Windows Production workload
+        type: boolean
+        default: false
       compare_ubuntu_program_crop:
         description: Compare Program crop frame dropping in one-minute runs on the same Ubuntu runner
         type: boolean
@@ -983,6 +987,7 @@ jobs:
           LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '' }}
           LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS: ${{ inputs.compare_windows_program_formats && '1' || '0' }}
           LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING: ${{ inputs.compare_windows_rtmp_pacing && '1' || '0' }}
+          LIVEFORGE_COMPARE_WINDOWS_SHARED_YUV: ${{ inputs.compare_windows_shared_yuv && '1' || '0' }}
           LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
           LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
         run: |
@@ -1039,6 +1044,10 @@ jobs:
             profiles=(::0 ::1)
             toggle=LIVEFORGE_TEST_FILE_DECODER_THREADS
             variant_label=decoder-workers
+          elif [[ "$WORKLOAD" == production-windows && "$LIVEFORGE_COMPARE_WINDOWS_SHARED_YUV" == '1' ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_PROGRAM_SHARE_YUV
+            variant_label=shared-yuv
           elif [[ "$LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS" == '1' ]]; then
             profiles=("0:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO" "1:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
           elif [[ "$LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING" == '1' ]]; then
@@ -1051,8 +1060,12 @@ jobs:
             if [[ -n "$variant" ]]; then
               directory="build/production-profile-$variant_label-$variant"
             fi
+            extra_env=()
+            if [[ "$variant_label" == shared-yuv ]]; then
+              extra_env+=("LIVEFORGE_TEST_CANVAS_SHARE_YUV=$variant")
+            fi
             LIVEFORGE_TEST_PROGRAM_A420="$format" LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO="$paced_audio" \
-              env "$toggle=$variant" python -u tools/verify_base_profile.py build/liveforge.exe "$directory" \
+              env "$toggle=$variant" "${extra_env[@]}" python -u tools/verify_base_profile.py build/liveforge.exe "$directory" \
               --production --seconds 60 --measure-av --mediamtx build/ingest-service/mediamtx.exe \
               2>&1 | tee "$directory.log" || failed=1
             if [[ "$WORKLOAD" == production-canvas-a420 && "$variant" == 1 ]]; then
@@ -1067,6 +1080,9 @@ jobs:
             fi
             if [[ ( "$WORKLOAD" == production-canvas-share-yuv || "$WORKLOAD" == production-program-share-yuv ) && "$variant" == 1 ]]; then
               grep -Fx 'Canvas shares opaque YUV output planes' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ "$variant_label" == shared-yuv && "$variant" == 1 ]]; then
+              [[ $(grep -Fxc 'Canvas shares opaque YUV output planes' "$directory/liveforge.log") -ge 2 ]] || failed=1
             fi
             if [[ "$WORKLOAD" == production-compact-browser-a420 ]]; then
               grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
