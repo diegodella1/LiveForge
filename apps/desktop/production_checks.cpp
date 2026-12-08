@@ -1023,6 +1023,7 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             });
     };
     const auto logStatus = [&](const char *stage) {
+        const auto destinations = studio.rtmpDestinations();
         QStringList actual;
         for (const auto &color : lastColors)
             actual.append(color.isValid() ? color.name() : QStringLiteral("unavailable"));
@@ -1042,8 +1043,18 @@ bool verifyProductionProfile(Studio &studio, const QStringList &videos, const QS
             << markerPositions[2] << markerPositions[3]
             << "source browser marker spans" << pageMotion << "source motion ages (ms)" << sourceMotionAge
             << "browser motion ages (ms)" << motionAge << "recorders" << studio.recordState() << studio.backupRecordState()
-            << "RTMP" << studio.streamState() << studio.rtmpDestinations().value(1).toMap().value("state").toString()
+            << "RTMP" << studio.streamState() << destinations.value(1).toMap().value("state").toString()
             << "SRT" << studio.srtState() << "Program frame counters" << studio.programFrameStats() << studio.notice();
+        for (qsizetype index = 0; index < 2; ++index) {
+            const auto destination = destinations.value(index).toMap();
+            if (!destination.contains("videoFramesFromMux"))
+                continue;
+            qInfo() << "RTMP" << index + 1 << "video frames (encoded, queued, at mux, from mux)"
+                    << destination.value("encodedVideoFrames").toLongLong()
+                    << destination.value("queuedVideoFrames").toLongLong()
+                    << destination.value("videoFramesAtMux").toLongLong()
+                    << destination.value("videoFramesFromMux").toLongLong();
+        }
     };
     const auto logCanvasMotion = [&] {
         // The source thumbnail samples the composed canvas before the Program mixer.

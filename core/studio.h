@@ -968,6 +968,11 @@ private:
         GstClockTime lastPts = GST_CLOCK_TIME_NONE;
     };
 
+    struct RtmpVideoStats {
+        std::atomic<quint64> enteredMux{0};
+        std::atomic<quint64> leftMux{0};
+    };
+
     struct Output {
         GstElement *pipeline = nullptr;
         std::array<std::pair<GstPad *, gulong>, 2> isoSourceProbes{};
@@ -998,6 +1003,7 @@ private:
 
     struct RtmpDestination {
         Output output;
+        std::shared_ptr<RtmpVideoStats> videoStats;
         QString url;
         QString error;
         QString key;

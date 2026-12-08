@@ -6551,10 +6551,16 @@ QVariantList Studio::rtmpDestinations() const
     for (const auto &stream : streams_) {
         const auto &counts = stream.output.programVideoCounts;
         const auto frames = counts ? counts->acceptedByOutputInput.load(std::memory_order_relaxed) : 0;
-        result.append(QVariantMap{{"state", stream.output.state}, {"active", !stream.url.isEmpty()},
-                                  {"error", stream.error}, {"kbps", stream.kbps},
-                                  {"bytes", qint64(stream.bytes)}, {"queuedVideoFrames", qint64(frames)},
-                                  {"retryCount", stream.retryCount}});
+        QVariantMap status{{"state", stream.output.state}, {"active", !stream.url.isEmpty()},
+                           {"error", stream.error}, {"kbps", stream.kbps},
+                           {"bytes", qint64(stream.bytes)}, {"queuedVideoFrames", qint64(frames)},
+                           {"retryCount", stream.retryCount}};
+        if (counts && stream.videoStats) {
+            status.insert("encodedVideoFrames", qint64(counts->encodedAtTap.load(std::memory_order_relaxed)));
+            status.insert("videoFramesAtMux", qint64(stream.videoStats->enteredMux.load(std::memory_order_relaxed)));
+            status.insert("videoFramesFromMux", qint64(stream.videoStats->leftMux.load(std::memory_order_relaxed)));
+        }
+        result.append(status);
     }
     return result;
 }
@@ -6815,6 +6821,33 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             }, output.videoStats.get(), nullptr);
         gst_object_unref(pad);
         gst_object_unref(parser);
+    }
+    if (stream && qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_RTMP")) {
+        stream->videoStats = std::make_shared<RtmpVideoStats>();
+        using StatsRef = std::shared_ptr<RtmpVideoStats>;
+        const auto freeStats = +[](gpointer data) { delete static_cast<StatsRef *>(data); };
+        auto *mux = element(output.pipeline, "mux");
+        auto *input = gst_element_get_static_pad(mux, "video");
+        auto *outputPad = gst_element_get_static_pad(mux, "src");
+        gst_pad_add_probe(input, GST_PAD_PROBE_TYPE_BUFFER,
+            +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+                (*static_cast<StatsRef *>(data))->enteredMux.fetch_add(1, std::memory_order_relaxed);
+                return GST_PAD_PROBE_OK;
+            }, new StatsRef(stream->videoStats), freeStats);
+        gst_pad_add_probe(outputPad, GST_PAD_PROBE_TYPE_BUFFER,
+            +[](GstPad *, GstPadProbeInfo *info, gpointer data) {
+                auto *buffer = gst_pad_probe_info_get_buffer(info);
+                // FLV tag header (11 bytes), video codec byte, then AVC packet type.
+                // Count AVC data tags and exclude codec headers and end-of-sequence tags.
+                std::array<guint8, 13> header{};
+                if (gst_buffer_extract(buffer, 0, header.data(), header.size()) == header.size()
+                    && header[0] == 9 && (header[11] & 0x0f) == 7 && header[12] == 1)
+                    (*static_cast<StatsRef *>(data))->leftMux.fetch_add(1, std::memory_order_relaxed);
+                return GST_PAD_PROBE_OK;
+            }, new StatsRef(stream->videoStats), freeStats);
+        gst_object_unref(input);
+        gst_object_unref(outputPad);
+        gst_object_unref(mux);
     }
     output.state = tr("Starting");
     GstClockTime isoBase = GST_CLOCK_TIME_NONE;

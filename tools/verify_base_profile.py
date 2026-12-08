@@ -494,6 +494,7 @@ def verify_production(binary, directory, seconds, measure_av=False, mediamtx=Non
     env["GST_DEBUG_DUMP_DOT_DIR"] = str(directory)
     if measure_av:
         env["LIVEFORGE_TRACE_PRODUCTION_FLASH"] = "1"
+        env["LIVEFORGE_TRACE_PRODUCTION_RTMP"] = "1"
     runtime = run(str(binary.resolve()), "--system-check", env=env, timeout=15, stdout=subprocess.PIPE).stdout
     (directory / "system-check.json").write_bytes(runtime)
     videos, pages = make_sources(directory, seconds, production=True, measure_av=measure_av)
