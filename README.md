@@ -50,7 +50,7 @@ Prepare a source in **Preview**, take it to **Program**, mix its audio, and reco
 
 Use the **1–8** buttons on a visual input to toggle that overlay channel without changing Preview/Program. **O** uses its preferred channel. The number keys act only on a focused input card. See the [operator guide](docs/operations.md) for detailed workflows.
 
-To rehearse PTZ, timed rundown events and remote controls without equipment, use the Windows or Ubuntu installer and the camera-free M5 kit from the same release. The kit includes sample projects, simulated ONVIF and Sony VISCA cameras, and a results sheet. [M6.17 downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.17) [Rehearsal guide](examples/m5-rehearsal/README.md)
+To rehearse PTZ, timed rundown events, remote controls and live graphics without equipment, use the Windows or Ubuntu installer and the camera-free M5 kit from the same prerelease. The kit includes sample projects, simulated ONVIF and Sony VISCA cameras, and a results sheet. [M5 rehearsal downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m5-rehearsal.1) [Rehearsal guide](examples/m5-rehearsal/README.md)
 
 ## Platform support and current limits
 

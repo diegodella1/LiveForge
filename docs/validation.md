@@ -2,7 +2,7 @@
 
 ## M5 rehearsal without hardware
 
-The published M6.17 Windows and Ubuntu packages are ready for the software rehearsal. Extract the kit and follow its README for the Channel, Mixed Cue and PTZ projects. Use a fresh copy for each schedule test so previous decisions do not affect the run. [M6.17 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.17) [Camera-free kit](https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m6.17/LiveForge-M5-camera-free-test-kit.zip)
+The published M5 rehearsal prerelease includes the exact Windows and Ubuntu installers from `3133898`. Both passed clean install, recording, upgrade and uninstall checks. The seven published assets matched their local SHA-256 digests after publication. Extract the kit and follow its README for the Channel, Mixed Cue and PTZ projects. Use a fresh copy for each schedule test so previous decisions do not affect the run. [M5 rehearsal downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m5-rehearsal.1) [Camera-free kit](https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m5-rehearsal.1/LiveForge-M5-camera-free-test-kit.zip) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48157766427)
 
 | Workflow | Software verification |
 | --- | --- |

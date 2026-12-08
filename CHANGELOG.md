@@ -20,6 +20,11 @@ These entries describe source revisions. Check [Releases](https://github.com/die
 - Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
 - Windows and Ubuntu validation installers include SPDX inventories with package hashes and source revisions. See the [M6 validation plan](docs/plan-continuidad-m6.md) for the exact tested builds, open profile checks and hardware acceptance.
 
+## 0.36.0 M5 rehearsal prerelease
+
+- Local HTML graphics accept live JSON and CSV from files or HTTP endpoints. Field mappings can update an on-air graphic, and the source retains its last valid snapshot when a feed fails.
+- Windows x64 and Ubuntu 24.04 x64 installers include SHA-256 checksums and SPDX inventories. The camera-free kit includes live scoreboard, mixed rundown and simulated PTZ exercises. [M5 rehearsal downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m5-rehearsal.1) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48157766427)
+
 ## 0.36.0 M6.17 prerelease
 
 - Network decoders refresh pipeline latency as tracks reconnect. RTSP and HTTP checks verified picture and sound recovery during Program recording.
