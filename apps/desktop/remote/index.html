@@ -28,6 +28,19 @@
             <h2>Inputs</h2>
             <div id="sources" class="sources"></div>
             <details>
+                <summary>Telestrator</summary>
+                <p id="drawing-status" role="status"></p>
+                <div class="actions drawing-tools">
+                    <label for="drawing-color">Color</label>
+                    <input id="drawing-color" type="color" value="#00ff00">
+                    <label for="drawing-width">Thickness</label>
+                    <input id="drawing-width" type="range" min="2" max="80" value="16">
+                    <label><input id="drawing-erase" type="checkbox"> Erase</label>
+                    <button id="drawing-clear" type="button" disabled>Clear drawing</button>
+                </div>
+                <canvas id="drawing" width="960" height="540" aria-label="Telestrator drawing surface" aria-disabled="true"></canvas>
+            </details>
+            <details>
                 <summary>MIDI control</summary>
                 <div class="midi">
                     <button id="midi-enable" type="button">Enable MIDI</button>
@@ -37,6 +50,15 @@
                     <label for="midi-bound">Saved bindings</label>
                     <select id="midi-bound" disabled></select>
                     <button id="midi-remove" type="button" disabled>Remove binding</button>
+                    <label for="midi-controller">Profile and feedback input</label>
+                    <select id="midi-controller" disabled></select>
+                    <div class="actions">
+                        <button id="midi-export" type="button" disabled>Export profile</button>
+                        <button id="midi-import" type="button" disabled>Import profile…</button>
+                        <input id="midi-profile" type="file" accept=".json,application/json" hidden>
+                    </div>
+                    <label for="midi-output">Feedback output</label>
+                    <select id="midi-output" disabled><option value="">Off</option></select>
                     <p id="midi-status" role="status"></p>
                 </div>
             </details>

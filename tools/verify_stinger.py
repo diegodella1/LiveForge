@@ -3,9 +3,13 @@
 import argparse
 import array
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
+import sys
+
+from verify_av import trace_hang
 
 
 def verify(args):
@@ -14,19 +18,28 @@ def verify(args):
     env = os.environ.copy()
     if args.runtime_dir:
         env['PATH'] = str(args.runtime_dir.resolve()) + os.pathsep + env['PATH']
-    env.update(QT_QPA_PLATFORM=args.qt_platform, QT_QUICK_BACKEND='software', QT_FORCE_STDERR_LOGGING='1')
+    env.update(QT_QPA_PLATFORM=args.qt_platform, QT_QUICK_BACKEND='software',
+               QT_FORCE_STDERR_LOGGING='1', LIVEFORGE_TRACE_SHUTDOWN='1')
     ffmpeg = str(args.ffmpeg.resolve()) if args.ffmpeg else 'ffmpeg'
     def media(*values):
         return subprocess.check_output([ffmpeg, '-v', 'error', *map(str, values)], env=env, timeout=45)
     def native(flag, directory, log, *values, timeout=100):
-        try:
-            result = subprocess.run([str(args.binary.resolve()), flag, str(directory), *map(str, values)],
-                                    env=env, capture_output=True, timeout=timeout)
-        except subprocess.TimeoutExpired as error:
-            log.write_bytes((error.stdout or b'') + (error.stderr or b''))
-            raise
-        log.write_bytes(result.stdout + result.stderr)
-        assert result.returncode == 0, result.stderr.decode(errors='replace')
+        with subprocess.Popen([str(args.binary.resolve()), flag, str(directory), *map(str, values)],
+                              env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    if args.trace_hang:
+                        trace_hang(process, log.with_suffix('.backtrace.log'))
+                finally:
+                    process.kill()
+                    stdout, stderr = process.communicate()
+                    log.write_bytes(stdout + stderr)
+                print((stdout + stderr)[-4096:].decode(errors='replace'), file=sys.stderr)
+                raise
+        log.write_bytes(stdout + stderr)
+        assert process.returncode == 0, stderr.decode(errors='replace')
     transparent = bytes(640 * 360 * 4)
     opaque = bytearray(b'\x00\xff\x00\xff' * (640 * 360))
     for y in range(324, 360):
@@ -42,11 +55,17 @@ def verify(args):
     native('--stinger-test', out / 'native', out / 'native.log', '--bank-file', clip)
     recording = out / 'native/stinger-program-00000.mkv'
     peaks = {}
-    for name, second in [('before', .15), ('stinger', 1.2), ('after', 2.95)]:
-        pcm = media('-ss', second, '-i', recording, '-t', '0.15', '-vn', '-ar', 48000, '-ac', 2, '-f', 'f32le', '-')
-        peaks[name] = max(map(abs, array.array('f', pcm)))
+    stinger_amplitude = 0.0
+    for name, second in [('before', .15), ('stinger', 1.2), ('after', 3.25)]:
+        pcm = media('-i', recording, '-ss', second, '-t', '0.15', '-vn', '-ar', 48000, '-ac', 2, '-f', 'f32le', '-')
+        samples = array.array('f', pcm)
+        assert len(samples) == 48000 * 2 * 15 // 100, (name, len(samples))
+        peaks[name] = max(map(abs, samples))
+        if name == 'stinger':
+            stinger_amplitude = math.sqrt(2 * math.fsum(sample * sample for sample in samples) / len(samples))
     assert peaks['before'] < .001 and peaks['after'] < .001, peaks
-    assert .058 < peaks['stinger'] < .068, peaks  # 0.125 sine amplitude * 50% gain, allowing AAC overshoot
+    # RMS measures the steady sine gain without depending on individual AAC sample peaks.
+    assert .058 < stinger_amplitude < .068, (stinger_amplitude, peaks)
     print('PASS prewarm, alpha, cut point, repeated Take, reuse, persistence and recorded stinger audio')
     silent = out / 'silent.mov'
     media('-i', clip, '-an', '-c:v', 'copy', silent)
@@ -54,7 +73,8 @@ def verify(args):
     pcm = media('-i', out / 'silent/stinger-program-00000.mkv', '-vn', '-ar', 48000, '-ac', 2, '-f', 'f32le', '-')
     peaks['silent'] = max(map(abs, array.array('f', pcm)))
     assert peaks['silent'] < .001, peaks
-    (out / 'measurements.json').write_text(json.dumps(peaks, indent=2), encoding='utf-8')
+    (out / 'measurements.json').write_text(
+        json.dumps({**peaks, 'stinger_rms_amplitude': stinger_amplitude}, indent=2), encoding='utf-8')
     print('PASS video-only stinger preparation, reuse and silent Program audio')
     native('--motion-transitions-test', out / 'motion', out / 'motion.log', timeout=80)
     print('PASS slide, wipe, zoom and fly: directional pixels, repeated Take, swap and persistence')
@@ -67,4 +87,5 @@ if __name__ == '__main__':
     parser.add_argument('--runtime-dir', type=Path)
     parser.add_argument('--ffmpeg', type=Path)
     parser.add_argument('--qt-platform', default='offscreen')
+    parser.add_argument('--trace-hang', action='store_true', help='Collect a GDB backtrace through sudo after a timeout.')
     verify(parser.parse_args())

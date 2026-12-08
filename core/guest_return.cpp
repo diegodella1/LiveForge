@@ -45,6 +45,13 @@ bool GuestReturn::start(GstDevice *device, const QString &probePath)
     const bool linked = mixer_ && converter && gst_element_link(converter, output);
     if (converter)
         gst_object_unref(converter);
+    if (device) {
+        // Retimestamp the forwarded inputs with a clock that runs independently of playback.
+        // A device clock tied to rendered samples can leave the live mixer feeding silence.
+        auto *clock = gst_system_clock_obtain();
+        gst_pipeline_use_clock(GST_PIPELINE(pipeline_), clock);
+        gst_object_unref(clock);
+    }
     if (!linked || gst_element_set_state(pipeline_, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
         stop(State::Error);
         return false;

@@ -16,9 +16,12 @@ stage=$(mktemp -d "$root/build/windows-package.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 
 cp "${LIVEFORGE_BUILD_DIR:-build}/liveforge.exe" "$stage/"
+mkdir -p "$stage/graphics"
+cp assets/{lower-third,ticker,clock,scoreboard}.html "$stage/graphics/"
 echo "Deploying Qt runtime and QML modules"
 windeployqt --release --no-translations --qmldir apps/desktop "$stage/liveforge.exe"
 test -f "$stage/qml/QtQuick/Controls/qtquickcontrols2plugin.dll"
+test -f "$stage/Qt6WebSockets.dll"
 cat > "$stage/qt.conf" <<'EOF'
 [Paths]
 Prefix = .
@@ -27,16 +30,19 @@ QmlImports = qml
 EOF
 
 plugins=(
-    coreelements alpha app aiff audioconvert audiomixer audioparsers audioresample audiotestsrc
-    autodetect avi compositor d3d11 flv flac imagefreeze inter isomp4 jpeg level libav
-    matroska mediafoundation mpg123 mpegtsdemux mpegtsmux multifile ogg opus opusparse playback png rawparse rtmp2 rtp
-    rtpmanager rtsp srt typefindfunctions udp videoconvertscale videocrop videofilter
+    coreelements alpha app aiff audiobuffersplit audioconvert audiomixer audioparsers audioresample audiotestsrc
+    autodetect avi compositor d3d11 deinterlace flv flac hls imagefreeze inter isomp4 jpeg level libav
+    matroska mediafoundation mpg123 mpegpsdemux mpegtsdemux mpegtsmux multifile ogg opus opusparse playback png rawparse rtmp2 rtp
+    rtpmanager rtsp soup srt typefindfunctions udp videobox videoconvertscale videocrop videofilter
     videoparsersbad videorate videotestsrc volume vorbis wasapi2 wavparse x264
 )
 mkdir -p "$stage/gstreamer-1.0" "$stage/gio-modules"
 for plugin in "${plugins[@]}"; do
     cp "$MINGW_PREFIX/lib/gstreamer-1.0/libgst$plugin.dll" "$stage/gstreamer-1.0/"
 done
+if [[ -f "$MINGW_PREFIX/lib/gstreamer-1.0/libgstdecklink.dll" ]]; then
+    cp "$MINGW_PREFIX/lib/gstreamer-1.0/libgstdecklink.dll" "$stage/gstreamer-1.0/"
+fi
 cp "$MINGW_PREFIX/libexec/gstreamer-1.0/gst-plugin-scanner.exe" "$stage/"
 cp "$MINGW_PREFIX/lib/gio/modules/libgioopenssl.dll" "$stage/gio-modules/"
 cp -L "$MINGW_PREFIX/etc/ssl/certs/ca-bundle.crt" "$stage/ca-bundle.crt"

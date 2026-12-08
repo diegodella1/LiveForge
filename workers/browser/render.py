@@ -9,6 +9,7 @@ import json
 import os
 import queue
 from pathlib import Path
+import re
 import shutil
 import signal
 import select
@@ -208,13 +209,91 @@ class Browser:
                 return message.get("result", {})
 
 
-def render(page, executable=None):
+def wait_for_windows_devtools(endpoint, process, stopped):
+    address = re.compile(r"([0-9]{1,5})\n(/devtools/browser/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-"
+                         r"[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
+    deadline = time.monotonic() + 20
+    while not stopped.is_set():
+        if process.poll() is not None or time.monotonic() >= deadline:
+            raise RuntimeError("The browser did not start its rendering connection")
+        try:
+            # On Windows the file may exist while Chromium still holds it open for writing.
+            contents = endpoint.read_text(encoding="ascii")
+        except (FileNotFoundError, PermissionError, UnicodeDecodeError):
+            contents = ""
+        match = address.fullmatch(contents.rstrip())
+        if match and 0 < (port := int(match[1])) <= 65535:
+            return port, match[2]
+        stopped.wait(0.05)
+    return None
+
+
+def graphics_data_script(target_url, payload, update_event):
+    return f"""
+        (() => {{
+            if (window !== window.top || location.href !== {json.dumps(target_url)}) return;
+            if (Object.hasOwn(window, 'liveforge')) {{
+                window.dispatchEvent(new CustomEvent({json.dumps(update_event)}, {{detail: {json.dumps(payload)}}}));
+                return;
+            }}
+            const parse = JSON.parse;
+            const freeze = Object.freeze;
+            const values = Object.values;
+            const notify = window.dispatchEvent.bind(window);
+            const EventType = Event;
+            function snapshot(payload) {{
+                const next = parse(payload);
+                const pending = [next];
+                while (pending.length) {{
+                    const node = pending.pop();
+                    for (const value of values(node)) {{
+                        if (value !== null && typeof value === 'object') pending.push(value);
+                    }}
+                    freeze(node);
+                }}
+                return next;
+            }}
+            let data = snapshot({json.dumps(payload)});
+            Object.defineProperty(window, 'liveforge', {{value: freeze({{get data() {{ return data; }}}})}});
+            window.addEventListener({json.dumps(update_event)}, event => {{
+                data = snapshot(event.detail);
+                notify(new EventType('liveforge-data'));
+            }});
+        }})();
+    """
+
+
+def publish_graphics_data(browser, session, target_url, payload, update_event, previous_script):
+    script = browser.call("Page.addScriptToEvaluateOnNewDocument", {
+        "source": graphics_data_script(target_url, payload, update_event),
+    }, session)["identifier"]
+    if previous_script is not None:
+        browser.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": previous_script}, session)
+        browser.call("Runtime.evaluate", {"expression": f"""
+            if (window === window.top && location.href === {json.dumps(target_url)}) {{
+                window.dispatchEvent(new CustomEvent({json.dumps(update_event)}, {{detail: {json.dumps(payload)}}}));
+            }}
+        """}, session)
+    return script
+
+
+def render(page, executable=None, read_graphics_data=False):
     chromium = executable or shutil.which("chromium") or shutil.which("google-chrome")
     if not chromium:
         raise RuntimeError("Install Chromium to load an HTML graphic")
     remote = urlsplit(page).scheme == "https"
     root = None if remote else Path(page).resolve(strict=True).parent
     target_url = page if remote else Path(page).resolve(strict=True).as_uri()
+    payload = None
+    update_event = None
+    if read_graphics_data:
+        if remote:
+            raise RuntimeError("Graphics data is available only to a local HTML source")
+        line = sys.stdin.buffer.readline(64 * 1024 + 2)
+        if not line.endswith(b"\n") or len(line) > 64 * 1024 + 1:
+            raise RuntimeError("Invalid graphics data length")
+        payload = line[:-1].decode("utf-8")
+        update_event = "liveforge-" + os.urandom(16).hex()
     with (https_proxy() if remote else nullcontext("http://127.0.0.1:9")) as proxy, \
             tempfile.TemporaryDirectory(prefix="liveforge-browser-", ignore_cleanup_errors=True) as profile:
         args = [
@@ -252,16 +331,10 @@ def render(page, executable=None):
             transport = None
             try:
                 if windows:
-                    endpoint = Path(profile) / "DevToolsActivePort"
-                    deadline = time.monotonic() + 20
-                    while not endpoint.exists() and not stopped.is_set():
-                        if process.poll() is not None or time.monotonic() >= deadline:
-                            raise RuntimeError("The browser did not start its rendering connection")
-                        time.sleep(0.05)
-                    if stopped.is_set():
+                    endpoint = wait_for_windows_devtools(Path(profile) / "DevToolsActivePort", process, stopped)
+                    if endpoint is None:
                         return
-                    lines = endpoint.read_text().splitlines()
-                    transport = DevToolsSocket(int(lines[0]), lines[1])
+                    transport = DevToolsSocket(*endpoint)
                 browser = Browser(process, root, transport)
                 targets = browser.call("Target.getTargets")["targetInfos"]
                 target = next(item for item in targets if item["type"] == "page")
@@ -270,6 +343,9 @@ def render(page, executable=None):
                 })["sessionId"]
                 browser.call("Page.enable", session=session)
                 browser.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]}, session)
+                graphics_script = None
+                if payload is not None:
+                    graphics_script = publish_graphics_data(browser, session, target_url, payload, update_event, None)
                 browser.call("Emulation.setDeviceMetricsOverride", {
                     "width": 960, "height": 540, "deviceScaleFactor": 1, "mobile": False,
                 }, session)
@@ -291,7 +367,16 @@ def render(page, executable=None):
                         except queue.Empty:
                             break
                         kind = event.get("type")
-                        if kind == "zoom":
+                        if kind == "graphicsData" and graphics_script is not None:
+                            data = event.get("data")
+                            if not isinstance(data, dict):
+                                continue
+                            next_payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+                            if next_payload != payload and len(next_payload.encode("utf-8")) <= 64 * 1024:
+                                payload = next_payload
+                                graphics_script = publish_graphics_data(
+                                    browser, session, target_url, payload, update_event, graphics_script)
+                        elif kind == "zoom":
                             page_zoom = max(0.5, min(3.0, float(event.get("value", 1))))
                             browser.call("Emulation.setDeviceMetricsOverride", {
                                 "width": round(960 / page_zoom), "height": round(540 / page_zoom),
@@ -321,7 +406,7 @@ def render(page, executable=None):
                             browser.call("Input.dispatchMouseEvent", params, session)
                     try:
                         result = browser.call("Page.captureScreenshot", {
-                            "format": "png", "fromSurface": True,
+                            "format": "png", "fromSurface": True, "optimizeForSpeed": True,
                         }, session)
                     except RuntimeError:
                         if painted or time.monotonic() >= first_frame_deadline:
@@ -355,7 +440,7 @@ def interrupt(_signal, _frame):
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, interrupt)
     try:
-        render(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)
+        render(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None, sys.argv[3:] == ["--graphics-data"])
     except BrokenPipeError:
         os._exit(0)
     except KeyboardInterrupt:

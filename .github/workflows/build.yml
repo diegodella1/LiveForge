@@ -5,24 +5,29 @@ permissions:
 jobs:
   ubuntu:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
+    outputs:
+      portable-project: ${{ steps.portable-project-artifact.outcome }}
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and media runtimes
-        timeout-minutes: 6
+        timeout-minutes: 12
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y file ninja-build qt6-base-dev qt6-declarative-dev \
+          sudo bash .github/scripts/use-ubuntu-archive.sh
+          apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install -y file gdb ninja-build qt6-base-dev qt6-declarative-dev qt6-pdf-dev qt6-websockets-dev \
             qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
             qml6-module-qtquick-controls qml6-module-qtquick-templates \
             qml6-module-qtquick-dialogs qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libebur128-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libebur128-dev liblilv-dev lv2-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg \
-            python3-gi gir1.2-gst-rtsp-server-1.0
-      - run: cmake --preset release && cmake --build --preset release
+            python3-gi gir1.2-gst-rtsp-server-1.0 libnginx-mod-rtmp
+      - id: compile
+        run: cmake --preset release && cmake --build --preset release
       - name: Open the switcher with a missing GStreamer runtime
         run: |
           mkdir -p build/empty-gst-plugins
@@ -32,37 +37,297 @@ jobs:
             build/liveforge --ui-snapshot build/missing-runtime.png 2>build/missing-runtime.log
           grep -F 'Media engine unavailable. Missing ' build/missing-runtime.log
           test -s build/missing-runtime.png
-      - run: |
+      - name: Verify the Ubuntu production workflows
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          mkdir -p build/check-logs build/gst-diagnostics
+          failed=0
+          check() {
+            local name="$1"
+            shift
+            if "$@" >"build/check-logs/$name.log" 2>&1; then
+              echo "PASS $name"
+            else
+              echo "::error::$name failed"
+              failed=1
+            fi
+            cat "build/check-logs/$name.log"
+          }
           ffmpeg -v error -f lavfi -i smptebars=size=640x360 -frames:v 1 -threads 1 build/tile-fixture.png
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-tiles-test build/tile-fixture.png
-          python3 tools/verify_av.py build/liveforge
-          python3 tools/verify_dual_record.py build/liveforge build/dual-record
-          python3 tools/verify_iso.py build/liveforge build/iso-check
-          python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
-          python3 tools/verify_network_input.py build/liveforge build/srt-input-check
-          python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
-          python3 tools/verify_scene.py build/liveforge build/scene-check
-          python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
-          python3 tools/verify_media_library.py build/liveforge build/media-library-check
-          python3 tools/verify_playlist.py build/liveforge build/playlist-check
-          python3 tools/verify_rundown.py build/liveforge build/rundown-check
-          python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
-          python3 tools/verify_production_processing.py build/liveforge build/production-processing-check
-          python3 tools/verify_stinger.py build/liveforge build/transition-check
-          python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
-          python3 tools/verify_overlays.py build/liveforge build/overlay-check
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
-      - run: cpack --config build/CPackConfig.cmake -B dist
+          check input-tiles env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 \
+            GST_DEBUG_DUMP_DOT_DIR="$PWD/build/gst-diagnostics" timeout --kill-after=5s 75s \
+            build/liveforge --input-tiles-test build/tile-fixture.png
+          check scene-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --show-layers --ui-snapshot build/scene-guides.png
+          check input-viewer-guides env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --input-viewer-guides-test
+          check input-canvas env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 GST_DEBUG_NO_COLOR=1 \
+            GST_DEBUG_DUMP_DOT_DIR=build/input-canvas \
+            timeout --kill-after=5s 75s build/liveforge --input-canvas-test build/input-canvas
+          ffmpeg -v error -f lavfi -i color=red:s=640x360:r=30 -t 90 -threads 2 -c:v libx264 -preset ultrafast build/canvas-base.mp4
+          check opaque-canvas env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout --kill-after=5s 75s build/liveforge --input-canvas-test build/opaque-canvas --clip build/canvas-base.mp4
+          check input-camera env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            timeout --kill-after=5s 75s build/liveforge --input-camera-test build/input-camera
+          check video-tally env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --video-tally-test
+          check encoder-preflight env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --encoder-panel-test
+          check remote-controls env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            build/liveforge --remote-control-test
+          check midi-panel node tools/verify_midi_panel.js
+          for rate in 30 60; do
+            check "decklink-output-$rate" env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+              build/liveforge --decklink-output-test --video-rate "$rate"
+          done
+          ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=30 -t 6 -c:v libx264 -preset ultrafast build/delay-source.mp4
+          check video-delay env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            build/liveforge --video-delay-test build/delay.lfproject --bank-file build/delay-source.mp4
+          check pdf-input env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            build/liveforge --pdf-input-test build/pdf-input
+          check av python3 tools/verify_av.py build/liveforge
+          check recording-segments python3 tools/verify_av.py build/liveforge --directory build/recording-segments --segments
+          check mezzanine python3 tools/verify_av.py build/liveforge --directory build/mezzanine-check --mezzanine
+          check dual-record python3 tools/verify_dual_record.py build/liveforge build/dual-record
+          check multitrack-recording python3 tools/verify_multitrack_recording.py build/liveforge build/multitrack-recording
+          check iso python3 tools/verify_iso.py build/liveforge build/iso-check
+          check iso-live-clock python3 tools/verify_iso.py build/liveforge build/iso-live-clock --clock-stall-only
+          check concurrent-streams python3 tools/verify_rtmp.py build/liveforge build/concurrent-streams --with-srt
+          check srt-outputs python3 tools/verify_srt_routes.py build/liveforge build/srt-output-check
+          check srt-video-sources python3 tools/verify_srt_routes.py build/liveforge build/srt-video-check --video-sources
+          check srt-internal-routes python3 tools/verify_srt_routes.py build/liveforge build/srt-internal-check --internal-routes
+          check srt-input python3 tools/verify_network_input.py build/liveforge build/srt-input-check
+          check rtsp-input python3 tools/verify_network_input.py build/liveforge build/rtsp-input-check --rtsp
+          check http-input python3 tools/verify_network_input.py build/liveforge build/http-input-check --http --limit-retries
+          check hls-input python3 tools/verify_network_input.py build/liveforge build/hls-input-check --hls
+          check rtmp-input python3 tools/verify_network_input.py build/liveforge build/rtmp-input-check --rtmp \
+            --rtmp-server-module /usr/lib/nginx/modules/ngx_rtmp_module.so
+          check screen-capture env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            build/liveforge --video-rate 60 --screen-capture-test build/screen-capture-check/program.mkv
+          check scene python3 tools/verify_scene.py build/liveforge build/scene-check --trace-hang
+          check dual-scene python3 tools/verify_input_bank.py build/liveforge build/dual-scene-check --layers --dual-scene
+          check media-library python3 tools/verify_media_library.py build/liveforge build/media-library-check
+          check media-catalog env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            build/liveforge --media-catalog-test build/catalog.lfproject --library-image build/tile-fixture.png
+          check playlist python3 tools/verify_playlist.py build/liveforge build/playlist-check
+          check rundown python3 tools/verify_rundown.py build/liveforge build/rundown-check
+          check input-audio env GST_DEBUG_NO_COLOR=1 GST_DEBUG=interaudiosrc:5,interaudiosink:5,splitmuxsink:5 \
+            GST_DEBUG_FILE="$PWD/build/input-audio-gst.log" python3 tools/verify_input_audio.py build/liveforge build/input-audio-check
+          check lv2-plugin python3 tools/verify_lv2.py build/liveforge build/lv2-check
+          check production-processing python3 tools/verify_production_processing.py build/liveforge build/production-processing-check
+          for scope in histogram waveform vectorscope; do
+            check "scope-$scope" env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+              build/liveforge --show-video-scope "$scope" --ui-snapshot "build/scope-$scope.png"
+          done
+          check scope-program env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            build/liveforge --show-video-scope waveform --scope-program --ui-snapshot build/scope-program.png
+          check transition python3 tools/verify_stinger.py build/liveforge build/transition-check --trace-hang
+          check guest-returns env GST_DEBUG_NO_COLOR=1 GST_DEBUG=interaudiosrc:5,interaudiosink:5,splitmuxsink:5 \
+            GST_DEBUG_FILE="$PWD/build/guest-returns-gst.log" python3 tools/verify_guest_returns.py build/liveforge build/guest-returns-check
+          check overlay python3 tools/verify_overlays.py build/liveforge build/overlay-check
+          check title-data-feed env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --title-data-feed-test
+          check telestrator python3 tools/verify_overlays.py build/liveforge build/telestrator-check --telestrator-only
+          check project-history env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge --project-history build/history.liveforge
+          exit "$failed"
+      - name: Verify local HTML graphics data and Preview promotion
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          browser=$(command -v google-chrome-stable)
+          browser_path="$PWD/build/browser-tools"
+          mkdir -p "$browser_path"
+          ln -sf "$(readlink -f "$browser")" "$browser_path/chromium"
+          PATH="$browser_path:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            build/liveforge --web-graphics-data-test
+      - name: Verify and export the Ubuntu portable project fixture
+        id: portable-project
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          mkdir -p build/gst-diagnostics
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG_DUMP_DOT_DIR="$PWD/build/gst-diagnostics" \
+            build/liveforge --write-portable-fixture build/portable-fixture
+      - uses: actions/upload-artifact@v4
+        id: portable-project-artifact
+        if: ${{ !cancelled() && steps.portable-project.outcome == 'success' }}
+        with:
+          name: portable-project-fixture
+          path: build/portable-fixture/
+          if-no-files-found: error
+      - name: Verify recording isolation when a volume fills
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          volume=$(mktemp -d)
+          sudo mount -t tmpfs -o "size=2m,mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$volume"
+          trap 'sudo umount "$volume"; rmdir "$volume"' EXIT
+          python3 tools/verify_dual_record.py build/liveforge build/disk-full --full-volume "$volume"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ubuntu-srt-route-captures
+          path: |
+            build/srt-video-check/*.ts
+            build/srt-internal-check/*.ts
+            build/srt-video-check/program-00000.mkv
+            build/srt-internal-check/program-00000.mkv
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ubuntu-check-logs
+          path: |
+            build/check-logs/*.log
+            build/playlist-check/trimmed-00000.mkv
+            build/playlist-check/trimmed-video-only-00000.mkv
+            build/playlist-check/preload-00000.mkv
+            build/playlist-check/preload.timeline.json
+            build/rundown-check/rehearsal.png
+            build/telestrator-check/native.log
+            build/srt-input-check/*.log
+            build/srt-input-check/*.timeline.json
+            build/rtsp-input-check/*.log
+            build/rtsp-input-check/*.timeline.json
+            build/srt-output-check/*.log
+            build/srt-output-check/*.out
+            build/srt-output-check/report.json
+            build/srt-video-check/*.log
+            build/srt-video-check/*.out
+            build/srt-video-check/report.json
+            build/srt-internal-check/*.log
+            build/srt-internal-check/*.out
+            build/srt-internal-check/report.json
+            build/rtsp-input-check/program-*.mkv
+            build/http-input-check/*.log
+            build/http-input-check/*.timeline.json
+            build/hls-input-check/*.log
+            build/hls-input-check/*.timeline.json
+            build/rtmp-input-check/*.log
+            build/rtmp-input-check/*.timeline.json
+            build/rtmp-input-check/rtmp-sync.json
+            build/disk-full/recording.log
+            build/disk-full/receiver.log
+            build/disk-full/stream.flv
+            build/disk-full/program.timeline.json
+            build/gst-diagnostics/*.dot
+            build/failed-*.png
+            build/scene-guides.png
+            build/input-canvas/layer-finish-failure.png
+            build/input-canvas/*studio-error.dot
+            build/opaque-canvas/layer-finish-failure.png
+            build/input-camera/camera-*-failure.png
+            build/scope-*.png
+            build/iso-check/*.timeline.json
+            build/iso-check/isolated-*.mkv
+            build/iso-live-clock/*.log
+            build/iso-live-clock/*.timeline.json
+            build/scene-check/nested*.timeline.json
+            build/scene-check/nested-*.mkv
+            build/scene-check/nested.log
+            build/scene-check/chroma.log
+            build/scene-check/chroma.backtrace.log
+            build/scene-check/chroma-program*.mkv
+            build/scene-check/chroma-program.timeline.json
+            build/scene-check/layer-matte.png
+            build/scene-check/layer-matte.log
+            build/recording-segments/*.timeline.json
+            build/multitrack-recording/*.timeline.json
+            build/multitrack-recording/native.log
+            build/multitrack-recording/report.json
+            build/mezzanine-check/*.timeline.json
+            build/input-audio-gst.log
+            build/guest-returns-gst.log
+            build/guest-returns-check/routing.log
+            build/guest-returns-check/program-audio.json
+            build/guest-returns-check/program*.mkv
+            build/guest-returns-check/program.timeline.json
+            build/guest-returns-check/*.pcm
+            build/input-audio-check/routing.log
+            build/input-audio-check/device-*.pcm
+            build/input-audio-check/mix-*.mkv
+            build/input-audio-check/aux-*.mkv
+            build/input-audio-check/*.timeline.json
+            build/transition-check/*.log
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ubuntu-recording-segment-evidence
+          path: |
+            build/recording-segments/*.mkv
+            build/recording-segments/*.timeline.json
+          if-no-files-found: ignore
+      - id: deb
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: cpack --config build/CPackConfig.cmake -B dist
       - name: Install and launch the Ubuntu package
+        id: clean-install
+        if: ${{ !cancelled() && steps.deb.outcome == 'success' }}
         run: |
           sudo apt-get install -y ./dist/*.deb
+          for graphic in lower-third ticker clock scoreboard; do
+            cmp "assets/$graphic.html" "/usr/share/liveforge/graphics/$graphic.html"
+          done
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --system-check > build/system-check.json
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --ui-snapshot build/installed.png
+          mkdir -p build/installed-write-check
+          QT_QPA_PLATFORM=offscreen /usr/bin/liveforge --check-recording-write build/installed-write-check
+          rmdir build/installed-write-check
+          QT_QPA_PLATFORM=offscreen /usr/bin/liveforge --check-encoder 1 --encoder-count 2 > build/installed-encoder.json
+          jq -e '.finished and .frames == [60, 60] and .slowestFps > 0' build/installed-encoder.json
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge \
+            --project examples/first-show/First-show.lfproject --ui-snapshot build/installed.png
           test -s build/installed.png
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --pdf-input-test build/installed-pdf
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --input-canvas-test build/installed-canvas
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge \
+            --input-canvas-test build/installed-opaque-canvas --clip build/canvas-base.mp4
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --input-camera-test build/installed-camera
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 /usr/bin/liveforge --remote-control-test
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --title-data-feed-test
+          PATH="$PWD/build/browser-tools:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            /usr/bin/liveforge --web-graphics-data-test
+          python3 tools/verify_rundown.py /usr/bin/liveforge build/installed-rundown
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
-          python3 -c 'import json; from pathlib import Path; data = json.loads(Path("build/installed-av/session.timeline.json").read_text()); assert data["state"] == "closed" and data["segments"][0]["file"] == "session-00000.mkv", data'
+          python3 tools/verify_lv2.py /usr/bin/liveforge build/installed-lv2
+          python3 tools/verify_legacy_input.py /usr/bin/liveforge build/installed-legacy-input
+          PATH="$PWD/build/browser-tools:$PATH" python3 tools/verify_installed_graphics.py \
+            /usr/bin/liveforge /usr/share/liveforge/graphics build/installed-graphics
           python3 packaging/installer_sbom.py dist/*.deb dist/ubuntu-x64.spdx.json
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --project-history build/installed.lfproject
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --project-portability-test
+          sha256sum build/installed.lfproject > build/installed-project.sha256
+          sudo apt-get purge -y liveforge
+          test ! -e /usr/bin/liveforge
+          test ! -e /usr/bin/liveforge-lv2
+          test ! -e /usr/share/applications/liveforge.desktop
+          test ! -e /usr/share/liveforge/graphics/scoreboard.html
+          sha256sum -c build/installed-project.sha256
+      - name: Upgrade the Ubuntu package with an existing project
+        id: upgrade
+        if: ${{ !cancelled() && steps.clean-install.outcome == 'success' }}
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+        run: |
+          mkdir -p build/upgrade
+          previous=build/upgrade/liveforge_0.34.0_amd64.deb
+          curl --fail --show-error --silent --location --retry 2 --max-time 120 \
+            https://github.com/diegodella1/LiveForge/releases/download/v0.34.0/liveforge_0.34.0_amd64.deb \
+            --output "$previous"
+          echo "900cb49d653b5dee82739e66bb426584c4cf7218fb4d783bfbe5b7d4f7db1f80  $previous" | sha256sum -c -
+          sudo apt-get install -y "./$previous"
+          /usr/bin/liveforge --project-history build/upgrade/previous.lfproject
+          sha256sum build/upgrade/previous.lfproject > build/upgrade/project.sha256
+          sudo apt-get install -y ./dist/*.deb
+          /usr/bin/liveforge --project build/upgrade/previous.lfproject --ui-snapshot build/upgrade/migrated.png
+          test -s build/upgrade/migrated.png
+          sudo apt-get purge -y liveforge
+          sha256sum -c build/upgrade/project.sha256
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.clean-install.outcome != 'skipped' }}
+        with:
+          name: ubuntu-installed-graphics
+          path: |
+            build/installed-graphics/*.log
+            build/installed-graphics/*-00000.mkv
+            build/installed-graphics/report.json
+            build/installed-encoder.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.upgrade.outcome == 'success' }}
         with:
           name: ubuntu-installer
           path: |
@@ -71,7 +336,9 @@ jobs:
           if-no-files-found: error
   windows:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 25
+    outputs:
+      installer: ${{ steps.installer-artifact.outcome }}
     defaults:
       run:
         shell: msys2 {0}
@@ -84,6 +351,8 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-qt6-declarative
+            mingw-w64-ucrt-x86_64-qt6-pdf
+            mingw-w64-ucrt-x86_64-qt6-websockets
             mingw-w64-ucrt-x86_64-libebur128
             mingw-w64-ucrt-x86_64-gstreamer
             mingw-w64-ucrt-x86_64-gst-plugins-base
@@ -95,15 +364,333 @@ jobs:
             mingw-w64-ucrt-x86_64-ca-certificates
             mingw-w64-ucrt-x86_64-nsis
             mingw-w64-ucrt-x86_64-python
-      - run: cmake --preset release && cmake --build --preset release
-      - name: Verify production audio, LUTs, overlays and transitions
+      - id: compile
+        run: cmake --preset release && cmake --build --preset release
+      - name: Verify production audio, LUTs and overlays
+        run: python tools/verify_production_processing.py build/liveforge.exe build/production-processing-check
+      - name: Verify Program recording and video counters
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_av.py build/liveforge.exe --directory build/program-av
+      - name: Verify recording segment time and size limits
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_av.py build/liveforge.exe --directory build/recording-segments --segments
+      - name: Verify both mezzanine recording profiles
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_av.py build/liveforge.exe --directory build/mezzanine-check --mezzanine
+      - name: Measure the configured Program audio delay
+        id: program-audio-delay
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
-          python tools/verify_production_processing.py build/liveforge.exe build/production-processing-check
-          python tools/verify_stinger.py build/liveforge.exe build/transition-check
+          failed=0
+          python tools/verify_sync.py build/liveforge.exe build/audio-delay/baseline \
+            --seconds 22 --period 7 --first-pulse 4 || failed=1
+          python tools/verify_sync.py build/liveforge.exe build/audio-delay/delayed \
+            --seconds 22 --period 7 --first-pulse 4 --fixture build/audio-delay/baseline/flash-beep.mp4 \
+            --program-audio-delay 120 || failed=1
+          exit "$failed"
+      - name: Trace Clip and Program after an audio alignment failure
+        if: ${{ !cancelled() && steps.program-audio-delay.outcome == 'failure' }}
+        continue-on-error: true
+        env:
+          LIVEFORGE_TRACE_CLIP_AUDIO: '1'
+          QT_FORCE_STDERR_LOGGING: '1'
+          GST_DEBUG: interaudiosrc:5,interaudiosink:5,intervideosrc:5
+          GST_DEBUG_NO_COLOR: '1'
+          GST_DEBUG_FILE: build/audio-delay-trace-gst.log
+        run: |
+          set -o pipefail
+          python tools/verify_sync.py build/liveforge.exe build/audio-delay/trace \
+            --seconds 22 --period 7 --first-pulse 4 --fixture build/audio-delay/baseline/flash-beep.mp4 \
+            --compare-iso-audio 2>&1 | tee build/audio-delay-trace.log
+      - name: Verify 1080p60 Program recording and video counters
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_av.py build/liveforge.exe --directory build/program-av-60 --video-rate 60
+      - name: Verify authenticated loopback controller requests
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 build/liveforge.exe --remote-control-test
+      - name: Verify MIDI learning, feedback and profiles without hardware
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        shell: pwsh
+        run: node tools/verify_midi_panel.js
+      - name: Verify DeckLink output transport without hardware
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          for rate in 30 60; do
+            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+              build/liveforge.exe --decklink-output-test --video-rate "$rate" || exit 1
+          done
+      - name: Verify per-input video delay and project restoration
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=30 -t 6 -c:v libx264 -preset ultrafast build/delay-source.mp4
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            build/liveforge.exe --video-delay-test build/delay.lfproject --bank-file build/delay-source.mp4
+      - name: Verify native PDF pages and project restoration
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 build/liveforge.exe --pdf-input-test build/pdf-input
+      - name: Verify HLS input and reconnection while recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_network_input.py build/liveforge.exe build/hls-input-check --hls
+      - name: Verify independent SRT outputs and recovery while recording
+        id: srt-outputs
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-check
+      - name: Verify selectable pictures and audio buses on SRT outputs
+        id: srt-pictures
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_srt_routes.py build/liveforge.exe build/srt-video-check --video-sources
+      - name: Verify saved internal routes and two SRT publishers sharing one video feed
+        id: srt-internal-routes
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_srt_routes.py build/liveforge.exe build/srt-internal-check --internal-routes
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (steps.srt-outputs.outcome == 'failure' || steps.srt-pictures.outcome == 'failure' || steps.srt-internal-routes.outcome == 'failure') }}
+        with:
+          name: windows-srt-route-captures
+          path: |
+            build/srt-output-check/*.ts
+            build/srt-video-check/*.ts
+            build/srt-internal-check/*.ts
+            build/srt-video-check/program-00000.mkv
+            build/srt-internal-check/program-00000.mkv
+          if-no-files-found: ignore
+      - name: Verify HTTP input and reconnection while recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_network_input.py build/liveforge.exe build/http-input-check --http --limit-retries
+      - name: Prepare the loopback RTMP and RTSP ingest service
+        id: ingest-service
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          archive=build/mediamtx_v1.22.1_windows_amd64.zip
+          curl -fsSL --retry 2 --max-time 120 \
+            https://github.com/bluenviron/mediamtx/releases/download/v1.22.1/mediamtx_v1.22.1_windows_amd64.zip \
+            -o "$archive"
+          printf '%s  %s\n' 6e089bab90e6bc95ac1493665935c27c6f0c317df085785f14ed704c366b80a2 "$archive" | sha256sum -c -
+          python -m zipfile -e "$archive" build/ingest-service
+      - name: Verify RTMP playback input and reconnection while recording
+        if: ${{ !cancelled() && steps.ingest-service.outcome == 'success' }}
+        run: python tools/verify_network_input.py build/liveforge.exe build/rtmp-input-check --rtmp --mediamtx build/ingest-service/mediamtx.exe
+      - name: Verify RTSP input and reconnection while recording
+        if: ${{ !cancelled() && steps.ingest-service.outcome == 'success' }}
+        run: python tools/verify_network_input.py build/liveforge.exe build/rtsp-input-check --rtsp --mediamtx build/ingest-service/mediamtx.exe
+      - name: Verify the 1,000-entry media catalog
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          ffmpeg -v error -f lavfi -i smptebars=size=640x360 -frames:v 1 -threads 1 build/catalog-fixture.png
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            build/liveforge.exe --media-catalog-test build/catalog.lfproject --library-image build/catalog-fixture.png
+      - name: Verify rundown scheduling and restart recovery
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_rundown.py build/liveforge.exe build/rundown-check
+      - name: Verify recorded playlist trims, cue advance and preload
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_playlist.py build/liveforge.exe build/playlist-check
+      - name: Verify HTTP title data and paused project restore
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --title-data-feed-test
+      - name: Verify Windows browser startup while Chromium publishes its address
+        run: python -m unittest tools.test_browser_start
+      - name: Verify local HTML graphics data and Preview promotion
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --web-graphics-data-test
+      - name: Verify independent Program recorders and sink failure isolation
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_dual_record.py build/liveforge.exe build/dual-record
+      - name: Verify multitrack Program and ISO recording across rollovers
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_multitrack_recording.py build/liveforge.exe build/multitrack-recording
+      - name: Verify audio routing and bus channel maps
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          GST_DEBUG: interaudiosrc:5,interaudiosink:5,splitmuxsink:5
+          GST_DEBUG_NO_COLOR: '1'
+          GST_DEBUG_FILE: build/input-audio-gst.log
+        run: python tools/verify_input_audio.py build/liveforge.exe build/input-audio-check
+      - name: Verify four independent guest returns and Program recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          GST_DEBUG: interaudiosrc:5,interaudiosink:5,splitmuxsink:5
+          GST_DEBUG_NO_COLOR: '1'
+          GST_DEBUG_FILE: build/guest-returns-gst.log
+        run: python tools/verify_guest_returns.py build/liveforge.exe build/guest-returns-check
+      - name: Verify screen capture loss and recovery during Program recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            build/liveforge.exe --video-rate 60 --screen-capture-test build/screen-capture-check/program.mkv
+      - name: Verify transitions
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_stinger.py build/liveforge.exe build/transition-check
+      - name: Verify recorded chroma key and despill
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_scene.py build/liveforge.exe build/chroma-check --chroma-only
+      - name: Verify nested scene recording
+        id: nested-scene
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          LIVEFORGE_TRACE_CLIP_AUDIO: '1'
+        run: python tools/verify_scene.py build/liveforge.exe build/nested-scene-check --nested-only
+      - name: Trace the clip audio bridge after a nested scene failure
+        if: ${{ !cancelled() && steps.nested-scene.outcome == 'failure' }}
+        continue-on-error: true
+        env:
+          LIVEFORGE_TRACE_CLIP_AUDIO: '1'
+          GST_DEBUG: interaudiosrc:6,interaudiosink:6
+          GST_DEBUG_NO_COLOR: '1'
+          GST_DEBUG_FILE: build/nested-audio-gst.log
+        run: python tools/verify_scene.py build/liveforge.exe build/nested-audio-trace --nested-only
+      - name: Verify isolated source recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          LIVEFORGE_TRACE_CLIP_AUDIO: '1'
+          GST_DEBUG: interaudiosrc:5,interaudiosink:5
+          GST_DEBUG_NO_COLOR: '1'
+          GST_DEBUG_FILE: build/iso-audio-gst.log
+        run: python tools/verify_iso.py build/liveforge.exe build/iso-check
+      - name: Verify MPEG-2 and AC-3 from an authored VOB
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_legacy_input.py build/liveforge.exe build/legacy-input
+      - name: Verify the independent Program drawing layer
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: python tools/verify_overlays.py build/liveforge.exe build/telestrator-check --telestrator-only
+      - name: Verify scene safe areas in the desktop editor
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --show-layers --ui-snapshot build/scene-guides.png
+      - name: Verify safe areas in the input viewer
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --input-viewer-guides-test
+      - name: Verify input canvas composition and persistence
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          set -e
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG=2 GST_DEBUG_NO_COLOR=1 \
+            GST_DEBUG_DUMP_DOT_DIR=build/input-canvas build/liveforge.exe --input-canvas-test build/input-canvas
+          ffmpeg -v error -f lavfi -i color=red:s=640x360:r=30 -t 90 -threads 2 -c:v libx264 -preset ultrafast build/canvas-base.mp4
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            build/liveforge.exe --input-canvas-test build/opaque-canvas --clip build/canvas-base.mp4
+      - name: Verify virtual camera motion and project restoration
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --input-camera-test build/input-camera
+      - name: Verify project history
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --project-history build/history.liveforge
+      - name: Verify portable copies and studio profiles
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          mkdir -p build/portability-diagnostics
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software GST_DEBUG_DUMP_DOT_DIR="$(cygpath -w "$PWD/build/portability-diagnostics")" \
+            build/liveforge.exe --project-portability-test
+      - name: Verify the video scope windows
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+        run: |
+          for scope in histogram waveform vectorscope; do
+            build/liveforge.exe --show-video-scope "$scope" --ui-snapshot "build/scope-$scope.png" || exit 1
+          done
+          build/liveforge.exe --show-video-scope waveform --scope-program --ui-snapshot build/scope-program.png
+      - name: Verify nested and overlay video tally
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software build/liveforge.exe --video-tally-test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-check-evidence
+          path: |
+            build/production-processing-check/*.log
+            build/production-processing-check/measurements.json
+            build/production-processing-check/**/*.mkv
+            build/srt-output-check/*.log
+            build/srt-output-check/*.out
+            build/srt-output-check/report.json
+            build/srt-video-check/*.log
+            build/srt-video-check/*.out
+            build/srt-video-check/report.json
+            build/srt-internal-check/*.log
+            build/srt-internal-check/*.out
+            build/srt-internal-check/report.json
+            build/scene-guides.png
+            build/input-canvas/layer-finish-failure.png
+            build/input-canvas/*studio-error.dot
+            build/opaque-canvas/layer-finish-failure.png
+            build/input-camera/camera-*-failure.png
+            build/scope-*.png
+            build/portability-diagnostics/*.dot
+            build/program-av/session.timeline.json
+            build/program-av-60/session.timeline.json
+            build/recording-segments/*.timeline.json
+            build/recording-segments/*.mkv
+            build/audio-delay/*/sync-report.json
+            build/audio-delay/baseline/flash-beep.mp4
+            build/audio-delay/*/sync-*.mkv
+            build/audio-delay/trace/clip-iso-*.mkv
+            build/audio-delay-trace*.log
+            build/mezzanine-check/*.timeline.json
+            build/audio-delay/*/*.timeline.json
+            build/hls-input-check/*.log
+            build/hls-input-check/*.timeline.json
+            build/http-input-check/*.log
+            build/http-input-check/*.timeline.json
+            build/rtmp-input-check/*.log
+            build/rtmp-input-check/*.timeline.json
+            build/rtmp-input-check/rtmp-sync.json
+            build/rtsp-input-check/*.log
+            build/rtsp-input-check/*.timeline.json
+            build/telestrator-check/native.log
+            build/rtsp-input-check/program-*.mkv
+            build/playlist-check/*-00000.mkv
+            build/playlist-check/*.timeline.json
+            build/rundown-check/*.log
+            build/rundown-check/*.rundown
+            build/rundown-check/*.timeline.json
+            build/rundown-check/rehearsal.png
+            build/legacy-input/*.log
+            build/legacy-input/*.mkv
+            build/dual-record/*.timeline.json
+            build/multitrack-recording/*.timeline.json
+            build/multitrack-recording/native.log
+            build/multitrack-recording/report.json
+            build/input-audio-gst.log
+            build/guest-returns-gst.log
+            build/guest-returns-check/routing.log
+            build/guest-returns-check/program-audio.json
+            build/guest-returns-check/program*.mkv
+            build/guest-returns-check/program.timeline.json
+            build/guest-returns-check/*.pcm
+            build/input-audio-check/routing.log
+            build/input-audio-check/device-*.pcm
+            build/input-audio-check/mix-*.mkv
+            build/input-audio-check/aux-*.mkv
+            build/input-audio-check/*.timeline.json
+            build/iso-audio-gst.log
+            build/chroma-check/chroma.log
+            build/chroma-check/chroma-program*.mkv
+            build/chroma-check/chroma.lfproject
+            build/chroma-check/layer-matte.png
+            build/chroma-check/layer-matte.log
+            build/iso-check/*.timeline.json
+            build/iso-check/*-audio-*.mkv
+            build/iso-check/isolated-video-*.mkv
+            build/iso-check/library-*.mkv
+            build/nested-scene-check/nested*.timeline.json
+            build/nested-scene-check/nested-*.mkv
+            build/nested-scene-check/nested.log
+            build/nested-audio-gst.log
+            build/nested-audio-trace/nested*.timeline.json
+            build/nested-audio-trace/nested-*.mkv
+            build/nested-audio-trace/nested.log
+            build/transition-check/*.log
+          if-no-files-found: ignore
       - name: Assemble the Windows setup executable
+        id: setup
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         timeout-minutes: 8
         run: bash packaging/windows/build-installer.sh
       - uses: actions/upload-artifact@v4
+        id: installer-artifact
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         with:
           name: windows-installer
           path: |
@@ -111,21 +698,78 @@ jobs:
             dist/windows-x64.spdx.json
           if-no-files-found: error
   verify-windows-installer:
-    needs: windows
+    needs: [windows, ubuntu]
+    if: ${{ !cancelled() && needs.windows.outputs.installer == 'success' }}
     runs-on: windows-2025
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: windows-installer
           path: dist
-      - name: Install, launch and record on a fresh runner
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.ubuntu.outputs.portable-project == 'success' }}
+        with:
+          name: portable-project-fixture
+          path: dist/portable-fixture
+      - uses: msys2/setup-msys2@v2
+        id: media-tools
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-ffmpeg
+      - name: Verify clean install, recording, upgrade and uninstall
         shell: pwsh
-        run: ./packaging/windows/verify-installer.ps1
+        env:
+          LIVEFORGE_TEST_MSYS2_ROOT: ${{ steps.media-tools.outputs.msys2-location }}
+        run: |
+          $options = @{
+            MediaTools = (Join-Path $env:LIVEFORGE_TEST_MSYS2_ROOT 'ucrt64/bin')
+            CheckEncoder = $true
+          }
+          if (Test-Path 'dist/portable-fixture') {
+            $options.PortableFixture = (Resolve-Path 'dist/portable-fixture').Path
+          }
+          ./packaging/windows/verify-installer.ps1 @options
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-installed-playback
+          path: |
+            ${{ runner.temp }}/liveforge-installed/installed-legacy/*.log
+            ${{ runner.temp }}/liveforge-installed/installed-legacy/*.mkv
+            ${{ runner.temp }}/liveforge-installed/installed-opaque-canvas/layer-finish-failure.png
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/*.log
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/*-00000.mkv
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/report.json
+            ${{ runner.temp }}/liveforge-installed/installed-m5-*.log
+            ${{ runner.temp }}/liveforge-installed/installed-encoder*.log
+            ${{ runner.temp }}/liveforge-installed/installed-rundown/*.rundown
+          if-no-files-found: ignore
+  verify-release-manifest:
+    needs: [ubuntu, windows, verify-windows-installer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: '*-installer'
+          merge-multiple: true
+      - name: Check installer inventory and record exact candidate hashes
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^project\(LiveForge VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)
+          python3 packaging/release_manifest.py dist build/release-manifest "$version" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest
+          path: build/release-manifest
+          if-no-files-found: error
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [ubuntu, verify-windows-installer]
+    needs: verify-release-manifest
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -139,6 +783,10 @@ jobs:
           path: dist
           pattern: '*-installer'
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+          path: dist
       - name: Publish the verified development installers
         env:
           GH_TOKEN: ${{ github.token }}
@@ -154,11 +802,6 @@ jobs:
             fi
             exit 0
           fi
-          (
-            cd dist
-            sha256sum "LiveForge-$version-windows-x64-setup.exe" "liveforge_${version}_amd64.deb" \
-              ubuntu-x64.spdx.json windows-x64.spdx.json > SHA256SUMS
-          )
           gh release create "v$version" --target "$GITHUB_SHA" --title "LiveForge $version" --prerelease \
             --notes $'Development preview for x86-64.\n\n- Windows 11: Run the setup executable, then open LiveForge from Start. The installer is unsigned.\n- Ubuntu 24.04: Open the DEB in a package installer, or install it using APT.\n\nThe Windows package launch and Program recording were exercised on the build runner. Camera devices, long sessions and native Windows 11 production testing remain open.' \
-            dist/*-setup.exe dist/*.deb dist/*.spdx.json dist/SHA256SUMS
+            dist/*-setup.exe dist/*.deb dist/*.spdx.json dist/SHA256SUMS dist/release-manifest.json

@@ -3,12 +3,23 @@
 
 import argparse
 from array import array
+import errno
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
+import time
 
 from verify_av import pixel, run
+
+
+def recording_environment():
+    env = os.environ.copy()
+    env.pop("QT_QPA_PLATFORMTHEME", None)
+    env.pop("QT_STYLE_OVERRIDE", None)
+    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    return env
 
 
 def inspect(path):
@@ -60,10 +71,7 @@ def program_frames(packets, timeline):
 
 def verify(binary, directory):
     directory.mkdir(parents=True, exist_ok=False)
-    env = os.environ.copy()
-    env.pop("QT_QPA_PLATFORMTHEME", None)
-    env.pop("QT_STYLE_OVERRIDE", None)
-    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    env = recording_environment()
     run(str(binary.resolve()), "--smoke", "8", "--record", str(directory / "a.mkv"),
         "--record-backup", str(directory / "b.mkv"), "--secondary-hd", env=env, timeout=28)
     primary, secondary = [directory / f"{name}-00000.mkv" for name in ("a", "b")]
@@ -118,9 +126,78 @@ def verify(binary, directory):
     print("PASS independent 1080p and 720p recorders, video metrics, sink failure recovery and Aux 1")
 
 
+def verify_disk_full(binary, directory, volume):
+    directory.mkdir(parents=True, exist_ok=False)
+    if not volume.is_mount() or volume.stat().st_dev == directory.stat().st_dev or any(volume.iterdir()):
+        raise ValueError("Choose an empty, independently mounted test volume")
+    space = os.statvfs(volume)
+    if space.f_blocks * space.f_frsize > 8 * 1024 * 1024:
+        raise ValueError("The disposable test volume must be at most 8 MiB")
+
+    backup = volume / "backup-00000.mkv"
+    filler = volume / "fill.bin"
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        endpoint = f"rtmp://127.0.0.1:{reservation.getsockname()[1]}/live/disk-full"
+
+    received = directory / "stream.flv"
+    args = [str(binary), "--smoke", "20", "--record", str(directory / "program.mkv"),
+            "--record-backup", str(volume / "backup.mkv"), "--overlapping-outputs",
+            "--expect-backup-failure", "--local-rtmp", endpoint]
+    with (directory / "receiver.log").open("wb") as stream_log, subprocess.Popen([
+        "ffmpeg", "-hide_banner", "-nostdin", "-listen", "1", "-analyzeduration", "500000",
+        "-probesize", "32768", "-i", endpoint, "-map", "0", "-c", "copy", "-flush_packets", "1", str(received),
+    ], stderr=stream_log) as receiver:
+        try:
+            time.sleep(0.5)
+            with (directory / "recording.log").open("wb") as log, subprocess.Popen(
+                args, env=recording_environment(), stdout=log, stderr=subprocess.STDOUT,
+            ) as app:
+                try:
+                    deadline = time.monotonic() + 8
+                    while not all(path.exists() and path.stat().st_size > 0 for path in (backup, received)):
+                        if app.poll() is not None or receiver.poll() is not None or time.monotonic() >= deadline:
+                            raise RuntimeError("Recorder B and RTMP did not write media before the disk-full fault")
+                        time.sleep(0.05)
+
+                    # Allocate on the small test mount while Recorder B is writing its first segment.
+                    space = os.statvfs(volume)
+                    with filler.open("xb", buffering=0) as output:
+                        try:
+                            output.write(bytes((space.f_bavail + 1) * space.f_frsize))
+                        except OSError as error:
+                            if error.errno != errno.ENOSPC:
+                                raise
+                    assert os.statvfs(volume).f_bavail == 0, "The test volume still has free blocks"
+                    assert app.wait(timeout=30) == 0, "Recorder B did not fail independently"
+                finally:
+                    if app.poll() is None:
+                        app.kill()
+                        app.wait()
+                    filler.unlink(missing_ok=True)
+            receiver.wait(timeout=5)
+        finally:
+            if receiver.poll() is None:
+                receiver.kill()
+
+    assert backup.stat().st_size > 0, "Recorder B's partial recording was lost"
+    primary = directory / "program-00000.mkv"
+    check_recording_profile(primary, 1920, 1080, 4500)
+    assert float(inspect(primary)["format"]["duration"]) >= 18.5
+    assert peak(primary, 18) > 250, "Recorder A audio stopped after the fault"
+    assert float(inspect(received)["format"]["duration"]) >= 17.5
+    assert peak(received, 17) > 250, "RTMP audio stopped after the fault"
+    assert len(pixel(received, 17)) == 3, "RTMP video stopped after the fault"
+    print("PASS Recorder A and RTMP continued after Recorder B encountered a full volume during recording")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--full-volume", type=Path, help="Use a disposable mounted volume to induce ENOSPC")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve())
+    if args.full_volume:
+        verify_disk_full(args.binary.resolve(), args.directory.resolve(), args.full_volume.resolve())
+    else:
+        verify(args.binary, args.directory.resolve())

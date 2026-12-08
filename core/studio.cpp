@@ -1,5 +1,9 @@
 #include "studio.h"
+#include "canvas_finish.h"
+#include "encoder_preflight.h"
 #include "media_caps.h"
+#include "portable_project.h"
+#include "video_delay.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -11,12 +15,18 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QLocale>
+#include <QMap>
+#include <QMetaMethod>
+#include <QPainter>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTemporaryFile>
+#include <QTemporaryDir>
 #include <QUuid>
 #include <QUrlQuery>
 #include <QDebug>
@@ -29,12 +39,185 @@
 #include <utility>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
+#include <gst/audio/audio.h>
 #include <gst/pbutils/pbutils.h>
 #include <gst/video/video.h>
+#if defined(Q_OS_WIN)
+#include <io.h>
+#include <qt_windows.h>
+#else
+#include <unistd.h>
+#endif
+
+class ClipIsoTrack {
+public:
+    ClipIsoTrack(GstAppSrc *destination, GstClockTime outputBase, int videoRate, GstClockTime presentationDelay = 0)
+        : destination_(destination), outputBase_(outputBase), video_(videoRate > 0),
+          period_(video_ ? gst_util_uint64_scale_round(1, GST_SECOND, videoRate) : 10 * GST_MSECOND),
+          presentationDelay_(presentationDelay) {}
+
+    ~ClipIsoTrack()
+    {
+        gst_buffer_replace(&fallback_, nullptr);
+        gst_caps_replace(&caps_, nullptr);
+        gst_object_unref(destination_);
+    }
+
+    void forward(GstPad *pad, GstBuffer *buffer)
+    {
+        auto *event = gst_pad_get_sticky_event(pad, GST_EVENT_SEGMENT, 0);
+        if (!event)
+            return;
+        const GstSegment *segment;
+        gst_event_parse_segment(event, &segment);
+        const auto running = segment->format == GST_FORMAT_TIME
+            ? gst_segment_to_running_time(segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer)) : GST_CLOCK_TIME_NONE;
+        gst_event_unref(event);
+        auto *sink = gst_pad_get_parent_element(pad);
+        const auto base = sink ? gst_element_get_base_time(sink) : GST_CLOCK_TIME_NONE;
+        if (sink)
+            gst_object_unref(sink);
+        const auto outputBase = GST_CLOCK_TIME_IS_VALID(outputBase_) ? outputBase_
+            : gst_element_get_base_time(GST_ELEMENT(destination_));
+        if (!GST_CLOCK_TIME_IS_VALID(base) || !GST_CLOCK_TIME_IS_VALID(outputBase) || !GST_CLOCK_TIME_IS_VALID(running)
+            || running >= GST_CLOCK_TIME_NONE - base || base + running < outputBase)
+            return;
+        const auto pts = base + running - outputBase + presentationDelay_;
+        auto *caps = gst_pad_get_current_caps(pad);
+        if (!caps)
+            return;
+        const std::lock_guard lock(mutex_);
+        if (!caps_ || !gst_caps_is_equal(caps, caps_)) {
+            gst_caps_replace(&caps_, caps);
+            gst_app_src_set_caps(destination_, caps);
+            if (!video_)
+                makeSilence(caps);
+        }
+        gst_caps_unref(caps);
+        if (GST_CLOCK_TIME_IS_VALID(holdSince_)) {
+            if (video_)
+                gst_buffer_replace(&fallback_, buffer);
+            return;
+        }
+        if (GST_CLOCK_TIME_IS_VALID(last_) && pts <= last_)
+            return;
+        if (resume_) {
+            fillTo(pts);
+            resume_ = false;
+        }
+        const auto duration = GST_BUFFER_DURATION_IS_VALID(buffer) ? GST_BUFFER_DURATION(buffer) : period_;
+        if (push(buffer, pts, duration, false) && video_)
+            gst_buffer_replace(&fallback_, buffer);
+    }
+
+    void setHold(bool hold, GstClockTime now)
+    {
+        const std::lock_guard lock(mutex_);
+        if (hold == GST_CLOCK_TIME_IS_VALID(holdSince_))
+            return;
+        if (hold) {
+            holdSince_ = now;
+            holdStart_ = next_;
+        } else {
+            holdSince_ = GST_CLOCK_TIME_NONE;
+            resume_ = GST_CLOCK_TIME_IS_VALID(holdStart_);
+        }
+    }
+
+    void updateHold(GstClockTime now, bool finalizing = false)
+    {
+        const std::lock_guard lock(mutex_);
+        if (!GST_CLOCK_TIME_IS_VALID(holdSince_) || !GST_CLOCK_TIME_IS_VALID(holdStart_) || now <= holdSince_)
+            return;
+        // Leave room for decoder timing on resume. The first decoded buffer fills the remaining gap.
+        constexpr GstClockTime resumeMargin = 100 * GST_MSECOND;
+        const auto elapsed = now - holdSince_;
+        if (finalizing)
+            fillTo(std::min(now, holdStart_ + elapsed));
+        else if (elapsed > resumeMargin)
+            fillTo(holdStart_ + elapsed - resumeMargin);
+    }
+
+    quint64 heldFrames() const
+    {
+        const std::lock_guard lock(mutex_);
+        return heldFrames_;
+    }
+
+private:
+    void makeSilence(GstCaps *caps)
+    {
+        gst_buffer_replace(&fallback_, nullptr);
+        GstAudioInfo audio;
+        gst_audio_info_init(&audio);
+        if (!gst_audio_info_from_caps(&audio, caps) || GST_AUDIO_INFO_LAYOUT(&audio) != GST_AUDIO_LAYOUT_INTERLEAVED)
+            return;
+        const auto size = gst_util_uint64_scale(period_, GST_AUDIO_INFO_RATE(&audio), GST_SECOND) * GST_AUDIO_INFO_BPF(&audio);
+        auto *silence = gst_buffer_new_allocate(nullptr, size, nullptr);
+        GstMapInfo map;
+        if (silence && gst_buffer_map(silence, &map, GST_MAP_WRITE)) {
+            gst_audio_format_info_fill_silence(audio.finfo, map.data, map.size);
+            gst_buffer_unmap(silence, &map);
+            fallback_ = silence;
+        } else if (silence) {
+            gst_buffer_unref(silence);
+        }
+    }
+
+    bool push(GstBuffer *buffer, GstClockTime pts, GstClockTime duration, bool held)
+    {
+        auto *copy = gst_buffer_copy(buffer);
+        if (!copy)
+            return false;
+        GST_BUFFER_PTS(copy) = pts;
+        GST_BUFFER_DTS(copy) = GST_CLOCK_TIME_NONE;
+        GST_BUFFER_DURATION(copy) = duration;
+        if (held) {
+            GST_BUFFER_OFFSET(copy) = GST_BUFFER_OFFSET_NONE;
+            GST_BUFFER_OFFSET_END(copy) = GST_BUFFER_OFFSET_NONE;
+            GST_BUFFER_FLAG_UNSET(copy, GST_BUFFER_FLAG_DISCONT);
+            GST_BUFFER_FLAG_UNSET(copy, GST_BUFFER_FLAG_RESYNC);
+            GST_BUFFER_FLAG_UNSET(copy, GST_BUFFER_FLAG_GAP);
+        }
+        if (gst_app_src_push_buffer(destination_, copy) != GST_FLOW_OK)
+            return false;
+        last_ = pts;
+        next_ = pts + duration;
+        return true;
+    }
+
+    void fillTo(GstClockTime end)
+    {
+        if (!fallback_ || !GST_CLOCK_TIME_IS_VALID(next_))
+            return;
+        const auto capacity = gst_app_src_get_max_buffers(destination_);
+        for (auto queued = gst_app_src_get_current_level_buffers(destination_);
+             queued < capacity && next_ < end && end - next_ >= period_; ++queued) {
+            if (!push(fallback_, next_, period_, true))
+                break;
+            if (video_)
+                ++heldFrames_;
+        }
+    }
+
+    GstAppSrc *const destination_;
+    const GstClockTime outputBase_;
+    const bool video_;
+    const GstClockTime period_;
+    const GstClockTime presentationDelay_;
+    mutable std::mutex mutex_;
+    GstCaps *caps_ = nullptr;
+    GstBuffer *fallback_ = nullptr;
+    GstClockTime last_ = GST_CLOCK_TIME_NONE;
+    GstClockTime next_ = GST_CLOCK_TIME_NONE;
+    GstClockTime holdSince_ = GST_CLOCK_TIME_NONE;
+    GstClockTime holdStart_ = GST_CLOCK_TIME_NONE;
+    bool resume_ = false;
+    quint64 heldFrames_ = 0;
+};
 
 namespace {
-using LiveForgeMedia::video;
-constexpr auto overlayVideo = "video/x-raw,format=BGRA,width=1920,height=1080,framerate=30/1,pixel-aspect-ratio=1/1";
+constexpr QSize telestratorSize(960, 540);
 constexpr int sceneSource = 5;
 constexpr int nestedScenePad = sceneSource;
 constexpr int sourceCount = sceneSource + 1;
@@ -61,14 +244,70 @@ constexpr int auxiliaryTapProjectVersion = 11;
 constexpr int channelMatrixProjectVersion = 12;
 constexpr int auxiliaryBusesProjectVersion = 13;
 constexpr int auxiliaryRoutesProjectVersion = 14;
+constexpr int busChannelMatrixProjectVersion = 15;
+constexpr int videoDelayProjectVersion = 16;
+constexpr int documentProjectVersion = 17;
+constexpr int canvasFinishProjectVersion = 18;
+constexpr int inputCameraProjectVersion = 19;
+constexpr int webDataProjectVersion = 20;
+constexpr int videoFallbackProjectVersion = 21;
+constexpr int channelRecoveryProjectVersion = 22;
+constexpr int rundownCueProjectVersion = 23;
+constexpr int despillProjectVersion = 24;
+constexpr int internalRoutesProjectVersion = 25;
+constexpr int webDataFeedProjectVersion = 26;
+constexpr auto clipPictureTimeKey = "liveforge-clip-picture-time";
+constexpr auto playlistPictureTimeout = 7 * GST_SECOND;
 constexpr int lumaKeyMode = 3;
-constexpr qint64 projectSizeLimit = 1024 * 1024;
+constexpr unsigned keyEffectLuma = 1u << 16;
+constexpr unsigned keyEffectGreen = 2u << 16;
+constexpr unsigned keyEffectBlue = 3u << 16;
+constexpr unsigned keyEffectMode = 0xffff0000u;
+constexpr unsigned matteRouteBits = 8;
+constexpr quint64 matteRouteMask = (1u << matteRouteBits) - 1;
+constexpr int mattePreviewIntervalMs = 100;
 constexpr int maxStreamRetries = 5;
-constexpr int outputAudioBps = 128000;
-constexpr int outputFramesPerSecond = 30;
+constexpr int outputAudioBps = LiveForgeMedia::aacBitsPerSecond;
+constexpr int mezzaninePcmBps = 48000 * 2 * 24;
 using LiveForgeMedia::recordingProfiles;
 
-GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
+#if defined(Q_OS_WIN)
+GstBusSyncReply prioritizeAudioTransport(GstBus *, GstMessage *message, gpointer)
+{
+    if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_STREAM_STATUS)
+        return GST_BUS_PASS;
+    GstStreamStatusType type;
+    GstElement *owner = nullptr;
+    gst_message_parse_stream_status(message, &type, &owner);
+    if (!owner || (type != GST_STREAM_STATUS_TYPE_ENTER && type != GST_STREAM_STATUS_TYPE_LEAVE))
+        return GST_BUS_PASS;
+    const auto *name = GST_ELEMENT_NAME(owner);
+    if (qstrcmp(name, "clip_audio_program_delivery") != 0 && qstrcmp(name, "clip_audio_iso_delivery") != 0
+        && !g_str_has_prefix(name, "clip_audio_receive_") && !g_str_has_prefix(name, "input_audio_")
+        && !g_str_has_prefix(name, "bank_audio_delivery_"))
+        return GST_BUS_PASS;
+
+    // Late readers overrun the inter-audio adapter, then fill missing periods with silence.
+    // Restore the worker's previous priority when it leaves the task.
+    thread_local int previousPriority = THREAD_PRIORITY_ERROR_RETURN;
+    const auto thread = GetCurrentThread();
+    if (type == GST_STREAM_STATUS_TYPE_ENTER) {
+        const int priority = GetThreadPriority(thread);
+        if (priority != THREAD_PRIORITY_ERROR_RETURN && priority < THREAD_PRIORITY_ABOVE_NORMAL
+            && SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL)) {
+            previousPriority = priority;
+            if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_CLIP_AUDIO"))
+                qInfo() << "Prioritized audio transport" << name;
+        }
+    } else if (previousPriority != THREAD_PRIORITY_ERROR_RETURN) {
+        SetThreadPriority(thread, previousPriority);
+        previousPriority = THREAD_PRIORITY_ERROR_RETURN;
+    }
+    return GST_BUS_PASS;
+}
+#endif
+
+GstPadProbeReturn applyLayerKeyEffect(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
 {
     const auto parameters = static_cast<std::atomic_uint *>(data)->load(std::memory_order_relaxed);
     if (parameters == 0)
@@ -77,9 +316,14 @@ GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
     if (!caps)
         return GST_PAD_PROBE_OK;
     GstVideoInfo info;
-    const bool supported = gst_video_info_from_caps(&info, caps) && GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_AYUV;
+    const auto effect = parameters & keyEffectMode;
+    const bool parsed = gst_video_info_from_caps(&info, caps);
     gst_caps_unref(caps);
-    if (!supported)
+    if (!parsed)
+        return GST_PAD_PROBE_OK;
+    const auto format = GST_VIDEO_INFO_FORMAT(&info);
+    const bool rgb = format == GST_VIDEO_FORMAT_BGRA;
+    if (!rgb && (effect != keyEffectLuma || format != GST_VIDEO_FORMAT_AYUV))
         return GST_PAD_PROBE_OK;
 
     auto *buffer = gst_buffer_make_writable(GST_PAD_PROBE_INFO_BUFFER(probe));
@@ -89,6 +333,23 @@ GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
     GstVideoFrame frame;
     if (!gst_video_frame_map(&frame, &info, buffer, GST_MAP_READWRITE))
         return GST_PAD_PROBE_OK;
+    auto *row = static_cast<guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
+    const auto stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
+    if (effect != keyEffectLuma) {
+        const int channel = effect == keyEffectGreen ? 1 : 0;
+        const int neighbor = 1 - channel;
+        const int amount = parameters & 0xffu;
+        for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(&frame); ++y, row += stride) {
+            auto *pixel = row;
+            for (int x = 0; x < GST_VIDEO_FRAME_WIDTH(&frame); ++x, pixel += 4) {
+                const int excess = pixel[channel] - std::max(pixel[neighbor], pixel[2]);
+                if (excess > 0 && pixel[3] != 0)
+                    pixel[channel] -= (excess * amount + 50) / 100;
+            }
+        }
+        gst_video_frame_unmap(&frame);
+        return GST_PAD_PROBE_OK;
+    }
     const int cutoff = (parameters >> 8) & 0xffu;
     const int softness = parameters & 0xffu;
     const bool limited = info.colorimetry.range == GST_VIDEO_COLOR_RANGE_16_235;
@@ -99,27 +360,36 @@ GstPadProbeReturn keyLuma(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
                                            : std::clamp((luma - cutoff) * 255 / softness, 0, 255);
         matte[value] = guint8(coverage);
     }
-    auto *row = static_cast<guint8 *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
-    const auto stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
-    for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(&frame); ++y, row += stride) {
-        auto *pixel = row;
-        for (int x = 0; x < GST_VIDEO_FRAME_WIDTH(&frame); ++x, pixel += 4)
-            pixel[0] = guint8(int(pixel[0]) * matte[pixel[1]] / 255);
+    if (rgb) {
+        for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(&frame); ++y, row += stride) {
+            auto *pixel = row;
+            for (int x = 0; x < GST_VIDEO_FRAME_WIDTH(&frame); ++x, pixel += 4) {
+                const int luma = (19 * pixel[0] + 183 * pixel[1] + 54 * pixel[2] + 128) >> 8;
+                pixel[3] = guint8(int(pixel[3]) * matte[luma] / 255);
+            }
+        }
+    } else {
+        for (int y = 0; y < GST_VIDEO_FRAME_HEIGHT(&frame); ++y, row += stride) {
+            auto *pixel = row;
+            for (int x = 0; x < GST_VIDEO_FRAME_WIDTH(&frame); ++x, pixel += 4)
+                pixel[0] = guint8(int(pixel[0]) * matte[pixel[1]] / 255);
+        }
     }
     gst_video_frame_unmap(&frame);
     return GST_PAD_PROBE_OK;
 }
 
-struct ClipVideoTiming {
-    const std::atomic_bool *chromaActive;
+struct InterVideoTiming {
+    const std::atomic_bool *enabled;
+    GstClockTime frameDuration;
     guint32 segmentSequence = GST_SEQNUM_INVALID;
     GstClockTime correctedThrough = GST_CLOCK_TIME_NONE;
 };
 
-GstPadProbeReturn keepClipTimestampsCurrent(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
+GstPadProbeReturn keepInterVideoTimestampsCurrent(GstPad *pad, GstPadProbeInfo *probe, gpointer data)
 {
-    auto &timing = *static_cast<ClipVideoTiming *>(data);
-    if (!timing.chromaActive->load(std::memory_order_relaxed)) {
+    auto &timing = *static_cast<InterVideoTiming *>(data);
+    if (timing.enabled && !timing.enabled->load(std::memory_order_relaxed)) {
         timing.correctedThrough = GST_CLOCK_TIME_NONE;
         return GST_PAD_PROBE_OK;
     }
@@ -142,7 +412,7 @@ GstPadProbeReturn keepClipTimestampsCurrent(GstPad *pad, GstPadProbeInfo *probe,
     const auto now = source ? gst_element_get_current_running_time(source) : GST_CLOCK_TIME_NONE;
     if (source)
         gst_object_unref(source);
-    constexpr GstClockTime frameDuration = GST_SECOND / outputFramesPerSecond;
+    const auto frameDuration = timing.frameDuration;
     GstClockTime timestamp = original;
     bool corrected = false;
     if (GST_CLOCK_TIME_IS_VALID(now) && GST_CLOCK_TIME_IS_VALID(original)
@@ -176,7 +446,7 @@ using LiveForgeMedia::audio;
 constexpr auto studioFactories = {
     "compositor", "input-selector", "audiomixer", "intervideosrc", "intervideosink", "interaudiosrc",
     "videoconvert", "videoscale", "videorate", "audioconvert", "audioresample", "level",
-    "valve", "videocrop", "videoflip", "videobalance", "appsrc", "appsink", "uridecodebin",
+    "valve", "videocrop", "videoflip", "videobalance", "appsrc", "appsink", "uridecodebin", "lfvideodelay",
     "videotestsrc", "audiotestsrc", "tee", "queue", "volume", "capsfilter"
 };
 
@@ -220,6 +490,110 @@ GstElement *element(GstElement *pipeline, const char *name)
     return gst_bin_get_by_name(GST_BIN(pipeline), name);
 }
 
+struct VideoMarker {
+    const char *label;
+    const char *stage;
+    QPointF position;
+    std::shared_ptr<std::atomic<quint64>> frames;
+    GstVideoInfo video{};
+    int lastBright = -1;
+    bool describeFormat = true;
+};
+
+std::shared_ptr<std::atomic<quint64>> watchVideoMarker(GstElement *bin, const char *elementName, const char *padName,
+                                                     const char *label, const char *stage, QPointF position,
+                                                     bool countFrames = false)
+{
+    auto *node = element(bin, elementName);
+    if (!node)
+        return {};
+    auto *pad = gst_element_get_static_pad(node, padName);
+    gst_object_unref(node);
+    if (!pad)
+        return {};
+    const auto frames = countFrames ? std::make_shared<std::atomic<quint64>>(0) : nullptr;
+    gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+        +[](GstPad *pad, GstPadProbeInfo *probe, gpointer data) {
+            auto &marker = *static_cast<VideoMarker *>(data);
+            if (GST_PAD_PROBE_INFO_TYPE(probe) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+                auto *event = GST_PAD_PROBE_INFO_EVENT(probe);
+                if (GST_EVENT_TYPE(event) == GST_EVENT_CAPS) {
+                    GstCaps *caps = nullptr;
+                    gst_event_parse_caps(event, &caps);
+                    gst_video_info_from_caps(&marker.video, caps);
+                    marker.describeFormat = true;
+                }
+                return GST_PAD_PROBE_OK;
+            }
+            if (marker.frames)
+                marker.frames->fetch_add(1, std::memory_order_relaxed);
+            if (!marker.video.finfo) {
+                auto *caps = gst_pad_get_current_caps(pad);
+                if (!caps)
+                    return GST_PAD_PROBE_OK;
+                const bool valid = gst_video_info_from_caps(&marker.video, caps);
+                gst_caps_unref(caps);
+                if (!valid)
+                    return GST_PAD_PROBE_OK;
+            }
+            const auto format = GST_VIDEO_INFO_FORMAT(&marker.video);
+            if (std::exchange(marker.describeFormat, false)) {
+                qInfo() << marker.label << "flash format" << marker.stage << gst_video_format_to_string(format)
+                        << GST_VIDEO_INFO_WIDTH(&marker.video) << GST_VIDEO_INFO_HEIGHT(&marker.video);
+            }
+            const bool planarLuma = format == GST_VIDEO_FORMAT_I420 || format == GST_VIDEO_FORMAT_A420;
+            if (!planarLuma && format != GST_VIDEO_FORMAT_BGRA)
+                return GST_PAD_PROBE_OK;
+            auto *buffer = GST_PAD_PROBE_INFO_BUFFER(probe);
+            GstVideoFrame frame;
+            if (!gst_video_frame_map(&frame, &marker.video, buffer, GST_MAP_READ))
+                return GST_PAD_PROBE_OK;
+            const int x = int(GST_VIDEO_FRAME_WIDTH(&frame) * marker.position.x());
+            const int y = int(GST_VIDEO_FRAME_HEIGHT(&frame) * marker.position.y());
+            const auto *row = static_cast<const uchar *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0))
+                + y * GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
+            const int level = planarLuma ? row[x]
+                : std::min({row[4 * x], row[4 * x + 1], row[4 * x + 2]});
+            gst_video_frame_unmap(&frame);
+            const int bright = level > 220;
+            if (bright != marker.lastBright) {
+                marker.lastBright = bright;
+                const auto pts = GST_BUFFER_PTS(buffer);
+                qInfo() << marker.label << "flash" << marker.stage << "bright" << bright << "level" << level
+                        << "pts_ms" << (GST_CLOCK_TIME_IS_VALID(pts) ? qint64(pts / GST_MSECOND) : -1)
+                        << "monotonic_ms" << qint64(gst_util_get_timestamp() / GST_MSECOND);
+            }
+            return GST_PAD_PROBE_OK;
+        }, new VideoMarker{label, stage, position, frames}, +[](gpointer data) { delete static_cast<VideoMarker *>(data); });
+    gst_object_unref(pad);
+    return frames;
+}
+
+std::pair<GstPad *, gulong> forwardIsoSource(GstElement *source, const char *sinkName,
+                                           const std::shared_ptr<ClipIsoTrack> &track)
+{
+    auto *sink = element(source, sinkName);
+    auto *pad = gst_element_get_static_pad(sink, "sink");
+    gst_object_unref(sink);
+    const auto probe = gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
+        +[](GstPad *pad, GstPadProbeInfo *info, gpointer data) {
+            (*static_cast<std::shared_ptr<ClipIsoTrack> *>(data))->forward(pad, GST_PAD_PROBE_INFO_BUFFER(info));
+            return GST_PAD_PROBE_OK;
+        }, new std::shared_ptr<ClipIsoTrack>(track),
+        +[](gpointer data) { delete static_cast<std::shared_ptr<ClipIsoTrack> *>(data); });
+    return {pad, probe};
+}
+
+void disconnectIsoSource(std::array<std::pair<GstPad *, gulong>, 2> &probes)
+{
+    for (auto &[pad, probe] : probes) {
+        if (!pad)
+            continue;
+        gst_pad_remove_probe(pad, probe);
+        gst_object_unref(std::exchange(pad, nullptr));
+    }
+}
+
 GstMessage *message(GstElement *pipeline)
 {
     auto *bus = gst_element_get_bus(pipeline);
@@ -245,6 +619,19 @@ void setPadAlpha(GstElement *compositor, int slot, double value)
     gst_object_unref(pad);
 }
 
+bool queueGraphic(GstElement *pipeline, const char *sourceName, const QImage &image, int fps)
+{
+    auto *buffer = gst_buffer_new_allocate(nullptr, image.sizeInBytes(), nullptr);
+    if (!buffer)
+        return false;
+    gst_buffer_fill(buffer, 0, image.constBits(), image.sizeInBytes());
+    GST_BUFFER_DURATION(buffer) = GST_SECOND / fps;
+    auto *source = element(pipeline, sourceName);
+    const auto result = gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
+    gst_object_unref(source);
+    return result == GST_FLOW_OK;
+}
+
 bool writeProjectFile(const QString &path, const QByteArray &data)
 {
     QSaveFile file(path);
@@ -257,6 +644,31 @@ QString gstDeviceLabel(GstDevice *device)
     const auto label = QString::fromUtf8(name);
     g_free(name);
     return label;
+}
+
+QString gstDeviceId(GstDevice *device)
+{
+    auto *properties = gst_device_get_properties(device);
+    if (!properties)
+        return gstDeviceLabel(device);
+    auto *description = gst_structure_to_string(properties);
+    const QString identifier = QString::fromUtf8(description);
+    g_free(description);
+    gst_structure_free(properties);
+    return identifier;
+}
+
+int listedDeviceIndex(const QList<GstDevice *> &devices, const QString &id)
+{
+    int found = -1;
+    for (int index = 0; index < devices.size(); ++index) {
+        if (gstDeviceId(devices[index]) != id)
+            continue;
+        if (found >= 0)
+            return -1;
+        found = index;
+    }
+    return found;
 }
 
 QStringList audioDeviceLabels(const char *deviceClass, QList<GstDevice *> &devices, const QString &defaultOption)
@@ -279,12 +691,25 @@ QStringList audioDeviceLabels(const char *deviceClass, QList<GstDevice *> &devic
 }
 }
 
-Studio::Studio(QObject *parent) : QObject(parent)
+Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
+    : QObject(parent), videoRate_(int(rate)), relay_(videoRate_)
 {
+#if defined(Q_OS_LINUX)
+    connect(&audioPlugin_, &PluginAudio::Host::changed, this, &Studio::audioPluginChanged);
+#endif
+    for (const auto changed : {&Studio::selectionChanged, &Studio::sceneChanged, &Studio::sceneCatalogChanged,
+                               &Studio::inputCanvasesChanged, &Studio::overlayChannelsChanged, &Studio::mediaInputsChanged})
+        connect(this, changed, this, &Studio::videoTallyChanged);
+    connect(this, &Studio::videoTallyChanged, this, &Studio::updateNdiTally);
     connect(this, &Studio::transportChanged, this, [this] { transportCacheClock_.invalidate(); });
     connect(this, &Studio::statusChanged, this, &Studio::transportChanged);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::transportChanged);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::refreshInputCanvases);
+    for (const auto changed : {&Studio::multiviewSourcesChanged, &Studio::sceneCatalogChanged, &Studio::mediaInputsChanged}) {
+        connect(this, changed, this, [this] { multiviewOutputDirty_ = multiviewOutput_ != nullptr; });
+    }
+    for (const auto changed : {&Studio::builtInInputNamesChanged, &Studio::sceneCatalogChanged, &Studio::mediaInputsChanged})
+        connect(this, changed, this, &Studio::internalRoutesChanged);
     transportTimer_.setInterval(250);
     connect(&transportTimer_, &QTimer::timeout, this, &Studio::transportChanged);
     transportTimer_.start();
@@ -314,7 +739,7 @@ Studio::Studio(QObject *parent) : QObject(parent)
             emit rundownChanged();
     });
     rundownTimer_.setInterval(250);
-    connect(&rundownTimer_, &QTimer::timeout, this, &Studio::pollRundown);
+    connect(&rundownTimer_, &QTimer::timeout, this, [this] { pollRundown(QDateTime::currentDateTimeUtc()); });
     connect(this, &Studio::playlistChanged, this, &Studio::probeNextPlaylistDuration);
     connect(this, &Studio::playlistChanged, this, &Studio::playlistDurationsChanged);
     connect(&playlistDurationProbe_, &QFutureWatcher<qint64>::finished, this, [this] {
@@ -337,12 +762,44 @@ Studio::Studio(QObject *parent) : QObject(parent)
     connect(this, &Studio::audioSettingsChanged, this, &Studio::refreshGuestReturns);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::overlayChannelsChanged);
     connect(this, &Studio::cameraInputsChanged, this, &Studio::overlayChannelsChanged);
-    streamRetry_.setSingleShot(true);
-    connect(&streamRetry_, &QTimer::timeout, this, [this] {
-        if (pipeline_ && streaming() && !stream_.pipeline)
-            startOutput(stream_, false, streamUrl_);
-    });
+    for (auto &stream : streams_) {
+        stream.retry.setSingleShot(true);
+        connect(&stream.retry, &QTimer::timeout, this, [this, destination = &stream] {
+            if (pipeline_ && !destination->url.isEmpty() && !destination->output.pipeline)
+                startOutput(destination->output, false, destination->url);
+        });
+    }
     connect(&browser_, &BrowserRenderer::failed, this, &Studio::browserFailed);
+    connect(&recordingWriteProbe_, &QFutureWatcher<QVariantMap>::finished, this, [this] {
+        const auto folder = recordingWriteCheck_.value("folder");
+        recordingWriteCheck_ = recordingWriteProbe_.result();
+        recordingWriteCheck_.insert("folder", folder);
+        emit recordingWriteCheckChanged();
+    });
+    connect(&encoderPreflightProbe_, &QFutureWatcher<QVariantMap>::finished, this, [this] {
+        encoderPreflight_ = encoderPreflightProbe_.result();
+        emit encoderPreflightChanged();
+    });
+    connect(this, &Studio::statusChanged, this, [this] {
+        if (encoderPreflightProbe_.isRunning() && hasActiveMediaOutputs())
+            encoderPreflightCancelled_.store(true, std::memory_order_relaxed);
+    });
+    connect(&portableProjectExport_, &QFutureWatcher<QString>::finished, this, [this] {
+        const auto result = portableProjectExport_.result();
+        report(result.isEmpty() ? tr("Could not export the portable project. Check the selected assets and destination.")
+                                : tr("Portable project saved to %1.").arg(QDir::toNativeSeparators(result)));
+    });
+    connect(&portableProjectOpen_, &QFutureWatcher<QPair<QUrl, QByteArray>>::finished, this, [this] {
+        const auto result = portableProjectOpen_.result();
+        if (result.first.isEmpty()) {
+            report(tr("The portable project or its asset manifest could not be verified."));
+        } else if (portableProjectOpenSource_ != projectUrl_ || portableProjectOpenBaseline_ != serializeProject()) {
+            report(tr("The current project changed while checking the portable copy. Open it again to replace this project."));
+        } else if (readProject(result.first, false, false, &result.second)) {
+            resetProjectBaseline();
+        }
+        portableProjectOpenBaseline_.clear();
+    });
     connect(&browser_, &BrowserRenderer::frameReady, this, [this](const QImage &image) {
         if (!pushGraphic(image)) {
             browserFailed(tr("The HTML renderer returned an invalid frame."));
@@ -357,27 +814,54 @@ Studio::Studio(QObject *parent) : QObject(parent)
 
 Studio::~Studio()
 {
+    encoderPreflightCancelled_.store(true, std::memory_order_relaxed);
+    encoderPreflightProbe_.waitForFinished();
+    stopAudioPlugin();
+    if (ndiDiscovery_) {
+        gst_device_provider_stop(ndiDiscovery_);
+        gst_object_unref(ndiDiscovery_);
+    }
+    const bool traceShutdown = qEnvironmentVariableIsSet("LIVEFORGE_TRACE_SHUTDOWN");
+    const auto trace = [traceShutdown](const char *step) {
+        if (traceShutdown)
+            qInfo("Studio shutdown: %s", step);
+    };
+    trace("stopping auxiliary outputs");
     if (stingerCancel_) stingerCancel_->store(true);
-    closeStinger();
     watchInput(-1);
     closeGuestReturns();
     closeBusDeviceRoutes();
     closeMonitor(QStringLiteral("Idle"));
+    closeDeckLinkOutput();
+    closeNdiOutput();
+    closeVirtualCamera();
     timer_.stop();
     rundownTimer_.stop();
-    streamRetry_.stop();
     browser_.stop(true);
     for (const auto &input : mediaInputs_) {
         if (input->browser)
             input->browser->stop(true);
     }
-    releaseOutput(stream_);
-    releaseOutput(srt_);
+    for (auto &stream : streams_) {
+        stream.retry.stop();
+        releaseOutput(stream.output);
+    }
+    for (auto &destination : srtDestinations_)
+        releaseOutput(destination.output);
     releaseOutput(record_);
     releaseOutput(backupRecord_);
     for (auto &output : isolated_)
         releaseOutput(output);
+    if (pipeline_) {
+        // Wake queued downstream queries before deactivating the dynamic video pads.
+        trace("flushing the shared media pipeline");
+        gst_element_send_event(pipeline_, gst_event_new_flush_start());
+        trace("stopping the shared media pipeline");
+        gst_element_set_state(pipeline_, GST_STATE_NULL);
+    }
+    closeStinger();
     resetOverlayChannels({});
+    trace("releasing separate source pipelines");
     release(preload_.pipeline);
     release(clip_);
     release(mic_);
@@ -385,8 +869,11 @@ Studio::~Studio()
         release(camera.sound);
         release(camera.pipeline);
     }
+    trace("releasing dynamic source pads");
     clearMediaInputs();
+    BrowserRenderer::finishRetiredWorkers();
     clearNestedSceneLinks();
+    clearBuiltInAudioProcessors();
     release(pipeline_);
     for (auto *device : devices_)
         gst_object_unref(device);
@@ -400,6 +887,7 @@ Studio::~Studio()
         gst_object_unref(device);
     if (monitorOutput_)
         gst_object_unref(monitorOutput_);
+    trace("complete");
 }
 
 QString Studio::thumbnailBranch(const QString &tee, const QString &suffix)
@@ -424,29 +912,65 @@ bool Studio::start()
         chromaAvailable_ = true;
         gst_object_unref(filter);
     }
+    QString barsFeed = QStringLiteral("videotestsrc is-live=true pattern=smpte");
+    QString blackFeed = QStringLiteral("videotestsrc is-live=true pattern=black");
+    if (auto *freeze = gst_element_factory_find("imagefreeze")) {
+        // Black never changes. Repeat the same pixels at the negotiated studio rate.
+        blackFeed = QStringLiteral("videotestsrc pattern=black num-buffers=1 ! imagefreeze is-live=true");
+        if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_FREEZE_BARS") == 1)
+            barsFeed = QStringLiteral("videotestsrc pattern=smpte num-buffers=1 ! imagefreeze is-live=true");
+        gst_object_unref(freeze);
+    }
+    deinterlaceAvailable_ = missingFactories({"deinterlace"}).isEmpty();
+    const auto video = LiveForgeMedia::videoCaps(videoRate_);
+    const auto overlayVideo = LiveForgeMedia::alphaVideoCaps(videoRate_);
+    const auto telestratorVideo = LiveForgeMedia::alphaVideoCaps(videoRate_, telestratorSize.width(), telestratorSize.height());
+    // A planar alpha format lets the compositor accept transparent overlays while keeping Program in YUV.
+    bool overrideProgramFormat = false;
+    const int programFormat = qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_A420", &overrideProgramFormat);
+    const bool planarProgram = overrideProgramFormat ? programFormat == 1 : videoRate_ == 60;
+    const auto programMixCaps = planarProgram
+        ? QString(video).replace(QStringLiteral("format=I420"), QStringLiteral("format=A420")) + QStringLiteral(" ! ")
+        : QString{};
+    const bool shareProgramPlanes = planarProgram && qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_SHARE_YUV") == 1
+        && registerCanvasAlphaStrip();
+    const auto programConversion = programMixCaps
+        + (shareProgramPlanes ? QStringLiteral("lfcanvasalphastrip") : QStringLiteral("videoconvert"));
+    clockedClipProgramAudio_ = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO") == 1;
+    QString clipAudioInputs;
+    for (int lane = 0; lane < 2; ++lane) {
+        const auto receive = clockedClipProgramAudio_
+            ? QStringLiteral("appsrc name=clip_audio_receive_%1 is-live=true format=time block=false emit-signals=false "
+                             "max-bytes=0 max-buffers=64 leaky-type=downstream ")
+            : QStringLiteral("interaudiosrc name=clip_audio_receive_%1 channel=lf-clip-%1-a "
+                             "latency-time=20000000 buffer-time=60000000 period-time=10000000 ");
+        clipAudioInputs += (receive + QStringLiteral("! clip_audio_lanes.sink_%1 ")).arg(lane);
+    }
     QString graph = QStringLiteral(
         "compositor name=mix background=black force-live=true ignore-inactive-pads=true "
-        "! videoconvert ! %1 ! tee name=program "
+        "! %8 ! %1 ! tee name=program "
         "program. ! queue max-size-buffers=8 max-size-bytes=0 max-size-time=0 leaky=downstream "
-        "! appsink name=program_video_tap sync=false async=false max-buffers=4 drop=true "
+        // Clock feedback lets the compositor skip overdue frames. Allow two frames of lateness.
+        "! appsink name=program_video_tap sync=true async=false qos=true max-lateness=%6 "
+        "processing-deadline=0 max-buffers=4 drop=true "
         "program. ! queue max-size-buffers=2 leaky=downstream ! valve name=display_gate drop=true "
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=display_view sync=false async=false max-buffers=1 drop=true "
+        "program. ! valve name=srt_program_gate drop=true drop-mode=forward-sticky-events "
+        "! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+        "! intervideosink channel=lf-srt-program sync=false async=false "
         "audiomixer name=audio_mix force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
         "! audioconvert ! %2,format=F32LE ! volume name=master ! lfaudioprocessor name=master_processor "
-        "! volume name=blackout_gain ! level name=master_meter interval=100000000 ! audioconvert ! audio/x-raw,format=F32LE ! tee name=program_audio "
+        "! volume name=blackout_gain ! lfaudioprocessor name=program_channel_map ! level name=master_meter interval=100000000 ! audioconvert ! audio/x-raw,format=F32LE ! tee name=program_audio "
         "program_audio. ! queue max-size-time=250000000 leaky=downstream "
         "! appsink name=program_audio_tap sync=false async=false max-buffers=25 drop=true "
         "program_audio. ! queue max-size-time=250000000 max-size-buffers=0 max-size-bytes=0 leaky=downstream "
         "! appsink name=loudness_audio_tap sync=false async=false max-buffers=25 drop=true "
         "audiomixer name=aux_mix force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
-        "! audioconvert ! %2,format=F32LE "
+        "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=aux_channel_map_1 "
         "! queue max-size-time=250000000 leaky=downstream "
         "! appsink name=aux_audio_tap sync=false async=false max-buffers=25 drop=true "
         "audiotestsrc is-live=true wave=sine volume=0.1 ! %2 ! volume name=pilot mute=true ! audio_mix. "
-        "interaudiosrc channel=lf-clip-0-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
-        "! clip_audio_lanes.sink_0 "
-        "interaudiosrc channel=lf-clip-1-a latency-time=20000000 buffer-time=60000000 period-time=10000000 "
-        "! clip_audio_lanes.sink_1 "
+        "%9"
         "input-selector name=clip_audio_lanes sync-streams=false "
         "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=clip_processor ! level name=clip_meter interval=100000000 ! tee name=clip_tap clip_tap. ! volume name=clip_trim ! "
         "queue max-size-time=200000000 leaky=downstream ! volume name=clip_volume mute=true ! audio_mix. "
@@ -455,18 +979,33 @@ bool Studio::start()
         "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=mic_processor ! level name=mic_meter interval=100000000 ! tee name=mic_tap mic_tap. ! volume name=mic_volume mute=true ! "
         "queue max-size-time=200000000 leaky=downstream ! volume name=mic_program ! audio_mix. "
         "mic_tap. ! queue max-size-time=200000000 leaky=downstream ! volume name=aux_mic mute=true ! aux_mix. "
-        "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! clip_video_lanes.sink_0 "
-        "intervideosrc name=clip_video_input_1 channel=lf-clip-1-v timeout=18446744073709551615 ! clip_video_lanes.sink_1 "
-        "input-selector name=preview sync-streams=false ! tee name=preview_video "
+        // Keep clip lanes and Preview on the studio format across live pad changes.
+        "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! %10 ! clip_video_lanes.sink_0 "
+        "intervideosrc name=clip_video_input_1 channel=lf-clip-1-v timeout=18446744073709551615 ! %10 ! clip_video_lanes.sink_1 "
+        "input-selector name=preview sync-streams=false ! %1 ! tee name=preview_video "
         "preview_video. ! queue max-size-buffers=2 leaky=downstream ! valve name=preview_display_gate drop=true "
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=preview_display_view sync=false async=false max-buffers=1 drop=true "
+        "preview_video. ! valve name=srt_preview_gate drop=true drop-mode=forward-sticky-events "
+        "! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+        "! intervideosink channel=lf-srt-preview sync=false async=false "
         "intervideosrc channel=lf-graphic timeout=18446744073709551615 ! %3 "
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%4 "
         "appsrc name=graphic format=time is-live=true do-timestamp=true max-buffers=1 leaky-type=downstream "
         "! %3 ! intervideosink channel=lf-graphic sync=false async=false "
-        "videotestsrc is-live=true pattern=black ! %1 "
+        // The fade-to-black layer is uniform, so only the mixer needs its full rectangle.
+        "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=16,height=16,framerate=%7/1,pixel-aspect-ratio=1/1,colorimetry=bt709 "
         "! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! mix.sink_%5 "
-    ).arg(video, audio, overlayVideo, QString::number(overlayPad), QString::number(blackoutPad));
+    ).arg(video, audio, overlayVideo, QString::number(overlayPad), QString::number(blackoutPad),
+          QString::number(gst_util_uint64_scale_round(2, GST_SECOND, videoRate_)), QString::number(videoRate_),
+          programConversion, clipAudioInputs).arg(LiveForgeMedia::clipVideoCaps(videoRate_));
+    const int drawingPad = blackoutPad + int(sceneSlots.size());
+    graph += QStringLiteral(
+        "appsrc name=telestrator_image is-live=true format=time do-timestamp=true max-bytes=0 "
+        "max-buffers=1 leaky-type=downstream ! %1 ! intervideosink channel=lf-telestrator sync=false async=false "
+        "intervideosrc channel=lf-telestrator timeout=18446744073709551615 ! %1 "
+        "! valve name=telestrator_gate drop=true drop-mode=forward-sticky-events "
+        "! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mix.sink_%2 "
+    ).arg(telestratorVideo, QString::number(drawingPad));
     for (int slot = 0; slot < int(camera_.size()); ++slot) {
         graph += QStringLiteral(
             "interaudiosrc channel=lf-camera-audio-%1 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
@@ -480,7 +1019,7 @@ bool Studio::start()
     }
     for (int bus = 2; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
         graph += QStringLiteral("audiomixer name=aux_mix_%1 force-live=true ignore-inactive-pads=true min-upstream-latency=20000000 "
-                                 "! audioconvert ! %2,format=F32LE ! queue max-size-time=250000000 leaky=downstream "
+                                 "! audioconvert ! %2,format=F32LE ! lfaudioprocessor name=aux_channel_map_%1 ! queue max-size-time=250000000 leaky=downstream "
                                  "! appsink name=aux_audio_tap_%1 sync=false async=false max-buffers=25 drop=true ")
                      .arg(QString::number(bus), audio);
     }
@@ -491,8 +1030,8 @@ bool Studio::start()
                                         QStringLiteral("camera_send_%1").arg(slot));
     }
     for (int index = 0; index < sceneSource; ++index) {
-        const QString feed[] = {"videotestsrc is-live=true pattern=smpte",
-                                "videotestsrc is-live=true pattern=black",
+        const QString feed[] = {barsFeed,
+                                blackFeed,
                                 "input-selector name=clip_video_lanes sync-streams=false",
                                 "intervideosrc channel=lf-camera-0",
                                 "intervideosrc channel=lf-camera-1"};
@@ -509,9 +1048,15 @@ bool Studio::start()
             }
         }
     }
+    const bool suspendIdleSceneClocks = qEnvironmentVariableIntValue("LIVEFORGE_TEST_SUSPEND_IDLE_SCENE_CLOCKS") == 1;
+    if (suspendIdleSceneClocks)
+        qInfo() << "Idle scene clocks suspend when their scenes have no consumers";
     for (int scene = 0; scene < int(sceneSlots.size()); ++scene) {
         const QString mixer = QStringLiteral("scene_mixer_%1").arg(scene);
         const QString output = QStringLiteral("scene_video_%1").arg(scene);
+        const auto clockGate = suspendIdleSceneClocks
+            ? QStringLiteral("! valve name=scene_clock_%1 drop=true drop-mode=forward-sticky-events ").arg(scene)
+            : QString{};
         for (int branch = 0; branch < sceneBranchCount; ++branch) {
             const auto selector = sceneInputName(scene, branch);
             const auto chroma = chromaAvailable_
@@ -530,7 +1075,7 @@ bool Studio::start()
         // A live black clock input drives each scene from the first timestamp it receives,
         // including scenes enabled after the engine has already been running.
         graph += QStringLiteral(
-            "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=16,height=16,framerate=30/1 "
+            "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=16,height=16,framerate=%7/1 %8"
             "! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! %1.sink_4 "
             "compositor name=%1 background=black start-time-selection=first ignore-inactive-pads=true "
             "! valve name=%3_gate drop=true drop-mode=transform-to-gap "
@@ -539,12 +1084,13 @@ bool Studio::start()
             "%3. ! queue max-size-buffers=3 leaky=downstream ! videocrop name=mix_crop_%6 ! mix.sink_%4 "
             "%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%5 "
         ).arg(mixer, video, output, QString::number(sceneMixPad(scene)),
-              QString::number(sceneSource + scene), QString::number(sceneSlots[scene]));
+              QString::number(sceneSource + scene), QString::number(sceneSlots[scene]), QString::number(videoRate_), clockGate);
         graph += thumbnailBranch(output, QString::number(sceneSlots[scene]));
     }
     for (const auto &branch : {QStringLiteral("program"), QStringLiteral("preview_video")}) {
         graph += branch + QStringLiteral(
-            ". ! queue max-size-buffers=2 leaky=downstream ! videoscale "
+            ". ! valve name=%1_monitor_gate drop=true drop-mode=forward-sticky-events "
+            "! queue max-size-buffers=2 leaky=downstream ! videoscale "
             "! video/x-raw,width=640,height=360 ! videoconvert ! video/x-raw,format=BGRA ! appsink name=%1_view sync=false async=false "
             "max-buffers=1 drop=true "
         ).arg(branch);
@@ -556,25 +1102,96 @@ bool Studio::start()
         report(tr("Media engine unavailable. %1").arg(error));
         return false;
     }
+    const auto setMixerLatency = [this](const char *name, int milliseconds) {
+        if (milliseconds <= 0 || milliseconds > 200)
+            return;
+        auto *mixer = element(pipeline_, name);
+        g_object_set(mixer, "latency", GstClockTime(milliseconds) * GST_MSECOND, nullptr);
+        gst_object_unref(mixer);
+    };
+    setMixerLatency("audio_mix", qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_AUDIO_MIX_MS"));
+    // Give Aux 1 time to receive audio blocks delayed by other live sources.
+    constexpr int defaultAuxMixerLatency = 20;
+    bool overrideAuxMixerLatency = false;
+    const int requestedAuxMixerLatency = qEnvironmentVariableIntValue("LIVEFORGE_TEST_AUX_AUDIO_MIX_MS", &overrideAuxMixerLatency);
+    const int auxMixerLatency = overrideAuxMixerLatency ? requestedAuxMixerLatency : defaultAuxMixerLatency;
+    setMixerLatency("aux_mix", auxMixerLatency);
+    cacheBuiltInAudioProcessors();
+    auto *bus = gst_element_get_bus(pipeline_);
+    // The studio polls this bus for latency changes, errors and meter readings.
+    // A project reload can post thousands of child state changes before that poll.
+    gst_bus_set_sync_handler(bus, +[](GstBus *bus, GstMessage *message, gpointer data) {
+        if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_STATE_CHANGED) {
+#if defined(Q_OS_WIN)
+            return prioritizeAudioTransport(bus, message, data);
+#else
+            Q_UNUSED(bus);
+            Q_UNUSED(data);
+            return GST_BUS_PASS;
+#endif
+        }
+        gst_message_unref(message);
+        return GST_BUS_DROP;
+    }, nullptr, nullptr);
+    gst_object_unref(bus);
+    monitorFeedsActive_ = false;
+    programMixerQosDrops_ = 0;
+    observedProgramCrop_.clear();
+    programCropQosDrops_ = 0;
+    observedProgramCanvas_.clear();
+    productionStageFrames_.clear();
+    programCanvasQosDrops_ = 0;
+    programCanvasConvertQosDrops_ = 0;
 
+    for (int slot = 0; slot < sceneSource; ++slot) {
+        // Each feed already emits fixed studio caps. Editing a downstream
+        // scene must not renegotiate the shared source across all consumers.
+        auto *tee = element(pipeline_, (QByteArray("s") + QByteArray::number(slot)).constData());
+        auto *pad = gst_element_get_static_pad(tee, "sink");
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_UPSTREAM,
+                          +[](GstPad *pad, GstPadProbeInfo *info, gpointer) {
+            return GST_EVENT_TYPE(gst_pad_probe_info_get_event(info)) == GST_EVENT_RECONFIGURE
+                && gst_pad_has_current_caps(pad) ? GST_PAD_PROBE_DROP : GST_PAD_PROBE_OK;
+        }, nullptr, nullptr);
+        gst_object_unref(pad);
+        gst_object_unref(tee);
+    }
     for (const auto *name : {"clip_video_input_0", "clip_video_input_1"}) {
         auto *source = element(pipeline_, name);
         auto *pad = gst_element_get_static_pad(source, "src");
-        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepClipTimestampsCurrent,
-                          new ClipVideoTiming{&clipChromaActive_},
-                          [](gpointer state) { delete static_cast<ClipVideoTiming *>(state); });
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
+                          new InterVideoTiming{&clipClockCorrection_, GstClockTime(GST_SECOND) / videoRate_},
+                          [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
         gst_object_unref(pad);
         gst_object_unref(source);
     }
+    if (qEnvironmentVariableIntValue("LIVEFORGE_TRACE_CLIP_ISO_VIDEO") == 1) {
+        const QPointF center(.5, .5);
+        watchVideoMarker(pipeline_, "clip_video_input_0", "src", "ISO", "clip-bridge", center);
+        watchVideoMarker(pipeline_, "mix", "sink_2", "ISO", "program-input", center);
+        watchVideoMarker(pipeline_, "program_video_tap", "sink", "ISO", "program-tap", center);
+    }
     if (chromaAvailable_) {
+        struct LayerKeyProbe {
+            Studio *studio;
+            std::atomic_uint *key;
+            int route;
+        };
         for (int scene = 0; scene < int(sceneSlots.size()); ++scene) {
             for (int branch = 0; branch < sceneBranchCount; ++branch) {
-                auto &key = lumaKeys_[scene][branch];
+                auto &key = layerKeyEffects_[scene][branch];
                 key.store(0, std::memory_order_relaxed);
                 const auto name = sceneInputName(scene, branch).toLatin1() + "_matte";
                 auto *filter = element(pipeline_, name.constData());
                 auto *pad = gst_element_get_static_pad(filter, "src");
-                gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keyLuma, &key, nullptr);
+                gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *pad, GstPadProbeInfo *info, gpointer data) {
+                    const auto &layer = *static_cast<const LayerKeyProbe *>(data);
+                    const auto result = applyLayerKeyEffect(pad, info, layer.key);
+                    if (result == GST_PAD_PROBE_OK)
+                        layer.studio->captureLayerMatte(pad, GST_PAD_PROBE_INFO_BUFFER(info), layer.route);
+                    return result;
+                }, new LayerKeyProbe{this, &key, scene * sceneBranchCount + branch},
+                   +[](gpointer data) { delete static_cast<LayerKeyProbe *>(data); });
                 gst_object_unref(pad);
                 gst_object_unref(filter);
             }
@@ -583,11 +1200,26 @@ bool Studio::start()
     selectClipLane(0);
     relay_.attach(pipeline_);
     auto *graphic = element(pipeline_, "graphic");
-    auto *graphicCaps = gst_caps_from_string(overlayVideo);
+    auto *graphicCaps = gst_caps_from_string(overlayVideo.toLatin1().constData());
     gst_app_src_set_caps(GST_APP_SRC(graphic), graphicCaps);
     gst_caps_unref(graphicCaps);
     gst_object_unref(graphic);
+    auto *drawing = element(pipeline_, "telestrator_image");
+    auto *drawingCaps = gst_caps_from_string(telestratorVideo.toLatin1().constData());
+    gst_app_src_set_caps(GST_APP_SRC(drawing), drawingCaps);
+    gst_caps_unref(drawingCaps);
+    gst_object_unref(drawing);
     auto *compositor = element(pipeline_, "mix");
+    const int programWorkers = qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_BLEND_THREADS");
+    if (programWorkers > 0 && programWorkers <= 64
+        && g_object_class_find_property(G_OBJECT_GET_CLASS(compositor), "max-threads")) {
+        g_object_set(compositor, "max-threads", guint(programWorkers), nullptr);
+        qInfo() << "Program compositor workers:" << programWorkers;
+    }
+    const auto drawingPadName = QByteArray("sink_") + QByteArray::number(drawingPad);
+    auto *drawingSink = gst_element_get_static_pad(compositor, drawingPadName.constData());
+    g_object_set(drawingSink, "width", frameWidth, "height", frameHeight, "zorder", 140u, "alpha", 0.0, nullptr);
+    gst_object_unref(drawingSink);
     for (guint slot = 0; slot <= blackoutPad; ++slot) {
         const auto name = QByteArray("sink_") + QByteArray::number(slot);
         auto *pad = gst_element_get_static_pad(compositor, name.constData());
@@ -600,6 +1232,10 @@ bool Studio::start()
         g_object_set(pad, "zorder", zorder, "alpha", 0.0, nullptr);
         gst_object_unref(pad);
     }
+    const auto blackoutPadName = QByteArray("sink_") + QByteArray::number(blackoutPad);
+    auto *blackoutSink = gst_element_get_static_pad(compositor, blackoutPadName.constData());
+    g_object_set(blackoutSink, "width", frameWidth, "height", frameHeight, nullptr);
+    gst_object_unref(blackoutSink);
     for (int index = 1; index < int(sceneSlots.size()); ++index) {
         const auto name = QByteArray("sink_") + QByteArray::number(sceneMixPad(index));
         auto *pad = gst_element_get_static_pad(compositor, name.constData());
@@ -634,6 +1270,101 @@ bool Studio::start()
     return true;
 }
 
+void Studio::observeProgramFrames()
+{
+    if (!pipeline_)
+        return;
+    auto *tee = element(pipeline_, "program");
+    auto *pad = gst_element_get_static_pad(tee, "sink");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+        static_cast<std::atomic<quint64> *>(data)->fetch_add(1, std::memory_order_relaxed);
+        return GST_PAD_PROBE_OK;
+    }, &mixedProgramFrames_, nullptr);
+    gst_object_unref(pad);
+    gst_object_unref(tee);
+}
+
+void Studio::observeProductionFlash(int sourceSlot, int canvasSlot, double tileScale)
+{
+    const auto *input = mediaInput(sourceSlot);
+    if (!input || !input->decoder || !input->bin)
+        return;
+    productionStageFrames_.clear();
+    const auto watch = [this](GstElement *bin, const char *name, const char *pad, const char *stage, QPointF position) {
+        if (auto count = watchVideoMarker(bin, name, pad, "Production", stage, position, true))
+            productionStageFrames_.insert(QString::fromLatin1(stage), std::move(count));
+    };
+    // Both sync fixtures put the white marker inside the first canvas tile.
+    const QPointF sourceMarker(.0875, .12);
+    const QPointF composedMarker = sourceMarker * tileScale;
+    watch(input->decoder, "picture", "sink", "decoder", sourceMarker);
+    watch(input->bin, "image", "sink", "input", sourceMarker);
+    const auto canvasName = QByteArray("canvas_mix_") + QByteArray::number(canvasSlot);
+    if (auto *canvas = element(pipeline_, canvasName.constData())) {
+        observedProgramCanvas_ = canvasName;
+        if (auto *convert = element(canvas, "canvas_convert")) {
+            gboolean qos = FALSE;
+            g_object_get(convert, "qos", &qos, nullptr);
+            qInfo() << "Production canvas conversion QoS enabled" << (qos != FALSE);
+            gst_object_unref(convert);
+        }
+        watch(canvas, "mixer", "sink_1", "canvas-layer", sourceMarker);
+        watch(canvas, "mixer", "src", "canvas-mix-output", composedMarker);
+        watch(canvas, "canvas_end", "src", "canvas", composedMarker);
+        gst_object_unref(canvas);
+    }
+    const auto programPad = QByteArray("sink_") + QByteArray::number(canvasSlot);
+    observedProgramCrop_ = QByteArray("mix_crop_") + QByteArray::number(canvasSlot);
+    if (auto *crop = element(pipeline_, observedProgramCrop_.constData())) {
+        if (qEnvironmentVariableIntValue("LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF") == 1)
+            g_object_set(crop, "qos", FALSE, nullptr);
+        gboolean qos = FALSE;
+        g_object_get(crop, "qos", &qos, nullptr);
+        qInfo() << "Production crop QoS enabled" << (qos != FALSE);
+        gst_object_unref(crop);
+    }
+    watch(pipeline_, observedProgramCrop_.constData(), "sink", "program-queue-output", composedMarker);
+    watch(pipeline_, observedProgramCrop_.constData(), "src", "program-crop-output", composedMarker);
+    watch(pipeline_, "mix", programPad.constData(), "program-input", composedMarker);
+    watch(pipeline_, "mix", "src", "program-mix-output", composedMarker);
+    watch(pipeline_, "program", "sink", "program", composedMarker);
+}
+
+void Studio::dumpProductionGraphs() const
+{
+    if (!pipeline_ || !qEnvironmentVariableIsSet("GST_DEBUG_DUMP_DOT_DIR"))
+        return;
+    GST_DEBUG_BIN_TO_DOT_FILE_WITH_TS(GST_BIN(pipeline_), GST_DEBUG_GRAPH_SHOW_MEDIA_TYPE, "production-studio");
+    for (const auto &input : mediaInputs_) {
+        if (!input->decoder || !GST_IS_BIN(input->decoder))
+            continue;
+        const auto file = QByteArray("production-input-") + QByteArray::number(input->slot);
+        GST_DEBUG_BIN_TO_DOT_FILE_WITH_TS(GST_BIN(input->decoder), GST_DEBUG_GRAPH_SHOW_MEDIA_TYPE, file.constData());
+    }
+}
+
+QVariantMap Studio::programFrameStats() const
+{
+    if (!pipeline_)
+        return {};
+    auto *tap = element(pipeline_, "program_video_tap");
+    auto *stats = gst_base_sink_get_stats(GST_BASE_SINK(tap));
+    guint64 rendered = 0, dropped = 0;
+    gst_structure_get_uint64(stats, "rendered", &rendered);
+    gst_structure_get_uint64(stats, "dropped", &dropped);
+    gst_structure_free(stats);
+    gst_object_unref(tap);
+    QVariantMap counters{{"mixed", qulonglong(mixedProgramFrames_.load(std::memory_order_relaxed))},
+            {"mix_qos_dropped", qulonglong(programMixerQosDrops_)},
+            {"crop_qos_dropped", qulonglong(programCropQosDrops_)},
+            {"canvas_qos_dropped", qulonglong(programCanvasQosDrops_)},
+            {"canvas_convert_qos_dropped", qulonglong(programCanvasConvertQosDrops_)},
+            {"tap_rendered", qulonglong(rendered)}, {"tap_dropped", qulonglong(dropped)}};
+    for (auto it = productionStageFrames_.cbegin(); it != productionStageFrames_.cend(); ++it)
+        counters.insert(it.key(), qulonglong(it.value()->load(std::memory_order_relaxed)));
+    return counters;
+}
+
 void Studio::report(const QString &notice)
 {
     notice_ = notice;
@@ -656,9 +1387,10 @@ void Studio::select(int index)
     if (index != preview_)
         endSceneEdit();
     if (index >= sourceCount && scene < 0) {
-        const auto *input = mediaInput(index);
+        auto *input = mediaInput(index);
         if (!input || !input->bin || input->audioOnly)
             return;
+        setFullVideoEnabled(*input, true);
         const auto &link = input->links[1];
         g_object_set(link.target, "active-pad", link.pad, nullptr);
     } else {
@@ -669,6 +1401,18 @@ void Studio::select(int index)
         gst_object_unref(pad);
         gst_object_unref(selector);
     }
+    // Only the selected alpha input needs to convert to Preview's common format.
+    const auto setPreviewConversion = [this](int slot, bool enabled) {
+        const auto *input = mediaInput(slot);
+        if (!input || !input->bin || !input->hasAlpha())
+            return;
+        auto *gate = element(input->bin, "preview_convert_gate");
+        g_object_set(gate, "drop", !enabled, nullptr);
+        gst_object_unref(gate);
+    };
+    if (preview_ != index)
+        setPreviewConversion(preview_, false);
+    setPreviewConversion(index, true);
     preview_ = index;
     updateSceneActivity();
     emit selectionChanged();
@@ -685,19 +1429,27 @@ void Studio::take(int milliseconds)
     }
     if (!pipeline_ || playlistRunning_ || preview_ == program_ || transitioning())
         return;
-    const bool useStinger = milliseconds > 0 && transitionStyle_ == "stinger";
+    beginTake(preview_, milliseconds, transitionStyle_);
+}
+
+bool Studio::beginTake(int target, int milliseconds, const QString &style)
+{
+    const bool useStinger = milliseconds > 0 && style == "stinger";
     if (useStinger && (!stingerAsset_ || !stingerBin_)) {
-        report(tr("Prepare a stinger before using this transition.")); return;
+        report(tr("Prepare a stinger before using this transition."));
+        return false;
     }
     endSceneEdit();
-    fadeTarget_ = preview_;
-    if (useStinger) { startStinger(); return; }
+    fadeTarget_ = target;
+    activeTransitionStyle_ = style;
+    if (useStinger)
+        return startStinger();
     cueProgramInputs(fadeTarget_);
     if (milliseconds <= 0) {
         finishTake();
-        return;
+        return true;
     }
-    mergeActive_ = transitionStyle_ == "merge" && sceneIndex(program_) >= 0 && sceneIndex(fadeTarget_) >= 0
+    mergeActive_ = style == "merge" && sceneIndex(program_) >= 0 && sceneIndex(fadeTarget_) >= 0
         && !usesSource(program_, fadeTarget_) && !usesSource(fadeTarget_, program_);
     mergeSingleScene_ = false;
     if (mergeActive_) {
@@ -718,6 +1470,7 @@ void Studio::take(int milliseconds)
     fade_.start();
     updateMix(0);
     emit selectionChanged();
+    return true;
 }
 
 void Studio::moveTBar(double position)
@@ -779,7 +1532,11 @@ void Studio::configureTransitions(int milliseconds, bool fadeProgramAudio)
 
 void Studio::setProgramAudioDelay(int milliseconds)
 {
-    if (record_.pipeline || backupRecord_.pipeline || stream_.pipeline || srt_.pipeline)
+    if (record_.pipeline || backupRecord_.pipeline || activeSrtDestinations() || deckLinkOutput_ || ndiOutput_
+        || std::any_of(isolated_.cbegin(), isolated_.cend(), [](const auto &output) {
+            return output.pipeline && (output.additionalAudioBuses & 1);
+        })
+        || std::any_of(streams_.cbegin(), streams_.cend(), [](const auto &stream) { return stream.output.pipeline; }))
         return;
     const int delay = std::clamp(milliseconds, 0, 500);
     if (programAudioDelayMs_ == delay)
@@ -795,11 +1552,14 @@ void Studio::toggleBlackout()
     blackedOut_ = !blackedOut_;
     blackoutStart_ = blackoutAmount_;
     blackoutFade_.start();
+    emit blackoutChanged(blackedOut_);
     emit statusChanged();
 }
 
 void Studio::finishTake()
 {
+    const bool transition = transitioning();
+    activeTransitionStyle_.clear();
     if (stingerPlaying_) {
         stingerPlaying_ = false;
         if (stingerVideoPad_) g_object_set(stingerVideoPad_, "alpha", 0.0, nullptr);
@@ -817,15 +1577,15 @@ void Studio::finishTake()
     }
     updateMix(1);
     select(previousProgram);
+    if (program_ != previousProgram)
+        emit programTakeCompleted(transition);
 }
 
 void Studio::updateMix(double amount)
 {
     mixAmount_ = amount;
-    if (mergeActive_ && transitioning()) {
-        applyScene(sceneIndex(program_), true);
-        applyScene(sceneIndex(fadeTarget_), true);
-    }
+    if (mergeActive_ && transitioning())
+        applyMergeGeometry();
     updateSceneActivity();
     auto *compositor = element(pipeline_, "mix");
     const auto updatePad = [&](int index, int padIndex) {
@@ -847,6 +1607,12 @@ void Studio::updateMix(double amount)
     updateMediaMix(amount);
 }
 
+void Studio::applyMergeGeometry()
+{
+    applyScene(sceneIndex(program_), true);
+    applyScene(sceneIndex(fadeTarget_), true);
+}
+
 void Studio::updateTransitionPad(GstPad *pad, int source, double amount)
 {
     if (!pad) return;
@@ -854,27 +1620,28 @@ void Studio::updateTransitionPad(GstPad *pad, int source, double amount)
     int x = 0, y = 0, width = -1, height = -1;
     int left = 0, right = 0, top = 0, bottom = 0;
     guint order = guint(source);
+    const auto &style = activeTransitionStyle_;
     const bool motion = fade_.isValid() && !stingerPlaying_
-        && (transitionStyle_ == "slide" || transitionStyle_ == "zoom" || transitionStyle_ == "fly" || transitionStyle_ == "wipe");
+        && (style == "slide" || style == "zoom" || style == "fly" || style == "wipe");
     if (motion) {
         width = frameWidth; height = frameHeight;
         const double eased = amount * amount * (3 - 2 * amount);
         alpha = source == program_ || source == fadeTarget_ ? 1 : 0;
         order = source == fadeTarget_ ? 90u : 0u;
         if (source == fadeTarget_) {
-            if (transitionStyle_ == "zoom" || transitionStyle_ == "fly") {
+            if (style == "zoom" || style == "fly") {
                 width = std::max(2, int(frameWidth * eased) & ~1);
                 height = std::max(2, int(frameHeight * eased) & ~1);
                 x = (frameWidth - width) / 2; y = (frameHeight - height) / 2;
                 alpha = eased;
             }
-            if (transitionStyle_ == "slide" || transitionStyle_ == "fly") {
+            if (style == "slide" || style == "fly") {
                 if (transitionDirection_ == "left") x += int(frameWidth * (1 - eased));
                 if (transitionDirection_ == "right") x -= int(frameWidth * (1 - eased));
                 if (transitionDirection_ == "up") y += int(frameHeight * (1 - eased));
                 if (transitionDirection_ == "down") y -= int(frameHeight * (1 - eased));
             }
-            if (transitionStyle_ == "wipe") {
+            if (style == "wipe") {
                 const int horizontal = std::min(frameWidth - 2, int(frameWidth * (1 - eased)) & ~1);
                 const int vertical = std::min(frameHeight - 2, int(frameHeight * (1 - eased)) & ~1);
                 if (transitionDirection_ == "left") x = left = horizontal;
@@ -1063,6 +1830,10 @@ void Studio::removeScene(int slot)
     const int index = sceneIndex(slot);
     if (index < 0 || scenes_[index].id.isEmpty() || sceneOrder_.size() == 1 || !pipeline_)
         return;
+    if (routedVideoUses(slot)) {
+        report(tr("Stop the output using this scene before removing it."));
+        return;
+    }
     if (sourceOnAir(slot) || transitioning()) {
         report(tr("Take the scene off Program before removing it."));
         return;
@@ -1183,10 +1954,53 @@ bool Studio::sceneSourceAvailable(int slot) const
     return (slot >= 0 && slot < sceneSource) || (input && input->bin);
 }
 
-bool Studio::sourceOnAir(int source) const
+bool Studio::sourceOnAir(int source, bool includePreparingOverlays) const
 {
     return usesSource(program_, source) || (transitioning() && usesSource(fadeTarget_, source))
-        || overlayInputLive(source);
+        || overlayInputLive(source, includePreparingOverlays);
+}
+
+QVariantMap Studio::videoTally() const
+{
+    QVariantMap tally;
+    const auto append = [this, &tally](int slot) {
+        const bool program = sourceOnAir(slot, false);
+        const bool preview = usesSource(preview_, slot);
+        if (program || preview)
+            tally.insert(QString::number(slot), QVariantMap{{"program", program}, {"preview", preview}});
+    };
+    for (int slot = 0; slot < sceneSource; ++slot)
+        append(slot);
+    for (int index : sceneOrder_)
+        append(sceneSlots[index]);
+    for (const auto &input : mediaInputs_) {
+        if (input->bin && !input->audioOnly)
+            append(input->slot);
+    }
+    return tally;
+}
+
+void Studio::updateNdiTally()
+{
+#if defined(LIVEFORGE_NDI_TALLY)
+    NdiTally::Sources sources;
+    for (const auto &input : mediaInputs_) {
+        if (!input->bin || !input->network || input->audioOnly)
+            continue;
+        const auto url = mediaUrl(*input);
+        if (url.scheme() != "ndi")
+            continue;
+        const bool program = sourceOnAir(input->slot, false);
+        const bool preview = usesSource(preview_, input->slot);
+        if (!program && !preview)
+            continue;
+        auto &state = sources[{QUrlQuery(url).queryItemValue(QStringLiteral("name"), QUrl::FullyDecoded),
+                               url.authority(QUrl::FullyEncoded)}];
+        state.program |= program;
+        state.preview |= preview;
+    }
+    ndiTally_.update(std::move(sources));
+#endif
 }
 
 bool Studio::sceneEditable() const
@@ -1425,8 +2239,11 @@ QVariantList Studio::layerChroma() const
 
 QVariantMap Studio::LayerChroma::values() const
 {
-    return {{"mode", mode}, {"angle", angle}, {"noiseRadius", noiseRadius},
-            {"darkSensitivity", darkSensitivity}, {"lightSensitivity", lightSensitivity}};
+    QVariantMap result{{"mode", mode}, {"angle", angle}, {"noiseRadius", noiseRadius},
+                       {"darkSensitivity", darkSensitivity}, {"lightSensitivity", lightSensitivity}};
+    if (despill)
+        result.insert(QStringLiteral("despill"), despill);
+    return result;
 }
 
 void Studio::adjustLayerChroma(int layer, int mode, int angle)
@@ -1457,6 +2274,93 @@ void Studio::tuneLayerChroma(int layer, int noiseRadius, int darkSensitivity, in
     key.lightSensitivity = lightSensitivity;
     if (key.valid())
         applySceneEdit(layout);
+}
+
+void Studio::setLayerDespill(int layer, int amount)
+{
+    if (!sceneEditable() || layer < 0 || layer >= sceneBranchCount || !chromaAvailable_)
+        return;
+    SceneLayout layout = scenes_[sceneEditorIndex_];
+    auto &key = layout.chroma[layer];
+    const auto *input = mediaInput(layout.layerAt(layer).source);
+    if ((key.mode != 1 && key.mode != 2) || (input && input->hasAlpha()))
+        return;
+    key.despill = amount;
+    if (key.valid())
+        applySceneEdit(layout);
+}
+
+void Studio::setLayerMattePreview(int layer)
+{
+    mattePreviewLayer_ = layer >= 0 && layer < sceneBranchCount ? layer : -1;
+    updateLayerMattePreview();
+}
+
+int Studio::layerMatteRoute() const
+{
+    if (mattePreviewLayer_ < 0 || !chromaAvailable_ || preview_ != sceneEditorSlot() || !sceneEditable())
+        return -1;
+    const auto &scene = scenes_[sceneEditorIndex_];
+    const auto layer = scene.layerAt(mattePreviewLayer_);
+    const auto *source = mediaInput(layer.source);
+    if (layer.source < 0 || !layer.visible || scene.chroma[mattePreviewLayer_].mode == 0
+        || (source && source->hasAlpha()))
+        return -1;
+    return sceneEditorIndex_ * sceneBranchCount + mattePreviewLayer_;
+}
+
+void Studio::updateLayerMattePreview()
+{
+    static_assert(sceneSlots.size() * sceneBranchCount <= matteRouteMask);
+    const int route = layerMatteRoute();
+    if (route != mattePreviewRoute_) {
+        mattePreviewRoute_ = route;
+        mattePreviewTicket_ = route < 0 ? 0 : (++mattePreviewSequence_ << matteRouteBits) | quint64(route + 1);
+        matteCaptureRequest_.store(0, std::memory_order_relaxed);
+        mattePreviewInterval_.invalidate();
+        emit layerMatteFrame({});
+    }
+    if (route >= 0 && (!mattePreviewInterval_.isValid() || mattePreviewInterval_.hasExpired(mattePreviewIntervalMs))) {
+        mattePreviewInterval_.start();
+        matteCaptureRequest_.store(mattePreviewTicket_, std::memory_order_relaxed);
+    }
+}
+
+void Studio::captureLayerMatte(GstPad *pad, GstBuffer *buffer, int route)
+{
+    auto ticket = matteCaptureRequest_.load(std::memory_order_relaxed);
+    if ((ticket & matteRouteMask) != quint64(route + 1)
+        || !matteCaptureRequest_.compare_exchange_strong(ticket, 0, std::memory_order_relaxed))
+        return;
+    auto *caps = gst_pad_get_current_caps(pad);
+    if (!caps)
+        return;
+    GstVideoInfo info;
+    const bool hasAlpha = gst_video_info_from_caps(&info, caps)
+        && GST_VIDEO_FORMAT_INFO_HAS_ALPHA(info.finfo)
+        && GST_VIDEO_INFO_COMP_DEPTH(&info, 3) == 8;
+    gst_caps_unref(caps);
+    GstVideoFrame source;
+    if (!hasAlpha || !gst_video_frame_map(&source, &info, buffer, GST_MAP_READ))
+        return;
+    const int sourceWidth = GST_VIDEO_FRAME_COMP_WIDTH(&source, 3);
+    const int sourceHeight = GST_VIDEO_FRAME_COMP_HEIGHT(&source, 3);
+    const auto size = QSize(sourceWidth, sourceHeight).scaled(320, 180, Qt::KeepAspectRatio);
+    QImage matte(size, QImage::Format_Grayscale8);
+    const auto *alpha = GST_VIDEO_FRAME_COMP_DATA(&source, 3);
+    const int stride = GST_VIDEO_FRAME_COMP_STRIDE(&source, 3);
+    const int pixelStride = GST_VIDEO_FRAME_COMP_PSTRIDE(&source, 3);
+    for (int y = 0; y < matte.height(); ++y) {
+        const auto *row = alpha + (y * sourceHeight / matte.height()) * stride;
+        auto *target = matte.scanLine(y);
+        for (int x = 0; x < matte.width(); ++x)
+            target[x] = row[(x * sourceWidth / matte.width()) * pixelStride];
+    }
+    gst_video_frame_unmap(&source);
+    QMetaObject::invokeMethod(this, [this, ticket, route, matte = std::move(matte)] {
+        if (ticket == mattePreviewTicket_ && route == layerMatteRoute())
+            emit layerMatteFrame(matte);
+    }, Qt::QueuedConnection);
 }
 
 QVariantList Studio::layerValues(const std::array<Layer, 2> &layers)
@@ -1615,21 +2519,12 @@ void Studio::discardSceneHistoryForSource(int source)
 
 void Studio::updateSceneActivity(bool refresh)
 {
-    bool clipChromaActive = false;
     for (int index = 0; index < int(scenes_.size()); ++index) {
         auto &entry = scenes_[index];
         const auto slot = sceneSlots[index];
-        const bool active = !entry.id.isEmpty() && (usesSource(preview_, slot) || sourceOnAir(slot) || usesSource(inputViewerSlot_, slot));
-        if (active && chromaAvailable_ && !playlistRunning_ && !clipChromaActive) {
-            for (int branch = 0; branch < sceneBranchCount; ++branch) {
-                const auto layer = entry.layerAt(branch);
-                if (entry.chroma[branch].mode != 0 && layer.visible && layer.opacity > 0
-                    && usesSource(layer.source, clipSource)) {
-                    clipChromaActive = true;
-                    break;
-                }
-            }
-        }
+        const bool active = !entry.id.isEmpty()
+            && (usesSource(preview_, slot) || sourceOnAir(slot) || usesSource(inputViewerSlot_, slot)
+                || routedVideoUses(slot) || multiviewUses(slot));
         if (!refresh && active == entry.active)
             continue;
         entry.active = active;
@@ -1637,6 +2532,11 @@ void Studio::updateSceneActivity(bool refresh)
         auto *output = element(pipeline_, outputName.constData());
         g_object_set(output, "drop", !active, nullptr);
         gst_object_unref(output);
+        const auto clockName = QByteArray("scene_clock_") + QByteArray::number(index);
+        if (auto *clock = element(pipeline_, clockName.constData())) {
+            g_object_set(clock, "drop", !active, nullptr);
+            gst_object_unref(clock);
+        }
         for (int branch = 0; branch < sceneBranchCount; ++branch) {
             const auto layer = entry.layerAt(branch);
             const bool enabled = active && layer.source >= 0 && layer.visible && layer.opacity > 0;
@@ -1653,7 +2553,6 @@ void Studio::updateSceneActivity(bool refresh)
             }
         }
     }
-    clipChromaActive_.store(clipChromaActive, std::memory_order_relaxed);
 }
 
 void Studio::disconnectNestedScene(int scene, int branch)
@@ -1847,9 +2746,13 @@ bool Studio::applyScene(int index, bool geometryOnly)
         auto *filter = element(pipeline_, (name + "_key").constData());
         const bool useLuma = settings.mode == lumaKeyMode;
         const int nextMethod = useLuma ? 0 : settings.mode;
-        const unsigned parameters = useLuma ? (0x10000u | (unsigned(settings.angle * 255 / 90) << 8)
-                                                | unsigned(settings.noiseRadius)) : 0;
-        const auto previous = lumaKeys_[index][branch].exchange(parameters, std::memory_order_relaxed);
+        const bool useDespill = settings.despill && (settings.mode == 1 || settings.mode == 2);
+        unsigned parameters = 0;
+        if (useLuma)
+            parameters = keyEffectLuma | (unsigned(settings.angle * 255 / 90) << 8) | unsigned(settings.noiseRadius);
+        else if (useDespill)
+            parameters = (settings.mode == 1 ? keyEffectGreen : keyEffectBlue) | unsigned(settings.despill);
+        const auto previous = layerKeyEffects_[index][branch].exchange(parameters, std::memory_order_relaxed);
         int method = 0;
         float angle = 0, noiseRadius = 0;
         guint darkSensitivity = 0, lightSensitivity = 0;
@@ -1865,10 +2768,14 @@ bool Studio::applyScene(int index, bool geometryOnly)
             g_object_set(filter, "white-sensitivity", guint(settings.lightSensitivity), nullptr);
         if (method != nextMethod)
             g_object_set(filter, "method", nextMethod, nullptr);
-        if (bool(previous) != useLuma) {
+        const auto previousEffect = previous & keyEffectMode;
+        if ((previousEffect == keyEffectLuma) != useLuma)
             g_object_set(filter, "prefer-passthrough", gboolean(!useLuma), nullptr);
+        if ((previousEffect == keyEffectLuma) != useLuma || (previousEffect >= keyEffectGreen) != useDespill) {
             auto *matte = element(pipeline_, (name + "_matte").constData());
-            auto *caps = useLuma ? gst_caps_from_string("video/x-raw,format=AYUV") : gst_caps_new_any();
+            // A layer with spill reduction can already be delivering BGRA.
+            auto *caps = useLuma ? gst_caps_from_string("video/x-raw,format=(string){AYUV,BGRA}")
+                : useDespill ? gst_caps_from_string("video/x-raw,format=BGRA") : gst_caps_new_any();
             g_object_set(matte, "caps", caps, nullptr);
             gst_caps_unref(caps);
             gst_object_unref(matte);
@@ -1899,7 +2806,7 @@ bool Studio::applyScene(int index, bool geometryOnly)
         for (const auto &input : mediaInputs_) {
             const auto &link = input->links[2 + index * sceneBranchCount + branch];
             if (link.gate)
-                place(link.pad, layer, branch, visible && input.get() == selected, transform);
+                place(link.pad, layer, branch, visible && input.get() == selected && (!input->web || input->decoder), transform);
         }
         if (still && !geometryOnly) {
             configureTransform(selected->bin, name + "_out", transform);
@@ -2231,11 +3138,24 @@ double Studio::auxiliarySendGain(int slot, const InputAudio &settings, int bus) 
 
 bool Studio::auxiliaryOnAir(int slot, const InputAudio &settings) const
 {
-    for (const auto *output : {&backupRecord_, &stream_, &srt_}) {
-        if (output->pipeline && output->audioBus > 0 && auxiliarySendGain(slot, settings, output->audioBus) > 0.0)
+    const auto usesInput = [&](const Output &output) {
+        if (!output.pipeline)
+            return false;
+        if (output.audioBus > 0 && auxiliarySendGain(slot, settings, output.audioBus) > 0.0)
             return true;
-    }
-    return false;
+        if (output.additionalAudioBuses) {
+            for (int bus = 1; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+                if ((output.additionalAudioBuses & (1 << bus)) && auxiliarySendGain(slot, settings, bus) > 0.0)
+                    return true;
+            }
+        }
+        return false;
+    };
+    return usesInput(record_) || usesInput(backupRecord_) || std::any_of(isolated_.cbegin(), isolated_.cend(), usesInput)
+        || std::any_of(srtDestinations_.cbegin(), srtDestinations_.cend(), [&](const auto &destination) {
+            return usesInput(destination.output);
+        })
+        || std::any_of(streams_.cbegin(), streams_.cend(), [&](const auto &stream) { return usesInput(stream.output); });
 }
 
 void Studio::applyAuxiliarySend(GstElement *send, int slot, const InputAudio &settings, int bus) const
@@ -2331,12 +3251,8 @@ GstElement *Studio::monitorTap(int slot, bool afterFader) const
 {
     if (!pipeline_)
         return nullptr;
-    if (slot == auxiliaryMonitorSlot)
-        return element(pipeline_, "aux_mix");
-    if (slot < auxiliaryMonitorSlot && slot > auxiliaryMonitorSlot - LiveForgeMedia::auxiliaryBusCount) {
-        const auto mixer = QByteArray("aux_mix_") + QByteArray::number(1 + auxiliaryMonitorSlot - slot);
-        return element(pipeline_, mixer.constData());
-    }
+    if (slot <= auxiliaryMonitorSlot && slot > auxiliaryMonitorSlot - LiveForgeMedia::auxiliaryBusCount)
+        return audioBusProcessor(1 + auxiliaryMonitorSlot - slot);
     if (slot == microphoneAudioSlot && mic_ && micState_ == tr("Live"))
         return element(pipeline_, afterFader ? "mic_program" : "mic_meter");
     if (slot == clipSource && clip_)
@@ -2391,6 +3307,36 @@ void Studio::selectMonitorOutput(int index)
     monitorOutput_ = device ? GST_DEVICE(gst_object_ref(device)) : nullptr;
     monitorOutputName_ = device ? gstDeviceLabel(device) : QString{};
     emit monitorChanged();
+}
+
+QVariantMap Studio::monitorDeviceAssignment() const
+{
+    return {{"id", monitorOutput_ ? gstDeviceId(monitorOutput_) : QString{}}, {"name", monitorOutputName_}};
+}
+
+QString Studio::monitorDeviceAssignmentIssue(const QVariantMap &assignment) const
+{
+    if (monitor_ && assignment != monitorDeviceAssignment())
+        return tr("Stop audio monitoring before changing its output in a studio profile.");
+    return {};
+}
+
+QString Studio::restoreMonitorDeviceAssignment(const QVariantMap &assignment)
+{
+    if (monitorDeviceAssignment() == assignment)
+        return {};
+    const auto id = assignment.value("id").toString();
+    const auto name = assignment.value("name").toString();
+    if (id.isEmpty() && name.isEmpty()) {
+        selectMonitorOutput(0);
+        return {};
+    }
+    monitorOutputs();
+    const int index = id.isEmpty() ? -1 : listedDeviceIndex(monitorOutputs_, id);
+    if (index < 0)
+        return tr("Monitor output is unavailable: %1").arg(name);
+    selectMonitorOutput(index + 1);
+    return {};
 }
 
 QStringList Studio::busOutputDevices()
@@ -2499,6 +3445,11 @@ QStringList Studio::guestReturnOutputs()
 QVariantList Studio::guestReturns() const
 {
     QVariantList results;
+    const auto sourceLabel = [this](int slot) {
+        if (slot == noAuxiliaryExclusion)
+            return QString{};
+        return slot == microphoneAudioSlot ? tr("Microphone") : inputName(slot);
+    };
     for (const auto &route : guestRoutes_) {
         QString state;
         switch (route.output.state()) {
@@ -2509,26 +3460,50 @@ QVariantList Studio::guestReturns() const
         }
         results.append(QVariantMap{{"active", route.output.active()}, {"state", state},
                                    {"error", route.output.state() == GuestReturn::State::Error},
-                                   {"source", route.exclude == microphoneAudioSlot ? tr("Microphone")
-                                                                                  : inputName(route.exclude)},
+                                   {"source", sourceLabel(route.guest.slot)},
+                                   {"guestSlot", route.guest.slot}, {"shareAudioSlot", route.shareAudio.slot},
                                    {"output", route.deviceName}});
     }
     return results;
 }
 
-void Studio::startGuestReturn(int route, int exclude, int device)
+void Studio::startGuestReturn(int route, int exclude, int device, int shareAudio)
 {
     if (device < 0 || device >= guestOutputs_.size())
         return;
-    startGuestReturn(route, exclude, guestOutputs_.at(device), {});
+    startGuestReturn(route, exclude, guestOutputs_.at(device), {}, shareAudio);
 }
 
-bool Studio::probeGuestReturn(int route, int exclude, const QString &path)
+bool Studio::probeGuestReturn(int route, int exclude, const QString &path, int shareAudio)
 {
-    return startGuestReturn(route, exclude, nullptr, path);
+    return startGuestReturn(route, exclude, nullptr, path, shareAudio);
 }
 
-bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const QString &probePath)
+bool Studio::assignGuestReturnShareAudio(GuestRoute &route, int guest, int shareAudio)
+{
+    const auto *share = mediaInput(shareAudio);
+    if (shareAudio != noAuxiliaryExclusion && (shareAudio == guest || !share || !share->hasAudio())) {
+        report(tr("Choose a separate screen-share audio input or leave it unset."));
+        return false;
+    }
+    route.shareAudio = {shareAudio, share ? share->id : QString{}};
+    return true;
+}
+
+bool Studio::setGuestReturnShareAudio(int index, int shareAudio)
+{
+    if (!pipeline_ || index < 0 || index >= int(guestRoutes_.size()))
+        return false;
+    auto &route = guestRoutes_[index];
+    if (!route.output.active() || !assignGuestReturnShareAudio(route, route.guest.slot, shareAudio))
+        return false;
+    refreshGuestReturns();
+    if (route.output.active())
+        report({});
+    return route.output.active();
+}
+
+bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const QString &probePath, int shareAudio)
 {
     if (!pipeline_ || index < 0 || index >= int(guestRoutes_.size()))
         return false;
@@ -2549,8 +3524,9 @@ bool Studio::startGuestReturn(int index, int exclude, GstDevice *device, const Q
         report(tr("Choose an output device that is not already in use by a bus or guest return."));
         return false;
     }
-    route.exclude = exclude;
-    route.mediaId = input ? input->id : QString{};
+    if (!assignGuestReturnShareAudio(route, exclude, shareAudio))
+        return false;
+    route.guest = {exclude, input ? input->id : QString{}};
     route.deviceName = output;
     const bool started = route.output.start(device, probePath);
     if (started)
@@ -2597,18 +3573,24 @@ void Studio::refreshGuestReturns()
         if (input->hasAudio() && input->audioTrim && input->audio.auxiliary)
             sources.insert(input->slot, GST_ELEMENT(gst_object_ref(input->audioTrim)));
     }
+    const auto sourceStillAssigned = [this](const GuestRoute::Exclusion &source) {
+        if (source.mediaId.isEmpty())
+            return true;
+        const auto *input = mediaInput(source.slot);
+        return input && input->id == source.mediaId && input->hasAudio();
+    };
     for (int index = 0; index < int(guestRoutes_.size()); ++index) {
         auto &route = guestRoutes_[index];
         if (!route.output.active())
             continue;
-        const auto *excluded = mediaInput(route.exclude);
-        if (!route.mediaId.isEmpty() && (!excluded || excluded->id != route.mediaId || !excluded->hasAudio())) {
+        if (!sourceStillAssigned(route.guest) || !sourceStillAssigned(route.shareAudio)) {
             route.output.stop(GuestReturn::State::Error);
             report(tr("Guest return %1 stopped because its excluded source is unavailable.").arg(index + 1));
             continue;
         }
         auto mix = sources;
-        mix.remove(route.exclude);
+        mix.remove(route.guest.slot);
+        mix.remove(route.shareAudio.slot);
         route.output.updateSources(mix);
     }
     for (auto *source : sources)
@@ -2929,21 +3911,79 @@ bool Studio::joinSource(GstElement *&source, const QString &description, GstDevi
     return true;
 }
 
+const char *Studio::mpegDeinterlacingStage(const QUrl &url) const
+{
+    if (!deinterlaceAvailable_ || !url.isLocalFile())
+        return "";
+    const auto extension = QFileInfo(url.toLocalFile()).suffix().toLower();
+    return extension == "vob" || extension == "mpg" || extension == "mpeg"
+        ? "deinterlace mode=auto tff=auto ! " : "";
+}
+
+QString Studio::sourceAudioPeriodStage()
+{
+    // Keep decoded blocks aligned to the 10 ms receive period so a late
+    // delivery does not shift the following audio by part of a period.
+    if (auto *splitter = gst_element_factory_find("audiobuffersplit")) {
+        gst_object_unref(splitter);
+        return QStringLiteral("! audiobuffersplit output-buffer-duration=1/100 ");
+    }
+    return {};
+}
+
+void Studio::configureAudioDeliveryPriority(GstElement *decoder)
+{
+#if defined(Q_OS_WIN)
+    auto *bus = gst_element_get_bus(decoder);
+    gst_bus_set_sync_handler(bus, prioritizeAudioTransport, nullptr, nullptr);
+    gst_object_unref(bus);
+#else
+    Q_UNUSED(decoder);
+#endif
+}
+
+void Studio::connectClockedFileAudio(MediaInput &input)
+{
+    auto *clock = gst_element_get_clock(pipeline_);
+    if (!clock)
+        clock = gst_system_clock_obtain();
+    gst_pipeline_use_clock(GST_PIPELINE(input.decoder), clock);
+    gst_object_unref(clock);
+
+    const auto name = QByteArray("input_audio_") + QByteArray::number(input.slot);
+    auto *destination = GST_APP_SRC(element(input.bin, name.constData()));
+    auto *track = new ClipIsoTrack(destination, GST_CLOCK_TIME_NONE, 0);
+    auto *sink = element(input.decoder, "picture");
+    // Feed decoded samples ahead of their presentation time. A preroll buffer
+    // must wait for playback, including after a seek while paused.
+    g_signal_connect_data(sink, "handoff", G_CALLBACK(+[](GstElement *, GstBuffer *buffer, GstPad *pad, gpointer data) {
+        static_cast<ClipIsoTrack *>(data)->forward(pad, buffer);
+    }), track, +[](gpointer data, GClosure *) { delete static_cast<ClipIsoTrack *>(data); }, GConnectFlags{});
+    gst_object_unref(sink);
+    qInfo() << "Local audio uses Studio timestamps on input" << input.slot;
+}
+
 GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool standby,
                             std::atomic<guint32> &sequence)
 {
+    const auto programAudioSink = clockedClipProgramAudio_
+        ? QStringLiteral("fakesink name=clip_audio_program async=false sync=true ts-offset=-120000000")
+        : QStringLiteral("interaudiosink name=clip_audio_program channel=lf-clip-%1-a async=false").arg(lane);
     QString graph = QStringLiteral(
         "%4 name=decoder caps=\"video/x-raw; audio/x-raw\" "
-        "decoder. ! queue ! video/x-raw ! videoconvert ! videoscale add-borders=true ! videorate "
+        "decoder. ! queue ! video/x-raw ! videoconvert ! %5videoscale add-borders=true ! videorate "
         "! %1 ! tee name=clip_video_output "
         "clip_video_output. ! queue ! intervideosink name=clip_sink channel=lf-clip-%3-v "
-        "decoder. ! queue ! audio/x-raw ! audioconvert ! audioresample ! %2 ! tee name=clip_audio_output "
-        "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-%3-a async=false "
-    ).arg(video, audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder));
+        "decoder. ! queue name=clip_audio_decoded ! audio/x-raw ! audioconvert ! audioresample ! %2 %6! tee name=clip_audio_output "
+        "clip_audio_output. ! queue name=clip_audio_program_delivery "
+        "! %7 "
+    ).arg(LiveForgeMedia::clipVideoCaps(videoRate_), audio, QString::number(lane), QString::fromLatin1(LiveForgeMedia::decoder),
+          QString::fromLatin1(mpegDeinterlacingStage(url)), sourceAudioPeriodStage(), programAudioSink);
     if (lane == 0 && !standby) {
         graph += QStringLiteral(
             "clip_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-clip-iso-v async=false "
-            "clip_audio_output. ! queue ! interaudiosink channel=lf-clip-iso-a async=false");
+            "clip_audio_output. ! queue name=clip_audio_iso_delivery "
+            "! interaudiosink name=clip_audio_iso channel=lf-clip-iso-a async=false");
     }
     QString error;
     auto *candidate = parse(graph, error);
@@ -2952,14 +3992,86 @@ GstElement *Studio::makeClip(const QUrl &url, int lane, bool trimmed, bool stand
             report(error);
         return nullptr;
     }
+    configureAudioDeliveryPriority(candidate);
     auto *decoder = element(candidate, "decoder");
     g_object_set(decoder, "uri", url.toEncoded().constData(), nullptr);
     gst_object_unref(decoder);
+    const int audioLead = std::clamp(qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLIP_AUDIO_LEAD_MS"), 0, 40);
+    if (audioLead && !clockedClipProgramAudio_ && !trimmed && !standby) {
+        auto *sink = element(candidate, "clip_audio_program");
+        gst_base_sink_set_ts_offset(GST_BASE_SINK(sink), -GstClockTimeDiff(audioLead) * GstClockTimeDiff(GST_MSECOND));
+        gst_object_unref(sink);
+    }
+    if (clockedClipProgramAudio_) {
+        auto *clock = gst_system_clock_obtain();
+        gst_pipeline_use_clock(GST_PIPELINE(candidate), clock);
+        gst_object_unref(clock);
+        const auto name = QByteArray("clip_audio_receive_") + QByteArray::number(lane);
+        // The Program picture still traverses the intervideo bridge and compositor.
+        constexpr GstClockTime programVideoDelay = 100 * GST_MSECOND;
+        const auto track = std::make_shared<ClipIsoTrack>(GST_APP_SRC(element(pipeline_, name.constData())),
+                                                         gst_element_get_base_time(pipeline_), 0, programVideoDelay);
+        // Pace ahead of the mixer deadline while retaining the decoder cadence.
+        gst_object_unref(forwardIsoSource(candidate, "clip_audio_program", track).first);
+    }
 
+    if (qEnvironmentVariableIsSet("LIVEFORGE_TRACE_CLIP_AUDIO")) {
+        struct ClipAudioTrace {
+            const char *branch;
+            bool decodedQueue;
+            GstClockTime lastArrival = GST_CLOCK_TIME_NONE;
+        };
+        for (const auto *branch : {"clip_audio_decoded", "clip_audio_output", "clip_audio_program", "clip_audio_iso"}) {
+            auto *audioElement = element(candidate, branch);
+            if (!audioElement)
+                continue;
+            auto *audioPad = gst_element_get_static_pad(audioElement, "sink");
+            gst_pad_add_probe(audioPad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *pad, GstPadProbeInfo *info, gpointer data) {
+                auto &trace = *static_cast<ClipAudioTrace *>(data);
+                const auto now = gst_util_get_timestamp();
+                const auto previous = std::exchange(trace.lastArrival, now);
+                if (GST_CLOCK_TIME_IS_VALID(previous) && now - previous > 50 * GST_MSECOND) {
+                    const auto pts = GST_BUFFER_PTS(GST_PAD_PROBE_INFO_BUFFER(info));
+                    auto log = qInfo();
+                    log << "Clip audio delivery gap" << trace.branch << "ms" << (now - previous) / GST_MSECOND
+                        << "PTS ms" << (GST_CLOCK_TIME_IS_VALID(pts) ? qint64(pts / GST_MSECOND) : -1);
+                    if (trace.decodedQueue) {
+                        if (auto *queue = gst_pad_get_parent_element(pad)) {
+                            guint64 queued = 0;
+                            g_object_get(queue, "current-level-time", &queued, nullptr);
+                            gst_object_unref(queue);
+                            log << "queued ms" << queued / GST_MSECOND;
+                        }
+                    }
+                }
+                return GST_PAD_PROBE_OK;
+            }, new ClipAudioTrace{branch, qstrcmp(branch, "clip_audio_decoded") == 0},
+                +[](gpointer data) { delete static_cast<ClipAudioTrace *>(data); });
+            gst_object_unref(audioPad);
+            gst_object_unref(audioElement);
+        }
+    }
+
+    if (lane == 0 && !standby && qEnvironmentVariableIntValue("LIVEFORGE_TRACE_CLIP_ISO_VIDEO") == 1)
+        watchVideoMarker(candidate, "clip_sink", "sink", "ISO", "clip-decoder", QPointF(.5, .5));
     auto *sink = element(candidate, "clip_sink");
+    bool overrideVideoLead = false;
+    const auto requestedVideoLead = qEnvironmentVariableIntValue("LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS", &overrideVideoLead);
+    // Give the Program compositor time to sample the decoded picture from the Clip bridge.
+    constexpr int defaultClipVideoLeadMs = 20;
+    const auto videoLead = overrideVideoLead ? requestedVideoLead : defaultClipVideoLeadMs;
+    if (!trimmed && !standby && videoLead > 0)
+        gst_base_sink_set_ts_offset(GST_BASE_SINK(sink), -GstClockTimeDiff(videoLead) * GstClockTimeDiff(GST_MSECOND));
     if (trimmed && !standby)
         g_object_set(sink, "show-preroll-frame", FALSE, nullptr);
     auto *pad = gst_element_get_static_pad(sink, "sink");
+    auto *pictureTime = new std::atomic<GstClockTime>{GST_CLOCK_TIME_NONE};
+    g_object_set_data_full(G_OBJECT(candidate), clipPictureTimeKey, pictureTime,
+                          +[](gpointer data) { delete static_cast<std::atomic<GstClockTime> *>(data); });
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+        static_cast<std::atomic<GstClockTime> *>(data)->store(gst_util_get_timestamp(), std::memory_order_relaxed);
+        return GST_PAD_PROBE_OK;
+    }, pictureTime, nullptr);
     gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, +[](
         GstPad *pad, GstPadProbeInfo *info, gpointer) {
         if (GST_EVENT_TYPE(gst_pad_probe_info_get_event(info)) == GST_EVENT_EOS) {
@@ -3058,22 +4170,205 @@ void Studio::openClip(const QUrl &url)
     emit statusChanged();
 }
 
-void Studio::playClip(bool play)
+QVariantList Studio::rundownCueTargets(bool audio) const
 {
-    if (!clip_ || playlistRunning_)
+    QVariantList targets;
+    const auto append = [&](int slot, const QString &label) {
+        const auto id = playlistSourceIdentity(slot);
+        if (!id.isEmpty())
+            targets.append(QVariantMap{{"id", id}, {"name", label}, {"slot", slot}});
+    };
+    if (audio) {
+        targets.append(QVariantMap{{"id", "master"}, {"name", tr("Program master")}, {"slot", -2}});
+        for (const auto &entry : audioChannels()) {
+            const auto channel = entry.toMap();
+            if (channel.value("hasAudio", true).toBool())
+                append(channel.value("slot").toInt(), channel.value("name").toString());
+        }
+        return targets;
+    }
+    for (int slot = 0; slot < sceneSource; ++slot) {
+        if (slot != clipSource)
+            append(slot, inputName(slot));
+    }
+    for (int index : sceneOrder_)
+        append(sceneSlots[index], inputName(sceneSlots[index]));
+    for (const auto &input : mediaInputs_) {
+        if (input->bin && !input->audioOnly)
+            append(input->slot, input->name);
+    }
+    return targets;
+}
+
+int Studio::rundownCueTarget(const QString &id, bool audio) const
+{
+    for (const auto &value : rundownCueTargets(audio)) {
+        const auto target = value.toMap();
+        if (target.value("id") == id)
+            return target.value("slot").toInt();
+    }
+    return -3;
+}
+
+QVariantMap Studio::playlistCue(int index) const
+{
+    if (index < 0 || index >= playlist_.size() || !playlist_[index].cue)
+        return {};
+    return Rundown::toJson(*playlist_[index].cue).toVariantMap();
+}
+
+bool Studio::setPlaylistCue(int index, const QVariantMap &settings)
+{
+    const auto cue = Rundown::cueFromJson(QJsonObject::fromVariantMap(settings));
+    if (!cue || (index == -1 && playlist_.size() >= playlistLimit)
+        || (index != -1 && (!canEditPlaylistClip(index) || !playlist_[index].cue)))
+        return false;
+    if (index == -1) {
+        playlist_.append(PlaylistEntry{{}, {}, QUuid::createUuid().toString(QUuid::WithoutBraces), cue});
+    } else {
+        playlist_[index].cue = cue;
+        playlistCueStates_.remove(playlist_[index].id);
+    }
+    emit playlistChanged();
+    return true;
+}
+
+QString Studio::playlistCueName(const PlaylistEntry &entry) const
+{
+    if (!entry.cue)
+        return QFileInfo(entry.path).fileName();
+    const auto &cue = *entry.cue;
+    const auto targetName = [this, &cue](bool audio) {
+        const int slot = rundownCueTarget(cue.target, audio);
+        if (slot == -3)
+            return tr("Unavailable source");
+        if (cue.target == "master")
+            return tr("Program master");
+        return slot == microphoneAudioSlot ? tr("Microphone") : inputName(slot);
+    };
+    switch (cue.type) {
+    case Rundown::CueType::Take:
+        if (!cue.durationMs)
+            return tr("Cut to %1").arg(targetName(false));
+        return tr("Take %1 (%2)").arg(targetName(false), cue.style);
+    case Rundown::CueType::Overlay:
+        return (cue.enabled ? tr("Take overlay %1") : tr("Hide overlay %1")).arg(cue.channel + 1);
+    case Rundown::CueType::Audio:
+        return cue.enabled ? tr("Mute %1").arg(targetName(true))
+                           : tr("Set %1 to %2%").arg(targetName(true)).arg(qRound(cue.gain * 100));
+    case Rundown::CueType::Wait:
+        return tr("Wait");
+    }
+    return {};
+}
+
+QVariantList Studio::playlistCueStates() const
+{
+    QVariantList states;
+    for (const auto &entry : playlist_)
+        states.append(playlistCueStates_.value(entry.id));
+    return states;
+}
+
+void Studio::setPlaylistCueState(const PlaylistEntry &entry, const QString &state)
+{
+    playlistCueStates_.insert(entry.id, state);
+}
+
+bool Studio::playlistCueAvailable(const Rundown::Cue &cue) const
+{
+    switch (cue.type) {
+    case Rundown::CueType::Take:
+        return rundownCueTarget(cue.target, false) != -3
+            && (cue.style != "stinger" || (stingerAsset_ && stingerBin_));
+    case Rundown::CueType::Audio: return rundownCueTarget(cue.target, true) != -3;
+    case Rundown::CueType::Overlay: return !cue.enabled || !overlays_[cue.channel].cue.empty();
+    case Rundown::CueType::Wait: return true;
+    }
+    return false;
+}
+
+bool Studio::runPlaylistCue(const Rundown::Cue &cue)
+{
+    if (!playlistCueAvailable(cue))
+        return false;
+    switch (cue.type) {
+    case Rundown::CueType::Take: {
+        const int target = rundownCueTarget(cue.target, false);
+        return target == program_ || beginTake(target, cue.durationMs, cue.style);
+    }
+    case Rundown::CueType::Audio: {
+        if (cue.target == "master") {
+            masterMuted_ = cue.enabled;
+            setGain(cue.gain);
+        } else {
+            const int slot = rundownCueTarget(cue.target, true);
+            configureInputAudio(slot, cue.gain, cue.enabled, inputAudio(slot)->follow);
+        }
+        return true;
+    }
+    case Rundown::CueType::Overlay:
+        if (cue.enabled) {
+            if (!stageOverlayChannel(cue.channel))
+                return false;
+            playlistOverlay_ = overlays_[cue.channel].cue;
+            emit overlayChannelsChanged();
+        } else {
+            hideOverlayChannel(cue.channel);
+        }
+        return true;
+    case Rundown::CueType::Wait:
+        return true;
+    }
+    return false;
+}
+
+void Studio::cancelPlaylistCue()
+{
+    if (!playlistCueClock_.isValid())
         return;
-    clipStopped_ = false;
-    if (play && sourceState_ == tr("Clip ended"))
-        gst_element_seek_simple(clip_, GST_FORMAT_TIME,
-                                GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT), 0);
-    gst_element_set_state(clip_, play ? GST_STATE_PLAYING : GST_STATE_PAUSED);
+    playlistCueClock_.invalidate();
+    const auto &cue = *playlist_[playlistIndex_].cue;
+    if (cue.type == Rundown::CueType::Overlay && cue.enabled) {
+        auto &channel = overlays_[cue.channel];
+        if (channel.pending && channel.pending->cue == playlistOverlay_) {
+            closeOverlayFeed(channel.pending);
+            updateSceneActivity();
+            emit overlayChannelsChanged();
+        }
+    }
+}
+
+void Studio::pollPlaylistCue()
+{
+    if (!playlistCueClock_.isValid())
+        return;
+    const auto &cue = *playlist_[playlistIndex_].cue;
+    bool completed = true;
+    if (cue.type == Rundown::CueType::Wait) {
+        if (!playlistCueClock_.hasExpired(cue.durationMs))
+            return;
+        if (!checkpointPlaylistTake()) {
+            endPlaylist(blackSource, false);
+            return;
+        }
+    } else if (cue.type == Rundown::CueType::Take) {
+        if (transitioning())
+            return;
+    } else if (cue.type == Rundown::CueType::Overlay && cue.enabled) {
+        const auto &channel = overlays_[cue.channel];
+        if (channel.pending && channel.pending->cue == playlistOverlay_)
+            return;
+        completed = channel.live && channel.live->cue == playlistOverlay_;
+    }
+    finishPlaylistClip(completed);
 }
 
 QStringList Studio::playlistNames() const
 {
     QStringList names;
     for (const auto &entry : playlist_)
-        names.append(QFileInfo(entry.path).fileName());
+        names.append(playlistCueName(entry));
     return names;
 }
 
@@ -3093,7 +4388,7 @@ void Studio::probeNextPlaylistDuration()
     if (!playlistDurationPath_.isEmpty())
         return;
     const auto pending = std::find_if(playlist_.cbegin(), playlist_.cend(), [this](const auto &entry) {
-        return !playlistMediaDurations_.contains(entry.path);
+        return !entry.cue && !playlistMediaDurations_.contains(entry.path);
     });
     if (pending == playlist_.cend())
         return;
@@ -3123,6 +4418,8 @@ void Studio::probeNextPlaylistDuration()
 
 qint64 Studio::playlistDuration(const PlaylistEntry &entry) const
 {
+    if (entry.cue)
+        return entry.cue->durationMs > 0 ? entry.cue->durationMs : -1;
     const auto duration = playlistMediaDurations_.value(entry.path, -1);
     if (duration < 0)
         return -1;
@@ -3159,7 +4456,10 @@ int Studio::nextPlaylistIndex() const
     const int next = playlistIndex_ + 1;
     if (next < playlist_.size())
         return next;
-    return playlistRepeat_ ? 0 : -1;
+    const bool hasTimedItem = std::any_of(playlist_.cbegin(), playlist_.cend(), [](const auto &entry) {
+        return !entry.cue || entry.cue->durationMs > 0;
+    });
+    return playlistRepeat_ && hasTimedItem ? 0 : -1;
 }
 
 QString Studio::nextPlaylistStatus() const
@@ -3185,7 +4485,7 @@ void Studio::clearNextPlaylistClip()
 void Studio::prepareNextPlaylistClip()
 {
     const int index = nextPlaylistIndex();
-    if (index < 0 || playlistStarting_.isValid()) {
+    if (index < 0 || playlistStarting_.isValid() || playlist_[index].cue) {
         if (rundownPreloadId_.isEmpty())
             clearNextPlaylistClip();
         return;
@@ -3196,6 +4496,10 @@ void Studio::prepareNextPlaylistClip()
 void Studio::preparePlaylistClip(int index)
 {
     const auto &entry = playlist_.at(index);
+    if (entry.cue) {
+        clearNextPlaylistClip();
+        return;
+    }
     if (preload_.index == index && preload_.entry == entry)
         return;
     clearNextPlaylistClip();
@@ -3275,13 +4579,21 @@ QVariantList Studio::rehearsePlaylist(int index) const
     QVariantList actions;
     if (index < 0 || index >= playlist_.size())
         return actions;
-    bool hasReadableFile = false;
+    bool hasTimedItem = false;
     const qsizetype first = playlistRepeat_ ? 0 : index;
     for (qsizetype row = first; row < playlist_.size(); ++row) {
         const auto &entry = playlist_.at(row);
+        if (entry.cue) {
+            const bool available = playlistCueAvailable(*entry.cue);
+            hasTimedItem |= available && entry.cue->durationMs > 0;
+            if (row >= index)
+                actions.append(QVariantMap{{"action", playlistCueName(entry)}, {"skipped", !available},
+                                           {"durationMs", playlistDuration(entry)}});
+            continue;
+        }
         const QFileInfo file(entry.path);
         const bool available = file.isFile() && file.isReadable();
-        hasReadableFile |= available;
+        hasTimedItem |= available;
         if (row < index)
             continue;
         actions.append(QVariantMap{
@@ -3291,13 +4603,13 @@ QVariantList Studio::rehearsePlaylist(int index) const
         });
     }
     QString end = playlistRestoreProgram_ ? tr("Return to previous Program source") : tr("End on black");
-    if (playlistRepeat_ && hasReadableFile)
+    if (playlistRepeat_ && hasTimedItem)
         end = tr("Repeat from the first clip");
     actions.append(QVariantMap{{"action", end}});
     if (!playlistFallbackId_.isEmpty()) {
         const auto *fallback = playlistFallback();
         actions.append(QVariantMap{{"action", tr("Fallback if no clip can play")},
-                                   {"name", fallback ? fallback->name : tr("Missing still image")},
+                                   {"name", fallback ? fallback->name : tr("Missing fallback source")},
                                    {"path", fallback ? fallback->path : QString{}},
                                    {"skipped", playlistFallbackSource() < 0}});
     }
@@ -3331,7 +4643,7 @@ bool Studio::validClipRange(const ClipRange &range)
 
 QVariantMap Studio::playlistRange(int index) const
 {
-    if (index < 0 || index >= playlist_.size())
+    if (index < 0 || index >= playlist_.size() || playlist_[index].cue)
         return {};
     const auto &range = playlist_.at(index).range;
     return {{"inMs", range.inMs}, {"outMs", range.outMs}};
@@ -3340,7 +4652,7 @@ QVariantMap Studio::playlistRange(int index) const
 bool Studio::setPlaylistRange(int index, qint64 inMs, qint64 outMs)
 {
     const ClipRange range{inMs, outMs};
-    if (!canEditPlaylistClip(index) || !validClipRange(range))
+    if (!canEditPlaylistClip(index) || playlist_[index].cue || !validClipRange(range))
         return false;
     playlist_[index].range = range;
     emit playlistChanged();
@@ -3359,6 +4671,7 @@ void Studio::removePlaylistClip(int index)
 {
     if (!canEditPlaylistClip(index))
         return;
+    playlistCueStates_.remove(playlist_[index].id);
     playlist_.removeAt(index);
     emit playlistChanged();
 }
@@ -3380,7 +4693,7 @@ void Studio::setPlaylistRestoreProgram(bool restore)
 const Studio::MediaInput *Studio::playlistFallback() const
 {
     const auto found = std::find_if(mediaInputs_.cbegin(), mediaInputs_.cend(), [this](const auto &input) {
-        return input->id == playlistFallbackId_ && input->image;
+        return input->id == playlistFallbackId_ && input->canBePlaylistFallback();
     });
     return found == mediaInputs_.cend() ? nullptr : found->get();
 }
@@ -3388,8 +4701,17 @@ const Studio::MediaInput *Studio::playlistFallback() const
 int Studio::playlistFallbackSource() const
 {
     const auto *fallback = playlistFallback();
-    return fallback && fallback->bin && fallback->decoder
-        && fallback->receivedPicture.load(std::memory_order_acquire) ? fallback->slot : -1;
+    return fallback && fallback->playlistFallbackReady() ? fallback->slot : -1;
+}
+
+int Studio::startPlaylistFallback()
+{
+    const int slot = playlistFallbackSource();
+    const auto *fallback = mediaInput(slot);
+    // Keep a preloaded video on its existing lane and resume it from its cue.
+    if (fallback && !fallback->image && fallback->paused && fallback->state != tr("Ended"))
+        playInput(slot, true);
+    return slot;
 }
 
 void Studio::setPlaylistFallbackId(const QString &id)
@@ -3397,10 +4719,17 @@ void Studio::setPlaylistFallbackId(const QString &id)
     if (playlistFallbackId_ == id)
         return;
     if (!id.isEmpty() && std::none_of(mediaInputs_.cbegin(), mediaInputs_.cend(), [&id](const auto &input) {
-        return input->id == id && input->image;
+        return input->id == id && input->canBePlaylistFallback();
     }))
         return;
     playlistFallbackId_ = id;
+    const auto *fallback = playlistFallback();
+    if (fallback && !fallback->image && fallback->loaded && !mediaInputOnAir(*fallback)) {
+        if (fallback->state == tr("Ended"))
+            stopInput(fallback->slot);
+        else if (!fallback->paused)
+            playInput(fallback->slot, false);
+    }
     emit playlistChanged();
 }
 
@@ -3459,8 +4788,11 @@ void Studio::beginPlaylist(int index)
         playlistPreviousIdentity_ = playlistSourceIdentity(program_);
     }
     playlistRunning_ = true;
-    clipChromaActive_.store(false, std::memory_order_relaxed);
+    // Playlist clips retain their segment timing through trims and scheduled takes.
+    clipClockCorrection_.store(false, std::memory_order_relaxed);
     playlistStarting_.invalidate();
+    cancelPlaylistCue();
+    playlistCueStates_.clear();
     rundownPreloadId_.clear();
     playlistFailures_ = 0;
     playlistSkipped_ = 0;
@@ -3472,11 +4804,13 @@ void Studio::beginPlaylist(int index)
 void Studio::nextPlaylistClip()
 {
     const int next = nextPlaylistIndex();
-    if (next < 0 || next == playlistIndex_)
+    if (next < 0 || next == playlistIndex_ || transitioning())
         return;
-    if (playlistStarting_.isValid() && !checkpointPlaylistTake())
+    const bool waitCue = playlistCueClock_.isValid() && playlist_[playlistIndex_].cue->type == Rundown::CueType::Wait;
+    if ((playlistStarting_.isValid() || waitCue) && !checkpointPlaylistTake())
         return;
-    finishPlaylistClip(true);
+    cancelPlaylistCue();
+    finishPlaylistClip(true, true);
 }
 
 void Studio::stopPlaylist()
@@ -3495,8 +4829,12 @@ void Studio::endPlaylist(int source, bool clearCheckpoint)
             report(rundownStatus());
     }
     playlistStarting_.invalidate();
+    cancelPlaylistCue();
+    if (playlistIndex_ >= 0 && playlistCueStates_.value(playlist_[playlistIndex_].id) == tr("Active"))
+        setPlaylistCueState(playlist_[playlistIndex_], tr("Stopped"));
     pendingPlaylistSeek_.reset();
     playlistRunning_ = false;
+    clipClockCorrection_.store(true, std::memory_order_relaxed);
     playlistIndex_ = -1;
     takePlaylistSource(source);
     release(clip_);
@@ -3515,12 +4853,36 @@ void Studio::advancePlaylist()
         const int next = nextPlaylistIndex();
         if (next < 0)
             break;
+        if (next == 0 && playlistIndex_ >= 0)
+            playlistCueStates_.clear();
         playlistIndex_ = next;
 
         const auto &entry = playlist_.at(playlistIndex_);
+        if (entry.cue) {
+            clearNextPlaylistClip();
+            if (entry.cue->type != Rundown::CueType::Wait && !checkpointPlaylistTake()) {
+                endPlaylist(blackSource, false);
+                return;
+            }
+            if (runPlaylistCue(*entry.cue)) {
+                setPlaylistCueState(entry, tr("Active"));
+                playlistCueClock_.start();
+                emit playlistChanged();
+                return;
+            }
+            setPlaylistCueState(entry, tr("Skipped"));
+            ++playlistFailures_;
+            ++playlistSkipped_;
+            continue;
+        }
+        setPlaylistCueState(entry, tr("Active"));
         const QFileInfo file(entry.path);
         const bool prepared = preload_.index == next && preload_.entry == entry;
         if (prepared && preload_.state == PreloadState::Ready) {
+            // Preroll may be several seconds old when a scheduled start takes the prepared clip.
+            auto *pictureTime = static_cast<std::atomic<GstClockTime> *>(
+                g_object_get_data(G_OBJECT(preload_.pipeline), clipPictureTimeKey));
+            pictureTime->store(gst_util_get_timestamp(), std::memory_order_relaxed);
             if (gst_element_set_state(preload_.pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE) {
                 if (!checkpointPlaylistTake()) {
                     endPlaylist(blackSource, false);
@@ -3539,7 +4901,7 @@ void Studio::advancePlaylist()
             }
             clearNextPlaylistClip();
         } else if ((!prepared || preload_.state != PreloadState::Unavailable) && file.isFile() && file.isReadable()) {
-            const int fallback = playlistFailures_ > 0 ? playlistFallbackSource() : -1;
+            const int fallback = playlistFailures_ > 0 ? startPlaylistFallback() : -1;
             takePlaylistSource(fallback >= 0 ? fallback : blackSource);
             release(clip_);
             clearNextPlaylistClip();
@@ -3555,6 +4917,7 @@ void Studio::advancePlaylist()
             }
             pendingPlaylistSeek_.reset();
         }
+        setPlaylistCueState(entry, tr("Skipped"));
         ++playlistFailures_;
         ++playlistSkipped_;
     }
@@ -3562,7 +4925,7 @@ void Studio::advancePlaylist()
     const bool restore = playlistRestoreProgram_ && !playlistPreviousIdentity_.isEmpty()
         && sceneSourceAvailable(previous) && !usesSource(previous, clipSource)
         && playlistSourceIdentity(previous) == playlistPreviousIdentity_;
-    const int fallback = playlistFailures_ > 0 ? playlistFallbackSource() : -1;
+    const int fallback = playlistFailures_ > 0 ? startPlaylistFallback() : -1;
     if (fallback >= 0) {
         endPlaylist(fallback);
         report(tr("Playlist stopped. Fallback on Program: %1.").arg(inputName(fallback)));
@@ -3573,8 +4936,10 @@ void Studio::advancePlaylist()
                                 : tr("Playlist finished."));
 }
 
-void Studio::finishPlaylistClip(bool success)
+void Studio::finishPlaylistClip(bool success, bool skipped)
 {
+    setPlaylistCueState(playlist_[playlistIndex_], success && !skipped ? tr("Done") : tr("Skipped"));
+    playlistCueClock_.invalidate();
     if (success)
         playlistFailures_ = 0;
     else {
@@ -3636,17 +5001,6 @@ QString cameraKey(GstDevice *device)
     return key;
 }
 
-QString cameraAudioId(GstDevice *device, const QString &fallback)
-{
-    auto *properties = gst_device_get_properties(device);
-    if (!properties)
-        return fallback;
-    auto *description = gst_structure_to_string(properties);
-    const QString identifier = QString::fromUtf8(description);
-    g_free(description);
-    gst_structure_free(properties);
-    return identifier;
-}
 }
 
 QStringList Studio::cameras()
@@ -3679,9 +5033,74 @@ QVariantList Studio::cameraInputs() const
         const auto state = camera.pipeline ? (camera.opening.isValid() ? tr("Connecting") : tr("Ready")) :
             camera.name.isEmpty() ? tr("Unassigned") :
             camera.key.isEmpty() ? tr("Unavailable") : tr("Reconnecting");
-        result.append(QVariantMap{{"name", camera.name}, {"state", state}, {"audioName", camera.soundName}});
+        result.append(QVariantMap{{"slot", firstCamera + int(result.size())}, {"name", camera.name},
+                                  {"state", state}, {"audioName", camera.soundName}});
     }
     return result;
+}
+
+QVariantList Studio::cameraAssignments() const
+{
+    QVariantList assignments;
+    for (const auto &camera : camera_) {
+        assignments.append(QVariantMap{{"videoId", camera.key}, {"videoName", camera.name},
+                                       {"audioId", camera.soundId}, {"audioName", camera.soundName}});
+    }
+    return assignments;
+}
+
+QString Studio::cameraAssignmentsIssue(const QVariantList &assignments)
+{
+    if (assignments.size() != qsizetype(camera_.size()))
+        return tr("The profile must include both camera slots.");
+    const auto first = assignments[0].toMap();
+    const auto second = assignments[1].toMap();
+    for (const auto &field : {QStringLiteral("videoId"), QStringLiteral("audioId")}) {
+        if (!first.value(field).toString().isEmpty() && first.value(field) == second.value(field))
+            return tr("A device is assigned to both camera slots.");
+    }
+    const auto current = cameraAssignments();
+    for (int slot = 0; slot < int(camera_.size()); ++slot) {
+        if (current[slot] != assignments[slot] && !checkCameraEdit(slot))
+            return tr("Take the affected cameras off Program and stop their ISO recordings before importing.");
+    }
+    return {};
+}
+
+QStringList Studio::restoreCameraAssignments(const QVariantList &assignments)
+{
+    const auto current = cameraAssignments();
+    for (int slot = 0; slot < int(camera_.size()); ++slot) {
+        const auto before = current[slot].toMap();
+        const auto saved = assignments[slot].toMap();
+        if (before.value("videoId") != saved.value("videoId") || before.value("videoName") != saved.value("videoName")) {
+            clearCamera(slot);
+            camera_[slot].key = saved.value("videoId").toString();
+            camera_[slot].name = saved.value("videoName").toString();
+        } else if (before.value("audioId") != saved.value("audioId")) {
+            stopCameraAudio(slot);
+        }
+    }
+    retryCameraConnections(true);
+
+    cameraAudioDevices();
+    QStringList issues;
+    for (int slot = 0; slot < int(camera_.size()); ++slot) {
+        const auto saved = assignments[slot].toMap();
+        const auto videoName = saved.value("videoName").toString();
+        if (!videoName.isEmpty() && !camera_[slot].pipeline)
+            issues.append(tr("Camera %1 is unavailable: %2").arg(slot + 1).arg(videoName));
+        const auto audioId = saved.value("audioId").toString();
+        if (audioId.isEmpty() || audioId == camera_[slot].soundId)
+            continue;
+        const int index = camera_[slot].pipeline ? listedDeviceIndex(audioDevices_, audioId) : -1;
+        if (index >= 0)
+            assignCameraAudio(slot, index + 1);
+        if (audioId != camera_[slot].soundId)
+            issues.append(tr("Camera %1 audio needs to be assigned: %2").arg(slot + 1).arg(saved.value("audioName").toString()));
+    }
+    emit cameraInputsChanged();
+    return issues;
 }
 
 bool Studio::assignCameraAudio(int slot, int device)
@@ -3698,10 +5117,8 @@ bool Studio::assignCameraAudio(int slot, int device)
         return false;
     }
     auto *selected = audioDevices_[device - 1];
-    auto *label = gst_device_get_display_name(selected);
-    const QString name = QString::fromUtf8(label);
-    g_free(label);
-    const auto id = cameraAudioId(selected, name);
+    const auto name = gstDeviceLabel(selected);
+    const auto id = gstDeviceId(selected);
     if (camera.sound && camera.soundId == id)
         return true;
     if (camera_[1 - slot].sound && camera_[1 - slot].soundId == id) {
@@ -3840,7 +5257,7 @@ bool Studio::connectCamera(GstDevice *device, int slot, const QString &key)
         "! %1 ! identity name=camera_counter signal-handoffs=true ! tee name=camera_video_output "
         "camera_video_output. ! queue ! intervideosink channel=lf-camera-%2 "
         "camera_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-camera-iso-%2 async=false"
-    ).arg(video, QString::number(slot)), device, slot);
+    ).arg(LiveForgeMedia::videoCaps(videoRate_), QString::number(slot)), device, slot);
     if (loaded || !camera.pipeline) {
         auto *name = gst_device_get_display_name(device);
         camera.name = QString::fromUtf8(name);
@@ -3951,16 +5368,71 @@ bool Studio::pushGraphic(const QImage &image)
     const int y = (canvas.height() - scaled.height()) / 2;
     for (int row = 0; row < scaled.height(); ++row)
         std::memcpy(canvas.scanLine(y + row) + x * 4, scaled.constScanLine(row), scaled.width() * 4);
-    auto *buffer = gst_buffer_new_allocate(nullptr, canvas.sizeInBytes(), nullptr);
-    gst_buffer_fill(buffer, 0, canvas.constBits(), canvas.sizeInBytes());
-    GST_BUFFER_DURATION(buffer) = GST_SECOND / 30;
-    auto *source = element(pipeline_, "graphic");
-    const auto result = gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
-    gst_object_unref(source);
-    if (result != GST_FLOW_OK)
+    if (!queueGraphic(pipeline_, "graphic", canvas, videoRate_))
         return false;
     emit graphicPreview(canvas.scaled(640, 360, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
     return true;
+}
+
+void Studio::setTelestratorLive(bool live)
+{
+    if (!pipeline_ || telestratorLive_ == live)
+        return;
+    if (live) {
+        if (telestratorCanvas_.isNull()) {
+            telestratorCanvas_ = QImage(telestratorSize, QImage::Format_ARGB32);
+            telestratorCanvas_.fill(Qt::transparent);
+        }
+        if (!queueGraphic(pipeline_, "telestrator_image", telestratorCanvas_, videoRate_)) {
+            report(tr("The telestrator layer could not be started."));
+            return;
+        }
+    }
+    auto *gate = element(pipeline_, "telestrator_gate");
+    g_object_set(gate, "drop", !live, nullptr);
+    gst_object_unref(gate);
+    auto *mix = element(pipeline_, "mix");
+    setPadAlpha(mix, blackoutPad + int(sceneSlots.size()), live ? 1.0 : 0.0);
+    gst_object_unref(mix);
+    telestratorDirty_ = false;
+    telestratorLive_ = live;
+    emit telestratorLiveChanged();
+}
+
+void Studio::drawTelestratorStroke(QPointF from, QPointF to, qreal thickness, const QColor &color, bool erase)
+{
+    if (!telestratorLive_ || !std::isfinite(thickness) || !color.isValid()
+        || !std::isfinite(from.x()) || !std::isfinite(from.y())
+        || !std::isfinite(to.x()) || !std::isfinite(to.y()))
+        return;
+    const auto pixel = [](QPointF point) {
+        return QPointF(std::clamp(point.x(), 0.0, 1.0) * (telestratorSize.width() - 1),
+                       std::clamp(point.y(), 0.0, 1.0) * (telestratorSize.height() - 1));
+    };
+    QPainter painter(&telestratorCanvas_);
+    painter.setRenderHint(QPainter::Antialiasing);
+    if (erase)
+        painter.setCompositionMode(QPainter::CompositionMode_Clear);
+    const auto width = std::clamp(thickness, 2.0, 80.0) / 2;
+    const auto start = pixel(from);
+    const auto end = pixel(to);
+    if (start == end) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawEllipse(start, width / 2, width / 2);
+    } else {
+        painter.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(start, end);
+    }
+    telestratorDirty_ = true;
+}
+
+void Studio::clearTelestrator()
+{
+    if (telestratorCanvas_.isNull())
+        return;
+    telestratorCanvas_.fill(Qt::transparent);
+    telestratorDirty_ = telestratorLive_;
 }
 
 bool Studio::htmlAvailable() const
@@ -4118,10 +5590,13 @@ void Studio::discardProjectDraft()
     emit recoveryChanged();
 }
 
-QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundown) const
+QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundown,
+                                    const std::function<QString(const QString &)> &mapAsset) const
 {
-    const auto relative = [projectFolder](const QString &path) {
-        return !projectFolder || path.isEmpty() ? path : projectFolder->relativeFilePath(path);
+    const auto relative = [projectFolder, &mapAsset](const QString &path) {
+        if (path.isEmpty())
+            return path;
+        return mapAsset ? mapAsset(path) : projectFolder ? projectFolder->relativeFilePath(path) : path;
     };
     QJsonArray playlist;
     const bool hasFallback = !playlistFallbackId_.isEmpty();
@@ -4151,6 +5626,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         busNames.append(name);
     const bool customBusNames = std::any_of(auxiliaryBusNames_.begin(), auxiliaryBusNames_.end(),
                                             [](const auto &name) { return !name.isEmpty(); });
+    const bool customBusChannelMatrices = std::any_of(audioBusChannelMatrices_.begin(), audioBusChannelMatrices_.end(),
+        [](int matrix) { return matrix != AudioProcessing::identityMatrix; });
     for (const auto &settings : audioSettings()) {
         const auto audio = settings.toMap();
         processingUsed = processingUsed || audio.value("processing").toMap() != AudioProcessing::defaults();
@@ -4175,19 +5652,15 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         projectVersion = colorProjectVersion;
     else if (hasFallback)
         projectVersion = fallbackProjectVersion;
-    for (const auto &entry : playlist_) {
-        const auto path = relative(entry.path);
-        if (planned) {
-            playlist.append(QJsonObject{{"id", entry.id}, {"path", path},
-                                       {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}});
-        } else if (entry.range.trimmed()) {
-            projectVersion = trimProjectVersion;
-            playlist.append(QJsonObject{{"path", path}, {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}});
-        } else {
-            playlist.append(path);
-        }
-    }
+    if (projectVersion == legacyProjectVersion && std::any_of(playlist_.begin(), playlist_.end(),
+        [](const auto &entry) { return entry.range.trimmed(); }))
+        projectVersion = trimProjectVersion;
     QJsonArray inputs;
+    bool inputDelayUsed = false;
+    bool documentsUsed = false;
+    bool webDataUsed = false;
+    bool webDataFeedUsed = false;
+    bool customNetworkRetryUsed = false;
     for (const auto &input : mediaInputs_) {
         const auto address = mediaUrl(*input);
         QJsonObject entry{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
@@ -4198,8 +5671,40 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
                           {"audio", QJsonObject::fromVariantMap(audioValues(input->audio))},
                           {"kind", !input->audioDevice.isEmpty() ? "audio-capture" : input->screen ? "screen" : input->network ? "network" :
                                    input->web ? "web" : input->image ? "image" : "video"}};
+        if (mapAsset && (input->network || (input->web && !address.isLocalFile()))) {
+            entry.insert("kind", "video");
+            entry.insert("path", QStringLiteral("missing/remote-%1.mp4").arg(input->slot));
+            entry.insert("name", tr("Remote source %1").arg(input->slot));
+        }
+        if (!mapAsset && input->network && input->networkRetryLimit >= 0) {
+            entry.insert("networkRetryLimit", input->networkRetryLimit);
+            customNetworkRetryUsed = true;
+        }
         if (input->screen)
             entry.insert("showCursor", input->screenCursor);
+        if (!input->webData.isEmpty()) {
+            entry.insert("webData", QJsonDocument::fromJson(input->webData).object());
+            webDataUsed = true;
+        }
+        const auto &feed = input->webDataFeed;
+        if (!mapAsset && !feed.url.isEmpty()) {
+            QJsonObject definition{
+                {feed.url.isLocalFile() ? "file" : "url", feed.url.isLocalFile()
+                    ? relative(feed.url.toLocalFile()) : feed.url.toString(QUrl::FullyEncoded)},
+                {"format", feed.csv ? "csv" : "json"}};
+            if (!feed.fields.isEmpty())
+                definition.insert("fields", feed.fields);
+            entry.insert("webDataFeed", definition);
+            webDataFeedUsed = true;
+        }
+        if (input->videoDelayMs > 0) {
+            entry.insert("videoDelayMs", input->videoDelayMs);
+            inputDelayUsed = true;
+        }
+        if (input->image && isPdfFile(input->path)) {
+            entry.insert("documentPage", input->documentPage);
+            documentsUsed = true;
+        }
         if (!input->files.isEmpty()) {
             QJsonArray files;
             for (int index = 0; index < input->files.size(); ++index)
@@ -4279,6 +5784,46 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (channelMatrixUsed) projectVersion = channelMatrixProjectVersion;
     if (extraSendsUsed || customBusNames) projectVersion = auxiliaryBusesProjectVersion;
     if (independentAuxiliaryRoutes) projectVersion = auxiliaryRoutesProjectVersion;
+    if (customBusChannelMatrices) projectVersion = busChannelMatrixProjectVersion;
+    if (inputDelayUsed) projectVersion = videoDelayProjectVersion;
+    if (documentsUsed) projectVersion = documentProjectVersion;
+    if (CanvasFinish::anyEnabled(inputCanvases_)) projectVersion = canvasFinishProjectVersion;
+    if (usesInputCamera(inputCanvases_)) projectVersion = inputCameraProjectVersion;
+    if (webDataUsed) projectVersion = webDataProjectVersion;
+    if (const auto *fallback = playlistFallback(); fallback && !fallback->image)
+        projectVersion = videoFallbackProjectVersion;
+    if (customNetworkRetryUsed || rundownHoldOnOpen_)
+        projectVersion = channelRecoveryProjectVersion;
+    if (std::any_of(playlist_.cbegin(), playlist_.cend(), [](const auto &entry) { return entry.cue.has_value(); }))
+        projectVersion = rundownCueProjectVersion;
+    if (std::any_of(scenes_.cbegin(), scenes_.cend(), [](const auto &scene) {
+        return !scene.id.isEmpty() && std::any_of(scene.chroma.cbegin(), scene.chroma.cend(),
+            [](const auto &key) { return key.despill != 0; });
+    }))
+        projectVersion = despillProjectVersion;
+    const bool customInternalRoutes = std::any_of(internalRoutes_.cbegin(), internalRoutes_.cend(), [](const auto &route) {
+        return route != InternalRoute{};
+    });
+    if (customInternalRoutes)
+        projectVersion = internalRoutesProjectVersion;
+    if (webDataFeedUsed)
+        projectVersion = webDataFeedProjectVersion;
+    const bool storesRundown = projectVersion >= rundownProjectVersion;
+    for (const auto &entry : playlist_) {
+        if (entry.cue) {
+            playlist.append(QJsonObject{{"id", entry.id}, {"cue", Rundown::toJson(*entry.cue)}});
+            continue;
+        }
+        const auto path = relative(entry.path);
+        if (storesRundown) {
+            playlist.append(QJsonObject{{"id", entry.id}, {"path", path},
+                                       {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}});
+        } else if (entry.range.trimmed()) {
+            playlist.append(QJsonObject{{"path", path}, {"inMs", entry.range.inMs}, {"outMs", entry.range.outMs}});
+        } else {
+            playlist.append(path);
+        }
+    }
     QJsonObject project{{"schemaVersion", projectVersion},
                         {"audioMixer", QJsonObject{
                             {"masterGain", masterGain_}, {"masterMuted", masterMuted_},
@@ -4323,27 +5868,49 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     QJsonObject overlayData;
     for (int slot = 0; slot < overlayCount; ++slot) {
         const auto &data = overlays_[slot].data;
+        QJsonObject binding;
         if (!data.path.isEmpty()) {
-            overlayData.insert(QString::number(slot),
-                               QJsonObject{{"file", relative(data.path)}, {"followOnAir", data.followOnAir}});
+            binding.insert("file", relative(data.path));
+        } else if (!mapAsset && !data.url.isEmpty()) {
+            binding.insert("url", data.url.toString(QUrl::FullyEncoded));
+            binding.insert("format", data.csv ? "csv" : "json");
+        }
+        if (!binding.isEmpty()) {
+            binding.insert("followOnAir", data.followOnAir);
+            if (data.headlineField != "headline")
+                binding.insert("headlineField", data.headlineField);
+            if (data.detailField != "detail")
+                binding.insert("detailField", data.detailField);
+            overlayData.insert(QString::number(slot), binding);
         }
     }
     if (!overlayData.isEmpty())
         project.insert("overlayData", overlayData);
     if (!multiviewSources_.isEmpty())
         project.insert("multiviewSources", QJsonArray::fromStringList(multiviewSources_));
+    if (customInternalRoutes) {
+        QJsonArray routes;
+        for (const auto &route : internalRoutes_)
+            routes.append(QJsonObject{{"name", route.name}, {"source", route.source}, {"audioBus", route.audioBus}});
+        project.insert("internalRoutes", routes);
+    }
     if (playlistRestoreProgram_)
         project.insert("playlistRestoreProgram", true);
     if (hasFallback)
         project.insert("playlistFallbackId", playlistFallbackId_);
-    if (planned) {
+    if (storesRundown) {
         QJsonArray starts;
         for (const auto &start : rundownStarts_)
             starts.append(Rundown::toJson(start));
-        project.insert("rundown", QJsonObject{{"armed", rundownArmed_ && !disarmRundown}, {"starts", starts}});
+        QJsonObject rundown{{"armed", rundownArmed_ && !disarmRundown}, {"starts", starts}};
+        if (rundownHoldOnOpen_)
+            rundown.insert("holdOnOpen", true);
+        project.insert("rundown", rundown);
     }
     if (customBusNames)
         project.insert("auxiliaryBusNames", busNames);
+    if (customBusChannelMatrices)
+        project.insert("audioBusChannelMatrices", QJsonArray::fromVariantList(audioBusChannelMatrices()));
     if (const auto *excluded = mediaInput(auxiliaryExcludedSource_))
         project.insert("auxiliaryExcludedSource", excluded->id);
     else if (auxiliaryExcludedSource_ != noAuxiliaryExclusion)
@@ -4353,6 +5920,103 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     if (previewScene >= 0)
         project.insert("previewSceneId", scenes_[previewScene].id);
     return QJsonDocument(project).toJson();
+}
+
+QStringList Studio::portableProjectAssets() const
+{
+    QSet<QString> assets;
+    serializeProject(nullptr, true, [&](const QString &path) {
+        const QFileInfo file(path);
+        if (file.isFile())
+            assets.insert(file.absoluteFilePath());
+        return path;
+    });
+    auto paths = assets.values();
+    paths.sort(Qt::CaseInsensitive);
+    return paths;
+}
+
+void Studio::exportPortableProject(const QUrl &destination, const QStringList &selectedAssets)
+{
+    if (portableProjectExport_.isRunning()) {
+        report(tr("A portable project is already being exported."));
+        return;
+    }
+    if (!destination.isLocalFile() || !QFileInfo(destination.toLocalFile()).isDir()) {
+        report(tr("Choose an existing destination folder."));
+        return;
+    }
+    const QSet<QString> selected(selectedAssets.cbegin(), selectedAssets.cend());
+    QMap<QString, QString> paths, copied;
+    QStringList missing;
+    const auto project = serializeProject(nullptr, true, [&](const QString &path) {
+        const QFileInfo asset(path);
+        const auto original = asset.absoluteFilePath();
+        if (paths.contains(original))
+            return paths.value(original);
+        const auto leaf = asset.fileName().replace(QRegularExpression(QStringLiteral("[^a-zA-Z0-9._-]")), QStringLiteral("_"));
+        const bool include = selected.contains(original);
+        const auto relative = QStringLiteral("%1/%2-%3").arg(include ? QStringLiteral("assets") : QStringLiteral("missing"))
+            .arg(paths.size() + 1).arg(leaf);
+        paths.insert(original, relative);
+        if (include)
+            copied.insert(relative, original);
+        else
+            missing.append(relative);
+        return relative;
+    });
+    for (const auto &value : QJsonDocument::fromJson(project).object().value("inputs").toArray()) {
+        const auto path = value.toObject().value("path").toString();
+        if (path.startsWith(QStringLiteral("missing/remote-")))
+            missing.append(path);
+    }
+    if (project.size() > projectSizeLimit) {
+        report(tr("The portable project exceeds the supported project size."));
+        return;
+    }
+    const auto parent = destination.toLocalFile();
+    portableProjectExport_.setFuture(QtConcurrent::run([parent, project, copied, missing]() -> QString {
+        QTemporaryDir staging(QDir(parent).filePath(QStringLiteral(".liveforge-portable-XXXXXX")));
+        if (!staging.isValid())
+            return {};
+        const QDir directory(staging.path());
+        if (!directory.mkpath(QStringLiteral("assets")))
+            return {};
+        QJsonArray included;
+        for (auto it = copied.cbegin(); it != copied.cend(); ++it) {
+            const auto output = directory.filePath(it.key());
+            if (!QFileInfo(it.value()).isFile() || !QFile::copy(it.value(), output))
+                return {};
+            QFile file(output);
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file))
+                return {};
+            included.append(QJsonObject{{"path", it.key()}, {"bytes", file.size()},
+                                        {"sha256", QString::fromLatin1(hash.result().toHex())}});
+        }
+        const auto projectName = QStringLiteral("project.lfproject");
+        const QJsonObject manifest{{"format", "liveforge-portable-project"}, {"version", 1}, {"project", projectName},
+                                   {"assets", included}, {"omittedAssets", QJsonArray::fromStringList(missing)}};
+        if (!writeProjectFile(directory.filePath(projectName), project) || !writeProjectFile(
+                directory.filePath(QStringLiteral("manifest.json")), QJsonDocument(manifest).toJson()))
+            return {};
+        const auto leaf = QStringLiteral("LiveForge-Project-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto finalPath = QDir(parent).filePath(leaf);
+        return QDir().rename(directory.path(), finalPath) ? finalPath : QString{};
+    }));
+}
+
+void Studio::openPortableProject(const QUrl &directory)
+{
+    if (portableProjectOpen_.isRunning()) {
+        report(tr("A portable project is already being checked."));
+        return;
+    }
+    portableProjectOpenSource_ = projectUrl_;
+    portableProjectOpenBaseline_ = serializeProject();
+    portableProjectOpen_.setFuture(QtConcurrent::run([directory] {
+        return PortableProject::validate(directory, projectSizeLimit);
+    }));
 }
 
 void Studio::saveProject(const QUrl &url)
@@ -4392,7 +6056,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= lumaProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= webDataFeedProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -4422,8 +6086,11 @@ void Studio::saveProject(const QUrl &url)
         loadRundownExecution();
     else if (!rundownArmed_ && !rundownTracking_)
         rundownLock_.reset();
-    if (rundownTracking_ && !playlistStarting_.isValid() && !checkpointPlaylistTake())
-        journalError = rundownStatus();
+    if (rundownTracking_ && !playlistStarting_.isValid()) {
+        const bool resumeWait = playlistCueClock_.isValid() && playlist_[playlistIndex_].cue->type == Rundown::CueType::Wait;
+        if (!checkpointPlaylistTake(resumeWait))
+            journalError = rundownStatus();
+    }
     emit rundownChanged();
     emit projectChanged();
     report(journalError);
@@ -4436,27 +6103,48 @@ void Studio::openProject(const QUrl &url)
         resetProjectBaseline();
 }
 
-bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
+bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const QByteArray *verified)
 {
     if (!pipeline_ || !url.isLocalFile())
         return false;
-    if (record_.pipeline || backupRecord_.pipeline || isoActive() || streaming() || srt_.pipeline || transitioning()) {
+    if (hasActiveMediaOutputs() || transitioning()) {
         report(tr("Stop active outputs and transitions before opening a project."));
         return false;
     }
     QFile file(url.toLocalFile());
-    if (!file.open(QIODevice::ReadOnly) || file.size() > projectSizeLimit) {
+    if (!verified && (!file.open(QIODevice::ReadOnly) || file.size() > projectSizeLimit)) {
         report(tr("The project could not be opened."));
         return false;
     }
-    const auto savedData = file.readAll();
+    const auto savedData = verified ? *verified : file.readAll();
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > auxiliaryRoutesProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > webDataFeedProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
+    }
+    decltype(internalRoutes_) restoredInternalRoutes{};
+    const auto internalRoutes = project.value("internalRoutes");
+    if (projectVersion == internalRoutesProjectVersion || !internalRoutes.isUndefined()) {
+        const auto routes = internalRoutes.toArray();
+        if (projectVersion < internalRoutesProjectVersion || !internalRoutes.isArray()
+            || routes.size() != qsizetype(restoredInternalRoutes.size())) {
+            report(tr("Invalid internal routes."));
+            return false;
+        }
+        for (int index = 0; index < routes.size(); ++index) {
+            const auto definition = routes[index].toObject();
+            const auto name = definition.value("name");
+            const auto source = definition.value("source");
+            const InternalRoute route{name.toString(), source.toString(), definition.value("audioBus").toInt(-1)};
+            if (!name.isString() || !source.isString() || !validInternalRoute(route)) {
+                report(tr("Invalid internal route %1.").arg(index + 1));
+                return false;
+            }
+            restoredInternalRoutes[index] = route;
+        }
     }
     const auto assignmentsField = project.value("cameraAssignments");
     decltype(builtInInputNames_) restoredSourceNames;
@@ -4487,7 +6175,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
             identifiers.append(key);
         }
     }
-    const auto projectFolder = QFileInfo(file).dir();
+    const auto projectFolder = QFileInfo(url.toLocalFile()).dir();
     const auto preferredOverlays = project.value("inputOverlayChannels");
     if (!preferredOverlays.isUndefined() && !preferredOverlays.isObject()) return false;
     const auto restoredOverlayPreferences = preferredOverlays.toObject().toVariantMap();
@@ -4535,7 +6223,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         const double y = values.value("y").toDouble();
         bool slotValid = false;
         const int slot = it.key().toInt(&slotValid);
-        if (!slotValid || slot < 0 || slot > firstMediaSlot + mediaLibraryLimit
+        if (!slotValid || slot < 0 || slot > lastMediaSlot
             || !std::isfinite(zoom) || zoom < 1 || zoom > 4
             || !std::isfinite(x) || std::abs(x) > 1 || !std::isfinite(y) || std::abs(y) > 1) {
             report(tr("Invalid input framing."));
@@ -4561,11 +6249,15 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         return false;
     }
     std::vector<std::unique_ptr<MediaInput>> restoredInputs;
+    restoredInputs.reserve(inputs.size());
+    QSet<int> restoredSlots;
+    QSet<QUuid> restoredIds;
     int loadedMedia = 0;
     for (const auto &entry : inputs) {
         const auto item = entry.toObject();
         const auto slot = item.value("slot").toInt(-1);
         const auto id = item.value("id").toString();
+        const QUuid uuid(id);
         const auto path = item.value("path").toString();
         const auto name = item.value("name").toString().trimmed();
         const auto loaded = item.value("loaded");
@@ -4573,7 +6265,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         const bool screen = kind.toString() == "screen";
         const bool network = kind.toString() == "network";
         const bool capture = kind.toString() == "audio-capture";
-        if (!validMediaSlot(slot) || QUuid(id).isNull()
+        if (!validMediaSlot(slot) || uuid.isNull()
             || (screen ? !path.isEmpty() : path.isEmpty()) || name.isEmpty() || name.size() > 80
             || (!loaded.isUndefined() && !loaded.isBool())
             || (!kind.isUndefined() && !screen && !network && kind.toString() != "video"
@@ -4581,12 +6273,12 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
             || (capture && (QUrl(path).scheme() != "audio-capture" || QUrl(path).path().isEmpty()))
             || (kind.toString() == "web" && !isRemotePage(QUrl(path)) && !isHtmlFile(path))
             || (network && !isNetworkStream(QUrl(path)))
-            || std::any_of(restoredInputs.begin(), restoredInputs.end(), [&](const auto &input) {
-                return input->slot == slot || QUuid(input->id) == QUuid(id);
-            })) {
+            || restoredSlots.contains(slot) || restoredIds.contains(uuid)) {
             report(tr("Invalid input bank entry."));
             return false;
         }
+        restoredSlots.insert(slot);
+        restoredIds.insert(uuid);
         auto input = std::make_unique<MediaInput>();
         input->slot = slot;
         input->id = id;
@@ -4598,6 +6290,14 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         input->web = kind.toString() == "web";
         input->screen = screen;
         input->network = network;
+        if (const auto retries = item.value("networkRetryLimit"); !retries.isUndefined()) {
+            input->networkRetryLimit = retries.toInt(-1);
+            if (projectVersion < channelRecoveryProjectVersion || !network || input->networkRetryLimit < 0
+                || input->networkRetryLimit > maxNetworkRetryLimit) {
+                report(tr("Invalid retry limit for input %1.").arg(name));
+                return false;
+            }
+        }
         input->audioDevice = capture ? QUrl(path).path() : QString{};
         input->audioOnly = capture || item.value("audioOnly").toBool(isAudioFile(path));
         if (input->audioOnly)
@@ -4605,7 +6305,52 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         input->screenCursor = item.value("showCursor").toBool(true);
         if (!screen)
             input->path = capture || network || (input->web && isRemotePage(QUrl(path))) ? path : projectFolder.absoluteFilePath(path);
+        if (const auto data = item.value("webData"); !data.isUndefined()) {
+            if (projectVersion < webDataProjectVersion || !input->web || isRemotePage(QUrl(path)) || !data.isObject()) {
+                report(tr("Invalid graphics data for input %1.").arg(name));
+                return false;
+            }
+            input->webData = QJsonDocument(data.toObject()).toJson(QJsonDocument::Compact);
+            if (input->webData.size() > BrowserRenderer::graphicsDataLimit) {
+                report(tr("Graphics data for input %1 exceeds 64 KiB.").arg(name));
+                return false;
+            }
+        }
+        if (const auto data = item.value("webDataFeed"); !data.isUndefined()) {
+            const auto definition = data.toObject();
+            const auto file = definition.value("file").toString();
+            const auto url = overlayDataAddress(definition.value("url").toString());
+            const auto format = definition.value("format").toString();
+            const auto fields = definition.value("fields");
+            if (verified || projectVersion < webDataFeedProjectVersion || !input->web || isRemotePage(QUrl(path))
+                || file.isEmpty() == url.isEmpty() || (format != "json" && format != "csv")
+                || (!fields.isUndefined() && (!fields.isObject() || !validWebDataFields(fields.toObject(), format == "csv")))) {
+                report(tr("Invalid graphics feed for input %1.").arg(name));
+                return false;
+            }
+            auto &feed = input->webDataFeed;
+            feed.url = file.isEmpty() ? url : QUrl::fromLocalFile(projectFolder.absoluteFilePath(file));
+            feed.fields = fields.toObject();
+            feed.csv = format == "csv";
+            feed.active = feed.url.isLocalFile();
+            feed.status = feed.active ? tr("Waiting for graphics data") : tr("Graphics data feed paused");
+        }
         input->image = kind.isUndefined() ? isImageFile(path) : kind.toString() == "image";
+        if (const auto value = item.value("documentPage"); !value.isUndefined()) {
+            input->documentPage = value.toInt(-1);
+            if (projectVersion < documentProjectVersion || !input->image || !isPdfFile(path) || input->documentPage < 0) {
+                report(tr("Invalid PDF page for input %1.").arg(name));
+                return false;
+            }
+        }
+        if (const auto value = item.value("videoDelayMs"); !value.isUndefined()) {
+            input->videoDelayMs = value.toInt(-1);
+            if (projectVersion < videoDelayProjectVersion || !input->canDelayVideo() || input->videoDelayMs < 0
+                || input->videoDelayMs > VideoDelay::maximumMilliseconds(input->hasAlpha())) {
+                report(tr("Invalid video delay for input %1.").arg(name));
+                return false;
+            }
+        }
         input->loop = item.value("loop").toBool();
         input->paused = input->audioOnly && !capture && !network;
         const auto files = item.value("files").toArray();
@@ -4673,6 +6418,24 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         for (qsizetype index = 0; index < names.size(); ++index)
             restoredBusNames[size_t(index)] = names[index].toString();
     }
+    decltype(audioBusChannelMatrices_) restoredBusChannelMatrices;
+    restoredBusChannelMatrices.fill(AudioProcessing::identityMatrix);
+    const auto busChannelMatrices = project.value("audioBusChannelMatrices");
+    if (!busChannelMatrices.isUndefined()) {
+        const auto matrices = busChannelMatrices.toArray();
+        if (projectVersion < busChannelMatrixProjectVersion || matrices.size() != qsizetype(restoredBusChannelMatrices.size())) {
+            report(tr("Invalid audio bus channel matrices."));
+            return false;
+        }
+        for (qsizetype bus = 0; bus < matrices.size(); ++bus) {
+            const int matrix = matrices[bus].toInt(-1);
+            if (matrix < 0 || matrix > AudioProcessing::matrixMask) {
+                report(tr("Invalid audio bus channel matrix."));
+                return false;
+            }
+            restoredBusChannelMatrices[bus] = matrix;
+        }
+    }
     int restoredExclusion = noAuxiliaryExclusion;
     const auto excluded = project.value("auxiliaryExcludedSource");
     if (!excluded.isUndefined()) {
@@ -4705,24 +6468,34 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
             clip.path = entry.toString();
         } else if (projectVersion >= trimProjectVersion) {
             const auto fields = entry.toObject();
-            clip.path = fields.value("path").toString();
-            clip.range = {fields.value("inMs").toInteger(-1), fields.value("outMs").toInteger(-2)};
+            if (fields.contains("cue")) {
+                clip.cue = Rundown::cueFromJson(fields.value("cue").toObject());
+                if (!clip.cue || projectVersion < rundownCueProjectVersion || fields.contains("path")) {
+                    report(tr("Invalid rundown cue."));
+                    return false;
+                }
+            } else {
+                clip.path = fields.value("path").toString();
+                clip.range = {fields.value("inMs").toInteger(-1), fields.value("outMs").toInteger(-2)};
+            }
             if (projectVersion >= rundownProjectVersion)
                 clip.id = fields.value("id").toString();
         }
         if (projectVersion < rundownProjectVersion)
             clip.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        if (clip.path.isEmpty() || !validClipRange(clip.range) || clip.id.size() != 36
+        if ((!clip.cue && (clip.path.isEmpty() || !validClipRange(clip.range))) || clip.id.size() != 36
             || QUuid(clip.id).isNull() || clipIds.contains(clip.id)) {
             report(tr("Invalid project playlist entry."));
             return false;
         }
         clipIds.insert(clip.id);
-        clip.path = projectFolder.absoluteFilePath(clip.path);
+        if (!clip.cue)
+            clip.path = projectFolder.absoluteFilePath(clip.path);
         restoredPlaylist.append(std::move(clip));
     }
     QList<Rundown::Start> restoredStarts;
     bool restoredArmed = false;
+    bool restoredHoldOnOpen = false;
     const auto fallbackValue = project.value("playlistFallbackId");
     const auto restoredFallback = fallbackValue.toString();
     if ((projectVersion == fallbackProjectVersion || (projectVersion > fallbackProjectVersion && !fallbackValue.isUndefined()))
@@ -4730,11 +6503,20 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         report(tr("Invalid playlist fallback."));
         return false;
     }
+    if (!restoredFallback.isEmpty() && projectVersion < videoFallbackProjectVersion
+        && std::any_of(restoredInputs.cbegin(), restoredInputs.cend(), [&restoredFallback](const auto &input) {
+            return input->id == restoredFallback && input->canBePlaylistFallback() && !input->image;
+        })) {
+        report(tr("This project version does not support a video fallback."));
+        return false;
+    }
     if (projectVersion >= rundownProjectVersion) {
         const auto rundown = project.value("rundown").toObject();
         const auto starts = rundown.value("starts");
         const auto armed = rundown.value("armed");
-        if (!starts.isArray() || starts.toArray().size() > rundownStartLimit || !armed.isBool()) {
+        const auto holdOnOpen = rundown.value("holdOnOpen");
+        if (!starts.isArray() || starts.toArray().size() > rundownStartLimit || !armed.isBool()
+            || (!holdOnOpen.isUndefined() && (projectVersion < channelRecoveryProjectVersion || !holdOnOpen.isBool()))) {
             report(tr("Invalid saved rundown schedule."));
             return false;
         }
@@ -4750,6 +6532,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         }
         restoredArmed = armed.toBool() && allowRundown && !recover
             && !url.toLocalFile().endsWith(QStringLiteral(".previous"));
+        restoredHoldOnOpen = holdOnOpen.toBool();
     }
     SceneEntries restored{};
     const auto resolveLayer = [&](const QJsonValue &sceneIdentifier, const QJsonValue &inputIdentifier, int legacy) {
@@ -4855,8 +6638,10 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
                 const auto fields = keys[index].toObject();
                 const LayerChroma key{fields.value("mode").toInt(-1), fields.value("angle").toInt(-1),
                                       fields.value("noiseRadius").toInt(2), fields.value("darkSensitivity").toInt(100),
-                                      fields.value("lightSensitivity").toInt(100)};
-                if (!key.valid() || (key.mode == lumaKeyMode && projectVersion < lumaProjectVersion))
+                                      fields.value("lightSensitivity").toInt(100),
+                                      fields.contains("despill") ? fields.value("despill").toInt(-1) : 0};
+                if (!key.valid() || (key.mode == lumaKeyMode && projectVersion < lumaProjectVersion)
+                    || (key.despill && projectVersion < despillProjectVersion))
                     return false;
                 entry.chroma[index] = key;
             }
@@ -4905,6 +6690,14 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         }
     }
     const auto restoredCanvases = project.value("inputCanvases").toObject().toVariantMap();
+    if (projectVersion < canvasFinishProjectVersion && CanvasFinish::anyEnabled(restoredCanvases)) {
+        report(tr("Input layer masks and borders require a newer project format."));
+        return false;
+    }
+    if (projectVersion < inputCameraProjectVersion && usesInputCamera(restoredCanvases)) {
+        report(tr("Virtual camera controls require a newer project format."));
+        return false;
+    }
     const auto canvasSourceValid = [&](int slot) {
         if (slot >= 0 && slot < sceneSource) return true;
         const int scene = sceneIndex(slot);
@@ -4956,13 +6749,42 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     const auto dataLinks = project.value("overlayData").toObject();
     for (int slot = 0; slot < overlayCount; ++slot) {
         const auto link = dataLinks.value(QString::number(slot)).toObject();
-        const auto path = link.value("file").toString();
-        if ((!path.endsWith(".csv", Qt::CaseInsensitive) && !path.endsWith(".json", Qt::CaseInsensitive))
-            || restoredOverlays[slot].source >= 0)
+        if (restoredOverlays[slot].source >= 0)
             continue;
-        restoredData[slot].path = projectFolder.absoluteFilePath(path);
-        restoredData[slot].followOnAir = link.value("followOnAir").toBool();
+        auto &data = restoredData[slot];
+        const auto path = link.value("file").toString();
+        if (path.endsWith(".csv", Qt::CaseInsensitive) || path.endsWith(".json", Qt::CaseInsensitive)) {
+            data.path = projectFolder.absoluteFilePath(path);
+            data.csv = path.endsWith(".csv", Qt::CaseInsensitive);
+        } else if (path.isEmpty() && !verified) {
+            const auto format = link.value("format").toString();
+            if (format == "json" || format == "csv") {
+                data.url = overlayDataAddress(link.value("url").toString());
+                data.csv = format == "csv";
+                if (!data.url.isEmpty())
+                    data.status = tr("Feed paused. Start it to fetch new titles.");
+            }
+        }
+        if (data.linked()) {
+            const auto headline = link.value("headlineField");
+            const auto detail = link.value("detailField");
+            if ((!headline.isUndefined() && !headline.isString()) || (!detail.isUndefined() && !detail.isString())
+                || !validOverlayDataFields(headline.toString(data.headlineField), detail.toString(data.detailField), data.csv)) {
+                data = {};
+                continue;
+            }
+            data.headlineField = headline.toString(data.headlineField);
+            data.detailField = detail.toString(data.detailField);
+            data.followOnAir = link.value("followOnAir").toBool();
+        }
     }
+    stopAudioPlugin();
+    emit projectOpening();
+    setTelestratorLive(false);
+    clearTelestrator();
+    publicComments_.clear();
+    recentPublicCommentKeys_.clear();
+    emit publicCommentsChanged();
     resetOverlayChannels({});
     if (stingerPlaying_) finishTake();
     clearStinger();
@@ -4978,10 +6800,16 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
         restoredMultiview.append(source.toString());
     setMultiviewSources({});
     setMultiviewSources(restoredMultiview);
+    internalRoutes_ = std::move(restoredInternalRoutes);
+    emit internalRoutesChanged();
     setMicrophone(false);
     auxiliaryExcludedSource_ = restoredExclusion;
     auxiliaryBusNames_ = restoredBusNames;
     emit audioBusNamesChanged();
+    audioBusChannelMatrices_ = restoredBusChannelMatrices;
+    for (int bus = 0; bus < int(audioBusChannelMatrices_.size()); ++bus)
+        applyAudioBusChannelMatrix(bus);
+    emit audioBusChannelMatricesChanged();
     clipAudio_ = restoredClip;
     masterMuted_ = restoredMasterMuted;
     masterProcessing_ = restoredProcessing;
@@ -5020,10 +6848,12 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     setAuxiliaryMic(project.value("auxiliaryMic").toBool(auxiliaryMic()));
     playlistMediaDurations_.clear();
     playlist_ = std::move(restoredPlaylist);
+    playlistCueStates_.clear();
     playlistFallbackId_ = projectVersion >= fallbackProjectVersion ? restoredFallback : QString{};
     rundownStarts_ = std::move(restoredStarts);
     rundownArmed_ = restoredArmed;
-    rundownHeld_ = false;
+    rundownHoldOnOpen_ = restoredHoldOnOpen;
+    rundownHeld_ = restoredArmed && restoredHoldOnOpen;
     setPlaylistRestoreProgram(project.value("playlistRestoreProgram").toBool());
     setPlaylistRepeat(project.value("playlistRepeat").toBool());
     clipLoop_ = project.value("clipLoop").toBool();
@@ -5057,16 +6887,20 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown)
     watchInput(-1);
     for (const auto &key : inputCanvases_.keys()) disconnectInputCanvas(key.toInt());
     inputCanvases_.clear();
+    inputCameraMoves_.clear();
     clearMediaInputs();
     mediaInputs_ = std::move(restoredInputs);
     inputFraming_ = restoredFraming;
     overlayPreferences_ = restoredOverlayPreferences;
     emit overlayChannelsChanged();
-    for (int slot = 0; slot < firstMediaSlot + mediaLibraryLimit; ++slot)
-        if (!mediaInput(slot))
-            applyInputFraming(slot);
+    for (int slot = 0; slot < sceneSource; ++slot)
+        applyInputFraming(slot);
+    for (int slot : sceneSlots)
+        applyInputFraming(slot);
     emit inputFramingChanged();
     for (auto &input : mediaInputs_) {
+        if (input->id == playlistFallbackId_ && !input->image && input->canBePlaylistFallback())
+            input->paused = true;
         if (!input->loaded) {
             input->state = mediaExists(*input) ? tr("In library") : tr("Missing");
         } else if (attachMediaInput(*input)) {
@@ -5158,8 +6992,10 @@ QVariantList Studio::checkMediaFiles() const
     }
     for (int slot = 0; slot < overlayCount; ++slot)
         inspect(tr("Overlay %1 data").arg(slot + 1), overlays_[slot].data.path);
-    for (qsizetype index = 0; index < playlist_.size(); ++index)
-        inspect(tr("Playlist %1").arg(index + 1), playlist_.at(index).path);
+    for (qsizetype index = 0; index < playlist_.size(); ++index) {
+        if (!playlist_[index].cue)
+            inspect(tr("Playlist %1").arg(index + 1), playlist_[index].path);
+    }
     return items;
 }
 
@@ -5249,11 +7085,22 @@ QStringList Studio::recordingProfiles() const
 {
     QStringList labels;
     for (const auto &profile : ::recordingProfiles) {
-        labels.append(tr("%1 × %2 · %3 fps · %4 Mb/s")
-                          .arg(profile.width).arg(profile.height).arg(outputFramesPerSecond)
-                          .arg(QLocale().toString(profile.videoKbps / 1000.0, 'f', 1)));
+        const auto resolution = tr("%1 × %2 · %3 fps").arg(profile.width).arg(profile.height).arg(videoRate_);
+        const auto bitrate = QLocale().toString(profile.videoKbps / 1000.0, 'f', 1);
+        labels.append(profile.mezzanine ? tr("Mezzanine %1p · %2 fps · %3 Mb/s").arg(profile.height).arg(videoRate_).arg(bitrate)
+                                         : tr("%1 · %2 Mb/s").arg(resolution, bitrate));
     }
     return labels;
+}
+
+bool Studio::ndiAvailable() const
+{
+    return missingFactories({"ndisrc", "ndisrcdemux"}).isEmpty();
+}
+
+bool Studio::ndiOutputAvailable() const
+{
+    return missingFactories({"ndisinkcombiner", "ndisink"}).isEmpty();
 }
 
 QVariantList Studio::runtimeChecks() const
@@ -5270,9 +7117,32 @@ QVariantList Studio::runtimeChecks() const
     components("recording", tr("H.264 / AAC recording"), true,
                {"x264enc", "h264parse", "avenc_aac", "aacparse", "splitmuxsink", "matroskamux"});
     components("rtmp", tr("RTMP output"), false, {"rtmp2sink", "flvmux"});
+    components("rtmp-input", tr("RTMP input from an ingest service"), false, {"rtmp2src", "flvdemux"});
     components("srt", tr("SRT input and output"), false, {"srtsrc", "srtsink", "mpegtsmux", "tsdemux"});
+    components("decklink", tr("DeckLink output plugins"), false, {"decklinkvideosink", "decklinkaudiosink"});
+#if defined(Q_OS_LINUX)
+    components("virtual-camera", tr("PipeWire virtual camera"), false, {"pipewiresink"});
+#endif
     components("rtsp", tr("RTSP input"), false, {"rtspsrc", "rtpbin", "rtph264depay"});
+    components("ndi-input", tr("NDI input plugins"), false, {"ndisrc", "ndisrcdemux"});
+    components("ndi-output", tr("NDI output plugins"), false, {"ndisinkcombiner", "ndisink"});
+#if defined(LIVEFORGE_NDI_TALLY)
+    checks.append(QVariantMap{{"id", "ndi-tally"}, {"name", tr("Native NDI tally adapter")}, {"available", true},
+                              {"required", false}, {"detail", tr("Built in. Requires the NDI runtime and input plugins.")}});
+#else
+    checks.append(QVariantMap{{"id", "ndi-tally"}, {"name", tr("Native NDI tally adapter")}, {"available", false},
+                              {"required", false}, {"detail", tr("Requires a build with the NDI SDK headers.")}});
+#endif
+    components("http", tr("HTTP media input"), false, {"souphttpsrc"});
+    components("hls", tr("HLS input"), false, {"souphttpsrc", "hlsdemux", "tsdemux"});
+    components("mpeg-program-stream", tr("MPEG-2 / AC-3 file input"), false,
+               {"mpegpsdemux", "mpegvideoparse", "avdec_mpeg2video", "avdec_ac3"});
+    components("deinterlace", tr("Interlaced MPEG file input"), false, {"deinterlace"});
     components("chroma", tr("Scene chroma key"), false, {"alpha"});
+    components("layer-shadow", tr("Input layer shadows"), false, {"videobox"});
+    const bool omt = omtAvailable();
+    checks.append(QVariantMap{{"id", "omt-input"}, {"name", tr("OMT input")}, {"available", omt}, {"required", false},
+                              {"detail", omt ? tr("OMT receiver detected") : tr("Requires the optional OMT receiver")}});
 
     const bool screen = screenCaptureAvailable();
     checks.append(QVariantMap{{"id", "screen"}, {"name", tr("Screen and window capture")}, {"available", screen},
@@ -5282,12 +7152,31 @@ QVariantList Studio::runtimeChecks() const
     checks.append(QVariantMap{{"id", "browser"}, {"name", tr("Browser sources")}, {"available", browser},
                               {"required", false}, {"detail", browser ? tr("Browser worker detected")
                                                                     : tr("Browser worker dependencies unavailable")}});
+    const bool pdf = pdfAvailable();
+    checks.append(QVariantMap{{"id", "pdf"}, {"name", tr("PDF sources")}, {"available", pdf},
+                              {"required", false}, {"detail", pdf ? tr("Qt PDF is available") : tr("Requires a build with Qt PDF")}});
     return checks;
 }
 
-void Studio::recordTo(const QUrl &url, int profile)
+void Studio::recordTo(const QUrl &url, int profile, int additionalAudioBuses)
 {
-    recordVideoTo(record_, url, {}, false, {}, -1, profile);
+    recordVideoTo(record_, url, {}, 0, {}, -1, profile, additionalAudioBuses);
+}
+
+QVariantMap Studio::recordingSegmentLimits() const
+{
+    return {{"seconds", segmentSeconds_}, {"mebibytes", segmentMebibytes_}};
+}
+
+bool Studio::configureRecordingSegments(int seconds, int mebibytes)
+{
+    if (seconds < 0 || mebibytes < 0 || (seconds == 0 && mebibytes == 0)) {
+        report(tr("Set a time or size limit for recording segments."));
+        return false;
+    }
+    segmentSeconds_ = seconds;
+    segmentMebibytes_ = mebibytes;
+    return true;
 }
 
 QVariantMap Studio::recordingStorage(const QUrl &folder, int recordings, int profile) const
@@ -5302,15 +7191,85 @@ QVariantMap Studio::recordingStorage(const QUrl &folder, int recordings, int pro
         return {{"error", tr("The recording folder is read-only or unavailable for writing.")}};
     if (!validRecordingProfile(profile))
         return {{"error", tr("Choose a recording profile.")}};
-    const qint64 bytesPerHour = qint64(::recordingProfiles[profile].videoKbps * 1000 + outputAudioBps) * 3600 / 8
-                               * std::clamp(recordings, 1, recorderLimit());
+    const auto &format = ::recordingProfiles[profile];
+    const int audioBps = format.mezzanine ? mezzaninePcmBps : outputAudioBps;
+    constexpr int storageMarginPercent = 10;
+    const qint64 bytesPerHour = (qint64(format.videoKbps) * 1000 + audioBps) * 3600 / 8
+                               * std::clamp(recordings, 1, recorderLimit()) * (100 + storageMarginPercent) / 100;
     const auto available = storage.bytesAvailable();
     const auto minutes = qint64(available / (bytesPerHour / 60.0));
     const QLocale locale;
     return {{"folder", QDir::toNativeSeparators(directory.absoluteFilePath())},
+            {"bytesPerSecond", bytesPerHour / 3600}, {"writeRate", locale.formattedDataSize(bytesPerHour / 3600)},
+            {"marginPercent", storageMarginPercent},
             {"available", locale.formattedDataSize(available)},
             {"perHour", locale.formattedDataSize(bytesPerHour)},
             {"hours", locale.toString(minutes / 60)}, {"minutes", locale.toString(minutes % 60)}};
+}
+
+void Studio::checkRecordingWrite(const QUrl &folder)
+{
+    if (recordingWriteCheck_.value("pending").toBool())
+        return;
+    recordingWriteCheck_ = {{"folder", folder}, {"pending", true}};
+    recordingWriteProbe_.setFuture(QtConcurrent::run([folder]() -> QVariantMap {
+        const QFileInfo directory(folder.toLocalFile());
+        if (!folder.isLocalFile() || !directory.isDir())
+            return {{"error", tr("Choose an existing recording folder.")}};
+
+        QTemporaryFile sample(QDir(directory.absoluteFilePath()).filePath(".liveforge-write-XXXXXX"));
+        if (!sample.open())
+            return {{"error", tr("Could not create the write sample. %1").arg(sample.errorString())}};
+
+        constexpr qint64 sampleBytes = 16 * 1024 * 1024;
+        QList<quint32> data(sampleBytes / sizeof(quint32));
+        QRandomGenerator::global()->fillRange(data.data(), data.size());
+        QElapsedTimer elapsed;
+        elapsed.start();
+        if (sample.write(reinterpret_cast<const char *>(data.constData()), sampleBytes) != sampleBytes
+            || !sample.flush())
+            return {{"error", tr("Could not write the sample. %1").arg(sample.errorString())}};
+
+#if defined(Q_OS_WIN)
+        const bool synced = ::_commit(sample.handle()) == 0;
+#else
+        const bool synced = ::fsync(sample.handle()) == 0;
+#endif
+        if (!synced)
+            return {{"error", tr("The destination could not confirm the sample write.")}};
+
+        const double rate = sampleBytes * 1e9 / std::max<qint64>(1, elapsed.nsecsElapsed());
+        return {{"bytesPerSecond", rate},
+                {"rate", QLocale().formattedDataSize(qint64(rate))}};
+    }));
+    emit recordingWriteCheckChanged();
+}
+
+bool Studio::hasActiveMediaOutputs() const
+{
+    return record_.pipeline || backupRecord_.pipeline || isoActive() || activeRtmpDestinations()
+        || activeSrtDestinations() || deckLinkOutput_ || ndiOutput_ || virtualCamera_;
+}
+
+int Studio::encoderPreflightLimit() const
+{
+    return LiveForgeMedia::encoderPreflightLimit;
+}
+
+void Studio::checkEncoders(int profile, int encoders)
+{
+    if (encoderPreflight_.value("pending").toBool() || hasActiveMediaOutputs())
+        return;
+    encoderPreflightCancelled_.store(false, std::memory_order_relaxed);
+    encoderPreflight_ = {{"pending", true}, {"profile", profile}, {"encoders", encoders}};
+    encoderPreflightProbe_.setFuture(QtConcurrent::run(
+        [fps = videoRate_, profile, encoders, cancelled = &encoderPreflightCancelled_] {
+            auto result = LiveForgeMedia::measureH264Encoding(fps, profile, encoders, cancelled);
+            result.insert("profile", profile);
+            result.insert("encoders", encoders);
+            return result;
+        }));
+    emit encoderPreflightChanged();
 }
 
 void Studio::recordBackupTo(const QUrl &url, bool auxiliary, int profile)
@@ -5318,7 +7277,7 @@ void Studio::recordBackupTo(const QUrl &url, bool auxiliary, int profile)
     recordBackupBus(url, auxiliary ? 1 : 0, profile);
 }
 
-void Studio::recordIsoTo(const QUrl &url, int source, bool includeAudio, int profile)
+void Studio::recordIsoTo(const QUrl &url, int source, bool includeAudio, int profile, int additionalAudioBuses)
 {
     if (source < clipSource || isoActive(source)) {
         report(tr("This source already has an active ISO, or cannot be recorded in isolation."));
@@ -5353,7 +7312,8 @@ void Studio::recordIsoTo(const QUrl &url, int source, bool includeAudio, int pro
         report(tr("Load the selected video or camera before recording ISO."));
         return;
     }
-    recordVideoTo(*available, url, videoChannel, false, includeAudio ? audioChannel : QString{}, source, profile);
+    recordVideoTo(*available, url, videoChannel, 0, includeAudio ? audioChannel : QString{}, source, profile,
+                  additionalAudioBuses);
 }
 
 bool Studio::isoActive(int source) const
@@ -5384,6 +7344,7 @@ QVariantList Studio::isolatedRecordings() const
         path.chop(QStringLiteral("-%05d.mkv").size());
         path.replace(QStringLiteral("%%"), QStringLiteral("%"));
         recordings.append(QVariantMap{{"source", output.source}, {"audio", output.sourceAudio},
+                                      {"audioTracks", int(output.timelineAudioTracks.size())},
                                       {"height", ::recordingProfiles[output.recordingProfile].height},
                                       {"state", output.state}, {"path", QDir::toNativeSeparators(path)}});
     }
@@ -5399,19 +7360,23 @@ bool Studio::isRecordingPathInUse(const QString &location) const
         || std::any_of(isolated_.begin(), isolated_.end(), usesLocation);
 }
 
-void Studio::recordBackupBus(const QUrl &url, int bus, int profile)
+void Studio::recordBackupBus(const QUrl &url, int bus, int profile, int additionalAudioBuses)
 {
     if (bus >= 0 && bus <= LiveForgeMedia::auxiliaryBusCount)
-        recordVideoTo(backupRecord_, url, {}, bus, {}, -1, profile);
+        recordVideoTo(backupRecord_, url, {}, bus, {}, -1, profile, additionalAudioBuses);
 }
 
 void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoChannel, int audioBus,
-                           const QString &isoAudioChannel, int source, int profile)
+                           const QString &isoAudioChannel, int source, int profile, int additionalAudioBuses)
 {
     if (!pipeline_ || output.pipeline || !url.isLocalFile() || url.toLocalFile().isEmpty())
         return;
     if (!validRecordingProfile(profile)) {
         report(tr("Choose a recording profile."));
+        return;
+    }
+    if (additionalAudioBuses < 0 || additionalAudioBuses >= (1 << (1 + LiveForgeMedia::auxiliaryBusCount))) {
+        report(tr("Choose available audio buses for the recording."));
         return;
     }
     QFileInfo target(url.toLocalFile());
@@ -5445,53 +7410,125 @@ void Studio::recordVideoTo(Output &output, const QUrl &url, const QString &isoCh
     output.location = location;
     output.source = source;
     output.sourceAudio = !isoAudioChannel.isEmpty();
+    output.decoderTimestamps = false;
+    output.isoHeldFrames = 0;
+    output.clipIsoAudioMuted = true;
     output.audioBus = audioBus;
+    output.additionalAudioBuses = isoChannel.isEmpty() ? additionalAudioBuses & ~(1 << audioBus) : additionalAudioBuses;
     output.recordingProfile = profile;
-    output.videoStats = std::make_unique<RecordingVideoStats>();
+    output.videoStats = std::make_unique<RecordingVideoStats>(videoRate_);
+    output.programVideoCounts.reset();
     output.timelinePath = directory.absoluteFilePath(timelineFile);
     output.timelineSource = source >= 0 ? inputName(source) : tr("Program");
     output.timelineOrigin = GST_CLOCK_TIME_NONE;
     output.timelineStop = GST_CLOCK_TIME_NONE;
     output.timelineSegments = {};
+    output.timelineAudioTracks = {};
+    const auto names = audioBusNames();
+    const auto addBus = [&](int bus, const QString &codec) {
+        output.timelineAudioTracks.append(QJsonObject{{"index", int(output.timelineAudioTracks.size())}, {"kind", "bus"},
+                                                      {"bus", bus}, {"name", names[bus]}, {"codec", codec}});
+    };
+    const auto primaryCodec = ::recordingProfiles[profile].mezzanine ? QStringLiteral("pcm_s24le") : QStringLiteral("aac");
+    if (isoChannel.isEmpty()) {
+        addBus(audioBus, primaryCodec);
+    } else if (output.sourceAudio) {
+        const auto *input = mediaInput(source);
+        const auto id = input ? input->id : QStringLiteral("builtin:%1").arg(source);
+        output.timelineAudioTracks.append(QJsonObject{{"index", 0}, {"kind", "source"}, {"source_slot", source},
+                                                      {"source_id", id}, {"name", output.timelineSource},
+                                                      {"codec", primaryCodec}});
+    }
+    for (int bus = 0; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+        if (output.additionalAudioBuses & (1 << bus))
+            addBus(bus, QStringLiteral("pcm_s24le"));
+    }
+    output.recordingEos = false;
+    output.segmentTime = quint64(segmentSeconds_) * GST_SECOND;
+    output.segmentBytes = quint64(segmentMebibytes_) * 1024 * 1024;
     output.timelineWarning = false;
     startOutput(output, true, location, isoChannel, isoAudioChannel);
 }
 
 void Studio::startStream(const QString &server, const QString &key, bool reconnect, int audioBus)
 {
-    if (streaming()) return;
-    QString destination = server.trimmed();
-    streamKey_ = key.trimmed();
-    if (!streamKey_.isEmpty()) {
-        while (destination.endsWith('/')) destination.chop(1);
-        destination += '/' + streamKey_;
-    }
-    streamTo(destination, reconnect, audioBus);
+    startRtmpDestination(0, server, key, reconnect, audioBus);
 }
 
 void Studio::streamTo(const QString &url, bool reconnect, int audioBus)
 {
-    if (!pipeline_ || streaming())
+    startRtmpDestination(0, url, {}, reconnect, audioBus);
+}
+
+QVariantList Studio::rtmpDestinations() const
+{
+    QVariantList result;
+    for (const auto &stream : streams_) {
+        const auto &counts = stream.output.programVideoCounts;
+        const auto frames = counts ? counts->acceptedByOutputInput.load(std::memory_order_relaxed) : 0;
+        QVariantMap status{{"state", stream.output.state}, {"active", !stream.url.isEmpty()},
+                           {"error", stream.error}, {"kbps", stream.kbps},
+                           {"bytes", qint64(stream.bytes)}, {"queuedVideoFrames", qint64(frames)},
+                           {"retryCount", stream.retryCount}};
+        if (counts && stream.videoStats) {
+            status.insert("encodedVideoFrames", qint64(counts->encodedAtTap.load(std::memory_order_relaxed)));
+            status.insert("videoFramesAtMux", qint64(stream.videoStats->enteredMux.load(std::memory_order_relaxed)));
+            status.insert("videoFramesFromMux", qint64(stream.videoStats->leftMux.load(std::memory_order_relaxed)));
+        }
+        result.append(status);
+    }
+    return result;
+}
+
+int Studio::activeRtmpDestinations() const
+{
+    return int(std::count_if(streams_.cbegin(), streams_.cend(), [](const auto &stream) {
+        return !stream.url.isEmpty();
+    }));
+}
+
+void Studio::startRtmpDestination(int index, const QString &server, const QString &key, bool reconnect, int audioBus)
+{
+    if (!pipeline_ || index < 0 || index >= int(streams_.size()))
         return;
+    auto &stream = streams_[index];
+    if (!stream.url.isEmpty())
+        return;
+    if (activeRtmpDestinations() + activeSrtDestinations() >= LiveForgeMedia::networkDestinationLimit) {
+        stream.error = tr("Stop a network output before starting another. Up to five RTMP and SRT outputs can run together.");
+        stream.output.state = tr("Error");
+        report(stream.error);
+        return;
+    }
+    QString url = server.trimmed();
+    const auto trimmedKey = key.trimmed();
+    if (!trimmedKey.isEmpty()) {
+        while (url.endsWith('/'))
+            url.chop(1);
+        url += '/' + trimmedKey;
+    }
     const QUrl target(url);
     if (!target.isValid() || (target.scheme() != "rtmp" && target.scheme() != "rtmps")
         || target.host().isEmpty() || target.path().isEmpty()) {
-        streamError_ = tr("Enter a valid RTMP or RTMPS server URL, including the application path (for example /live).\nAdd the stream key in its separate field, or use the complete publish URL.");
-        stream_.state = tr("Error");
-        report(streamError_);
+        stream.error = tr("Enter a valid RTMP or RTMPS server URL, including the application path (for example /live).\nAdd the stream key in its separate field, or use the complete publish URL.");
+        stream.output.state = tr("Error");
+        report(stream.error);
         return;
     }
     if (audioBus < 0 || audioBus > LiveForgeMedia::auxiliaryBusCount) {
         report(tr("Choose an available audio bus."));
         return;
     }
-    stream_.audioBus = audioBus;
-    streamUrl_ = url;
-    streamReconnect_ = reconnect;
-    streamRetryCount_ = 0;
-    streamError_.clear();
-    streamKbps_ = 0;
-    startOutput(stream_, false, streamUrl_);
+    stream.output.audioBus = audioBus;
+    stream.url = url;
+    stream.key = trimmedKey;
+    stream.reconnect = reconnect;
+    stream.retryCount = 0;
+    stream.error.clear();
+    stream.kbps = 0;
+    stream.bytes = 0;
+    stream.output.programVideoCounts.reset();
+    startOutput(stream.output, false, stream.url);
 }
 
 bool Studio::srtAvailable() const
@@ -5505,6 +7542,81 @@ bool Studio::srtAvailable() const
     return true;
 }
 
+int Studio::internalRouteIndex(const QString &key)
+{
+    for (int index = 0; index < LiveForgeMedia::internalRouteCount; ++index) {
+        if (key == QStringLiteral("route:%1").arg(index + 1))
+            return index;
+    }
+    return -1;
+}
+
+bool Studio::validInternalRoute(const InternalRoute &route)
+{
+    const auto &source = route.source;
+    const bool builtin = source.size() == 9 && source.startsWith("builtin:")
+        && source.back().unicode() >= u'0' && source.back().unicode() < u'0' + sceneSource;
+    return route.name.size() <= 80 && !route.name.contains(QChar::Null) && !route.name.contains(u'\n')
+        && !route.name.contains(u'\r') && route.audioBus >= 0 && route.audioBus <= LiveForgeMedia::auxiliaryBusCount
+        && (source == "program" || source == "preview" || source == "multiview" || builtin || !QUuid(source).isNull());
+}
+
+QString Studio::internalRouteName(int index) const
+{
+    const auto &name = internalRoutes_[index].name;
+    return name.isEmpty() ? tr("Route %1").arg(index + 1) : name;
+}
+
+bool Studio::internalRouteInUse(int index) const
+{
+    return (ndiOutput_ && ndiInternalRoute_ == index)
+        || std::any_of(srtDestinations_.cbegin(), srtDestinations_.cend(), [index](const auto &destination) {
+            return destination.output.pipeline && internalRouteIndex(destination.videoSource) == index;
+        });
+}
+
+QString Studio::routedVideoName(const QString &source) const
+{
+    if (source == "program")
+        return tr("Program");
+    if (source == "preview")
+        return tr("Preview");
+    if (source == "multiview")
+        return tr("Multiview");
+    const int slot = routedVideoSlot(source);
+    return slot >= 0 ? inputName(slot) : QString{};
+}
+
+QVariantList Studio::internalRoutes() const
+{
+    QVariantList routes;
+    for (int index = 0; index < int(internalRoutes_.size()); ++index) {
+        const auto &route = internalRoutes_[index];
+        const auto picture = routedVideoName(route.source);
+        routes.append(QVariantMap{{"key", QStringLiteral("route:%1").arg(index + 1)}, {"name", internalRouteName(index)},
+                                  {"customName", route.name}, {"source", route.source}, {"picture", picture},
+                                  {"audioBus", route.audioBus}, {"available", !picture.isEmpty()},
+                                  {"publishing", internalRouteInUse(index)}});
+    }
+    return routes;
+}
+
+bool Studio::configureInternalRoute(int index, const QString &name, const QString &source, int audioBus)
+{
+    const InternalRoute route{name.trimmed(), source, audioBus};
+    if (index < 0 || index >= int(internalRoutes_.size()) || !validInternalRoute(route))
+        return false;
+    if (internalRoutes_[index] == route)
+        return true;
+    if (internalRouteInUse(index)) {
+        report(tr("Stop publishing this internal route before changing it."));
+        return false;
+    }
+    internalRoutes_[index] = route;
+    emit internalRoutesChanged();
+    return true;
+}
+
 void Studio::sendSrt(const QString &url, bool listen)
 {
     sendSrtMode(url, listen ? QStringLiteral("listener") : QString{});
@@ -5512,8 +7624,333 @@ void Studio::sendSrt(const QString &url, bool listen)
 
 void Studio::sendSrtMode(const QString &url, const QString &requestedMode, int audioBus)
 {
-    if (!pipeline_ || srt_.pipeline)
+    startSrtDestination(0, url, requestedMode, audioBus);
+}
+
+QVariantList Studio::srtDestinations() const
+{
+    QVariantList result;
+    for (const auto &destination : srtDestinations_) {
+        const auto &output = destination.output;
+        const int route = internalRouteIndex(destination.videoSource);
+        const auto pictureName = route >= 0 ? internalRouteName(route) : routedVideoName(destination.videoSource);
+        const auto frames = output.programVideoCounts
+            ? output.programVideoCounts->acceptedByOutputInput.load(std::memory_order_relaxed) : 0;
+        result.append(QVariantMap{{"state", output.state}, {"active", output.pipeline != nullptr},
+                                  {"closing", bool(destination.retiring)},
+                                  {"endpoint", destination.endpoint}, {"mode", destination.mode},
+                                  {"error", destination.error}, {"kbps", destination.kbps},
+                                  {"bytes", qint64(destination.bytes)}, {"videoFrames", qint64(frames)},
+                                  {"videoSource", destination.videoSource},
+                                  {"videoName", pictureName},
+                                  {"sharedVideoEncoder", destination.videoSource == "program" || route >= 0},
+                                  {"audioBus", output.audioBus}, {"callers", destination.callers}});
+    }
+    return result;
+}
+
+int Studio::activeSrtDestinations() const
+{
+    return int(std::count_if(srtDestinations_.cbegin(), srtDestinations_.cend(), [](const auto &destination) {
+        return destination.output.pipeline != nullptr;
+    }));
+}
+
+int Studio::routedVideoSlot(const QString &source) const
+{
+    for (int slot = 0; slot < sceneSource; ++slot) {
+        if (source == QStringLiteral("builtin:%1").arg(slot))
+            return slot;
+    }
+    for (const int index : sceneOrder_) {
+        if (scenes_[index].id == source)
+            return sceneSlots[index];
+    }
+    for (const auto &input : mediaInputs_) {
+        if (input->id == source && input->bin && !input->audioOnly)
+            return input->slot;
+    }
+    return -1;
+}
+
+bool Studio::routedVideoUses(int source) const
+{
+    return std::any_of(routedVideoTaps_.cbegin(), routedVideoTaps_.cend(), [this, source](const auto &tap) {
+        return tap.bin && tap.sourceSlot >= 0 && usesSource(tap.sourceSlot, source);
+    });
+}
+
+void Studio::updateRoutedVideoTaps()
+{
+    const auto routed = [this](const QString &source) {
+        return std::any_of(routedVideoTaps_.cbegin(), routedVideoTaps_.cend(), [&](const auto &tap) {
+            return tap.bin && tap.source == source;
+        });
+    };
+    if (multiviewOutput_ && !routed(QStringLiteral("multiview"))) {
+        release(multiviewOutput_);
+        multiviewOutputCells_.clear();
+        multiviewOutputDirty_ = false;
+    }
+    auto *preview = element(pipeline_, "srt_preview_gate");
+    g_object_set(preview, "drop", !multiviewOutput_ && !routed(QStringLiteral("preview")), nullptr);
+    gst_object_unref(preview);
+    auto *program = element(pipeline_, "srt_program_gate");
+    g_object_set(program, "drop", !multiviewOutput_, nullptr);
+    gst_object_unref(program);
+    updateSceneActivity();
+}
+
+bool Studio::multiviewUses(int source) const
+{
+    return std::any_of(multiviewOutputCells_.cbegin(), multiviewOutputCells_.cend(), [this, source](const auto &cell) {
+        return cell.slot >= 0 && usesSource(cell.slot, source);
+    });
+}
+
+bool Studio::refreshMultiviewOutput()
+{
+    QList<MultiviewOutputCell> cells;
+    if (multiviewSources_.isEmpty()) {
+        for (int slot = 0; slot < sceneSource; ++slot)
+            cells.append(MultiviewOutputCell{slot});
+        for (int index : sceneOrder_)
+            cells.append(MultiviewOutputCell{sceneSlots[index]});
+        for (const auto &input : mediaInputs_) {
+            if (input->loaded)
+                cells.append(MultiviewOutputCell{input->bin && !input->audioOnly ? input->slot : -1});
+        }
+    } else {
+        for (const auto &key : multiviewSources_)
+            cells.append(MultiviewOutputCell{routedVideoSlot(key)});
+    }
+    for (auto &cell : cells) {
+        if (cell.slot >= 0 && !ensureInputTap(cell.slot))
+            cell.slot = -1;
+        if (const auto *input = mediaInput(cell.slot))
+            cell.alpha = input->hasAlpha();
+    }
+    const auto sameSource = [](const auto &first, const auto &second) {
+        return first.slot == second.slot && first.alpha == second.alpha;
+    };
+    if (multiviewOutput_ && std::ranges::equal(multiviewOutputCells_, cells, sameSource))
+        return true;
+
+    constexpr int columns = 4;
+    constexpr int columnWidth = 1920 / columns;
+    const int rows = std::max(1, (int(cells.size()) + columns - 1) / columns);
+    const int width = std::min(columnWidth, (540 / rows) * 16 / 9) & ~1;
+    const int height = (width * 9 / 16) & ~1;
+    const auto cellBounds = [&](int index) {
+        return QRect((index % columns) * columnWidth + (columnWidth - width) / 2,
+                     540 + (540 - rows * height) / 2 + (index / columns) * height, width, height);
+    };
+
+    if (multiviewOutput_ && multiviewOutputCells_.size() == cells.size()) {
+        // Moving current pictures can keep the live compositor and its negotiated pads.
+        auto previous = multiviewOutputCells_;
+        for (auto &cell : cells) {
+            const auto match = std::find_if(previous.cbegin(), previous.cend(), [&](const auto &candidate) {
+                return sameSource(cell, candidate);
+            });
+            if (match == previous.cend())
+                break;
+            cell.pad = match->pad;
+            previous.erase(match);
+        }
+        if (previous.isEmpty()) {
+            auto *grid = element(multiviewOutput_, "grid");
+            for (int index = 0; index < cells.size(); ++index) {
+                if (cells[index].pad >= 0) {
+                    const auto padName = QByteArray("sink_") + QByteArray::number(cells[index].pad);
+                    auto *pad = gst_element_get_static_pad(grid, padName.constData());
+                    const auto bounds = cellBounds(index);
+                    g_object_set(pad, "xpos", bounds.x(), "ypos", bounds.y(), nullptr);
+                    gst_object_unref(pad);
+                }
+            }
+            gst_object_unref(grid);
+            multiviewOutputCells_ = cells;
+            return true;
+        }
+    }
+
+    QString graph = QStringLiteral("compositor name=grid background=black force-live=true ignore-inactive-pads=true ");
+    QString inputs;
+    const auto addCell = [&](int pad, const QString &channel, const QRect &bounds, bool canHaveAlpha) {
+        auto caps = LiveForgeMedia::videoCaps(videoRate_, bounds.width(), bounds.height());
+        if (canHaveAlpha)
+            caps.replace(QStringLiteral("format=I420"), QStringLiteral("format=A420"));
+        graph += QStringLiteral("sink_%1::xpos=%2 sink_%1::ypos=%3 ")
+                     .arg(pad).arg(bounds.x()).arg(bounds.y());
+        // LiveForge's source pipelines already provide fallback pictures. Retain
+        // the last composed source frame across a short rendering backlog.
+        inputs += QStringLiteral("intervideosrc channel=%1 timeout=18446744073709551615 ! videoscale add-borders=true ! videoconvert "
+                                 "! %2 ! grid.sink_%3 ")
+                      .arg(channel, caps).arg(pad);
+    };
+    addCell(0, QStringLiteral("lf-srt-preview"), {0, 0, 960, 540}, false);
+    addCell(1, QStringLiteral("lf-srt-program"), {960, 0, 960, 540}, false);
+    for (int index = 0; index < cells.size(); ++index) {
+        auto &cell = cells[index];
+        if (cell.slot >= 0) {
+            cell.pad = index + 2;
+            addCell(cell.pad, QStringLiteral("lf-canvas-%1").arg(cell.slot), cellBounds(index), cell.alpha);
+        }
+    }
+    // Blend the transparent cells onto the black canvas before converting to the encoder's I420.
+    graph += QStringLiteral("! video/x-raw,format=A420 ! videoconvert ! %1 "
+                            "! intervideosink channel=lf-srt-multiview sync=false async=false ")
+                 .arg(LiveForgeMedia::videoCaps(videoRate_)) + inputs;
+    GError *error = nullptr;
+    auto *output = gst_parse_launch_full(graph.toUtf8().constData(), nullptr, GST_PARSE_FLAG_FATAL_ERRORS, &error);
+    if (!output || error) {
+        qWarning().noquote() << (error ? QString::fromUtf8(error->message) : tr("Could not build Multiview output."));
+        g_clear_error(&error);
+        if (output)
+            gst_object_unref(output);
+        return false;
+    }
+    // The route readers keep their clocks and sockets while the cell layout changes.
+    release(multiviewOutput_);
+    multiviewOutput_ = output;
+    multiviewOutputCells_ = cells;
+    if (gst_element_set_state(output, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE) {
+        updateSceneActivity();
+        return true;
+    }
+    release(multiviewOutput_);
+    multiviewOutputCells_.clear();
+    return false;
+}
+
+void Studio::pollMultiviewOutput()
+{
+    if (!multiviewOutput_)
         return;
+    bool failed = std::exchange(multiviewOutputDirty_, false) && !refreshMultiviewOutput();
+    for (int count = 0; multiviewOutput_ && !failed && count < 128; ++count) {
+        auto *item = message(multiviewOutput_);
+        if (!item)
+            break;
+        if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_ERROR) {
+            qWarning().noquote() << "Multiview output:" << diagnostic(item);
+            failed = true;
+        } else if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_EOS) {
+            failed = true;
+        }
+        gst_message_unref(item);
+    }
+    if (!failed)
+        return;
+    for (int index = 0; index < int(routedVideoTaps_.size()); ++index) {
+        if (routedVideoTaps_[index].source == "multiview")
+            failRoutedVideoTap(index, tr("Could not render the Multiview output picture."));
+    }
+}
+
+bool Studio::acquireRoutedVideoTap(int index, const QString &sourceKey, int sourceSlot)
+{
+    auto &route = routedVideoTaps_[index];
+    if (route.bin) {
+        if (route.source != sourceKey || route.sourceSlot != sourceSlot)
+            return false;
+        ++route.users;
+        return true;
+    }
+    if (sourceSlot >= 0 && !ensureInputTap(sourceSlot))
+        return false;
+    const bool multiview = sourceKey == "multiview";
+    if (multiview && !multiviewOutput_ && !refreshMultiviewOutput())
+        return false;
+    const auto channel = sourceSlot >= 0 ? QStringLiteral("lf-canvas-%1").arg(sourceSlot)
+        : multiview ? QStringLiteral("lf-srt-multiview") : QStringLiteral("lf-srt-preview");
+    // The taps mirror the live switcher, including its fallback pictures.
+    // A delayed render should retain the last picture on the route.
+    const auto graph = QStringLiteral(
+        "intervideosrc name=srt_route_read channel=%1 timeout=18446744073709551615 ! videoconvert ! %2 "
+        "! appsink name=srt_route_video sync=false async=false max-buffers=2 drop=true")
+        .arg(channel, LiveForgeMedia::videoCaps(videoRate_));
+    GError *error = nullptr;
+    auto *tap = gst_parse_bin_from_description(graph.toUtf8().constData(), FALSE, &error);
+    if (!tap || error || !gst_bin_add(GST_BIN(pipeline_), tap)) {
+        g_clear_error(&error);
+        if (tap)
+            gst_object_unref(tap);
+        updateRoutedVideoTaps();
+        return false;
+    }
+    auto *sink = GST_APP_SINK(element(tap, "srt_route_video"));
+    relay_.attachVideoRoute(index, sink);
+    gst_object_unref(sink);
+    auto *source = element(tap, "srt_route_read");
+    auto *pad = gst_element_get_static_pad(source, "src");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
+                      new InterVideoTiming{nullptr, GstClockTime(GST_SECOND) / videoRate_},
+                      [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
+    gst_object_unref(pad);
+    gst_object_unref(source);
+    route = {tap, sourceKey, sourceSlot, 1};
+    updateRoutedVideoTaps();
+    if (gst_element_sync_state_with_parent(tap))
+        return true;
+    releaseRoutedVideoTap(index);
+    return false;
+}
+
+void Studio::releaseRoutedVideoTap(int index)
+{
+    auto &route = routedVideoTaps_[index];
+    if (--route.users > 0)
+        return;
+    auto *tap = std::exchange(route, {}).bin;
+    gst_element_set_state(tap, GST_STATE_NULL);
+    gst_bin_remove(GST_BIN(pipeline_), tap);
+    updateRoutedVideoTaps();
+}
+
+void Studio::failRoutedVideoTap(int index, const QString &reason)
+{
+    for (auto &destination : srtDestinations_) {
+        if (destination.videoTap == index)
+            srtFailed(destination, reason);
+    }
+    if (ndiVideoTap_ == index) {
+        closeNdiOutput();
+        report(reason);
+        emit outputError();
+    }
+}
+
+void Studio::startSrtDestination(int index, const QString &url, const QString &requestedMode, int audioBus,
+                                 const QString &videoSource)
+{
+    if (!pipeline_ || index < 0 || index >= int(srtDestinations_.size()))
+        return;
+    auto &destination = srtDestinations_[index];
+    if (destination.output.pipeline)
+        return;
+    if (destination.retiring && !destination.retiring->closed) {
+        report(tr("Wait for this SRT output to close before restarting it."));
+        return;
+    }
+    const auto reject = [&](const QString &reason) {
+        destination.output.state = tr("Error");
+        destination.error = reason;
+        report(reason);
+    };
+    destination.endpoint.clear();
+    destination.mode.clear();
+    destination.output.programVideoCounts.reset();
+    destination.statsMeasuredAt = -1;
+    destination.transportBytes = 0;
+    destination.bytes = 0;
+    destination.kbps = 0;
+    destination.callers = 0;
+    if (activeRtmpDestinations() + activeSrtDestinations() >= LiveForgeMedia::networkDestinationLimit) {
+        reject(tr("Stop a network output before starting another. Up to five RTMP and SRT outputs can run together."));
+        return;
+    }
     QUrl target(url.trimmed(), QUrl::StrictMode);
     QUrlQuery options(target);
     const auto modes = options.allQueryItemValues(QStringLiteral("mode"), QUrl::FullyDecoded);
@@ -5525,7 +7962,7 @@ void Studio::sendSrtMode(const QString &url, const QString &requestedMode, int a
         || (!target.path().isEmpty() && target.path() != "/")
         || modes.size() > 1 || !allowedModes.contains(mode)
         || (!modes.isEmpty() && modes.first() != mode)) {
-        report(tr("Enter an SRT URL with a host and port and a mode that matches the selected connection."));
+        reject(tr("Enter an SRT URL with a host and port and a mode that matches the selected connection."));
         return;
     }
     if (mode == "rendezvous") {
@@ -5533,81 +7970,169 @@ void Studio::sendSrtMode(const QString &url, const QString &requestedMode, int a
         bool valid = false;
         const auto port = ports.value(0).toInt(&valid);
         if (ports.size() != 1 || !valid || port < 1 || port > 65535) {
-            report(tr("SRT rendezvous requires a localport between 1 and 65535 in the URL."));
+            reject(tr("SRT rendezvous requires a localport between 1 and 65535 in the URL."));
             return;
         }
     }
+    const int internalRoute = internalRouteIndex(videoSource);
+    const auto picture = internalRoute >= 0 ? internalRoutes_[internalRoute].source : videoSource;
+    if (internalRoute >= 0)
+        audioBus = internalRoutes_[internalRoute].audioBus;
     if (audioBus < 0 || audioBus > LiveForgeMedia::auxiliaryBusCount) {
-        report(tr("Choose an available audio bus."));
+        reject(tr("Choose an available audio bus."));
         return;
     }
-    srt_.audioBus = audioBus;
-    srtListener_ = mode == "listener";
+    int videoSlot = -1;
+    if (picture != "program" && picture != "preview" && picture != "multiview") {
+        videoSlot = routedVideoSlot(picture);
+        if (videoSlot < 0) {
+            reject(tr("Choose a route with an available video source."));
+            return;
+        }
+    }
+    destination.output.audioBus = audioBus;
+    destination.videoSource = videoSource;
+    destination.videoSlot = videoSlot;
+    destination.mode = mode;
+    destination.error.clear();
+    destination.endpoint = target.adjusted(QUrl::RemoveQuery | QUrl::RemovePath).toDisplayString();
     options.removeAllQueryItems(QStringLiteral("mode"));
     options.addQueryItem(QStringLiteral("mode"), mode);
     target.setQuery(options);
-    startOutput(srt_, false, QString::fromUtf8(target.toEncoded()));
+    startOutput(destination.output, false, QString::fromUtf8(target.toEncoded()));
+    if (internalRoute >= 0)
+        emit internalRoutesChanged();
 }
 
 void Studio::startOutput(Output &output, bool recording, const QString &destination,
                          const QString &isoChannel, const QString &isoAudioChannel)
 {
-    const bool srt = &output == &srt_;
+    encoderPreflightCancelled_.store(true, std::memory_order_relaxed);
+    const int srtSlot = srtIndex(output);
+    auto *srt = srtSlot >= 0 ? &srtDestinations_[srtSlot] : nullptr;
+    const bool srtListener = srt && srt->mode == "listener";
+    const int streamIndex = rtmpIndex(output);
+    auto *stream = streamIndex >= 0 ? &streams_[streamIndex] : nullptr;
     const int route = programRoute(output);
+    const auto &profile = ::recordingProfiles[output.recordingProfile];
+    const bool pcm = recording && profile.mezzanine;
+    bool overrideRtmpPacing = false;
+    const int rtmpPacing = qEnvironmentVariableIntValue("LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO", &overrideRtmpPacing);
+    const bool paceRtmpAudio = stream && (overrideRtmpPacing ? rtmpPacing == 1 : videoRate_ == 60);
+    bool compareAac = false;
+    const int sharedAacSetting = qEnvironmentVariableIntValue("LIVEFORGE_TEST_SHARED_AAC", &compareAac);
+    const bool sharedAac = route >= 0 && !pcm && (paceRtmpAudio || !compareAac || sharedAacSetting == 1);
+    bool directClipIso = false;
+    if (recording && route < 0 && output.source == clipSource && clip_ && !isoAudioChannel.isEmpty()
+        && LiveForgeMedia::useDecoderClipIsoTimestamps()
+        && GST_CLOCK_TIME_IS_VALID(gst_element_get_current_running_time(pipeline_)) && sourceState_ != tr("Clip ended")) {
+        auto *decodedAudio = element(clip_, "clip_audio_decoded");
+        auto *input = gst_element_get_static_pad(decodedAudio, "sink");
+        GstState state, pending;
+        gst_element_get_state(clip_, &state, &pending, 0);
+        // A paused or video-only clip still needs a clocked picture and silent audio.
+        const bool playing = pending == GST_STATE_PLAYING || (state == GST_STATE_PLAYING && pending == GST_STATE_VOID_PENDING);
+        directClipIso = playing && gst_pad_is_linked(input);
+        gst_object_unref(input);
+        gst_object_unref(decodedAudio);
+    }
     QString graph;
     if (route >= 0) {
         graph = QStringLiteral("appsrc name=program_video_in format=time is-live=true block=false emit-signals=false "
                                "max-bytes=0 ");
     } else {
-        const auto &profile = ::recordingProfiles[output.recordingProfile];
-        graph = QStringLiteral("intervideosrc channel=%1 ! %2 ").arg(isoChannel, video);
-        if (profile.width != frameWidth || profile.height != frameHeight) {
+        const auto *input = mediaInput(output.source);
+        const bool nativeFileIso = input && input->nativeFileVideo;
+        graph = directClipIso
+            ? QStringLiteral("appsrc name=iso_video_in format=time is-live=true block=false emit-signals=false "
+                             "max-bytes=0 max-buffers=8 leaky-type=downstream ! %1 ").arg(LiveForgeMedia::videoCaps(videoRate_))
+            : QStringLiteral("intervideosrc name=iso_video_in channel=%1 ! %2 ")
+                .arg(isoChannel, nativeFileIso ? LiveForgeMedia::nativeVideoCaps(videoRate_) : LiveForgeMedia::videoCaps(videoRate_));
+        if (nativeFileIso) {
+            graph += QStringLiteral("! videoscale add-borders=true ! %1 ").arg(LiveForgeMedia::videoCaps(videoRate_, profile.width, profile.height));
+        } else if (profile.width != frameWidth || profile.height != frameHeight) {
             graph += QStringLiteral("! videoscale ! video/x-raw,width=%1,height=%2 ")
                          .arg(profile.width).arg(profile.height);
         }
-        graph += QStringLiteral("! %1%2 ")
-                     .arg(QString::fromLatin1(LiveForgeMedia::h264Encoder), QString::number(profile.videoKbps));
+        graph += QStringLiteral("! %1 ").arg(LiveForgeMedia::h264Encoder(videoRate_, profile));
     }
     graph += QStringLiteral("! h264parse name=output_video config-interval=-1 "
                             "! queue max-size-time=1000000000 ! %1 ")
                  .arg(srt ? QStringLiteral("mux.") : QStringLiteral("mux.video"));
-    if (isoChannel.isEmpty() || !isoAudioChannel.isEmpty()) {
+    const bool primaryAudio = isoChannel.isEmpty() || !isoAudioChannel.isEmpty();
+    if (primaryAudio) {
         if (isoChannel.isEmpty()) {
+            // Recording can wait up to eight seconds for the opening video keyframe.
+            // Keep its matching 10 ms audio buffers while the encoder starts.
             graph += QStringLiteral(
                 "appsrc name=program_audio_in format=time is-live=true block=false emit-signals=false "
-                "max-bytes=0 max-buffers=32 leaky-type=downstream "
-            );
+                "max-bytes=0 max-buffers=%1 leaky-type=downstream "
+            ).arg(paceRtmpAudio ? 128 : sharedAac ? (recording ? 400 : 16) : (recording ? 800 : 32));
+        } else if (directClipIso) {
+            graph += QStringLiteral("appsrc name=iso_audio_in format=time is-live=true block=false emit-signals=false "
+                                    "max-bytes=0 max-buffers=50 leaky-type=downstream ! audioconvert ");
         } else {
             graph += QStringLiteral(
-                "interaudiosrc channel=%1 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
+                "interaudiosrc name=iso_audio_in channel=%1 latency-time=20000000 buffer-time=60000000 period-time=10000000 "
                 "! audioconvert "
             ).arg(isoAudioChannel);
         }
-        graph += QStringLiteral("! %1,format=F32LE ").arg(audio);
-        graph += QStringLiteral(
-            "! audioconvert ! avenc_aac bitrate=%1 ! aacparse "
-            "! queue max-size-time=1000000000 ! %2 "
-        ).arg(QString::number(outputAudioBps),
-              srt ? QStringLiteral("mux.") : recording ? QStringLiteral("mux.audio_0") : QStringLiteral("mux.audio"));
+        if (!sharedAac)
+            graph += QStringLiteral("! %1,format=F32LE ").arg(audio);
+        if (recording && route < 0 && output.source == clipSource && !directClipIso)
+            graph += QStringLiteral("! volume name=clip_iso_audio_mute mute=true ");
+        const auto aacMuxPad = srt ? QStringLiteral("mux.") : recording ? QStringLiteral("mux.audio_0") : QStringLiteral("mux.audio");
+        if (sharedAac) {
+            graph += QStringLiteral("! queue max-size-time=1000000000 ! %1 ").arg(aacMuxPad);
+        } else if (pcm) {
+            graph += QStringLiteral("! audioconvert ! audio/x-raw,format=S24LE "
+                                    "! queue max-size-time=1000000000 ! mux.audio_0 ");
+        } else {
+            graph += QStringLiteral(
+                "! audioconvert ! avenc_aac bitrate=%1 ! aacparse "
+                "! queue max-size-time=1000000000 ! %2 "
+            ).arg(QString::number(outputAudioBps), aacMuxPad);
+        }
     }
     if (recording) {
+        QString padMap = QStringLiteral("x-pad-map,video=video_0");
+        int track = primaryAudio ? 1 : 0;
+        if (primaryAudio)
+            padMap += QStringLiteral(",audio_0=audio_0");
+        for (int bus = 0; bus <= LiveForgeMedia::auxiliaryBusCount; ++bus) {
+            if (!(output.additionalAudioBuses & (1 << bus)))
+                continue;
+            graph += QStringLiteral("appsrc name=record_audio_bus_%1 format=time is-live=true block=false emit-signals=false "
+                                    "max-bytes=0 max-buffers=256 leaky-type=downstream caps=\"%3,format=F32LE\" "
+                                    "! audioconvert ! audio/x-raw,format=S24LE ! queue max-size-time=1000000000 ! mux.audio_%2 ")
+                         .arg(bus).arg(track).arg(QString::fromLatin1(audio));
+            padMap += QStringLiteral(",audio_%1=audio_%1").arg(track++);
+        }
         graph += QStringLiteral("splitmuxsink name=mux muxer-factory=matroskamux "
-                                "async-finalize=true max-size-time=60000000000");
+                                "async-finalize=true message-forward=true max-size-time=%1 max-size-bytes=%2")
+            .arg(output.segmentTime).arg(output.segmentBytes);
+        if (output.additionalAudioBuses)
+            graph += QStringLiteral(" muxer-pad-map=\"%1\"").arg(padMap);
     } else if (srt) {
         graph += QStringLiteral("mpegtsmux name=mux alignment=7 "
                                 "! srtsink name=destination sync=false async=false");
     } else {
         // Let the live mux wait for encoder jitter and discard frames that arrive behind the other track.
-        graph += QStringLiteral("flvmux name=mux streamable=true latency=450000000 skip-backwards-streams=true "
-                                "! rtmp2sink name=destination timeout=5");
+        graph += QStringLiteral("flvmux name=mux streamable=true latency=%1 skip-backwards-streams=true "
+                                "! rtmp2sink name=destination timeout=5 sync=%2")
+            .arg(paceRtmpAudio ? GST_SECOND : 450 * GST_MSECOND)
+            .arg(paceRtmpAudio ? QStringLiteral("false") : QStringLiteral("true"));
     }
     QString error;
     output.pipeline = parse(graph, error);
     if (!output.pipeline) {
-        if (&output == &stream_) {
-            streamUrl_.clear();
-            streamError_ = tr("Output unavailable. %1").arg(error);
+        if (stream) {
+            stream->url.clear();
+            stream->key.clear();
+            stream->error = tr("Output unavailable. %1").arg(error);
         }
+        if (srt)
+            srt->error = tr("The SRT output components could not start.");
         output.state = tr("Error");
         report(tr("Output unavailable. %1").arg(error));
         emit outputError();
@@ -5616,16 +8141,30 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
     auto *sink = element(output.pipeline, recording ? "mux" : "destination");
     const auto address = destination.toUtf8();
     const bool configured = !srt || gst_uri_handler_set_uri(GST_URI_HANDLER(sink), address.constData(), nullptr);
-    if (srt && srtListener_)
+    if (srtListener)
         g_object_set(sink, "wait-for-connection", FALSE, nullptr);
     if (!srt)
         g_object_set(sink, "location", address.constData(), nullptr);
     gst_object_unref(sink);
     if (!configured) {
-        srtFailed();
+        srtFailed(*srt);
         return;
     }
     if (recording) {
+        const int testMessageLoss = qEnvironmentVariableIntValue("LIVEFORGE_TEST_RECORDING_MESSAGE_LOSS");
+        if (testMessageLoss == 1 || testMessageLoss == 2) {
+            auto *bus = gst_element_get_bus(output.pipeline);
+            gst_bus_set_sync_handler(bus, +[](GstBus *, GstMessage *message, gpointer mode) {
+                const auto *structure = gst_message_get_structure(message);
+                const bool drop = GPOINTER_TO_INT(mode) == 1 ? GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS
+                    : (structure && gst_structure_has_name(structure, "splitmuxsink-fragment-closed"));
+                if (!drop)
+                    return GST_BUS_PASS;
+                gst_message_unref(message);
+                return GST_BUS_DROP;
+            }, GINT_TO_POINTER(testMessageLoss), nullptr);
+            gst_object_unref(bus);
+        }
         auto *parser = element(output.pipeline, "output_video");
         auto *pad = gst_element_get_static_pad(parser, "src");
         gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
@@ -5634,7 +8173,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                 stats.encodedFrames.fetch_add(1, std::memory_order_relaxed);
                 const auto pts = GST_BUFFER_PTS(gst_pad_probe_info_get_buffer(info));
                 if (GST_CLOCK_TIME_IS_VALID(pts) && GST_CLOCK_TIME_IS_VALID(stats.lastPts) && pts > stats.lastPts) {
-                    const auto interval = gst_util_uint64_scale_round(pts - stats.lastPts, outputFramesPerSecond, GST_SECOND);
+                    const auto interval = gst_util_uint64_scale_round(pts - stats.lastPts, stats.fps, GST_SECOND);
                     if (interval > 1)
                         stats.estimatedMissingFrames.fetch_add(interval - 1, std::memory_order_relaxed);
                 }
@@ -5645,8 +8184,47 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         gst_object_unref(pad);
         gst_object_unref(parser);
     }
+    if (stream && qEnvironmentVariableIsSet("LIVEFORGE_TRACE_PRODUCTION_RTMP")) {
+        qInfo() << "RTMP destination" << streamIndex + 1 << "paces audio to video:" << paceRtmpAudio;
+        stream->videoStats = std::make_shared<RtmpVideoStats>();
+        using StatsRef = std::shared_ptr<RtmpVideoStats>;
+        const auto freeStats = +[](gpointer data) { delete static_cast<StatsRef *>(data); };
+        auto *mux = element(output.pipeline, "mux");
+        auto *input = gst_element_get_static_pad(mux, "video");
+        auto *outputPad = gst_element_get_static_pad(mux, "src");
+        gst_pad_add_probe(input, GST_PAD_PROBE_TYPE_BUFFER,
+            +[](GstPad *, GstPadProbeInfo *, gpointer data) {
+                (*static_cast<StatsRef *>(data))->enteredMux.fetch_add(1, std::memory_order_relaxed);
+                return GST_PAD_PROBE_OK;
+            }, new StatsRef(stream->videoStats), freeStats);
+        gst_pad_add_probe(outputPad, GST_PAD_PROBE_TYPE_BUFFER,
+            +[](GstPad *, GstPadProbeInfo *info, gpointer data) {
+                auto *buffer = gst_pad_probe_info_get_buffer(info);
+                // FLV tag header (11 bytes), video codec byte, then AVC packet type.
+                // Count AVC data tags and exclude codec headers and end-of-sequence tags.
+                std::array<guint8, 13> header{};
+                if (gst_buffer_extract(buffer, 0, header.data(), header.size()) == header.size()
+                    && header[0] == 9 && (header[11] & 0x0f) == 7 && header[12] == 1)
+                    (*static_cast<StatsRef *>(data))->leftMux.fetch_add(1, std::memory_order_relaxed);
+                return GST_PAD_PROBE_OK;
+            }, new StatsRef(stream->videoStats), freeStats);
+        gst_object_unref(input);
+        gst_object_unref(outputPad);
+        gst_object_unref(mux);
+    }
     output.state = tr("Starting");
+    GstClockTime isoBase = GST_CLOCK_TIME_NONE;
     if (recording && route < 0) {
+        // An ISO samples the latest picture even when the source misses a turn.
+        if (!directClipIso) {
+            auto *source = element(output.pipeline, "iso_video_in");
+            auto *pad = gst_element_get_static_pad(source, "src");
+            gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, keepInterVideoTimestampsCurrent,
+                              new InterVideoTiming{nullptr, GstClockTime(GST_SECOND) / videoRate_},
+                              [](gpointer state) { delete static_cast<InterVideoTiming *>(state); });
+            gst_object_unref(pad);
+            gst_object_unref(source);
+        }
         // ISO timestamps are relative to a fixed base on the engine clock.
         if (auto *clock = gst_element_get_clock(pipeline_)) {
             const auto now = gst_clock_get_time(clock);
@@ -5656,6 +8234,7 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
                 gst_element_set_start_time(output.pipeline, GST_CLOCK_TIME_NONE);
                 gst_element_set_base_time(output.pipeline, now);
                 output.timelineOrigin = now - base;
+                isoBase = now;
             }
             gst_object_unref(clock);
         }
@@ -5673,19 +8252,18 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         gst_object_unref(audioIn);
     }
     if (srt) {
-        srtProgress_.start();
-        srtStatsCheck_.invalidate();
-        srtBytes_ = 0;
-        srtTransition_ = std::make_shared<SrtTransition>();
-        if (srtListener_) {
+        srt->progress.start();
+        srt->statsCheck.invalidate();
+        srt->transition = std::make_shared<SrtTransition>();
+        if (srtListener) {
             auto *listener = element(output.pipeline, "destination");
             const auto destroyRef = +[](gpointer data, GClosure *) { delete static_cast<SrtTransitionRef *>(data); };
             g_signal_connect_data(listener, "caller-added", G_CALLBACK(+[](GstElement *, gint, gpointer, gpointer data) {
                 (**static_cast<SrtTransitionRef *>(data)).callers.fetch_add(1, std::memory_order_relaxed);
-            }), new SrtTransitionRef(srtTransition_), destroyRef, G_CONNECT_DEFAULT);
+            }), new SrtTransitionRef(srt->transition), destroyRef, G_CONNECT_DEFAULT);
             g_signal_connect_data(listener, "caller-removed", G_CALLBACK(+[](GstElement *, gint, gpointer, gpointer data) {
                 (**static_cast<SrtTransitionRef *>(data)).callers.fetch_sub(1, std::memory_order_relaxed);
-            }), new SrtTransitionRef(srtTransition_), destroyRef, G_CONNECT_DEFAULT);
+            }), new SrtTransitionRef(srt->transition), destroyRef, G_CONNECT_DEFAULT);
             gst_object_unref(listener);
         }
         gst_element_call_async(output.pipeline, +[](GstElement *element, gpointer data) {
@@ -5701,10 +8279,10 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
             } else {
                 transition.started = true;
             }
-        }, new SrtTransitionRef(srtTransition_), +[](gpointer data) { delete static_cast<SrtTransitionRef *>(data); });
+        }, new SrtTransitionRef(srt->transition), +[](gpointer data) { delete static_cast<SrtTransitionRef *>(data); });
     } else if (gst_element_set_state(output.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
-        if (!recording) {
-            streamFailed();
+        if (stream) {
+            streamFailed(*stream);
             return;
         }
         release(output.pipeline);
@@ -5713,31 +8291,73 @@ void Studio::startOutput(Output &output, bool recording, const QString &destinat
         emit outputError();
         return;
     }
-    if (recording)
+    if (directClipIso && GST_CLOCK_TIME_IS_VALID(isoBase)) {
+        // Use the paced decoder video before the isolated intervideo branch drops queued frames.
+        output.isoSourceTracks[0] = std::make_shared<ClipIsoTrack>(
+            GST_APP_SRC(element(output.pipeline, "iso_video_in")), isoBase, videoRate_);
+        output.isoSourceTracks[1] = std::make_shared<ClipIsoTrack>(
+            GST_APP_SRC(element(output.pipeline, "iso_audio_in")), isoBase, 0);
+        output.isoSourceProbes[0] = forwardIsoSource(clip_, "clip_sink", output.isoSourceTracks[0]);
+        output.isoSourceProbes[1] = forwardIsoSource(clip_, "clip_audio_iso", output.isoSourceTracks[1]);
+        output.decoderTimestamps = output.isoSourceProbes[0].second && output.isoSourceProbes[1].second;
+    }
+    if (recording) {
         output.opening.start();
+        if (route >= 0)
+            output.timelineOrigin = gst_element_get_current_running_time(pipeline_);
+        if (output.additionalAudioBuses) {
+            if (!GST_CLOCK_TIME_IS_VALID(output.timelineOrigin)) {
+                releaseOutput(output);
+                output.state = tr("Error");
+                report(tr("The recording could not synchronize its audio tracks with the studio clock."));
+                emit outputError();
+                return;
+            }
+            relay_.startRecordingAudio(recordingSlot(output), output.pipeline, output.timelineOrigin, route,
+                                       output.additionalAudioBuses, GstClockTime(programAudioDelayMs_) * GST_MSECOND);
+        }
+    }
     if (route >= 0) {
-        const auto now = gst_element_get_current_running_time(pipeline_);
-        if (recording)
-            output.timelineOrigin = now;
+        const auto now = recording ? output.timelineOrigin : gst_element_get_current_running_time(pipeline_);
+        if (recording || stream || srt)
+            output.programVideoCounts = std::make_shared<ProgramRelay::VideoCounts>();
         const auto audioDelay = GstClockTime(programAudioDelayMs_) * GST_MSECOND;
+        const int internalRoute = srt ? internalRouteIndex(srt->videoSource) : -1;
+        const auto picture = internalRoute >= 0 ? internalRoutes_[internalRoute].source
+            : srt ? srt->videoSource : QStringLiteral("program");
+        const int routedVideo = picture == "program" ? -1
+            : internalRoute >= 0 ? LiveForgeMedia::srtDestinationCount + internalRoute : srtSlot;
         if (!relay_.start(route, output.pipeline, GST_CLOCK_TIME_IS_VALID(now) ? now : 0,
-                          output.audioBus, output.recordingProfile, !srt || !srtListener_, audioDelay)) {
+                          output.audioBus, output.recordingProfile, !srtListener, audioDelay, sharedAac,
+                          paceRtmpAudio, output.programVideoCounts, routedVideo)) {
             releaseOutput(output);
-            if (&output == &stream_)
-                streamUrl_.clear();
+            if (stream) {
+                stream->url.clear();
+                stream->key.clear();
+                stream->error = tr("The Program encoder could not start.");
+            }
+            if (srt)
+                srt->error = tr("The Program encoder could not start.");
             output.state = tr("Error");
-            report(tr("The Program video encoder could not start."));
+            report(tr("The Program encoder could not start."));
             emit outputError();
             return;
         }
+        if (routedVideo >= 0) {
+            if (!acquireRoutedVideoTap(routedVideo, picture, srt->videoSlot)) {
+                srtFailed(*srt, tr("The selected SRT video source could not start."));
+                return;
+            }
+            srt->videoTap = routedVideo;
+        }
     }
-    if (&output == &stream_) {
-        streamProgress_.start();
-        streamStatsCheck_.invalidate();
-        streamStable_.invalidate();
-        streamBytes_ = 0;
+    if (stream) {
+        stream->progress.start();
+        stream->statsCheck.invalidate();
+        stream->stable.invalidate();
+        stream->bytes = 0;
     }
-    if (&output != &stream_ || streamRetryCount_ == 0)
+    if (!stream || stream->retryCount == 0)
         report({});
     else
         emit statusChanged();
@@ -5749,30 +8369,71 @@ int Studio::programRoute(const Output &output) const
         return 0;
     if (&output == &backupRecord_)
         return 1;
-    if (&output == &stream_)
-        return 2;
-    if (&output == &srt_)
-        return 3;
-    return -1;
+    const int srtSlot = srtIndex(output);
+    if (srtSlot >= 0)
+        return 2 + srtSlot;
+    const int streamIndex = rtmpIndex(output);
+    return streamIndex >= 0 ? 2 + LiveForgeMedia::srtDestinationCount + streamIndex : -1;
+}
+
+int Studio::recordingSlot(const Output &output) const
+{
+    if (&output == &record_)
+        return 0;
+    if (&output == &backupRecord_)
+        return 1;
+    const auto slot = std::find_if(isolated_.cbegin(), isolated_.cend(), [&](const auto &candidate) {
+        return &candidate == &output;
+    });
+    return slot == isolated_.cend() ? -1 : 2 + int(slot - isolated_.cbegin());
+}
+
+int Studio::rtmpIndex(const Output &output) const
+{
+    const auto stream = std::find_if(streams_.cbegin(), streams_.cend(), [&](const auto &candidate) {
+        return &candidate.output == &output;
+    });
+    return stream == streams_.cend() ? -1 : int(stream - streams_.cbegin());
+}
+
+int Studio::srtIndex(const Output &output) const
+{
+    const auto destination = std::find_if(srtDestinations_.cbegin(), srtDestinations_.cend(), [&](const auto &candidate) {
+        return &candidate.output == &output;
+    });
+    return destination == srtDestinations_.cend() ? -1 : int(destination - srtDestinations_.cbegin());
 }
 
 void Studio::releaseOutput(Output &output)
 {
     output.opening.invalidate();
+    if (output.additionalAudioBuses)
+        relay_.stopRecordingAudio(recordingSlot(output), false);
+    disconnectIsoSource(output.isoSourceProbes);
+    if (output.isoSourceTracks[0])
+        output.isoHeldFrames = output.isoSourceTracks[0]->heldFrames();
+    output.isoSourceTracks = {};
+    const int srtSlot = srtIndex(output);
+    auto *srt = srtSlot >= 0 ? &srtDestinations_[srtSlot] : nullptr;
+    const bool publishedRoute = srt && output.pipeline && internalRouteIndex(srt->videoSource) >= 0;
+    if (srt && srt->videoTap >= 0)
+        releaseRoutedVideoTap(std::exchange(srt->videoTap, -1));
     const auto route = programRoute(output);
     if (route >= 0)
         relay_.stop(route, false);
-    if (&output == &srt_ && srtTransition_) {
-        srtTransition_->cancelled = true;
+    if (srt && srt->transition) {
+        srt->retiring = std::exchange(srt->transition, {});
+        srt->retiring->cancelled = true;
         auto *pipeline = std::exchange(output.pipeline, nullptr);
         gst_element_call_async(pipeline, +[](GstElement *element, gpointer data) {
             auto &transition = **static_cast<SrtTransitionRef *>(data);
             std::lock_guard lock(transition.mutex);
             gst_element_set_state(element, GST_STATE_NULL);
-        }, new SrtTransitionRef(std::exchange(srtTransition_, {})),
+            transition.closed = true;
+        }, new SrtTransitionRef(srt->retiring),
            +[](gpointer data) { delete static_cast<SrtTransitionRef *>(data); });
         gst_object_unref(pipeline);
-    } else if (&output == &stream_) {
+    } else if (rtmpIndex(output) >= 0) {
         if (auto *pipeline = std::exchange(output.pipeline, nullptr)) {
             // Socket shutdown can wait for the network timeout. Keep it off the control thread.
             gst_element_call_async(pipeline, +[](GstElement *element, gpointer) {
@@ -5783,6 +8444,8 @@ void Studio::releaseOutput(Output &output)
     } else {
         release(output.pipeline);
     }
+    if (publishedRoute)
+        emit internalRoutesChanged();
 }
 
 void Studio::stopOutput(Output &output)
@@ -5798,12 +8461,27 @@ void Studio::stopOutput(Output &output)
             output.timelineStop = now - output.timelineOrigin;
     }
     const auto route = programRoute(output);
+    if (output.additionalAudioBuses)
+        relay_.stopRecordingAudio(recordingSlot(output), true);
     if (route >= 0) {
         relay_.stop(route, true);
     } else {
-        gst_element_call_async(output.pipeline, +[](GstElement *pipeline, gpointer) {
-            gst_element_send_event(pipeline, gst_event_new_eos());
-        }, nullptr, nullptr);
+        if (output.isoSourceProbes.front().first) {
+            disconnectIsoSource(output.isoSourceProbes);
+            if (GST_CLOCK_TIME_IS_VALID(output.timelineStop)) {
+                for (const auto &track : output.isoSourceTracks)
+                    track->updateHold(output.timelineStop, true);
+            }
+            for (const auto *name : {"iso_video_in", "iso_audio_in"}) {
+                auto *source = element(output.pipeline, name);
+                gst_app_src_end_of_stream(GST_APP_SRC(source));
+                gst_object_unref(source);
+            }
+        } else {
+            gst_element_call_async(output.pipeline, +[](GstElement *pipeline, gpointer) {
+                gst_element_send_event(pipeline, gst_event_new_eos());
+            }, nullptr, nullptr);
+        }
     }
     emit statusChanged();
 }
@@ -5828,135 +8506,188 @@ void Studio::stopIso(int source)
 
 void Studio::stopStreaming()
 {
-    if (!streaming() && !stream_.pipeline)
+    stopRtmpDestination(0);
+}
+
+void Studio::stopRtmpDestination(int index)
+{
+    if (index < 0 || index >= int(streams_.size()))
         return;
-    streamUrl_.clear();
-    streamRetry_.stop();
-    streamRetryCount_ = 0;
-    releaseOutput(stream_);
-    streamKbps_ = 0;
-    streamKey_.clear();
-    stream_.state = tr("Idle");
+    auto &stream = streams_[index];
+    if (stream.url.isEmpty() && !stream.output.pipeline)
+        return;
+    stream.url.clear();
+    stream.retry.stop();
+    stream.retryCount = 0;
+    releaseOutput(stream.output);
+    stream.kbps = 0;
+    stream.key.clear();
+    stream.output.state = tr("Idle");
     emit statusChanged();
 }
 
 void Studio::stopSrt()
 {
-    if (!srt_.pipeline)
+    stopSrtDestination(0);
+}
+
+void Studio::stopSrtDestination(int index)
+{
+    if (index < 0 || index >= int(srtDestinations_.size()))
         return;
-    releaseOutput(srt_);
-    srt_.state = tr("Idle");
+    auto &destination = srtDestinations_[index];
+    if (!destination.output.pipeline)
+        return;
+    releaseOutput(destination.output);
+    destination.output.state = tr("Stopping");
+    destination.kbps = 0;
+    destination.callers = 0;
     emit statusChanged();
 }
 
-void Studio::srtFailed()
+void Studio::srtFailed(SrtDestination &destination, const QString &reason)
 {
-    releaseOutput(srt_);
-    srt_.state = tr("Error");
-    report(tr("SRT stopped sending. Check the receiver, destination and connection settings."));
+    releaseOutput(destination.output);
+    destination.output.state = tr("Error");
+    destination.kbps = 0;
+    destination.callers = 0;
+    destination.error = reason.isEmpty()
+        ? tr("SRT stopped sending. Check the receiver, destination and connection settings.") : reason;
+    report(destination.error);
     emit outputError();
 }
 
-void Studio::pollSrt()
+void Studio::pollSrt(SrtDestination &destination)
 {
-    if (!srt_.pipeline)
+    auto &output = destination.output;
+    if (destination.retiring && destination.retiring->closed) {
+        destination.retiring.reset();
+        if (output.state == tr("Stopping"))
+            output.state = tr("Idle");
+        emit statusChanged();
+    }
+    if (!output.pipeline)
         return;
-    while (auto *item = message(srt_.pipeline)) {
+    while (auto *item = message(output.pipeline)) {
         const auto type = GST_MESSAGE_TYPE(item);
         gst_message_unref(item);
         if (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS) {
-            srtFailed();
+            srtFailed(destination);
             return;
         }
     }
-    if (srtStatsCheck_.isValid() && !srtStatsCheck_.hasExpired(250))
+    if (destination.statsCheck.isValid() && !destination.statsCheck.hasExpired(250))
         return;
-    srtStatsCheck_.start();
-    if (!srtTransition_->started) {
-        if (srtProgress_.hasExpired(8000))
-            srtFailed();
+    destination.statsCheck.start();
+    auto &transition = *destination.transition;
+    if (!transition.started) {
+        if (destination.progress.hasExpired(8000))
+            srtFailed(destination);
         return;
     }
-    if (srtListener_) {
-        const bool ready = srtTransition_->callers.load(std::memory_order_relaxed) > 0;
-        relay_.setReceiverReady(programRoute(srt_), ready);
-        const auto state = ready ? tr("Sending") : tr("Waiting");
-        if (srt_.state != state) {
-            srt_.state = state;
-            emit statusChanged();
+    quint64 sent = 0;
+    if (!transition.statsPending.load(std::memory_order_acquire)) {
+        // The SRT stats getter takes the transport's socket lock. Consume the previous
+        // sample before queuing the only outstanding read on a backend thread.
+        const auto measuredAt = transition.statsMeasuredAt;
+        if (measuredAt >= 0 && measuredAt != destination.statsMeasuredAt) {
+            const auto bytes = transition.statsBytes;
+            sent = bytes >= destination.transportBytes ? bytes - destination.transportBytes : bytes;
+            destination.transportBytes = bytes;
+            destination.bytes += sent;
+            const auto elapsed = measuredAt - destination.statsMeasuredAt;
+            if (destination.statsMeasuredAt >= 0 && elapsed > 0)
+                destination.kbps = sent * 8.0 / elapsed;
+            destination.statsMeasuredAt = measuredAt;
         }
+        transition.statsPending.store(true, std::memory_order_relaxed);
+        auto *sink = element(output.pipeline, "destination");
+        gst_element_call_async(sink, +[](GstElement *element, gpointer data) {
+            auto &transition = **static_cast<SrtTransitionRef *>(data);
+            if (!transition.cancelled) {
+                GstStructure *stats = nullptr;
+                g_object_get(element, "stats", &stats, nullptr);
+                if (stats) {
+                    guint64 bytes = 0;
+                    if (gst_structure_get_uint64(stats, "bytes-sent-total", &bytes)) {
+                        QElapsedTimer clock;
+                        clock.start();
+                        transition.statsBytes = bytes;
+                        transition.statsMeasuredAt = clock.msecsSinceReference();
+                    }
+                    gst_structure_free(stats);
+                }
+            }
+            transition.statsPending.store(false, std::memory_order_release);
+        }, new SrtTransitionRef(destination.transition), +[](gpointer data) { delete static_cast<SrtTransitionRef *>(data); });
+        gst_object_unref(sink);
+    }
+    if (destination.mode == "listener") {
+        destination.callers = std::max(0, transition.callers.load(std::memory_order_relaxed));
+        relay_.setReceiverReady(programRoute(output), destination.callers > 0);
+        output.state = destination.callers > 0 ? tr("Sending") : tr("Waiting");
+        if (!destination.callers)
+            destination.kbps = 0;
+    } else if (sent > 0) {
+        destination.progress.start();
+        output.state = tr("Sending");
+    } else if (destination.progress.hasExpired(8000)) {
+        srtFailed(destination);
         return;
     }
-    auto *sink = element(srt_.pipeline, "destination");
-    GstStructure *stats = nullptr;
-    g_object_get(sink, "stats", &stats, nullptr);
-    gst_object_unref(sink);
-    guint64 bytes = 0;
-    if (stats) {
-        gst_structure_get_uint64(stats, "bytes-sent-total", &bytes);
-        gst_structure_free(stats);
-    }
-    if (bytes > 0 && bytes != srtBytes_) {
-        srtBytes_ = bytes;
-        srtProgress_.start();
-        if (srt_.state != tr("Sending")) {
-            srt_.state = tr("Sending");
-            emit statusChanged();
-        }
-    } else if (srtProgress_.hasExpired(8000)) {
-        srtFailed();
-    }
+    emit statusChanged();
 }
 
-void Studio::streamFailed()
+void Studio::streamFailed(RtmpDestination &stream)
 {
-    releaseOutput(stream_);
-    streamKbps_ = 0;
-    if (streamError_.isEmpty())
-        streamError_ = tr("The server connection could not start. Check the server address, stream key and internet connection.");
-    if (streamReconnect_ && streaming() && streamRetryCount_ < maxStreamRetries) {
-        const int delay = 1000 << streamRetryCount_;
-        ++streamRetryCount_;
-        stream_.state = tr("Reconnecting");
-        streamRetry_.start(delay + QRandomGenerator::global()->bounded(delay / 5));
+    releaseOutput(stream.output);
+    stream.kbps = 0;
+    if (stream.error.isEmpty())
+        stream.error = tr("The server connection could not start. Check the server address, stream key and internet connection.");
+    if (stream.reconnect && !stream.url.isEmpty() && stream.retryCount < maxStreamRetries) {
+        const int delay = 1000 << stream.retryCount;
+        ++stream.retryCount;
+        stream.output.state = tr("Reconnecting");
+        stream.retry.start(delay + QRandomGenerator::global()->bounded(delay / 5));
         emit statusChanged();
         return;
     }
-    streamUrl_.clear();
-    stream_.state = tr("Error");
-    report(streamError_);
+    stream.url.clear();
+    stream.key.clear();
+    stream.output.state = tr("Error");
+    report(stream.error);
     emit outputError();
 }
 
-void Studio::pollStream()
+void Studio::pollStream(RtmpDestination &stream)
 {
-    if (!stream_.pipeline)
+    if (!stream.output.pipeline)
         return;
-    while (auto *item = message(stream_.pipeline)) {
+    while (auto *item = message(stream.output.pipeline)) {
         const auto type = GST_MESSAGE_TYPE(item);
         if (type == GST_MESSAGE_ERROR || type == GST_MESSAGE_EOS) {
             QString reason = type == GST_MESSAGE_ERROR ? diagnostic(item) : tr("The server closed the connection.");
             // Never expose a publish key in a notice, UI diagnostic or copied error.
-            reason.replace(streamUrl_, QStringLiteral("[destination]"));
-            const QUrl target(streamUrl_);
-            for (const auto &secret : {streamKey_, target.path(), target.fileName(), target.query(), target.password()}) {
+            reason.replace(stream.url, QStringLiteral("[destination]"));
+            const QUrl target(stream.url);
+            for (const auto &secret : {stream.key, target.path(), target.fileName(), target.query(), target.password()}) {
                 if (!secret.isEmpty()) {
                     reason.replace(secret, QStringLiteral("[hidden]"));
                     reason.replace(QString::fromLatin1(QUrl::toPercentEncoding(secret)), QStringLiteral("[hidden]"));
                 }
             }
-            streamError_ = reason;
+            stream.error = reason;
             gst_message_unref(item);
-            streamFailed();
+            streamFailed(stream);
             return;
         }
         gst_message_unref(item);
     }
-    if (streamStatsCheck_.isValid() && !streamStatsCheck_.hasExpired(250))
+    if (stream.statsCheck.isValid() && !stream.statsCheck.hasExpired(250))
         return;
-    const auto elapsed = streamStatsCheck_.isValid() ? streamStatsCheck_.elapsed() : 250;
-    streamStatsCheck_.start();
-    auto *destination = element(stream_.pipeline, "destination");
+    const auto elapsed = stream.statsCheck.isValid() ? stream.statsCheck.elapsed() : 250;
+    stream.statsCheck.start();
+    auto *destination = element(stream.output.pipeline, "destination");
     GstStructure *stats = nullptr;
     guint64 bytes = 0;
     g_object_get(destination, "stats", &stats, nullptr);
@@ -5970,23 +8701,23 @@ void Studio::pollStream()
         gst_structure_free(sinkStats);
     }
     gst_object_unref(destination);
-    if (bytes > streamBytes_) {
-        streamKbps_ = double(bytes - streamBytes_) * 8.0 / std::max<qint64>(1, elapsed);
-        streamBytes_ = bytes;
-        streamProgress_.start();
-        if (stream_.state == tr("Starting") && rendered > 0) {
-            stream_.state = tr("Sending");
-            streamStable_.start();
-            streamError_.clear();
+    if (bytes > stream.bytes) {
+        stream.kbps = double(bytes - stream.bytes) * 8.0 / std::max<qint64>(1, elapsed);
+        stream.bytes = bytes;
+        stream.progress.start();
+        if (stream.output.state == tr("Starting") && rendered > 0) {
+            stream.output.state = tr("Sending");
+            stream.stable.start();
+            stream.error.clear();
         }
         emit statusChanged();
-    } else if (streamProgress_.hasExpired(8000)) {
-        streamError_ = tr("No data was sent for 8 seconds. The server may be unreachable or may have rejected the stream key. Check the receiver and network.");
-        streamFailed();
+    } else if (stream.progress.hasExpired(8000)) {
+        stream.error = tr("No data was sent for 8 seconds. The server may be unreachable or may have rejected the stream key. Check the receiver and network.");
+        streamFailed(stream);
         return;
     }
-    if (streamRetryCount_ > 0 && streamStable_.isValid() && streamStable_.hasExpired(15000)) {
-        streamRetryCount_ = 0;
+    if (stream.retryCount > 0 && stream.stable.isValid() && stream.stable.hasExpired(15000)) {
+        stream.retryCount = 0;
         emit statusChanged();
     }
 }
@@ -6011,11 +8742,7 @@ void Studio::pollRecording(Output &output)
             break;
         }
         case GST_MESSAGE_EOS:
-            releaseOutput(output);
-            output.closing.invalidate();
-            output.state = tr("Idle");
-            writeRecordingTimeline(output, QStringLiteral("closed"));
-            emit statusChanged();
+            output.recordingEos = true;
             break;
         case GST_MESSAGE_ELEMENT: {
             const auto *structure = gst_message_get_structure(item);
@@ -6028,6 +8755,16 @@ void Studio::pollRecording(Output &output)
                 }
             } else if (structure && gst_structure_has_name(structure, "splitmuxsink-fragment-closed")) {
                 updateRecordingSegment(output, structure, false);
+            } else if (structure && gst_structure_has_name(structure, "GstBinForwarded")
+                       && g_strcmp0(GST_OBJECT_NAME(GST_MESSAGE_SRC(item)), "mux") == 0) {
+                // splitmuxsink consumes rollover EOS messages before forwarding
+                // the final filesink EOS. Older async sinks can still be closing.
+                const auto *wrapped = gst_structure_get_value(structure, "message");
+                if (wrapped && G_VALUE_HOLDS(wrapped, GST_TYPE_MESSAGE)) {
+                    const auto *forwarded = static_cast<const GstMessage *>(g_value_get_boxed(wrapped));
+                    if (forwarded && GST_MESSAGE_TYPE(forwarded) == GST_MESSAGE_EOS)
+                        output.recordingEos = true;
+                }
             }
             break;
         }
@@ -6035,6 +8772,17 @@ void Studio::pollRecording(Output &output)
             break;
         }
         gst_message_unref(item);
+    }
+    if (output.pipeline && output.recordingEos
+        && std::all_of(output.timelineSegments.cbegin(), output.timelineSegments.cend(), [](const auto &entry) {
+            const auto segment = entry.toObject();
+            return segment.contains("start_ns") && segment.contains("end_ns") && segment.value("bytes").toInteger(0) > 0;
+        })) {
+        releaseOutput(output);
+        output.closing.invalidate();
+        output.state = tr("Idle");
+        writeRecordingTimeline(output, QStringLiteral("closed"));
+        emit statusChanged();
     }
     if (output.opening.isValid() && output.opening.hasExpired(8000)) {
         releaseOutput(output);
@@ -6060,13 +8808,35 @@ void Studio::updateRecordingSegment(Output &output, const GstStructure *message,
     if (!location || !gst_structure_get_uint64(message, "running-time", &runningTime)
         || !GST_CLOCK_TIME_IS_VALID(runningTime))
         return;
-    const auto filename = QFileInfo(QString::fromUtf8(location)).fileName();
+    const QFileInfo file(QString::fromUtf8(location));
+    const auto filename = file.fileName();
+    if (!opened && filename.endsWith(QLatin1String("-00000.mkv")) && runningTime > 500 * GST_MSECOND
+        && qEnvironmentVariableIntValue("LIVEFORGE_TEST_RECORDING_STALE_CLOSE") == 1)
+        runningTime -= 500 * GST_MSECOND;
     auto &segments = output.timelineSegments;
     qsizetype index = 0;
     while (index < segments.size() && segments.at(index).toObject().value("file").toString() != filename)
         ++index;
     auto segment = index < segments.size() ? segments.at(index).toObject() : QJsonObject{{"file", filename}};
     segment.insert(opened ? "start_ns" : "end_ns", qint64(runningTime));
+    const auto startNs = segment.value("start_ns").toInteger(-1);
+    if (startNs >= 0 && segment.value("end_ns").toInteger(-1) == startNs) {
+        // A one-frame fragment has the same opening and closing PTS. Its
+        // presentation interval still lasts for the duration of that frame.
+        guint64 duration = GST_CLOCK_TIME_NONE;
+        if (!gst_structure_get_uint64(message, "fragment-duration", &duration)
+            || !GST_CLOCK_TIME_IS_VALID(duration) || duration == 0)
+            duration = gst_util_uint64_scale_round(1, GST_SECOND, videoRate_);
+        segment.insert("end_ns", startNs + qint64(duration));
+    }
+    if (opened && GST_CLOCK_TIME_IS_VALID(output.timelineOrigin)) {
+        const auto epoch = QDateTime::fromString(recordingClockUtc_, Qt::ISODateWithMs);
+        const auto start = epoch.addMSecs(qint64(output.timelineOrigin / GST_MSECOND + runningTime / GST_MSECOND));
+        segment.insert("start_utc", start.toString(Qt::ISODateWithMs));
+        segment.insert("utc_offset_seconds", start.toLocalTime().offsetFromUtc());
+    } else if (!opened && file.isFile()) {
+        segment.insert("bytes", file.size());
+    }
     if (index == segments.size())
         segments.append(segment);
     else
@@ -6078,22 +8848,54 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
 {
     if (output.timelineSegments.isEmpty() || !GST_CLOCK_TIME_IS_VALID(output.timelineOrigin))
         return;
+    auto segments = output.timelineSegments;
+    const auto missingFrames = output.videoStats->estimatedMissingFrames.load(std::memory_order_relaxed);
+    if (state == QStringLiteral("closed")) {
+        // Older splitmuxsink versions can snapshot the close timestamp before
+        // a queued GOP finishes. Use the next file's opening PTS as the
+        // rollover boundary. Video gaps are counted separately from boundaries.
+        for (qsizetype index = 0; index + 1 < segments.size(); ++index) {
+            auto segment = segments.at(index).toObject();
+            const auto nextStart = segments.at(index + 1).toObject().value("start_ns").toInteger(-1);
+            const auto start = segment.value("start_ns").toInteger(-1);
+            const auto end = segment.value("end_ns").toInteger(-1);
+            if (start >= 0 && end >= 0 && nextStart > std::max(start, end)) {
+                segment.insert("end_ns", nextStart);
+                segments.replace(index, segment);
+            }
+        }
+    }
     const auto audioRoute = output.source >= 0
         ? (output.sourceAudio ? QStringLiteral("source") : QStringLiteral("none"))
         : (output.audioBus > 0 ? QStringLiteral("aux%1").arg(output.audioBus) : QStringLiteral("program"));
     const auto &profile = ::recordingProfiles[output.recordingProfile];
-    const QJsonObject videoInfo{
-        {"width", profile.width}, {"height", profile.height}, {"fps", outputFramesPerSecond},
+    QJsonObject videoInfo{
+        {"width", profile.width}, {"height", profile.height}, {"fps", videoRate_},
         {"kbps", profile.videoKbps},
         {"encoder", output.source >= 0 ? QStringLiteral("source") : QStringLiteral("shared_program")},
         {"encoded_frames", qint64(output.videoStats->encodedFrames.load(std::memory_order_relaxed))},
-        {"estimated_missing_frames", qint64(output.videoStats->estimatedMissingFrames.load(std::memory_order_relaxed))},
+        {"estimated_missing_frames", qint64(missingFrames)},
     };
+    if (profile.mezzanine)
+        videoInfo.insert("intra_only", true);
+    if (output.decoderTimestamps)
+        videoInfo.insert("hold_frames_submitted", qint64(output.isoSourceTracks[0]
+            ? output.isoSourceTracks[0]->heldFrames() : output.isoHeldFrames));
+    if (const auto &counts = output.programVideoCounts) {
+        videoInfo.insert("program_raw_at_tap", qint64(counts->rawAtTap.load(std::memory_order_relaxed)));
+        videoInfo.insert("program_encoder_input_accepted", qint64(counts->acceptedByEncoderInput.load(std::memory_order_relaxed)));
+        videoInfo.insert("program_encoded_at_tap", qint64(counts->encodedAtTap.load(std::memory_order_relaxed)));
+        videoInfo.insert("program_output_input_accepted", qint64(counts->acceptedByOutputInput.load(std::memory_order_relaxed)));
+    }
+    const QJsonObject limits{{"time_ns", qint64(output.segmentTime)}, {"bytes", qint64(output.segmentBytes)}};
     QJsonObject metadata{{"version", 1}, {"clock_id", recordingClockId_},
                          {"clock_utc", recordingClockUtc_}, {"offset_ns", qint64(output.timelineOrigin)},
                          {"source", output.timelineSource}, {"source_slot", output.source}, {"audio", audioRoute},
-                         {"state", state}, {"video", videoInfo}, {"segments", output.timelineSegments}};
-    const auto lastSegment = output.timelineSegments.last().toObject();
+                         {"audio_tracks", output.timelineAudioTracks}, {"state", state}, {"video", videoInfo},
+                         {"segment_limits", limits}, {"segments", segments}};
+    if (output.decoderTimestamps)
+        metadata.insert("timestamp_source", QStringLiteral("decoder"));
+    const auto lastSegment = segments.last().toObject();
     if (GST_CLOCK_TIME_IS_VALID(output.timelineStop)) {
         metadata.insert("requested_stop_ns", qint64(output.timelineStop));
         const auto videoEnd = lastSegment.value("end_ns").toInteger(-1);
@@ -6108,8 +8910,40 @@ void Studio::writeRecordingTimeline(Output &output, const QString &state)
 
 void Studio::pollIsolatedRecordings()
 {
-    for (auto &output : isolated_)
+    for (auto &output : isolated_) {
+        if (output.pipeline && output.decoderTimestamps && !output.closing.isValid() && pipeline_) {
+            const auto now = gst_element_get_current_running_time(pipeline_);
+            if (GST_CLOCK_TIME_IS_VALID(now) && now >= output.timelineOrigin) {
+                for (const auto &track : output.isoSourceTracks)
+                    track->updateHold(now - output.timelineOrigin);
+            }
+        } else if (output.pipeline && output.source == clipSource && output.sourceAudio && !output.decoderTimestamps) {
+            const bool muted = sourceState_ != tr("Clip playing");
+            if (muted != output.clipIsoAudioMuted) {
+                if (auto *gate = element(output.pipeline, "clip_iso_audio_mute")) {
+                    g_object_set(gate, "mute", muted, nullptr);
+                    gst_object_unref(gate);
+                }
+                output.clipIsoAudioMuted = muted;
+            }
+        }
         pollRecording(output);
+    }
+}
+
+void Studio::setClipIsoHold(bool hold)
+{
+    if (!pipeline_)
+        return;
+    const auto now = gst_element_get_current_running_time(pipeline_);
+    if (!GST_CLOCK_TIME_IS_VALID(now))
+        return;
+    for (auto &output : isolated_) {
+        if (output.pipeline && output.decoderTimestamps && !output.closing.isValid() && now >= output.timelineOrigin) {
+            for (const auto &track : output.isoSourceTracks)
+                track->setHold(hold, now - output.timelineOrigin);
+        }
+    }
 }
 
 void Studio::pollCamera(int slot)
@@ -6224,6 +9058,10 @@ void Studio::updateLevel(GstMessage *message, const GstStructure *data)
 
 void Studio::pollClip()
 {
+    if (playlistCueClock_.isValid()) {
+        pollPlaylistCue();
+        return;
+    }
     while (clip_) {
         auto *item = message(clip_);
         if (!item)
@@ -6235,6 +9073,7 @@ void Studio::pollClip()
                 finishPlaylistClip(false);
                 return;
             }
+            setClipIsoHold(true);
             release(clip_);
             sourceState_ = tr("Clip error");
             if (program_ == clipSource && !transitioning()) {
@@ -6255,13 +9094,20 @@ void Studio::pollClip()
             const auto *data = gst_message_get_structure(item);
             if (gst_structure_has_name(data, "liveforge-clip-ended")) {
                 if (playlistRunning_) {
+                    const bool completed = !playlistStarting_.isValid();
                     gst_message_unref(item);
-                    finishPlaylistClip(!playlistStarting_.isValid());
+                    finishPlaylistClip(completed);
+                    if (completed)
+                        emit onAirClipEnded(clipSource);
                     return;
                 }
                 sourceState_ = tr("Clip ended");
                 if (clipLoop_ && !clipStopped_)
                     restartInput(clipSource);
+                else
+                    setClipIsoHold(true);
+                if (sourceOnAir(clipSource, false))
+                    emit onAirClipEnded(clipSource);
                 emit statusChanged();
             } else if (playlistRunning_ && gst_structure_has_name(data, "liveforge-clip-frame")) {
                 if (!checkpointPlaylistTake()) {
@@ -6278,6 +9124,8 @@ void Studio::pollClip()
             sourceState_ = tr("Clip ended");
             if (clipLoop_ && !clipStopped_ && !playlistRunning_)
                 restartInput(clipSource);
+            else
+                setClipIsoHold(true);
             emit statusChanged();
         } else if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_STATE_CHANGED
                    && GST_MESSAGE_SRC(item) == GST_OBJECT(clip_)) {
@@ -6291,6 +9139,32 @@ void Studio::pollClip()
         }
         gst_message_unref(item);
     }
+    if (!clip_ || !playlistRunning_ || playlistStarting_.isValid())
+        return;
+    const auto *pictureTime = static_cast<const std::atomic<GstClockTime> *>(
+        g_object_get_data(G_OBJECT(clip_), clipPictureTimeKey));
+    const auto last = pictureTime->load(std::memory_order_relaxed);
+    if (GST_CLOCK_TIME_IS_VALID(last) && gst_util_get_timestamp() - last >= playlistPictureTimeout) {
+        qWarning().noquote() << "Playlist clip stopped delivering video:" << QFileInfo(playlist_[playlistIndex_].path).fileName();
+        finishPlaylistClip(false);
+    }
+}
+
+bool Studio::interruptPlaylistPictureForTest()
+{
+    if (!playlistRunning_ || !clip_ || playlistStarting_.isValid() || playlistCueClock_.isValid())
+        return false;
+    auto *output = element(clip_, "clip_video_output");
+    auto *pad = gst_element_get_static_pad(output, "sink");
+    gst_pad_add_probe(pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+        +[](GstPad *, GstPadProbeInfo *info, gpointer) {
+        if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_BUFFER)
+            return GST_PAD_PROBE_DROP;
+        return GST_EVENT_TYPE(gst_pad_probe_info_get_event(info)) == GST_EVENT_EOS ? GST_PAD_PROBE_DROP : GST_PAD_PROBE_OK;
+    }, nullptr, nullptr);
+    gst_object_unref(pad);
+    gst_object_unref(output);
+    return true;
 }
 
 static QImage readVideoFrame(GstSample *sample)
@@ -6312,6 +9186,25 @@ static QImage readVideoFrame(GstSample *sample)
     return picture;
 }
 
+GstElement *Studio::thumbnailGate(int slot) const
+{
+    const auto *input = mediaInput(slot);
+    auto *bin = input ? input->bin : pipeline_;
+    const auto name = QByteArray("thumbnail_gate_") + QByteArray::number(slot);
+    return bin ? element(bin, name.constData()) : nullptr;
+}
+
+bool Studio::thumbnailRunning(int slot) const
+{
+    auto *gate = thumbnailGate(slot);
+    if (!gate)
+        return false;
+    gboolean closed = TRUE;
+    g_object_get(gate, "drop", &closed, nullptr);
+    gst_object_unref(gate);
+    return !closed;
+}
+
 QImage Studio::inputThumbnail(int slot)
 {
     if (!pipeline_ || slot < 0)
@@ -6324,15 +9217,32 @@ QImage Studio::inputThumbnail(int slot)
     auto *sink = element(bin, ("thumbnail_" + suffix).constData());
     if (!sink)
         return {};
-    auto *gate = element(bin, ("thumbnail_gate_" + suffix).constData());
-    gboolean closed = FALSE;
-    g_object_get(gate, "drop", &closed, nullptr);
-    if (closed)
-        g_object_set(gate, "drop", FALSE, nullptr);
-    gst_object_unref(gate);
+    if (auto *gate = thumbnailGate(slot)) {
+        gboolean closed = FALSE;
+        g_object_get(gate, "drop", &closed, nullptr);
+        if (closed)
+            g_object_set(gate, "drop", FALSE, nullptr);
+        gst_object_unref(gate);
+        thumbnailRequests_.insert(slot, QDeadlineTimer(1500));
+    }
     auto picture = readVideoFrame(gst_base_sink_get_last_sample(GST_BASE_SINK(sink)));
     gst_object_unref(sink);
     return picture;
+}
+
+void Studio::closeIdleThumbnails()
+{
+    for (auto request = thumbnailRequests_.begin(); request != thumbnailRequests_.end();) {
+        if (!request.value().hasExpired()) {
+            ++request;
+            continue;
+        }
+        if (auto *gate = thumbnailGate(request.key())) {
+            g_object_set(gate, "drop", TRUE, nullptr);
+            gst_object_unref(gate);
+        }
+        request = thumbnailRequests_.erase(request);
+    }
 }
 
 void Studio::pullFrame(const char *name, bool program, bool fullResolution)
@@ -6352,6 +9262,8 @@ void Studio::pullFrame(const char *name, bool program, bool fullResolution)
 
 void Studio::tick()
 {
+    if (mattePreviewLayer_ >= 0 || mattePreviewRoute_ >= 0)
+        updateLayerMattePreview();
     if (!pipeline_) {
         pollRecording(record_);
         pollRecording(backupRecord_);
@@ -6359,6 +9271,16 @@ void Studio::tick()
         if (!record_.pipeline && !backupRecord_.pipeline && !isoActive())
             timer_.stop();
         return;
+    }
+    pollDeckLinkOutput();
+    pollNdiOutput();
+    pollVirtualCamera();
+    updateInputCameraMoves();
+    closeIdleThumbnails();
+    if (std::exchange(telestratorDirty_, false)
+        && !queueGraphic(pipeline_, "telestrator_image", telestratorCanvas_, videoRate_)) {
+        setTelestratorLive(false);
+        report(tr("The telestrator layer could not be updated."));
     }
     if (blackoutFade_.isValid()) {
         const auto progress = std::min(1.0, blackoutFade_.elapsed() / 350.0);
@@ -6377,8 +9299,14 @@ void Studio::tick()
         const double amount = double(fade_.elapsed()) / fadeDuration_;
         if (amount >= 1)
             finishTake();
-        else
+        else if (mergeSingleScene_) {
+            // The same visible sources remain on air until the final take.
+            // Keep the existing mix and update only the animated scene geometry.
+            mixAmount_ = amount;
+            applyMergeGeometry();
+        } else {
             updateMix(amount);
+        }
     }
     pollMicrophone();
     pollMediaInputs();
@@ -6397,8 +9325,11 @@ void Studio::tick()
     pollRecording(record_);
     pollRecording(backupRecord_);
     pollIsolatedRecordings();
-    pollStream();
-    pollSrt();
+    for (auto &stream : streams_)
+        pollStream(stream);
+    pollMultiviewOutput();
+    for (auto &destination : srtDestinations_)
+        pollSrt(destination);
     pollMonitor();
     pollGuestReturns();
     pollBusDeviceRoutes();
@@ -6409,44 +9340,111 @@ void Studio::tick()
         auto *item = message(pipeline_);
         if (!item) break;
         if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_ERROR) {
+            const auto routed = std::find_if(routedVideoTaps_.cbegin(), routedVideoTaps_.cend(), [item](const auto &tap) {
+                auto *source = GST_MESSAGE_SRC(item);
+                return tap.bin && source && (source == GST_OBJECT(tap.bin) || gst_object_has_as_ancestor(source, GST_OBJECT(tap.bin)));
+            });
+            if (routed != routedVideoTaps_.cend()) {
+                const auto reason = diagnostic(item);
+                gst_message_unref(item);
+                failRoutedVideoTap(int(routed - routedVideoTaps_.cbegin()), reason);
+                continue;
+            }
             if (handleOverlayError(item)) {
                 gst_message_unref(item);
                 continue;
             }
+            GST_DEBUG_BIN_TO_DOT_FILE_WITH_TS(GST_BIN(pipeline_), GST_DEBUG_GRAPH_SHOW_ALL, "studio-error");
             report(diagnostic(item));
             gst_message_unref(item);
             setMicrophone(false);
             for (int slot = 0; slot < int(camera_.size()); ++slot)
                 stopCameraAudio(slot);
-            stopStreaming();
-            stopSrt();
+            for (int index = 0; index < int(streams_.size()); ++index)
+                stopRtmpDestination(index);
+            for (int index = 0; index < int(srtDestinations_.size()); ++index)
+                stopSrtDestination(index);
             stopListening();
             closeGuestReturns();
             closeBusDeviceRoutes();
+            closeDeckLinkOutput();
+            closeNdiOutput();
+            closeVirtualCamera();
             stopRecording();
             stopBackupRecording();
             stopIso();
             stopBrowser();
+            setTelestratorLive(false);
             clearNextPlaylistClip();
             rundownTracking_ = false;
             rundownLock_.reset();
+            // Wake queued downstream queries before removing the failed pipeline's links.
+            gst_element_send_event(pipeline_, gst_event_new_flush_start());
+            gst_element_set_state(pipeline_, GST_STATE_NULL);
             resetOverlayChannels({});
             clearMediaInputs();
             clearNestedSceneLinks();
             closeStinger();
+            clearBuiltInAudioProcessors();
             release(pipeline_);
             emit fatalError();
             return;
         }
         if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_LATENCY) latencyChanged = true;
+        if (GST_MESSAGE_TYPE(item) == GST_MESSAGE_QOS && GST_MESSAGE_SRC(item)) {
+            auto *messageSource = GST_MESSAGE_SRC(item);
+            const auto *source = GST_OBJECT_NAME(messageSource);
+            const bool mixer = g_strcmp0(source, "mix") == 0;
+            const bool crop = !observedProgramCrop_.isEmpty() && observedProgramCrop_ == source;
+            const bool canvasConvert = g_strcmp0(source, "canvas_convert") == 0;
+            bool canvas = false;
+            if (!observedProgramCanvas_.isEmpty() && (canvasConvert || g_strcmp0(source, "mixer") == 0)) {
+                if (auto *owner = gst_object_get_parent(messageSource)) {
+                    canvas = observedProgramCanvas_ == GST_OBJECT_NAME(owner);
+                    gst_object_unref(owner);
+                }
+            }
+            if (mixer || crop || canvas) {
+                GstFormat format = GST_FORMAT_UNDEFINED;
+                guint64 dropped = 0;
+                gst_message_parse_qos_stats(item, &format, nullptr, &dropped);
+                if (format == GST_FORMAT_BUFFERS && dropped != GST_BUFFER_OFFSET_NONE) {
+                    if (mixer)
+                        programMixerQosDrops_ = dropped;
+                    else if (canvas && canvasConvert)
+                        programCanvasConvertQosDrops_ = dropped;
+                    else if (canvas)
+                        programCanvasQosDrops_ = dropped;
+                    else {
+                        programCropQosDrops_ = dropped;
+                        GstClockTime pts = GST_CLOCK_TIME_NONE;
+                        gst_message_parse_qos(item, nullptr, nullptr, nullptr, &pts, nullptr);
+                        qInfo() << "Production crop QoS" << "pts_ms"
+                                << (GST_CLOCK_TIME_IS_VALID(pts) ? qint64(pts / GST_MSECOND) : -1)
+                                << "dropped" << dropped;
+                    }
+                }
+            }
+        }
         const auto *data = gst_message_get_structure(item);
         if (data && gst_structure_has_name(data, "level"))
             updateLevel(item, data);
         gst_message_unref(item);
     }
     if (latencyChanged) gst_bin_recalculate_latency(GST_BIN(pipeline_));
-    pullFrame("preview_video_view", false);
-    pullFrame("program_view", true);
+    const bool monitorFeedsRequested = isSignalConnected(QMetaMethod::fromSignal(&Studio::monitorFrame));
+    if (monitorFeedsRequested != monitorFeedsActive_) {
+        for (const auto *name : {"preview_video_monitor_gate", "program_monitor_gate"}) {
+            auto *gate = element(pipeline_, name);
+            g_object_set(gate, "drop", !monitorFeedsRequested, nullptr);
+            gst_object_unref(gate);
+        }
+        monitorFeedsActive_ = monitorFeedsRequested;
+    }
+    if (monitorFeedsActive_) {
+        pullFrame("preview_video_view", false);
+        pullFrame("program_view", true);
+    }
     if (displayActive_)
         pullFrame("display_view", true, true);
     if (previewDisplayActive_)

@@ -2,6 +2,92 @@ name: Measure sustained Program and ISO sync
 
 on:
   workflow_dispatch:
+    inputs:
+      minutes:
+        description: Duration for configurable workloads (Production always runs for one minute)
+        type: choice
+        default: '1'
+        options: ['1', '30', '120']
+      workload:
+        description: Program, Aux and ISO sync, Clip audio, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
+        type: choice
+        default: sync
+        options: [sync, bank-sync, aux-sync, audio-delay, clip-audio, clip-iso, clip-iso-ubuntu, base, outputs, outputs-shared-aac, output-regression, rtmp-reconnect, srt-internal-audio-priority, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-canvas-a420, production-canvas-share-yuv, production-rtmp-video-queue, production-compact-browser-a420, production-program-audio-margin, production-av-audio-priority, production-freeze-bars, production-idle-scenes, production-windows-workers, production-decoder-workers, production-program-share-yuv, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, network-windows, omt, installed-windows]
+      installer_run:
+        description: Installer workflow run ID for the Windows installed-app retest
+        type: string
+      video_rate:
+        description: Studio video rate for sync pulses, RTMP input, or simultaneous outputs
+        type: choice
+        default: '30'
+        options: ['30', '60']
+      aux_mixer_latency:
+        description: Additional mixer wait in milliseconds for the Aux 1 comparison
+        type: choice
+        default: '20'
+        options: ['20', '50']
+      reverse_program_audio_comparison:
+        description: Run the 20 ms Program mixer trial before the control
+        type: boolean
+        default: false
+      direct_clip_iso:
+        description: Preserve decoder timestamps in the Windows audio-delay ISO
+        type: boolean
+        default: false
+      compare_audio_file_loops:
+        description: Compare the audio file loop paths during output-regression
+        type: boolean
+        default: false
+      routed_srt_picture:
+        description: Use separate picture routes and record Aux 1 PCM in output-regression
+        type: boolean
+        default: false
+      compare_clocked_file_audio:
+        description: Compare timestamped local file audio with the default bridge in output-regression
+        type: boolean
+        default: false
+      audio_file_loop_format:
+        description: Audio fixture format for the file loop comparison
+        type: choice
+        default: wav
+        options: [wav, flac, mp3, ogg, m4a]
+      compare_clip_audio_lead:
+        description: Compare delivery lead on the existing Clip bridge during clip-audio
+        type: boolean
+        default: false
+      compare_rtmp_picture_clock:
+        description: Compare a one-frame RTMP picture offset in the network checks
+        type: boolean
+        default: false
+      extra_rtmp:
+        description: Additional RTMP destinations for the simultaneous output exercise
+        type: choice
+        default: '1'
+        options: ['1', '3']
+      rtmp_paced_audio:
+        description: Pace encoded audio to video in the RTMP output trials
+        type: boolean
+        default: false
+      program_crop_qos_off:
+        description: Disable frame dropping in the Program crop during the Production trace
+        type: boolean
+        default: false
+      program_planar_alpha:
+        description: Measure the default Production workload with an A420 Program compositor
+        type: boolean
+        default: false
+      compare_windows_program_formats:
+        description: Compare BGRA and A420 in two one-minute Windows runs on the same runner
+        type: boolean
+        default: false
+      compare_windows_rtmp_pacing:
+        description: Compare RTMP audio pacing with a fixed Program format on the same Windows runner
+        type: boolean
+        default: false
+      compare_ubuntu_program_crop:
+        description: Compare Program crop frame dropping in one-minute runs on the same Ubuntu runner
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: [.github/workflows/sustained-sync.yml, CMakeLists.txt]
@@ -11,31 +97,1317 @@ permissions:
 
 jobs:
   ubuntu-software:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[sync-check]')
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.workload != 'omt'
+      && inputs.workload != 'rtmp-reconnect' && inputs.workload != 'srt-internal-audio-priority'
+      && inputs.workload != 'production-windows' && inputs.workload != 'production-av-audio-priority'
+      && inputs.workload != 'production-idle-scenes' && inputs.workload != 'production-windows-workers'
+      && inputs.workload != 'installed-windows' && inputs.workload != 'network-windows'
+      && inputs.workload != 'clip-audio' && inputs.workload != 'clip-iso'
+      && (inputs.workload != 'audio-delay' || !inputs.direct_clip_iso))
+      || contains(github.event.head_commit.message, '[sync-check]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: ${{ inputs.minutes == '120' && 155 || 55 }}
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and media runtime
+        timeout-minutes: 12
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y \
-            ninja-build qt6-base-dev qt6-declarative-dev ffmpeg \
+          sudo bash .github/scripts/use-ubuntu-archive.sh
+          apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install -y \
+            ninja-build qt6-base-dev qt6-declarative-dev qt6-websockets-dev ffmpeg \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libebur128-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
       - name: Compile release binary
+        id: compile
         run: cmake --preset release && cmake --build --preset release
-      - name: Compare synthetic pulses for 30 minutes
+      - name: Compare Clip picture timing on the same Ubuntu runner
+        if: ${{ inputs.workload == 'clip-iso-ubuntu' }}
+        env:
+          LIVEFORGE_TRACE_CLIP_ISO_VIDEO: '1'
+          QT_FORCE_STDERR_LOGGING: '1'
+          VIDEO_RATE: ${{ inputs.video_rate }}
+        run: |
+          set -o pipefail
+          mkdir -p build/clip-iso
+          failed=0
+          for lead in 0 20; do
+            export LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS="$lead"
+            for trial in 1 2; do
+              directory="build/clip-iso/lead-$lead-$trial"
+              python3 -u tools/verify_iso.py build/liveforge "$directory" \
+                2>&1 | tee "$directory.log" || { if [[ "$lead" == '20' ]]; then failed=1; fi; }
+            done
+            directory="build/clip-iso/sync-$lead"
+            python3 -u tools/verify_sync.py build/liveforge "$directory" \
+              --seconds 17 --period 5 --first-pulse 4 --video-rate "$VIDEO_RATE" --compare-iso-audio \
+              2>&1 | tee "$directory.log" || { if [[ "$lead" == '20' ]]; then failed=1; fi; }
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && inputs.workload == 'clip-iso-ubuntu' }}
+        with:
+          name: ubuntu-clip-iso-traces
+          path: |
+            build/clip-iso/*.log
+            build/clip-iso/*/clip-*.log
+            build/clip-iso/*/*.timeline.json
+            build/clip-iso/*/*-00000.mkv
+            build/clip-iso/sync-*/sync-report.json
+      - name: Verify SRT recovery and multitrack recording
+        if: ${{ inputs.workload == 'output-regression' }}
+        env:
+          ROUTED_SRT_PICTURE: ${{ inputs.routed_srt_picture && '1' || '0' }}
+          COMPARE_CLOCKED_FILE_AUDIO: ${{ inputs.compare_clocked_file_audio && '1' || '0' }}
+        run: |
+          failed=0
+          route_options=()
+          if [[ "$ROUTED_SRT_PICTURE" == '1' || "$COMPARE_CLOCKED_FILE_AUDIO" == '1' ]]; then route_options+=(--video-sources); fi
+          python3 tools/verify_srt_routes.py build/liveforge build/srt-output-check "${route_options[@]}" || failed=1
+          python3 tools/verify_multitrack_recording.py build/liveforge build/multitrack-recording || failed=1
+          if [[ "$COMPARE_CLOCKED_FILE_AUDIO" == '1' ]]; then
+            export LIVEFORGE_TEST_CLOCKED_FILE_AUDIO=1
+            python3 tools/verify_srt_routes.py build/liveforge build/srt-output-clocked --video-sources || failed=1
+            grep -F 'Local audio uses Studio timestamps' build/srt-output-clocked/sender.log || failed=1
+            python3 tools/verify_multitrack_recording.py build/liveforge build/multitrack-clocked --measure-audio-loops || failed=1
+          fi
+          exit "$failed"
+      - name: Compare audio file loop continuity
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'output-regression' && inputs.compare_audio_file_loops }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+          AUDIO_FORMAT: ${{ inputs.audio_file_loop_format }}
+        run: |
+          failed=0
+          for trial in 1 2; do
+            for route in 0 1; do
+              LIVEFORGE_TEST_AUDIO_FILE_SEGMENTS="$route" python3 -u tools/verify_multitrack_recording.py \
+                build/liveforge "build/audio-file-loops/$route-$trial" --video-rate "$VIDEO_RATE" \
+                --measure-audio-loops --source-audio-format "$AUDIO_FORMAT" || failed=1
+            done
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && inputs.workload == 'output-regression' }}
+        with:
+          name: ubuntu-output-regression
+          path: |
+            build/srt-output-check/*.log
+            build/srt-output-check/*.out
+            build/srt-output-check/*.json
+            build/srt-output-check/*.ts
+            build/srt-output-check/*.mkv
+            build/srt-output-clocked/*.log
+            build/srt-output-clocked/*.json
+            build/srt-output-clocked/*.ts
+            build/srt-output-clocked/*.mkv
+            build/multitrack-recording/*.log
+            build/multitrack-recording/*.json
+            build/multitrack-clocked/*.log
+            build/multitrack-clocked/*.json
+            build/audio-file-loops/*/*.log
+            build/audio-file-loops/*/*.json
+      - name: Check the 60 fps Program graph
+        if: ${{ inputs.workload == 'sync' && inputs.video_rate == '60' }}
+        run: python3 tools/verify_av.py build/liveforge --video-rate 60 --directory build/av-60
+      - name: Compare synthetic pulses
+        if: ${{ inputs.workload == 'sync' || github.event_name == 'push' }}
+        env:
+          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
+          VIDEO_RATE: ${{ inputs.video_rate || '30' }}
         run: |
           set -o pipefail
           python3 tools/verify_sync.py build/liveforge build/sustained-sync \
-            --seconds 1800 --period 30 --compare-iso 2>&1 | tee build/sustained-sync.log
+            --seconds "$RECORDING_SECONDS" --period 30 --video-rate "$VIDEO_RATE" --compare-iso 2>&1 | tee build/sustained-sync.log
+      - name: Measure a configured 120 ms Program audio delay
+        if: ${{ inputs.workload == 'audio-delay' }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate || '30' }}
+        run: |
+          set -o pipefail
+          failed=0
+          python3 tools/verify_sync.py build/liveforge build/audio-delay/baseline \
+            --seconds 22 --period 7 --first-pulse 4 --video-rate "$VIDEO_RATE" 2>&1 | tee build/audio-delay-baseline.log || failed=1
+          python3 tools/verify_sync.py build/liveforge build/audio-delay/delayed \
+            --seconds 22 --period 7 --first-pulse 4 --fixture build/audio-delay/baseline/flash-beep.mp4 \
+            --program-audio-delay 120 --video-rate "$VIDEO_RATE" 2>&1 | tee build/audio-delay-delayed.log || failed=1
+          exit "$failed"
+      - name: Compare media-bank input with and without canvas composition
+        if: ${{ inputs.workload == 'bank-sync' }}
+        run: |
+          set -o pipefail
+          failed=0
+          for route in direct canvas; do
+            python3 -u tools/verify_sync.py build/liveforge "build/bank-sync-$route" \
+              --seconds 17 --period 5 --video-rate 60 --compare-iso --bank-route "$route" \
+              2>&1 | tee "build/bank-sync-$route.log" || failed=1
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && inputs.workload == 'bank-sync' }}
         with:
-          name: synthetic-program-iso-sync
+          name: media-bank-sync
+          path: |
+            build/bank-sync-*.log
+            build/bank-sync-*/*.json
+      - name: Compare Aux 1 sync on the same Ubuntu runner
+        if: ${{ inputs.workload == 'aux-sync' }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+          AUX_MIXER_LATENCY: ${{ inputs.aux_mixer_latency }}
+        run: bash .github/scripts/verify-aux-sync.sh build/liveforge python3
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'aux-sync' }}
+        with:
+          name: ubuntu-aux-sync
+          path: |
+            build/aux-sync-*.log
+            build/aux-sync-*/*.json
+      - name: Select the sandboxed browser for HTML workloads
+        if: ${{ inputs.workload == 'base' || startsWith(inputs.workload, 'production') }}
+        run: |
+          # Ubuntu's AppArmor profile covers Chrome's installed path.
+          browser=$(command -v google-chrome-stable)
+          browser_path=$(mktemp -d "${RUNNER_TEMP}/liveforge-browser.XXXXXX")
+          ln -s "$(readlink -f "$browser")" "$browser_path/chromium"
+          echo "$browser_path" >> "$GITHUB_PATH"
+      - name: Check browser startup for HTML workloads
+        if: ${{ inputs.workload == 'base' || startsWith(inputs.workload, 'production') }}
+        run: |
+          browser=$(command -v chromium)
+          profile=$(mktemp -d)
+          trap 'rm -rf "$profile"' EXIT
+          {
+            readlink -f "$browser"
+            "$browser" --version
+            timeout 20s "$browser" --headless --disable-background-networking --no-first-run \
+              --user-data-dir="$profile" --dump-dom about:blank
+          } > build/base-browser.log 2>&1 || { cat build/base-browser.log; exit 1; }
+      - name: Record and stream the Base workload
+        if: ${{ inputs.workload == 'base' }}
+        env:
+          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
+        run: |
+          set -o pipefail
+          lscpu > build/base-cpu.txt
+          python3 -u tools/verify_base_profile.py build/liveforge build/base-profile \
+            --seconds "$RECORDING_SECONDS" 2>&1 | tee build/base-profile.log
+      - name: Check browser canvas resizing, transparency and direct Preview
+        if: ${{ inputs.workload == 'production' }}
+        run: |
+          set -o pipefail
+          LIVEFORGE_TRACE_BROWSER_FULL_VIDEO=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            timeout 60s build/liveforge --input-canvas-test build/browser-canvas \
+            --browser-source "$PWD/tools/fixtures/browser-canvas.html" 2>&1 | tee build/browser-canvas.log
+          grep -Fx 'Canvas browser layers at 480x270: 1' build/browser-canvas.log
+          grep -Eq '^Browser full-size video idle for input [0-9]+$' build/browser-canvas.log
+          grep -Eq '^Browser full-size video enabled for input [0-9]+$' build/browser-canvas.log
+          ffmpeg -v error -f lavfi -i color=red:s=640x360:r=30 -t 30 -threads 2 -c:v libx264 -preset ultrafast build/browser-opaque-base.mp4
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            timeout 60s build/liveforge --video-rate 60 --input-canvas-test build/browser-canvas-opaque \
+            --clip "$PWD/build/browser-opaque-base.mp4" \
+            --browser-source "$PWD/tools/fixtures/browser-canvas.html" 2>&1 | tee build/browser-canvas-opaque.log
+      - name: Check the compact file canvas and full-resolution fallback
+        if: ${{ inputs.workload == 'production' }}
+        run: |
+          set -o pipefail
+          ffmpeg -v error -f lavfi \
+            -i "color=c=blue:s=640x360:r=30,drawbox=x=320:y=0:w=320:h=360:color=lime:t=fill,drawbox=x=0:y=0:w=320:h=360:color=yellow:t=fill:enable='gte(t,10)'" \
+            -t 15 -c:v libx264 -preset ultrafast -pix_fmt yuv420p build/canvas-file.mp4
+          LIVEFORGE_TRACE_FILE_FULL_VIDEO=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+            timeout 60s build/liveforge --input-canvas-test build/file-canvas \
+            --bank-file "$PWD/build/canvas-file.mp4" 2>&1 | tee build/file-canvas.log
+          grep -Fx 'Canvas file layers at 640x360: 1' build/file-canvas.log
+          grep -Eq '^File full-size video idle for input [0-9]+$' build/file-canvas.log
+          grep -Eq '^File full-size video enabled for input [0-9]+$' build/file-canvas.log
+      - name: Run simultaneous Program and ISO recording with RTMP and SRT
+        if: ${{ inputs.workload == 'outputs' || inputs.workload == 'outputs-shared-aac' }}
+        env:
+          OVERLAP_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
+          VIDEO_RATE: ${{ inputs.video_rate || '30' }}
+          EXTRA_RTMP: ${{ inputs.extra_rtmp || '1' }}
+          LIVEFORGE_TEST_SHARED_AAC: ${{ inputs.workload == 'outputs-shared-aac' && '1' || '' }}
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
+        run: |
+          set -o pipefail
+          lscpu > build/output-cpu.txt
+          python3 -u tools/verify_rtmp.py build/liveforge build/output-profile --production --secondary-hd \
+            --extra-rtmp "$EXTRA_RTMP" --video-rate "$VIDEO_RATE" --overlap-seconds "$OVERLAP_SECONDS" 2>&1 | tee build/output-profile.log
+      - name: Check the full Production workload and A/V sync for one minute
+        if: ${{ inputs.workload == 'production' }}
+        env:
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '' }}
+          LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
+          LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '' }}
+          LIVEFORGE_COMPARE_UBUNTU_PROGRAM_CROP: ${{ inputs.compare_ubuntu_program_crop && '1' || '0' }}
+          LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
+          LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
+        run: |
+          set -o pipefail
+          lscpu > build/production-cpu.txt
+          profiles=("$LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF")
+          if [[ "$LIVEFORGE_COMPARE_UBUNTU_PROGRAM_CROP" == '1' ]]; then
+            profiles=(0 1)
+          fi
+          failed=0
+          for crop in "${profiles[@]}"; do
+            directory=build/production-profile
+            if (( ${#profiles[@]} > 1 )); then
+              directory="build/production-profile-crop-$crop"
+            fi
+            LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF="$crop" \
+              python3 -u tools/verify_base_profile.py build/liveforge "$directory" \
+              --production --seconds 60 --measure-av 2>&1 | tee "$directory.log" || failed=1
+            if [[ -z "$LIVEFORGE_TEST_PROGRAM_A420" ]]; then
+              grep -Fx 'Production flash format program-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
+            fi
+            grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
+            grep -Fx 'Canvas reads compact browser layers in A420' "$directory/liveforge.log" || failed=1
+            if [[ -z "$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO" ]]; then
+              grep -Fx 'RTMP destination 1 paces audio to video: true' "$directory/liveforge.log" || failed=1
+              grep -Fx 'RTMP destination 2 paces audio to video: true' "$directory/liveforge.log" || failed=1
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'production' }}
+        with:
+          name: production-profile-report
+          path: |
+            build/production-cpu.txt
+            build/base-browser.log
+            build/browser-canvas.log
+            build/browser-canvas-opaque.log
+            build/file-canvas.log
+            build/production-profile*.log
+            build/production-profile*/*.log
+            build/production-profile*/*.json
+            build/production-profile*/*.dot
+            build/production-profile*/*.png
+      - name: Compare compositor, canvas, Program crop or AAC settings on the same runner
+        if: ${{ contains(fromJSON('["production-threads","production-program-workers","production-program-format","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale","production-canvas-a420","production-canvas-share-yuv","production-rtmp-video-queue","production-compact-browser-a420","production-program-audio-margin","production-freeze-bars","production-decoder-workers","production-program-share-yuv"]'), inputs.workload) }}
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+          REVERSE_PROGRAM_AUDIO_COMPARISON: ${{ inputs.reverse_program_audio_comparison && '1' || '0' }}
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
+          LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS: '0'
+          LIVEFORGE_TEST_COMPACT_FILE_CANVAS: '0'
+          LIVEFORGE_TEST_ALWAYS_FULL_BROWSER_VIDEO: '1'
+          LIVEFORGE_TEST_ALWAYS_FULL_FILE_VIDEO: '1'
+        run: |
+          set -o pipefail
+          lscpu > build/production-cpu.txt
+          results="build/$WORKLOAD"
+          mkdir -p "$results"
+          toggle=LIVEFORGE_CANVAS_BLEND_THREADS
+          values=(0 1 2 0)
+          extra=()
+          seconds=60
+          if [[ "$WORKLOAD" == production-program-workers || "$WORKLOAD" == production-aac || "$WORKLOAD" == production-canvas-queue ]]; then
+            export LIVEFORGE_CANVAS_BLEND_THREADS=2 LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1 LIVEFORGE_TEST_NATIVE_BROWSER_ONLY=1
+            export LIVEFORGE_TEST_COMPACT_FILE_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_ONLY=1
+          fi
+          if [[ "$WORKLOAD" == production-program-workers ]]; then
+            toggle=LIVEFORGE_TEST_PROGRAM_BLEND_THREADS
+            values=(0 1 2 4 0)
+          elif [[ "$WORKLOAD" == production-program-format ]]; then
+            toggle=LIVEFORGE_TEST_PROGRAM_A420
+            unset LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS LIVEFORGE_TEST_COMPACT_FILE_CANVAS
+            unset LIVEFORGE_TEST_ALWAYS_FULL_BROWSER_VIDEO LIVEFORGE_TEST_ALWAYS_FULL_FILE_VIDEO
+            values=(0 1)
+            extra+=(--measure-av)
+          elif [[ "$WORKLOAD" == production-aac ]]; then
+            toggle=LIVEFORGE_TEST_SHARED_AAC
+            values=(0 1 0)
+            extra+=(--measure-av)
+          elif [[ "$WORKLOAD" == production-canvas-queue ]]; then
+            toggle=LIVEFORGE_TEST_CANVAS_EARLY_QUEUE
+            values=(0 1 0)
+            extra+=(--measure-av)
+          elif [[ "$WORKLOAD" == production-crop || "$WORKLOAD" == production-canvas-output || "$WORKLOAD" == production-canvas-convert || "$WORKLOAD" == production-canvas-prescale || "$WORKLOAD" == production-canvas-a420 || "$WORKLOAD" == production-canvas-share-yuv || "$WORKLOAD" == production-rtmp-video-queue || "$WORKLOAD" == production-compact-browser-a420 || "$WORKLOAD" == production-program-audio-margin || "$WORKLOAD" == production-freeze-bars || "$WORKLOAD" == production-decoder-workers || "$WORKLOAD" == production-program-share-yuv ]]; then
+            case "$WORKLOAD" in
+              production-crop) toggle=LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF ;;
+              production-canvas-output) toggle=LIVEFORGE_TEST_CANVAS_OUTPUT_QUEUE ;;
+              production-canvas-convert) toggle=LIVEFORGE_TEST_CANVAS_CONVERT_QOS_OFF ;;
+              production-canvas-prescale) toggle=LIVEFORGE_TEST_CANVAS_PRESCALE ;;
+              production-canvas-a420)
+                toggle=LIVEFORGE_TEST_CANVAS_A420
+                export LIVEFORGE_TEST_COMPACT_BROWSER_A420=0 ;;
+              production-canvas-share-yuv) toggle=LIVEFORGE_TEST_CANVAS_SHARE_YUV ;;
+              production-rtmp-video-queue)
+                toggle=LIVEFORGE_TEST_RTMP_VIDEO_QUEUE
+                export LIVEFORGE_TEST_CANVAS_SHARE_YUV=1 ;;
+              production-compact-browser-a420)
+                toggle=LIVEFORGE_TEST_COMPACT_BROWSER_A420
+                export LIVEFORGE_TEST_CANVAS_A420=1 ;;
+              production-program-audio-margin) toggle=LIVEFORGE_TEST_PROGRAM_AUDIO_MIX_MS ;;
+              production-freeze-bars) toggle=LIVEFORGE_TEST_FREEZE_BARS ;;
+              production-decoder-workers) toggle=LIVEFORGE_TEST_FILE_DECODER_THREADS ;;
+              production-program-share-yuv) toggle=LIVEFORGE_TEST_PROGRAM_SHARE_YUV ;;
+            esac
+            values=(0 1)
+            seconds=30
+            extra+=(--measure-av)
+            if [[ "$WORKLOAD" == production-canvas-convert || "$WORKLOAD" == production-canvas-prescale || "$WORKLOAD" == production-canvas-a420 || "$WORKLOAD" == production-canvas-share-yuv || "$WORKLOAD" == production-rtmp-video-queue || "$WORKLOAD" == production-compact-browser-a420 || "$WORKLOAD" == production-program-audio-margin || "$WORKLOAD" == production-freeze-bars || "$WORKLOAD" == production-decoder-workers || "$WORKLOAD" == production-program-share-yuv ]]; then
+              # Compare against the current compact-source and paced-audio defaults.
+              unset LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO
+              unset LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS LIVEFORGE_TEST_COMPACT_FILE_CANVAS
+              unset LIVEFORGE_TEST_ALWAYS_FULL_BROWSER_VIDEO LIVEFORGE_TEST_ALWAYS_FULL_FILE_VIDEO
+              seconds=60
+            fi
+            if [[ "$WORKLOAD" == production-rtmp-video-queue ]]; then
+              values=(32 64)
+            fi
+            if [[ "$WORKLOAD" == production-program-audio-margin ]]; then
+              values=(0 20)
+              if [[ "$REVERSE_PROGRAM_AUDIO_COMPARISON" == '1' ]]; then
+                values=(20 0)
+              fi
+            fi
+          fi
+          failed=0
+          for value in "${values[@]}"; do
+            attempt="$value"
+            if [[ -e "$results/$attempt.log" ]]; then
+              attempt="$attempt-repeat"
+            fi
+            env "$toggle=$value" python3 -u tools/verify_base_profile.py \
+              build/liveforge "$results/$attempt" --production --seconds "$seconds" "${extra[@]}" \
+              2>&1 | tee "$results/$attempt.log" || failed=1
+            if [[ "$WORKLOAD" == production-canvas-a420 && "$value" == 1 ]]; then
+              grep -Fx 'Canvas mixes layers in A420' "$results/$attempt/liveforge.log" || failed=1
+              grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$results/$attempt/liveforge.log" || failed=1
+            fi
+            if [[ "$WORKLOAD" == production-rtmp-video-queue ]]; then
+              grep -Fx "RTMP paced video queue: $value buffers" "$results/$attempt/liveforge.log" || failed=1
+            fi
+            if [[ ( "$WORKLOAD" == production-canvas-share-yuv || "$WORKLOAD" == production-program-share-yuv ) && "$value" == 1 ]]; then
+              grep -Fx 'Canvas shares opaque YUV output planes' "$results/$attempt/liveforge.log" || failed=1
+            fi
+            if [[ "$WORKLOAD" == production-compact-browser-a420 ]]; then
+              grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$results/$attempt/liveforge.log" || failed=1
+              if [[ "$value" == 1 ]]; then
+                grep -Fx 'Canvas reads compact browser layers in A420' "$results/$attempt/liveforge.log" || failed=1
+              fi
+            fi
+            if [[ "$WORKLOAD" == production-program-format && "$value" == 1 ]]; then
+              grep -Fx 'Production flash format program-mix-output A420 1920 1080' "$results/$attempt/liveforge.log" || failed=1
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && contains(fromJSON('["production-threads","production-program-workers","production-program-format","production-aac","production-canvas-queue","production-crop","production-canvas-output","production-canvas-convert","production-canvas-prescale","production-canvas-a420","production-canvas-share-yuv","production-rtmp-video-queue","production-compact-browser-a420","production-program-audio-margin","production-freeze-bars","production-decoder-workers","production-program-share-yuv"]'), inputs.workload) }}
+        with:
+          name: ${{ inputs.workload == 'production-threads' && 'production-canvas-workers' || inputs.workload }}
+          path: |
+            build/production-cpu.txt
+            build/base-browser.log
+            build/${{ inputs.workload }}/**/*.json
+            build/${{ inputs.workload }}/**/*.log
+      - name: Compare source sizes in the Production canvas
+        if: ${{ contains(fromJSON('["production-browser-canvas","production-file-canvas","production-file-upscale","production-browser-upscale","production-browser-tiles"]'), inputs.workload) }}
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+          LIVEFORGE_CANVAS_BLEND_THREADS: '2'
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '0' }}
+          LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS: '0'
+          LIVEFORGE_TEST_COMPACT_FILE_CANVAS: '0'
+          LIVEFORGE_TEST_ALWAYS_FULL_BROWSER_VIDEO: '1'
+          LIVEFORGE_TEST_ALWAYS_FULL_FILE_VIDEO: '1'
+        run: |
+          set -o pipefail
+          lscpu > build/production-cpu.txt
+          results="build/$WORKLOAD"
+          mkdir -p "$results"
+          toggle=LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS
+          values=(0 1 1 0)
+          extra=()
+          case "$WORKLOAD" in
+            production-file-canvas)
+              toggle=LIVEFORGE_TEST_COMPACT_FILE_CANVAS
+              export LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1
+              ;;
+            production-file-upscale)
+              toggle=LIVEFORGE_TEST_COMPACT_FILE_ONLY
+              export LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_CANVAS=1
+              ;;
+            production-browser-upscale)
+              toggle=LIVEFORGE_TEST_NATIVE_BROWSER_ONLY
+              export LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_ONLY=1
+              ;;
+            production-browser-tiles)
+              toggle=LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS
+              export LIVEFORGE_TEST_NATIVE_BROWSER_CANVAS=1 LIVEFORGE_TEST_NATIVE_BROWSER_ONLY=1
+              export LIVEFORGE_TEST_COMPACT_FILE_CANVAS=1 LIVEFORGE_TEST_COMPACT_FILE_ONLY=1 LIVEFORGE_TEST_SHARED_AAC=1
+              values=(0 1)
+              extra+=(--measure-av)
+              ;;
+          esac
+          failed=0
+          for native in "${values[@]}"; do
+            attempt="native-$native"
+            if [[ -e "$results/$attempt.log" ]]; then
+              attempt="$attempt-repeat"
+            fi
+            env "$toggle=$native" python3 -u tools/verify_base_profile.py build/liveforge "$results/$attempt" \
+              --production --seconds 60 "${extra[@]}" 2>&1 | tee "$results/$attempt.log" || failed=1
+            if [[ "$WORKLOAD" == production-browser-tiles ]]; then
+              expected='Canvas browser layers at capture resolution: 4'
+              if [[ "$native" == 1 ]]; then expected='Canvas browser layers at 480x270: 4'; fi
+              grep -Fx "$expected" "$results/$attempt/liveforge.log" || failed=1
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && contains(fromJSON('["production-browser-canvas","production-file-canvas","production-file-upscale","production-browser-upscale","production-browser-tiles"]'), inputs.workload) }}
+        with:
+          name: ${{ inputs.workload }}
+          path: |
+            build/production-cpu.txt
+            build/base-browser.log
+            build/${{ inputs.workload }}/**/*.json
+            build/${{ inputs.workload }}/**/*.log
+      - name: Run scheduled Channel playout through restart and reconnect
+        if: ${{ inputs.workload == 'channel' }}
+        env:
+          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
+        run: |
+          set -o pipefail
+          lscpu > build/channel-cpu.txt
+          python3 -u tools/verify_channel_profile.py build/liveforge build/channel-profile \
+            --seconds "$RECORDING_SECONDS" 2>&1 | tee build/channel-profile.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'channel' }}
+        with:
+          name: channel-profile-report
+          path: |
+            build/channel-cpu.txt
+            build/channel-profile.log
+            build/channel-profile/**/*.log
+            build/channel-profile/*.json
+            build/channel-profile/*.rundown
+      - name: Verify HTTP, HLS and RTMP reception through sender restart
+        if: ${{ inputs.workload == 'network' }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate || '30' }}
+          COMPARE_PICTURE_CLOCK: ${{ inputs.compare_rtmp_picture_clock && '1' || '0' }}
+        run: |
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y libnginx-mod-rtmp
+          failed=0
+          for protocol in http hls; do
+            if ! python3 tools/verify_network_input.py build/liveforge "build/$protocol-input-check" "--$protocol"; then
+              failed=1
+            fi
+          done
+          if ! python3 tools/verify_network_input.py build/liveforge build/rtmp-input-check --rtmp --video-rate "$VIDEO_RATE" \
+              --rtmp-server-module /usr/lib/nginx/modules/ngx_rtmp_module.so; then
+            failed=1
+          fi
+          if [[ "$COMPARE_PICTURE_CLOCK" == '1' ]]; then
+            LIVEFORGE_TEST_RTMP_PICTURE_CLOCK=1 python3 tools/verify_network_input.py \
+              build/liveforge build/rtmp-picture-clock-input-check --rtmp --video-rate "$VIDEO_RATE" \
+              --rtmp-server-module /usr/lib/nginx/modules/ngx_rtmp_module.so || failed=1
+          fi
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'network' }}
+        with:
+          name: network-input-report
+          path: |
+            build/*-input-check/*.log
+            build/*-input-check/*.timeline.json
+            build/rtmp*-input-check/rtmp-sync.json
+            build/rtmp*-input-check/program-00000.mkv
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && (inputs.workload == 'outputs' || inputs.workload == 'outputs-shared-aac') }}
+        with:
+          name: simultaneous-output-report
+          path: |
+            build/output-cpu.txt
+            build/output-profile.log
+            build/output-profile/*.log
+            build/output-profile/*.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'base' }}
+        with:
+          name: base-profile-report
+          path: |
+            build/base-cpu.txt
+            build/base-browser.log
+            build/base-profile.log
+            build/base-profile/*.log
+            build/base-profile/*.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'audio-delay' }}
+        with:
+          name: program-audio-delay-report
+          path: |
+            build/audio-delay-*.log
+            build/audio-delay/*/sync-report.json
+            build/audio-delay/*/*.timeline.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && (inputs.workload == 'sync' || github.event_name == 'push') }}
+        with:
+          name: synthetic-program-iso-report
           path: |
             build/sustained-sync.log
             build/sustained-sync/sync-report.json
             build/sustained-sync/*.timeline.json
+            build/av-60/*.timeline.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && (inputs.workload == 'sync' || github.event_name == 'push') }}
+        with:
+          name: synthetic-program-iso-sync
+          path: |
+            build/sustained-sync/sync-*.mkv
+            build/sustained-sync/clip-iso-*.mkv
+
+  installed-windows:
+    if: github.event_name == 'workflow_dispatch' && inputs.workload == 'installed-windows'
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the installer workflow source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER_RUN: ${{ inputs.installer_run }}
+        run: |
+          if ($env:INSTALLER_RUN -notmatch '^[0-9]+$') { throw 'Enter a numeric installer workflow run ID.' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:INSTALLER_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.path -ne '.github/workflows/build.yml' -or
+              $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY) {
+            throw 'Use an installer run built from this repository.'
+          }
+          Write-Host "Testing installed bytes from $($run.head_sha)"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.installer_run }}
+          name: windows-installer
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.installer_run }}
+          name: portable-project-fixture
+          path: dist/portable-fixture
+      - uses: msys2/setup-msys2@v2
+        id: media-tools
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-ffmpeg
+      - name: Verify the installed application
+        shell: pwsh
+        env:
+          LIVEFORGE_TEST_MSYS2_ROOT: ${{ steps.media-tools.outputs.msys2-location }}
+        run: |
+          ./packaging/windows/verify-installer.ps1 `
+            -MediaTools (Join-Path $env:LIVEFORGE_TEST_MSYS2_ROOT 'ucrt64/bin') `
+            -PortableFixture (Resolve-Path 'dist/portable-fixture').Path
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-installed-playback
+          path: |
+            ${{ runner.temp }}/liveforge-installed/installed-legacy/*.log
+            ${{ runner.temp }}/liveforge-installed/installed-legacy/*.mkv
+            ${{ runner.temp }}/liveforge-installed/installed-opaque-canvas/layer-finish-failure.png
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/*.log
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/*-00000.mkv
+            ${{ runner.temp }}/liveforge-installed/installed-graphics/report.json
+            ${{ runner.temp }}/liveforge-installed/installed-m5-*.log
+            ${{ runner.temp }}/liveforge-installed/installed-rundown/*.rundown
+          if-no-files-found: ignore
+
+  windows-audio-delay:
+    name: ${{ inputs.workload == 'base' && 'windows-base' || startsWith(inputs.workload, 'production-') && 'windows-production' || inputs.workload == 'aux-sync' && 'windows-aux-sync' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'network-windows' && 'windows-network-input' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || inputs.workload == 'output-regression' && 'windows-output-regression' || 'windows-audio-delay' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "network-windows", "srt-internal-audio-priority", "production-windows", "production-canvas-convert", "production-canvas-prescale", "production-canvas-a420", "production-canvas-share-yuv", "production-rtmp-video-queue", "production-compact-browser-a420", "production-program-audio-margin", "production-av-audio-priority", "production-freeze-bars", "production-idle-scenes", "production-windows-workers", "production-decoder-workers", "production-program-share-yuv"]'), inputs.workload)
+    runs-on: windows-2025
+    timeout-minutes: ${{ inputs.workload == 'base' && (inputs.minutes == '120' && 155 || 55) || inputs.workload == 'srt-internal-audio-priority' && 22 || 15 }}
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-websockets mingw-w64-ucrt-x86_64-libebur128
+            mingw-w64-ucrt-x86_64-gstreamer mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-plugins-ugly mingw-w64-ucrt-x86_64-gst-libav
+            mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-python
+      - name: Install the debugger for output shutdown traces
+        if: ${{ inputs.workload == 'output-regression' }}
+        run: pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-gdb
+      - name: Compile release binary
+        id: compile
+        run: cmake --preset release && cmake --build --preset release
+      - name: Compare Aux 1 sync on the same Windows runner
+        if: ${{ inputs.workload == 'aux-sync' }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+          AUX_MIXER_LATENCY: ${{ inputs.aux_mixer_latency }}
+        run: bash .github/scripts/verify-aux-sync.sh build/liveforge.exe python
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'aux-sync' }}
+        with:
+          name: windows-aux-sync
+          path: |
+            build/aux-sync-*.log
+            build/aux-sync-*/*.json
+      - name: Verify SRT recovery and multitrack recording
+        if: ${{ inputs.workload == 'output-regression' }}
+        env:
+          ROUTED_SRT_PICTURE: ${{ inputs.routed_srt_picture && '1' || '0' }}
+          COMPARE_CLOCKED_FILE_AUDIO: ${{ inputs.compare_clocked_file_audio && '1' || '0' }}
+        run: |
+          failed=0
+          route_options=()
+          if [[ "$ROUTED_SRT_PICTURE" == '1' || "$COMPARE_CLOCKED_FILE_AUDIO" == '1' ]]; then route_options+=(--video-sources); fi
+          python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-check "${route_options[@]}" || failed=1
+          python tools/verify_multitrack_recording.py build/liveforge.exe build/multitrack-recording || failed=1
+          if [[ "$COMPARE_CLOCKED_FILE_AUDIO" == '1' ]]; then
+            export LIVEFORGE_TEST_CLOCKED_FILE_AUDIO=1
+            python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-clocked --video-sources || failed=1
+            grep -F 'Local audio uses Studio timestamps' build/srt-output-clocked/sender.log || failed=1
+            LIVEFORGE_TRACE_CLIP_AUDIO=1 LIVEFORGE_TEST_AUX_QUEUE_PRIORITY=1 \
+              python tools/verify_srt_routes.py build/liveforge.exe build/srt-output-aux-priority --video-sources || failed=1
+            grep -F 'Prioritized audio transport bank_audio_delivery_aux_13' build/srt-output-aux-priority/sender.log || failed=1
+            python tools/verify_multitrack_recording.py build/liveforge.exe build/multitrack-clocked --measure-audio-loops || failed=1
+          fi
+          exit "$failed"
+      - name: Compare audio delivery priority during saved SRT route reconnects
+        if: ${{ inputs.workload == 'srt-internal-audio-priority' }}
+        env:
+          LIVEFORGE_TRACE_CLIP_AUDIO: '1'
+          QT_FORCE_STDERR_LOGGING: '1'
+        run: |
+          set -o pipefail
+          failed=0
+          trial=0
+          for priority in 0 default default 0; do
+            trial=$((trial + 1))
+            directory="build/srt-audio-priority-$trial-$priority"
+            if [[ "$priority" == default ]]; then
+              unset LIVEFORGE_TEST_BANK_AUDIO_PRIORITY
+            else
+              export LIVEFORGE_TEST_BANK_AUDIO_PRIORITY="$priority"
+            fi
+            python -u tools/verify_srt_routes.py build/liveforge.exe "$directory" --internal-routes \
+              2>&1 | tee "$directory.log" || failed=1
+            if [[ "$priority" == default ]]; then
+              grep -F 'Prioritized audio transport bank_audio_delivery_' "$directory/sender.log" || failed=1
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'srt-internal-audio-priority' }}
+        with:
+          name: windows-srt-audio-priority
+          path: |
+            build/srt-audio-priority-*.log
+            build/srt-audio-priority-*/report.json
+            build/srt-audio-priority-*/sender.log
+      - name: Compare audio file loop continuity
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'output-regression' && inputs.compare_audio_file_loops }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+          AUDIO_FORMAT: ${{ inputs.audio_file_loop_format }}
+        run: |
+          failed=0
+          for trial in 1 2; do
+            for route in 0 1; do
+              LIVEFORGE_TEST_AUDIO_FILE_SEGMENTS="$route" python -u tools/verify_multitrack_recording.py \
+                build/liveforge.exe "build/audio-file-loops/$route-$trial" --video-rate "$VIDEO_RATE" \
+                --measure-audio-loops --source-audio-format "$AUDIO_FORMAT" || failed=1
+            done
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && inputs.workload == 'output-regression' }}
+        with:
+          name: windows-output-regression
+          path: |
+            build/srt-output-aux-priority/*.log
+            build/srt-output-aux-priority/*.json
+            build/srt-output-aux-priority/*.ts
+            build/srt-output-aux-priority/*.mkv
+            build/srt-output-check/*.log
+            build/srt-output-check/*.out
+            build/srt-output-check/*.json
+            build/srt-output-check/*.ts
+            build/srt-output-check/*.mkv
+            build/srt-output-clocked/*.log
+            build/srt-output-clocked/*.json
+            build/srt-output-clocked/*.ts
+            build/srt-output-clocked/*.mkv
+            build/multitrack-recording/*.log
+            build/multitrack-recording/*.json
+            build/multitrack-clocked/*.log
+            build/multitrack-clocked/*.json
+            build/audio-file-loops/*/*.log
+            build/audio-file-loops/*/*.json
+      - name: Prepare the Windows loopback RTMP receiver
+        if: ${{ inputs.workload == 'base' || inputs.workload == 'rtmp-reconnect' || inputs.workload == 'network-windows' || startsWith(inputs.workload, 'production-') }}
+        run: |
+          set -euo pipefail
+          archive=build/mediamtx_v1.22.1_windows_amd64.zip
+          curl -fsSL --retry 2 --max-time 120 \
+            https://github.com/bluenviron/mediamtx/releases/download/v1.22.1/mediamtx_v1.22.1_windows_amd64.zip \
+            -o "$archive"
+          printf '%s  %s\n' 6e089bab90e6bc95ac1493665935c27c6f0c317df085785f14ed704c366b80a2 "$archive" | sha256sum -c -
+          python -m zipfile -e "$archive" build/ingest-service
+      - name: Check incoming SRT and RTMP guest returns across reconnects
+        if: ${{ inputs.workload == 'network-windows' }}
+        env:
+          LIVEFORGE_TRACE_RTMP_PICTURE: '1'
+          VIDEO_RATE: ${{ inputs.video_rate || '30' }}
+          COMPARE_PICTURE_CLOCK: ${{ inputs.compare_rtmp_picture_clock && '1' || '0' }}
+        run: |
+          set -o pipefail
+          failed=0
+          python -u tools/verify_network_input.py build/liveforge.exe build/guest-srt-default \
+            2>&1 | tee build/guest-srt-default.log || failed=1
+          trials=(default default-repeat)
+          if [[ "$COMPARE_PICTURE_CLOCK" == '1' ]]; then
+            trials=(default picture-clock)
+          fi
+          for trial in "${trials[@]}"; do
+            picture_clock=0
+            if [[ "$trial" == picture-clock ]]; then
+              picture_clock=1
+            fi
+            LIVEFORGE_TEST_RTMP_PICTURE_CLOCK="$picture_clock" python -u tools/verify_network_input.py \
+              build/liveforge.exe "build/guest-rtmp-$trial" --rtmp --video-rate "$VIDEO_RATE" \
+              --mediamtx build/ingest-service/mediamtx.exe \
+              2>&1 | tee "build/guest-rtmp-$trial.log" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'network-windows' }}
+        with:
+          name: windows-guest-reconnect-report
+          path: |
+            build/guest-*.log
+            build/guest-*/*.log
+            build/guest-*/*.timeline.json
+            build/guest-*/rtmp-sync.json
+            build/guest-*/program-00000.mkv
+            build/guest-*/program.mkv.guest.pcm
+      - name: Record and stream the Windows Base workload
+        if: ${{ inputs.workload == 'base' }}
+        env:
+          RECORDING_SECONDS: ${{ inputs.minutes == '120' && '7200' || inputs.minutes == '1' && '60' || '1800' }}
+        run: |
+          set -o pipefail
+          python -u tools/verify_base_profile.py build/liveforge.exe build/base-profile \
+            --seconds "$RECORDING_SECONDS" --mediamtx build/ingest-service/mediamtx.exe \
+            2>&1 | tee build/base-profile.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'base' }}
+        with:
+          name: windows-base-profile-report
+          path: |
+            build/base-profile.log
+            build/base-profile/*.log
+            build/base-profile/*.json
+      - name: Trace Clip video through Program and ISO recording
+        if: ${{ inputs.workload == 'clip-iso' }}
+        env:
+          LIVEFORGE_TRACE_CLIP_ISO_VIDEO: '1'
+          QT_FORCE_STDERR_LOGGING: '1'
+          VIDEO_RATE: ${{ inputs.video_rate }}
+        run: |
+          set -o pipefail
+          mkdir -p build/clip-iso
+          failed=0
+          for lead in 0 default; do
+            if [[ "$lead" == 'default' ]]; then
+              unset LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS
+            else
+              export LIVEFORGE_TEST_CLIP_VIDEO_LEAD_MS="$lead"
+            fi
+            for trial in 1 2; do
+              directory="build/clip-iso/lead-$lead-$trial"
+              python -u tools/verify_iso.py build/liveforge.exe "$directory" \
+                2>&1 | tee "$directory.log" || failed=1
+            done
+            directory="build/clip-iso/sync-$lead"
+            python -u tools/verify_sync.py build/liveforge.exe "$directory" \
+              --seconds 17 --period 5 --first-pulse 4 --video-rate "$VIDEO_RATE" --compare-iso-audio \
+              2>&1 | tee "$directory.log" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'clip-iso' }}
+        with:
+          name: windows-clip-iso-traces
+          path: |
+            build/clip-iso/*.log
+            build/clip-iso/*/clip-*.log
+            build/clip-iso/*/*.timeline.json
+            build/clip-iso/*/*-00000.mkv
+            build/clip-iso/sync-*/sync-report.json
+      - name: Compare nested Program audio on the same Windows runner
+        if: ${{ inputs.workload == 'clip-audio' && !inputs.compare_clip_audio_lead }}
+        run: |
+          set -o pipefail
+          mkdir -p build/clip-audio
+          failed=0
+          for trial in 1 2 3; do
+            for route in legacy clocked; do
+              directory="build/clip-audio/$route-$trial"
+              clocked=0
+              if [[ "$route" == 'clocked' ]]; then clocked=1; fi
+              if ! LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO="$clocked" \
+                python -u tools/verify_scene.py build/liveforge.exe "$directory" --nested-only \
+                  2>&1 | tee "$directory.log"; then
+                if [[ "$route" == 'clocked' ]]; then failed=1; fi
+              fi
+            done
+          done
+          LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO=1 \
+            python -u tools/verify_sync.py build/liveforge.exe build/clip-audio/sync \
+              --seconds 22 --period 7 --first-pulse 4 --compare-iso-audio --video-rate 60 \
+              2>&1 | tee build/clip-audio/sync.log || failed=1
+          exit "$failed"
+      - name: Compare delivery lead on the existing Clip audio bridge
+        if: ${{ inputs.workload == 'clip-audio' && inputs.compare_clip_audio_lead }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+        run: |
+          set -o pipefail
+          mkdir -p build/clip-audio
+          failed=0
+          for lead in 0 20; do
+            export LIVEFORGE_TEST_CLIP_AUDIO_LEAD_MS="$lead"
+            for trial in 1 2 3; do
+              directory="build/clip-audio/lead-$lead-$trial"
+              if ! python -u tools/verify_scene.py build/liveforge.exe "$directory" --nested-only \
+                  2>&1 | tee "$directory.log"; then
+                if [[ "$lead" == '20' ]]; then failed=1; fi
+              fi
+            done
+            directory="build/clip-audio/sync-$lead"
+            options=()
+            if [[ "$lead" != '0' && -f build/clip-audio/sync-0/flash-beep.mp4 ]]; then
+              options=(--fixture build/clip-audio/sync-0/flash-beep.mp4)
+            fi
+            python -u tools/verify_sync.py build/liveforge.exe "$directory" \
+              --seconds 17 --period 5 --first-pulse 4 --compare-iso-audio --video-rate "$VIDEO_RATE" "${options[@]}" \
+              2>&1 | tee "$directory.log" || failed=1
+          done
+          exit "$failed"
+      - name: Compare configured delay against the same source ISO
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'clip-audio' && !inputs.compare_clip_audio_lead }}
+        run: |
+          set -o pipefail
+          mkdir -p build/clip-audio
+          failed=0
+          fixture=build/clip-audio/legacy-delay-0/flash-beep.mp4
+          for route in legacy clocked; do
+            clocked=0
+            if [[ "$route" == 'clocked' ]]; then clocked=1; fi
+            for delay in 0 120; do
+              directory="build/clip-audio/$route-delay-$delay"
+              options=()
+              if [[ -f "$fixture" ]]; then options=(--fixture "$fixture"); fi
+              if [[ "$delay" == '120' ]]; then
+                options+=(--audio-delay-baseline "build/clip-audio/$route-delay-0/sync-report.json")
+              fi
+              if ! LIVEFORGE_TEST_CLOCKED_CLIP_PROGRAM_AUDIO="$clocked" \
+                python -u tools/verify_sync.py build/liveforge.exe "$directory" \
+                  --seconds 22 --period 7 --first-pulse 4 --compare-iso-audio \
+                  --program-audio-delay "$delay" "${options[@]}" 2>&1 | tee "$directory.log"; then
+                if [[ "$route" == 'clocked' ]]; then failed=1; fi
+              fi
+            done
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'clip-audio' }}
+        with:
+          name: ${{ inputs.compare_clip_audio_lead && 'windows-clip-audio-lead' || 'windows-clocked-clip-audio' }}
+          path: |
+            build/clip-audio/*.log
+            build/clip-audio/*/*.log
+            build/clip-audio/*/*.json
+            build/clip-audio/*/nested-00000.mkv
+      - name: Check the Windows Production workload and A/V sync for one minute
+        if: ${{ startsWith(inputs.workload, 'production-') }}
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+          REVERSE_PROGRAM_AUDIO_COMPARISON: ${{ inputs.reverse_program_audio_comparison && '1' || '0' }}
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '' }}
+          LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
+          LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '' }}
+          LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS: ${{ inputs.compare_windows_program_formats && '1' || '0' }}
+          LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING: ${{ inputs.compare_windows_rtmp_pacing && '1' || '0' }}
+          LIVEFORGE_TRACE_BROWSER_FULL_VIDEO: '1'
+          LIVEFORGE_TRACE_FILE_FULL_VIDEO: '1'
+        run: |
+          set -o pipefail
+          profiles=("$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
+          toggle=LIVEFORGE_TEST_CANVAS_PRESCALE
+          variant_label=prescale
+          if [[ "$WORKLOAD" == production-canvas-convert ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_CANVAS_CONVERT_QOS_OFF
+            variant_label=canvas-convert
+          elif [[ "$WORKLOAD" == production-canvas-prescale ]]; then
+            profiles=(::0 ::1)
+          elif [[ "$WORKLOAD" == production-canvas-a420 ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_CANVAS_A420
+            variant_label=canvas-a420
+            export LIVEFORGE_TEST_COMPACT_BROWSER_A420=0
+          elif [[ "$WORKLOAD" == production-canvas-share-yuv ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_CANVAS_SHARE_YUV
+            variant_label=canvas-share-yuv
+          elif [[ "$WORKLOAD" == production-rtmp-video-queue ]]; then
+            profiles=(::32 ::64)
+            toggle=LIVEFORGE_TEST_RTMP_VIDEO_QUEUE
+            variant_label=rtmp-video-queue
+            export LIVEFORGE_TEST_CANVAS_SHARE_YUV=1
+          elif [[ "$WORKLOAD" == production-compact-browser-a420 ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_COMPACT_BROWSER_A420
+            variant_label=compact-browser-a420
+            export LIVEFORGE_TEST_CANVAS_A420=1
+          elif [[ "$WORKLOAD" == production-program-audio-margin ]]; then
+            profiles=(::0 ::20)
+            if [[ "$REVERSE_PROGRAM_AUDIO_COMPARISON" == '1' ]]; then
+              profiles=(::20 ::0)
+            fi
+            toggle=LIVEFORGE_TEST_PROGRAM_AUDIO_MIX_MS
+            variant_label=program-audio-margin
+          elif [[ "$WORKLOAD" == production-av-audio-priority ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_BANK_AUDIO_PRIORITY
+            variant_label=av-audio-priority
+            export LIVEFORGE_TRACE_CLIP_AUDIO=1
+          elif [[ "$WORKLOAD" == production-freeze-bars ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_FREEZE_BARS
+            variant_label=freeze-bars
+          elif [[ "$WORKLOAD" == production-windows-workers ]]; then
+            profiles=(::0 ::2)
+            toggle=LIVEFORGE_TEST_PROGRAM_BLEND_THREADS
+            variant_label=blend-workers
+          elif [[ "$WORKLOAD" == production-idle-scenes ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_SUSPEND_IDLE_SCENE_CLOCKS
+            variant_label=idle-scenes
+          elif [[ "$WORKLOAD" == production-program-share-yuv ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_PROGRAM_SHARE_YUV
+            variant_label=program-share-yuv
+          elif [[ "$WORKLOAD" == production-decoder-workers ]]; then
+            profiles=(::0 ::1)
+            toggle=LIVEFORGE_TEST_FILE_DECODER_THREADS
+            variant_label=decoder-workers
+          elif [[ "$LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS" == '1' ]]; then
+            profiles=("0:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO" "1:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
+          elif [[ "$LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING" == '1' ]]; then
+            profiles=("$LIVEFORGE_TEST_PROGRAM_A420:0" "$LIVEFORGE_TEST_PROGRAM_A420:1")
+          fi
+          failed=0
+          for profile in "${profiles[@]}"; do
+            IFS=: read -r format paced_audio variant <<< "$profile"
+            directory="build/production-profile-${format:-default}-${paced_audio:-default}"
+            if [[ -n "$variant" ]]; then
+              directory="build/production-profile-$variant_label-$variant"
+            fi
+            if [[ "$WORKLOAD" == production-windows-workers ]]; then
+              export LIVEFORGE_CANVAS_BLEND_THREADS="$variant"
+            fi
+            LIVEFORGE_TEST_PROGRAM_A420="$format" LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO="$paced_audio" \
+              env "$toggle=$variant" python -u tools/verify_base_profile.py build/liveforge.exe "$directory" \
+              --production --seconds 60 --measure-av --mediamtx build/ingest-service/mediamtx.exe \
+              2>&1 | tee "$directory.log" || failed=1
+            if [[ "$WORKLOAD" == production-windows-workers ]]; then
+              grep 'Production overlap completed.*canvas-mix-output.*program-input' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ "$WORKLOAD" == production-canvas-a420 && "$variant" == 1 ]]; then
+              grep -Fx 'Canvas mixes layers in A420' "$directory/liveforge.log" || failed=1
+              grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ "$WORKLOAD" == production-av-audio-priority && "$variant" == 1 ]]; then
+              grep -F 'Prioritized audio transport bank_audio_delivery_' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ "$WORKLOAD" == production-rtmp-video-queue ]]; then
+              grep -Fx "RTMP paced video queue: $variant buffers" "$directory/liveforge.log" || failed=1
+            fi
+            if [[ ( "$WORKLOAD" == production-canvas-share-yuv || "$WORKLOAD" == production-program-share-yuv ) && "$variant" == 1 ]]; then
+              grep -Fx 'Canvas shares opaque YUV output planes' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ "$WORKLOAD" == production-compact-browser-a420 ]]; then
+              grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
+              if [[ "$variant" == 1 ]]; then
+                grep -Fx 'Canvas reads compact browser layers in A420' "$directory/liveforge.log" || failed=1
+              fi
+            fi
+            if [[ "$WORKLOAD" == production-windows-workers && "$variant" == 2 ]]; then
+              grep -Fx 'Program compositor workers: 2' "$directory/liveforge.log" || failed=1
+              grep -Fx 'Canvas compositor workers: 2' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ "$WORKLOAD" == production-idle-scenes && "$variant" == 1 ]]; then
+              grep -Fx 'Idle scene clocks suspend when their scenes have no consumers' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ "$WORKLOAD" == production-windows ]]; then
+              grep -Fx 'Production flash format canvas-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
+              grep -Fx 'Canvas reads compact browser layers in A420' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ -z "$format" ]]; then
+              grep -Fx 'Production flash format program-mix-output A420 1920 1080' "$directory/liveforge.log" || failed=1
+            fi
+            if [[ -z "$paced_audio" ]]; then
+              grep -Fx 'RTMP destination 1 paces audio to video: true' "$directory/liveforge.log" || failed=1
+              grep -Fx 'RTMP destination 2 paces audio to video: true' "$directory/liveforge.log" || failed=1
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && startsWith(inputs.workload, 'production-') }}
+        with:
+          name: windows-production-profile-report
+          path: |
+            build/production-profile-*.log
+            build/production-profile-*/*.json
+            build/production-profile-*/*.log
+            build/production-profile-*/*.dot
+            build/production-profile-*/*.png
+      - name: Measure Program and ISO audio and video
+        if: ${{ inputs.workload == 'audio-delay' }}
+        env:
+          VIDEO_RATE: ${{ inputs.video_rate }}
+          LIVEFORGE_TEST_DIRECT_CLIP_ISO: ${{ inputs.direct_clip_iso && '1' || '0' }}
+        run: |
+          set -e -o pipefail
+          python tools/verify_sync.py build/liveforge.exe build/audio-delay/iso \
+            --seconds 22 --period 7 --first-pulse 4 --video-rate "$VIDEO_RATE" \
+            --compare-iso-audio 2>&1 | tee build/audio-delay-iso.log
+          if [[ "$LIVEFORGE_TEST_DIRECT_CLIP_ISO" == '1' ]]; then
+            python -c 'import json; from pathlib import Path; assert json.loads(Path("build/audio-delay/iso/clip-iso.timeline.json").read_text(encoding="utf-8"))["timestamp_source"] == "decoder"'
+          fi
+      - name: Verify Clip controls during ISO recording
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && inputs.workload == 'audio-delay' && inputs.direct_clip_iso }}
+        run: |
+          set -o pipefail
+          python tools/verify_iso.py build/liveforge.exe build/audio-delay/transport --clip-transport-only \
+            2>&1 | tee build/audio-delay-transport.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'audio-delay' }}
+        with:
+          name: windows-program-iso-sync
+          path: |
+            build/audio-delay-iso.log
+            build/audio-delay/iso/*.json
+            build/audio-delay/iso/*.mkv
+            build/audio-delay-transport.log
+            build/audio-delay/transport/*.json
+            build/audio-delay/transport/iso-*.mkv
+      - name: Restart the RTMP receiver and cancel a second retry with paced audio
+        if: ${{ inputs.workload == 'rtmp-reconnect' }}
+        env:
+          LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: '1'
+        run: |
+          set -o pipefail
+          failed=0
+          python -u tools/verify_rtmp_reconnect.py build/liveforge.exe build/rtmp-reconnect \
+            --mediamtx build/ingest-service/mediamtx.exe \
+            2>&1 | tee build/rtmp-reconnect.log || failed=1
+          python -u tools/verify_rtmp_reconnect.py build/liveforge.exe build/rtmp-cancel --cancel \
+            --mediamtx build/ingest-service/mediamtx.exe \
+            2>&1 | tee build/rtmp-cancel.log || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.workload == 'rtmp-reconnect' }}
+        with:
+          name: windows-rtmp-reconnect
+          path: |
+            build/rtmp-reconnect.log
+            build/rtmp-cancel.log
+            build/rtmp-*/*.timeline.json
+            build/rtmp-*/*/*.log
+
+  omt-sdk:
+    if: github.event_name == 'workflow_dispatch' && inputs.workload == 'omt'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: LiveForge
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: openmediatransport/libomtnet
+          ref: 5395139d45cf47bf9f90364bf68f9960183e7638
+          path: libomtnet
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: openmediatransport/libomt
+          ref: bb4b67be8e5964f1017592b9fc5406495e704e5d
+          path: libomt
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: openmediatransport/libvmx
+          ref: 31724bb96530325a989bc157c8e07538d6f1c4db
+          path: libvmx
+          persist-credentials: false
+      - name: Install the Linux SDK build dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y avahi-daemon clang dotnet-sdk-8.0 zlib1g-dev \
+            ninja-build qt6-base-dev qt6-declarative-dev qt6-websockets-dev ffmpeg libebur128-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav
+          sudo systemctl start dbus avahi-daemon
+      - name: Build the SDK and load both native libraries
+        run: |
+          set -euo pipefail
+          mkdir -p build/omt-sdk
+          {
+            dotnet --list-sdks
+            clang++ --version
+            dotnet build libomtnet/libomtnet.csproj --configuration Release --framework netstandard2.0
+            (cd libomt/build && bash buildlinuxx64.sh)
+            (cd libvmx/build && bash buildlinuxx64.sh)
+            cp libomt/bin/Release/net8.0/linux-x64/native/libomt.so libvmx/build/libvmx.so build/omt-sdk/
+            LD_LIBRARY_PATH="$PWD/build/omt-sdk" python3 - <<'PY'
+          import ctypes
+          from pathlib import Path
+
+          sdk = Path("build/omt-sdk").resolve()
+          ctypes.CDLL(str(sdk / "libvmx.so"))
+          omt = ctypes.CDLL(str(sdk / "libomt.so"))
+          for name in ("omt_send_create", "omt_send_destroy", "omt_receive_create", "omt_receive_destroy"):
+              getattr(omt, name)
+          print("PASS both Linux libraries loaded and the C sender and receiver exports resolved")
+          PY
+            clang++ -std=c++20 -Wall -Wextra -pthread -Ilibomt LiveForge/tools/verify_omt.cpp \
+              -Lbuild/omt-sdk -lomt -o build/omt-sdk/verify-omt
+            mkdir -p build/omt-sdk/settings
+            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-sdk" \
+              timeout 25s build/omt-sdk/verify-omt
+            cp libomt/libomt.h build/omt-sdk/
+            cmake -S LiveForge -B build/studio -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIVEFORGE_OMT_SDK_DIR="$PWD/build/omt-sdk"
+            cmake --build build/studio
+            mkdir -p build/omt-receiver
+            mv build/studio/liveforge-omt-receive build/omt-receiver/
+            cp build/omt-sdk/libomt.so build/omt-sdk/libvmx.so build/omt-receiver/
+            cp libomt/LICENSE.txt build/omt-receiver/LICENSE-libomt.txt
+            cp libomtnet/LICENSE.txt build/omt-receiver/LICENSE-libomtnet.txt
+            cp libvmx/LICENSE.txt build/omt-receiver/LICENSE-libvmx.txt
+            (cd build/omt-receiver && sha256sum liveforge-omt-receive libomt.so libvmx.so LICENSE-*.txt > SHA256SUMS)
+            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-receiver" \
+              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/omt-receiver/liveforge-omt-receive
+            OMT_STORAGE_PATH="$PWD/build/omt-sdk/settings" LD_LIBRARY_PATH="$PWD/build/omt-receiver" \
+              python3 LiveForge/tools/verify_omt_receiver.py build/omt-sdk/verify-omt build/omt-receiver/liveforge-omt-receive \
+              build/studio/liveforge build/omt-studio
+            tar -C build -czf build/omt-receiver-ubuntu-x64.tar.gz omt-receiver
+          } 2>&1 | tee build/omt-sdk.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omt-receiver-ubuntu-x64
+          path: build/omt-receiver-ubuntu-x64.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: omt-linux-sdk-probe
+          path: |
+            build/omt-sdk.log
+            build/omt-studio/studio.log
+            build/omt-studio/*.timeline.json
+
+  omt-windows-sdk:
+    if: github.event_name == 'workflow_dispatch' && inputs.workload == 'omt'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            curl unzip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-declarative mingw-w64-ucrt-x86_64-qt6-websockets mingw-w64-ucrt-x86_64-libebur128
+            mingw-w64-ucrt-x86_64-gstreamer mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-plugins-ugly mingw-w64-ucrt-x86_64-gst-libav
+            mingw-w64-ucrt-x86_64-ffmpeg
+      - name: Verify the official SDK and exchange video and audio
+        run: |
+          set -euo pipefail
+          mkdir -p build/omt-sdk/settings
+          {
+            archive=build/omt-sdk/omt-v1.0.0.19.zip
+            curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+              https://github.com/openmediatransport/libomtnet/releases/download/v1.0.0.19/OpenMediaTransport.Binaries.Release.v1.0.0.19.zip \
+              --output "$archive"
+            printf '%s  %s\n' c62460174499dabe703e3e57372daf5f1dd95f890355d11e30052b9ed35bdac4 "$archive" | sha256sum -c -
+            unzip -q "$archive" 'Libraries/Winx64/*' -d build/omt-sdk
+            sdk="$PWD/build/omt-sdk/Libraries/Winx64"
+            g++ -std=c++20 -Wall -Wextra -pthread -I"$sdk" tools/verify_omt.cpp \
+              -L"$sdk" -l:libomt.dll -o build/omt-sdk/verify-omt.exe
+            PATH="$sdk:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
+              timeout 25s build/omt-sdk/verify-omt.exe
+            cmake --preset release "-DLIVEFORGE_OMT_SDK_DIR=$(cygpath -m "$sdk")" && cmake --build --preset release
+            mkdir -p build/omt-receiver
+            mv build/liveforge-omt-receive.exe build/omt-receiver/
+            cp "$sdk/libomt.dll" "$sdk/libvmx.dll" build/omt-receiver/
+            unzip -p "$archive" LICENSE.txt > build/omt-receiver/LICENSE-libomtnet.txt
+            curl --fail --silent --show-error --location --retry 2 --max-time 20 \
+              https://raw.githubusercontent.com/openmediatransport/libomt/bb4b67be8e5964f1017592b9fc5406495e704e5d/LICENSE.txt \
+              -o build/omt-receiver/LICENSE-libomt.txt
+            curl --fail --silent --show-error --location --retry 2 --max-time 20 \
+              https://raw.githubusercontent.com/openmediatransport/libvmx/31724bb96530325a989bc157c8e07538d6f1c4db/LICENSE.txt \
+              -o build/omt-receiver/LICENSE-libvmx.txt
+            (cd build/omt-receiver && sha256sum liveforge-omt-receive.exe libomt.dll libvmx.dll LICENSE-*.txt > SHA256SUMS)
+            PATH="$PWD/build/omt-receiver:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
+              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/omt-receiver/liveforge-omt-receive.exe
+            PATH="$PWD/build/omt-receiver:$PATH" OMT_STORAGE_PATH="$(cygpath -w "$PWD/build/omt-sdk/settings")" \
+              python tools/verify_omt_receiver.py build/omt-sdk/verify-omt.exe build/omt-receiver/liveforge-omt-receive.exe \
+              build/liveforge.exe build/omt-studio
+          } 2>&1 | tee build/omt-sdk.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omt-receiver-windows-x64
+          path: build/omt-receiver/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: omt-windows-sdk-probe
+          path: |
+            build/omt-sdk.log
+            build/omt-studio/studio.log
+            build/omt-studio/*.timeline.json

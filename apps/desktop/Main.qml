@@ -32,6 +32,7 @@ ApplicationWindow {
     readonly property color edge: "#343d36"
     readonly property color green: "#a6e8ca"
     readonly property color red: "#ffafa6"
+    readonly property var videoFileFilters: ["Videos (*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.mpg *.mpeg *.vob)", "All files (*)"]
     readonly property var sceneInputs: studio.builtInInputNames
     readonly property var switcherSources: sceneInputs.map((name, slot) => ({
             name, slot,
@@ -44,6 +45,10 @@ ApplicationWindow {
     function sourceKey(input: var): string {
         return input.id || "builtin:" + input.slot
     }
+    readonly property var outputPictures: [{name: "Program", key: "program"}, {name: "Preview", key: "preview"},
+                                            {name: "Multiview", key: "multiview"}]
+        .concat(switcherSources.filter(input => !input.audioOnly && input.available !== false)
+                  .map(input => ({name: input.name, key: window.sourceKey(input)})))
 
     property int inputGroup: 0
     readonly property var inputGroups: [
@@ -55,6 +60,7 @@ ApplicationWindow {
         { name: "Live sources", matches: input => input.screen || input.network }
     ]
     readonly property var visibleInputs: switcherSources.filter(inputGroups[inputGroup].matches)
+    readonly property var videoTally: studio.videoTally
     function openCameras(slot: int) {
         cameraSlot.currentIndex = slot
         deviceList.model = studio.cameras()
@@ -114,6 +120,10 @@ ApplicationWindow {
         if (input && input.web)
             actions.unshift({ label: "Interact with page…", enabled: input.loaded, run: () => {
                 browserPanel.slot = slot; browserPanel.open()
+            }})
+        if (input && input.document)
+            actions.unshift({ label: "Document pages…", enabled: input.loaded, run: () => {
+                documentPanel.slot = slot; documentPanel.open()
             }})
         return actions
     }
@@ -233,18 +243,30 @@ ApplicationWindow {
     readonly property bool programRecording: studio.recordState !== "Idle" && studio.recordState !== "Error"
     readonly property bool backupRecording: studio.backupRecordState !== "Idle" && studio.backupRecordState !== "Error"
     readonly property bool isoRecording: studio.isolatedRecordings.length > 0
-    readonly property bool srtOutputActive: studio.srtState === "Starting" || studio.srtState === "Sending"
-                                            || studio.srtState === "Waiting"
-    readonly property var outputStates: [
-        { name: "REC A", state: studio.recordState },
-        { name: "REC B", state: studio.backupRecordState },
-        { name: "ISO", state: studio.isoState },
-        { name: "RTMP", state: studio.streamState },
-        { name: "SRT", state: studio.srtState }
-    ]
+    readonly property int activeStreams: studio.activeRtmpDestinations + studio.activeSrtDestinations
+                                         + (studio.ndiOutputState.length ? 1 : 0)
+    readonly property var outputStates: {
+        const states = [
+            { name: "REC A", state: studio.recordState },
+            { name: "REC B", state: studio.backupRecordState },
+            { name: "ISO", state: studio.isoState },
+            { name: "RTMP 1", state: studio.streamState }
+        ]
+        studio.rtmpDestinations.forEach((route, index) => {
+            if (index > 0 && (route.active || route.state === "Error"))
+                states.push({ name: "RTMP " + (index + 1), state: route.state })
+        })
+        studio.srtDestinations.forEach((route, index) => {
+            if (route.state !== "Idle")
+                states.push({ name: "SRT " + (index + 1), state: route.state })
+        })
+        if (studio.ndiOutputState.length)
+            states.push({ name: "NDI", state: studio.ndiOutputState })
+        return states
+    }
 
     onClosing: function(close) {
-        if (!closing && (programRecording || backupRecording || isoRecording || studio.streaming || srtOutputActive)) {
+        if (!closing && (programRecording || backupRecording || isoRecording || activeStreams > 0)) {
             close.accepted = false
             exitDialog.open()
         } else {
@@ -365,9 +387,11 @@ ApplicationWindow {
                     spacing: 4
                     EditorField {
                         id: mediaSearch
+                        objectName: "liveforgeMediaSearch"
                         Layout.fillWidth: true
                         placeholderText: "Find a video, image or page"
                         Accessible.name: "Search media library"
+                        onTextChanged: mediaList.refresh()
                     }
                     ListView {
                         id: mediaList
@@ -376,8 +400,14 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         Layout.minimumHeight: 220
                         clip: true
-                        model: studio.mediaInputs.filter(input =>
-                            input.name.toLowerCase().includes(mediaSearch.text.trim().toLowerCase()))
+                        function refresh() {
+                            model = studio.mediaInputsMatching(mediaSearch.text)
+                        }
+                        Component.onCompleted: refresh()
+                        Connections {
+                            target: studio
+                            function onMediaInputsChanged() { mediaList.refresh() }
+                        }
                         ScrollBar.vertical: ScrollBar {}
                         delegate: ItemDelegate {
                             id: mediaRow
@@ -453,9 +483,34 @@ ApplicationWindow {
                         color: window.dim
                         elide: Text.ElideMiddle
                         id: mediaPath
-                        HoverHandler { id: pathHover }
-                        ToolTip.visible: pathHover.hovered && truncated
+                        HoverHandler { id: mediaPathHover }
+                        ToolTip.visible: mediaPathHover.hovered && truncated
                         ToolTip.text: mediaPath.text
+                    }
+                    RowLayout {
+                        visible: !!window.selectedMedia && window.selectedMedia.network
+                        Label { text: "Connection recovery" }
+                        ComboBox {
+                            Layout.fillWidth: true
+                            textRole: "label"
+                            valueRole: "limit"
+                            model: [
+                                { label: "Keep retrying", limit: -1 },
+                                { label: "Manual only", limit: 0 },
+                                { label: "One retry", limit: 1 },
+                                { label: "Two retries", limit: 2 },
+                                { label: "Three retries", limit: 3 }
+                            ]
+                            currentIndex: indexOfValue(window.selectedMedia ? window.selectedMedia.networkRetryLimit : -1)
+                            Accessible.name: "Network input retry policy"
+                            onActivated: studio.setNetworkRetryLimit(window.selectedMedia.slot, currentValue)
+                        }
+                        ActionButton {
+                            compact: true
+                            text: "Retry now"
+                            enabled: !!window.selectedMedia && window.selectedMedia.canRetryNetwork
+                            onClicked: studio.retryNetworkInput(window.selectedMedia.slot)
+                        }
                     }
                     RowLayout {
                         visible: window.selectedMedia !== null
@@ -547,6 +602,7 @@ ApplicationWindow {
         property int slot: 0
         property bool showData: false
         readonly property var channel: studio.overlayChannels[slot]
+        readonly property bool dataLinked: !!channel.dataFile || !!channel.dataUrl
         readonly property var inputs: [2, 3, 4].map(slot => ({ name: window.inputLabel(slot), slot }))
             .concat(studio.mediaInputs)
 
@@ -568,7 +624,7 @@ ApplicationWindow {
         }
 
         function prepare(): bool {
-            if (channel.dataFile)
+            if (dataLinked)
                 return channel.ready
             return overlayKind.currentIndex === 0
                 ? studio.prepareTitle(slot, overlayLayout.currentIndex, overlayName.text, overlayDetail.text)
@@ -576,7 +632,7 @@ ApplicationWindow {
         }
 
         onChannelChanged: {
-            if (channel.dataFile) {
+            if (dataLinked) {
                 overlayName.text = channel.headline
                 overlayDetail.text = channel.detail
             }
@@ -627,7 +683,7 @@ ApplicationWindow {
                 }
                 ActionButton {
                     compact: true
-                    text: overlayDesk.channel.dataFile ? "Data linked" : "Data…"
+                    text: overlayDesk.dataLinked ? "Data linked" : "Data…"
                     accent: overlayDesk.showData
                     visible: overlayKind.currentIndex === 0
                     onClicked: overlayDesk.showData = !overlayDesk.showData
@@ -646,7 +702,7 @@ ApplicationWindow {
                 ComboBox {
                     id: overlayKind
                     Layout.preferredWidth: 95
-                    enabled: !overlayDesk.channel.dataFile
+                    enabled: !overlayDesk.dataLinked
                     Accessible.name: "Overlay type"
                     model: ["Title", "Input"]
                     onActivated: {
@@ -657,7 +713,7 @@ ApplicationWindow {
                 ComboBox {
                     id: overlayLayout
                     Layout.preferredWidth: 134
-                    enabled: !overlayDesk.channel.dataFile
+                    enabled: !overlayDesk.dataLinked
                     Accessible.name: "Overlay layout"
                     model: overlayKind.currentIndex === 0
                         ? ["Lower third", "Scoreboard", "Corner label"]
@@ -669,7 +725,7 @@ ApplicationWindow {
                     placeholderText: "Title text"
                     Accessible.name: placeholderText
                     maximumLength: 80
-                    readOnly: !!overlayDesk.channel.dataFile
+                    readOnly: overlayDesk.dataLinked
                     visible: overlayKind.currentIndex === 0
                 }
                 EditorField {
@@ -678,7 +734,7 @@ ApplicationWindow {
                     placeholderText: "Second line"
                     Accessible.name: placeholderText
                     maximumLength: 130
-                    readOnly: !!overlayDesk.channel.dataFile
+                    readOnly: overlayDesk.dataLinked
                     visible: overlayKind.currentIndex === 0
                 }
                 ComboBox {
@@ -728,21 +784,29 @@ ApplicationWindow {
                 visible: overlayDesk.showData && overlayKind.currentIndex === 0
                 ActionButton {
                     compact: true
-                    text: overlayDesk.channel.dataFile ? "Replace data file…" : "Link JSON or CSV…"
-                    onClicked: {
-                        overlayDataPicker.slot = overlayDesk.slot
-                        overlayDataPicker.layoutIndex = overlayLayout.currentIndex
-                        overlayDataPicker.open()
-                    }
+                    objectName: "liveforgeLinkLocalTitleData"
+                    text: overlayDesk.channel.dataFile ? "Edit data file…" : "Link JSON or CSV…"
+                    onClicked: overlayDataDialog.openFor(false)
                 }
                 ActionButton {
                     compact: true
-                    visible: !!overlayDesk.channel.dataFile
+                    text: overlayDesk.channel.dataUrl ? "Edit feed…" : "Link feed…"
+                    onClicked: overlayDataDialog.openFor(true)
+                }
+                ActionButton {
+                    compact: true
+                    visible: !!overlayDesk.channel.dataUrl && !overlayDesk.channel.dataFetching
+                    text: "Start feed"
+                    onClicked: studio.startOverlayDataFeed(overlayDesk.slot)
+                }
+                ActionButton {
+                    compact: true
+                    visible: overlayDesk.dataLinked
                     text: "Unlink"
                     onClicked: studio.unlinkOverlayData(overlayDesk.slot)
                 }
                 CheckBox {
-                    visible: !!overlayDesk.channel.dataFile
+                    visible: overlayDesk.dataLinked
                     text: "Update title on air"
                     checked: overlayDesk.channel.followData
                     onToggled: studio.followOverlayDataOnAir(overlayDesk.slot, checked)
@@ -752,9 +816,134 @@ ApplicationWindow {
                     text: overlayDesk.channel.dataStatus || ""
                     color: window.dim
                     elide: Text.ElideRight
-                    ToolTip.visible: dataPathHover.hovered && !!overlayDesk.channel.dataFile
-                    ToolTip.text: overlayDesk.channel.dataFile || ""
+                    ToolTip.visible: dataPathHover.hovered && overlayDesk.dataLinked
+                    ToolTip.text: overlayDesk.channel.dataUrl || overlayDesk.channel.dataFile || ""
                     HoverHandler { id: dataPathHover }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: overlayDataDialog
+        objectName: "liveforgeOverlayDataLink"
+        parent: overlayDesk.contentItem
+        anchors.centerIn: parent
+        width: Math.min(540, parent.width - 24)
+        title: remote ? "Link a title data feed" : "Link a title data file"
+        modal: true
+        property int slot: -1
+        property int layoutIndex: 0
+        property bool remote: false
+        property bool invalid: false
+        property url dataFile
+
+        function openFor(fromNetwork: bool) {
+            remote = fromNetwork
+            slot = overlayDesk.slot
+            layoutIndex = overlayLayout.currentIndex
+            invalid = false
+            dataFile = overlayDesk.channel.dataFileUrl
+            overlayFeedAddress.text = overlayDesk.channel.dataUrl
+            overlayFeedFormat.currentIndex = overlayDesk.channel.dataCsv ? 1 : 0
+            overlayHeadlineField.text = overlayDesk.channel.dataHeadlineField
+            overlayDetailField.text = overlayDesk.channel.dataDetailField
+            open()
+        }
+
+        contentItem: ColumnLayout {
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !overlayDataDialog.remote
+                Button {
+                    text: "Choose file…"
+                    onClicked: overlayDataPicker.open()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: overlayDataDialog.dataFile.toString()
+                    elide: Text.ElideMiddle
+                }
+            }
+            TextField {
+                id: overlayFeedAddress
+                Layout.fillWidth: true
+                visible: overlayDataDialog.remote
+                placeholderText: "https://example.com/title.json"
+                Accessible.name: "Title data feed address"
+                maximumLength: 2048
+                selectByMouse: true
+                onTextEdited: overlayDataDialog.invalid = false
+            }
+            ComboBox {
+                id: overlayFeedFormat
+                visible: overlayDataDialog.remote
+                Accessible.name: "Title data format"
+                model: ["JSON", "CSV"]
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                Label { text: "Headline field" }
+                TextField {
+                    id: overlayHeadlineField
+                    objectName: "liveforgeTitleHeadlineField"
+                    Layout.fillWidth: true
+                    maximumLength: 128
+                    Accessible.name: "Headline field"
+                    onTextEdited: overlayDataDialog.invalid = false
+                }
+                Label { text: "Detail field" }
+                TextField {
+                    id: overlayDetailField
+                    objectName: "liveforgeTitleDetailField"
+                    Layout.fillWidth: true
+                    maximumLength: 128
+                    placeholderText: "Leave blank to hide detail"
+                    Accessible.name: "Detail field"
+                    onTextEdited: overlayDataDialog.invalid = false
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "Enter a CSV column or JSON key. Use /game/home to select a nested JSON value."
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                visible: overlayDataDialog.remote || overlayDataDialog.invalid
+                text: overlayDataDialog.invalid
+                    ? (overlayDataDialog.remote ? "Check the HTTP or HTTPS address and field names."
+                                                : "Check that the file contains both selected title fields.")
+                    : "The project saves the feed address. Use a URL without credentials."
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Button {
+                    text: "Cancel"
+                    onClicked: overlayDataDialog.close()
+                }
+                Button {
+                    objectName: "liveforgeConfirmTitleDataLink"
+                    text: overlayDataDialog.remote ? "Connect" : "Link file"
+                    enabled: overlayHeadlineField.text.trim().length > 0 && (overlayDataDialog.remote
+                        ? overlayFeedAddress.text.trim().length > 0 : overlayDataDialog.dataFile.toString().length > 0)
+                    onClicked: {
+                        let linked = overlayDataDialog.remote
+                            ? studio.linkOverlayDataFeed(overlayDataDialog.slot, overlayDataDialog.layoutIndex,
+                                overlayFeedAddress.text, overlayFeedFormat.currentIndex === 1,
+                                overlayHeadlineField.text, overlayDetailField.text)
+                            : studio.linkOverlayData(overlayDataDialog.slot, overlayDataDialog.layoutIndex,
+                                overlayDataDialog.dataFile, overlayHeadlineField.text, overlayDetailField.text)
+                        if (linked) {
+                            if (overlayDesk.slot === overlayDataDialog.slot)
+                                overlayDesk.loadChannel()
+                            overlayDataDialog.close()
+                        } else {
+                            overlayDataDialog.invalid = true
+                        }
+                    }
                 }
             }
         }
@@ -1063,14 +1252,17 @@ ApplicationWindow {
         required property var input
         property bool editControls: true
         property bool selectable: true
-        readonly property bool onProgram: input.audioOnly ? transport.playing && hasSound && !audio.muted && audio.gain > 0 : input.slot === studio.program
-        readonly property bool inPreview: input.audioOnly ? input.slot === studio.previewAudio : studio.previewAudio < 0 && input.slot === studio.preview
+        readonly property var tallyState: window.videoTally[String(input.slot)] || ({ program: false, preview: false })
+        readonly property bool onProgram: input.audioOnly ? transport.playing && hasSound && !audio.muted && audio.gain > 0 : tallyState.program
+        readonly property bool inPreview: input.audioOnly ? input.slot === studio.previewAudio : studio.previewAudio < 0 && tallyState.preview
         readonly property var transport: studio.inputTransports[String(input.slot)] || { available: false, playing: false, loop: false, count: 1, index: 0 }
         readonly property var audio: studio.audioSettings[String(input.slot)] || { gain: 1, muted: false, follow: true }
         readonly property int preferredOverlay: studio.inputOverlayChannels[String(input.slot)] || 0
         readonly property var liveOverlays: studio.overlayChannels.map((channel, index) => channel.liveSource === input.slot ? index + 1 : 0).filter(Boolean)
         readonly property bool hasSound: studio.audioChannels.some(channel => channel.slot === input.slot && channel.hasAudio !== false)
-        readonly property bool canPreview: input.loaded === undefined || input.available || onProgram || inPreview
+        readonly property bool canPreview: input.loaded === undefined || input.available
+            || (input.audioOnly ? onProgram || inPreview : input.slot === studio.program
+                || (studio.previewAudio < 0 && input.slot === studio.preview))
         readonly property bool canRename: input.slot >= 2
         readonly property bool pictureExpected: !input.audioOnly && input.available !== false
         readonly property string pictureId: [input.slot, input.id || "", input.path || ""].join(":")
@@ -1294,6 +1486,32 @@ ApplicationWindow {
         }
     }
 
+    component SafeAreaGuides: Item {
+        Rectangle {
+            objectName: "liveforgeActionSafeBounds"
+            anchors.centerIn: parent
+            width: Math.round(parent.width * 0.90)
+            height: Math.round(parent.height * 0.90)
+            color: "transparent"
+            border.color: "#bfffffff"
+        }
+        Rectangle {
+            objectName: "liveforgeTitleSafeBounds"
+            anchors.centerIn: parent
+            width: Math.round(parent.width * 0.80)
+            height: Math.round(parent.height * 0.80)
+            color: "transparent"
+            border.color: "#d9ffdb80"
+        }
+    }
+
+    component SafeAreaSwitch: CheckBox {
+        text: "Safe areas"
+        Accessible.description: "Show action bounds at 90% and title bounds at 80% of the picture."
+        ToolTip.visible: hovered
+        ToolTip.text: Accessible.description
+    }
+
     component MonitorCard: Rectangle {
         id: card
         required property bool program
@@ -1361,13 +1579,9 @@ ApplicationWindow {
                             width: Math.min(parent.width, parent.height * 16 / 9)
                             height: width * 9 / 16
                             enabled: studio.sceneEditable
-                            Rectangle {
-                                anchors.centerIn: parent
-                                width: parent.width * 0.9
-                                height: parent.height * 0.9
-                                color: "transparent"
-                                border.color: "#aaffffff"
-                                visible: sceneInspector.selectedLayer > 0
+                            SafeAreaGuides {
+                                anchors.fill: parent
+                                visible: sceneInspector.showSafeAreas
                             }
                             Repeater {
                                 model: 4
@@ -1455,8 +1669,17 @@ ApplicationWindow {
                 DeskMenu {
                     id: projectMenu
                     InputChoice { text: "Open…"; onTriggered: openProjectDialog.open() }
+                    InputChoice { text: "Open portable copy…"; onTriggered: openPortableProjectDialog.open() }
                     InputChoice { text: "Save"; onTriggered: window.saveProject() }
                     InputChoice { text: "Save as…"; onTriggered: saveProjectDialog.open() }
+                    InputChoice {
+                        text: "Export portable copy…"
+                        onTriggered: {
+                            portableProjectDialog.assets = studio.portableProjectAssets()
+                            portableProjectDialog.selected = portableProjectDialog.assets.slice()
+                            portableProjectDialog.open()
+                        }
+                    }
                     InputChoice {
                         text: "Open previous revision"
                         enabled: studio.hasProject
@@ -1514,9 +1737,19 @@ ApplicationWindow {
                         }
                     }
                     InputChoice {
+                        text: studio.deckLinkOutputState.length ? "Stop DeckLink output" : "DeckLink output…"
+                        onTriggered: studio.deckLinkOutputState.length ? studio.stopDeckLinkOutput() : deckLinkDialog.open()
+                    }
+                    InputChoice {
+                        visible: studio.virtualCameraAvailable
+                        text: studio.virtualCameraActive ? "Stop virtual camera" : "Start virtual camera"
+                        onTriggered: studio.virtualCameraActive ? studio.stopVirtualCamera() : studio.startVirtualCamera()
+                    }
+                    InputChoice {
                         text: "Camera assignments…"
                         onTriggered: window.openCameras(studio.preview === 4 ? 1 : 0)
                     }
+                    InputChoice { text: "Camera PTZ…"; onTriggered: ptzDialog.open() }
                     InputChoice {
                         text: studio.playlistRunning ? "Playlist · " + (studio.playlistIndex + 1) : "Playlist…"
                         onTriggered: playlistDialog.open()
@@ -1527,12 +1760,14 @@ ApplicationWindow {
                         onTriggered: guestReturnsDialog.open()
                     }
                     InputChoice { text: "Transition settings…"; onTriggered: transitionDialog.open() }
-                    InputChoice { text: "Luma histogram…"; onTriggered: lumaScope.open() }
+                    InputChoice { text: "Video scopes…"; onTriggered: lumaScope.open() }
                     InputChoice {
                         text: remoteControl.running ? "Remote control · On" : "Remote control…"
                         onTriggered: remoteDialog.open()
                     }
                     InputChoice { text: "Keyboard shortcuts…"; onTriggered: keyboardDialog.open() }
+                    InputChoice { text: "Import studio profile…"; onTriggered: importStudioProfile.open() }
+                    InputChoice { text: "Export studio profile…"; onTriggered: exportStudioProfile.open() }
                     InputChoice { text: "System check…"; onTriggered: systemCheckDialog.open() }
                     InputChoice { text: "Prepare production…"; onTriggered: productionCheck.open() }
                 }
@@ -1848,6 +2083,11 @@ ApplicationWindow {
                         onTriggered: { inputBankFiles.kind = "Image"; inputBankFiles.open() }
                     }
                     InputChoice {
+                        text: "PDF document…"
+                        enabled: studio.pdfAvailable
+                        onTriggered: { inputBankFiles.kind = "PDF"; inputBankFiles.open() }
+                    }
+                    InputChoice {
                         text: "Network stream…"
                         onTriggered: {
                             networkAddressDialog.inputId = ""
@@ -1884,6 +2124,7 @@ ApplicationWindow {
                 objectName: "liveforgeGraphicsButton"
                 readonly property int liveCount: studio.overlayChannels.filter(channel => channel.live).length
                     + (studio.overlayState === "Graphic on air" ? 1 : 0)
+                    + (studio.telestratorLive ? 1 : 0)
                 text: liveCount ? "Graphics · " + liveCount + " live" : "Graphics"
                 live: liveCount > 0
                 onClicked: graphicsMenu.open()
@@ -1892,6 +2133,15 @@ ApplicationWindow {
                     objectName: "liveforgeGraphicsMenu"
                     y: -height - 6
                     InputChoice { text: "Overlay channels…"; onTriggered: overlayDesk.open() }
+                    InputChoice {
+                        text: "Moderate public comments…"
+                        onTriggered: { commentDesk.show(); commentDesk.requestActivate() }
+                    }
+                    InputChoice {
+                        objectName: "liveforgeTelestratorAction"
+                        text: "Telestrator…"
+                        onTriggered: { telestratorDesk.show(); telestratorDesk.requestActivate() }
+                    }
                     InputChoice { text: "Open graphic…"; onTriggered: pngDialog.open() }
                     InputChoice {
                         text: studio.overlayState === "Graphic on air" ? "Hide graphic" : "Take graphic"
@@ -1928,27 +2178,34 @@ ApplicationWindow {
                         text: "Isolated recordings…"
                         onTriggered: isoSourceDialog.open()
                     }
+                    InputChoice { text: "Segment limits…"; onTriggered: recordingSegmentDialog.open() }
                     InputChoice { text: "Check storage…"; onTriggered: recordingStorageDialog.open() }
                 }
             }
             ActionButton {
                 compact: true
-                text: window.srtOutputActive && studio.streaming ? "Stream · 2" : "Stream…"
-                live: studio.streaming || window.srtOutputActive
+                text: window.activeStreams > 1 ? "Stream · " + window.activeStreams : "Stream…"
+                live: window.activeStreams > 0
                 onClicked: streamMenu.open()
                 DeskMenu {
                     id: streamMenu
                     y: -height - 6
                     InputChoice { text: "Streaming settings and status…"; onTriggered: streamDialog.open() }
+                    InputChoice { text: "Internal routes…"; onTriggered: internalRoutePanel.open() }
                     InputChoice {
                         text: !studio.streaming ? "Start RTMP…" : studio.streamRetryCount > 0
-                              && studio.streamState !== "Sending" ? "Cancel RTMP retry" : "Stop RTMP"
+                              && studio.streamState !== "Sending" ? "Cancel RTMP 1 retry" : "Stop RTMP 1"
                         onTriggered: studio.streaming ? studio.stopStreaming() : streamDialog.open()
                     }
                     InputChoice {
-                        text: window.srtOutputActive ? "Stop SRT" : "Start SRT…"
+                        text: "SRT outputs…"
                         enabled: studio.srtAvailable
-                        onTriggered: window.srtOutputActive ? studio.stopSrt() : srtDialog.open()
+                        onTriggered: srtDialog.open()
+                    }
+                    InputChoice {
+                        visible: studio.ndiOutputAvailable
+                        text: studio.ndiOutputState.length ? "Stop NDI output" : "NDI output…"
+                        onTriggered: studio.ndiOutputState.length ? studio.stopNdiOutput() : ndiOutputDialog.open()
                     }
                 }
             }
@@ -1963,7 +2220,8 @@ ApplicationWindow {
                     required property var modelData
                     text: modelData.name + " · " + modelData.state
                     color: modelData.state === "Error" ? window.red :
-                           modelData.state === "Recording" || modelData.state === "Sending" ? window.green : window.dim
+                           modelData.state === "Recording" || modelData.state === "Sending" || modelData.state === "On"
+                           ? window.green : window.dim
                     font.pixelSize: 12
                 }
             }
@@ -2126,6 +2384,98 @@ ApplicationWindow {
         Shortcut {
             sequence: "Escape"
             onActivated: multiview.visibility === Window.FullScreen ? multiview.showNormal() : multiview.close()
+        }
+    }
+
+    Window {
+        id: telestratorDesk
+        objectName: "liveforgeTelestrator"
+        title: "Telestrator · Program"
+        visible: false
+        modality: Qt.NonModal
+        transientParent: window
+        width: 740
+        height: 490
+        minimumWidth: 620
+        minimumHeight: 340
+        color: window.surface
+        onVisibleChanged: if (!visible) studio.setTelestratorLive(false)
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 12
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                ActionButton {
+                    text: studio.telestratorLive ? "Hide drawing" : "Take drawing"
+                    live: studio.telestratorLive
+                    onClicked: studio.setTelestratorLive(!studio.telestratorLive)
+                }
+                ComboBox {
+                    id: telestratorColor
+                    Accessible.name: "Stroke color"
+                    textRole: "name"
+                    valueRole: "color"
+                    enabled: !telestratorEraser.checked
+                    model: [
+                        { name: "Red", color: "#ff4040" },
+                        { name: "Yellow", color: "#ffe12b" },
+                        { name: "Green", color: "#45eb72" },
+                        { name: "Blue", color: "#45a3ff" },
+                        { name: "White", color: "#ffffff" }
+                    ]
+                }
+                SpinBox {
+                    id: telestratorThickness
+                    Accessible.name: "Stroke width in Program pixels"
+                    from: 2
+                    to: 80
+                    stepSize: 2
+                    value: 18
+                    editable: true
+                }
+                ActionButton {
+                    id: telestratorEraser
+                    text: "Eraser"
+                    checkable: true
+                    accent: checked
+                }
+                ActionButton { text: "Clear drawing"; onClicked: studio.clearTelestrator() }
+                Item { Layout.fillWidth: true }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: "#101216"
+                Item {
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width, parent.height * 16 / 9)
+                    height: width * 9 / 16
+                    Loader {
+                        anchors.fill: parent
+                        active: telestratorDesk.visible
+                        sourceComponent: VideoMonitor { program: true }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: studio.telestratorLive
+                        cursorShape: Qt.CrossCursor
+                        property point lastPoint
+                        function draw(x: real, y: real, start: bool) {
+                            const point = Qt.point(x / width, y / height)
+                            studio.drawTelestratorStroke(start ? point : lastPoint, point,
+                                                        telestratorThickness.value,
+                                                        telestratorColor.currentValue, telestratorEraser.checked)
+                            lastPoint = point
+                        }
+                        onPressed: mouse => draw(mouse.x, mouse.y, true)
+                        onPositionChanged: mouse => { if (pressed) draw(mouse.x, mouse.y, false) }
+                    }
+                }
+            }
         }
     }
 
@@ -2327,9 +2677,104 @@ ApplicationWindow {
         nameFilters: ["LiveForge project (*.lfproject)"]
         onAccepted: studio.saveProject(selectedFile)
     }
+    Dialog {
+        id: portableProjectDialog
+        anchors.centerIn: parent
+        title: "Export portable project"
+        width: Math.min(620, window.width - 48)
+        modal: true
+        property var assets: []
+        property var selected: []
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        Component.onCompleted: standardButton(Dialog.Ok).text = "Choose destination…"
+        onAccepted: {
+            portableProjectFolder.assets = selected.slice()
+            portableProjectFolder.open()
+        }
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: portableProjectDialog.assets.length
+                    ? "Choose the local files to include. Remote sources are left unconfigured."
+                    : "The project has no local files to copy. Remote sources are left unconfigured."
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(280, portableProjectDialog.assets.length * 34)
+                clip: true
+                model: portableProjectDialog.assets
+                ScrollBar.vertical: ScrollBar {}
+                delegate: CheckBox {
+                    id: portableAsset
+                    required property string modelData
+                    width: ListView.view.width
+                    height: 34
+                    text: modelData.split("/").pop()
+                    checked: portableProjectDialog.selected.includes(modelData)
+                    ToolTip.text: modelData
+                    ToolTip.visible: hovered
+                    onToggled: portableProjectDialog.selected = checked
+                        ? portableProjectDialog.selected.concat([modelData])
+                        : portableProjectDialog.selected.filter(path => path !== modelData)
+                }
+            }
+        }
+    }
+    FolderDialog {
+        id: openPortableProjectDialog
+        title: "Open a LiveForge portable project folder"
+        onAccepted: {
+            const folder = selectedFolder
+            window.replaceProject(() => studio.openPortableProject(folder))
+        }
+    }
+    FileDialog {
+        id: importStudioProfile
+        title: "Import camera, audio monitor and shortcut settings"
+        nameFilters: ["LiveForge studio profile (*.lfprofile)"]
+        onAccepted: {
+            const result = keyboardBindings.readStudioProfile(selectedFile)
+            studioProfileResult.message = result || "Studio profile imported."
+            studioProfileResult.open()
+        }
+    }
+    FileDialog {
+        id: exportStudioProfile
+        title: "Export camera, audio monitor and shortcut settings"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["LiveForge studio profile (*.lfprofile)"]
+        defaultSuffix: "lfprofile"
+        onAccepted: {
+            const result = keyboardBindings.writeStudioProfile(selectedFile)
+            studioProfileResult.message = result || "Studio profile saved."
+            studioProfileResult.open()
+        }
+    }
+    Dialog {
+        id: studioProfileResult
+        anchors.centerIn: parent
+        width: Math.min(560, window.width - 48)
+        title: "Studio profile"
+        modal: true
+        standardButtons: Dialog.Close
+        property string message: ""
+        contentItem: Label {
+            text: studioProfileResult.message
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+        }
+    }
+    FolderDialog {
+        id: portableProjectFolder
+        title: "Choose the parent folder for the portable project"
+        property var assets: []
+        onAccepted: studio.exportPortableProject(selectedFolder, assets)
+    }
     FileDialog {
         id: clipDialog
         title: "Open a local clip"
+        nameFilters: window.videoFileFilters
         onAccepted: { studio.loadClip(selectedFile); studio.select(2) }
     }
     Dialog {
@@ -2462,9 +2907,10 @@ ApplicationWindow {
         title: "Add " + kind.toLowerCase() + " input"
         fileMode: FileDialog.OpenFiles
         nameFilters: kind === "Image" ? ["Images (*.png *.jpg *.jpeg *.webp *.bmp)"] :
+                     kind === "PDF" ? ["PDF documents (*.pdf)"] :
                      kind === "HTML" ? ["HTML documents (*.html *.htm)"] :
                      kind === "Audio" ? ["Audio (*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.opus *.aiff *.wma)", "All files (*)"] :
-                     ["Video (*.mp4 *.mov *.mkv *.webm *.avi *.m4v)", "All files (*)"]
+                     window.videoFileFilters
         onAccepted: {
             window.showLibrary = true
             mediaSearch.clear()
@@ -2521,6 +2967,12 @@ ApplicationWindow {
             }
             ActionButton {
                 Layout.fillWidth: true
+                text: "PDF document…"
+                enabled: studio.pdfAvailable
+                onClicked: changeSourceDialog.chooseFile("PDF")
+            }
+            ActionButton {
+                Layout.fillWidth: true
                 text: "Web page…"
                 enabled: studio.htmlAvailable
                 onClicked: {
@@ -2557,7 +3009,8 @@ ApplicationWindow {
         title: "Choose replacement " + kind.toLowerCase()
         nameFilters: kind === "HTML" ? ["HTML documents (*.html *.htm)"] :
                      kind === "Image" ? ["Images (*.png *.jpg *.jpeg *.webp *.bmp)"] :
-                                        ["Videos (*.mp4 *.mov *.mkv *.webm *.avi *.m4v)", "All files (*)"]
+                     kind === "PDF" ? ["PDF documents (*.pdf)"] :
+                                        window.videoFileFilters
         onAccepted: studio.changeMediaSource(inputId, selectedFile)
     }
     Dialog {
@@ -2606,7 +3059,22 @@ ApplicationWindow {
         width: 460
         title: inputId ? "Change network stream" : "Add network stream"
         property string inputId: ""
+        property bool discoveringNdi: false
+        property string ndiStatus: ""
+        property var ndiChoices: []
         onOpened: networkAddress.forceActiveFocus()
+        Timer {
+            running: networkAddressDialog.visible && networkAddressDialog.discoveringNdi
+            interval: 1000
+            repeat: true
+            triggeredOnStart: true
+            onTriggered: {
+                const sources = studio.ndiSources()
+                if (JSON.stringify(sources) !== JSON.stringify(networkAddressDialog.ndiChoices))
+                    networkAddressDialog.ndiChoices = sources
+                networkAddressDialog.ndiStatus = sources.length ? "" : "Looking for NDI sources…"
+            }
+        }
         footer: DialogButtonBox {
             ActionButton {
                 text: "Cancel"
@@ -2624,7 +3092,7 @@ ApplicationWindow {
             if (inputId) {
                 studio.changeMediaSource(inputId, address)
             } else {
-                const added = networkAudioOnly.checked ? studio.addAudioInput(address, false) : studio.addMediaInput(address, false)
+                const added = networkAudioOnly.checked ? studio.addAudioInput(address, false) : studio.addNetworkInput(address, false)
                 if (added < 0)
                     return
                 window.showLibrary = true
@@ -2639,13 +3107,44 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: window.dim
-                text: "Use an RTSP address or an SRT caller address without credentials."
+                text: studio.omtAvailable
+                    ? "Use an RTSP, SRT, RTMP(S), HTTP(S), or OMT media address without a username or password."
+                    : "Use an RTSP, SRT, RTMP(S), or HTTP(S) media address without a username or password."
             }
             EditorField {
                 id: networkAddress
                 Layout.fillWidth: true
-                placeholderText: "rtsp://host/path or srt://host:port"
+                placeholderText: "rtsp://host/path, srt://host:port, or https://host/live.m3u8"
                 Accessible.name: "Network stream address"
+            }
+            RowLayout {
+                visible: studio.ndiAvailable
+                Layout.fillWidth: true
+                ActionButton {
+                    text: "Find NDI sources"
+                    enabled: !networkAddressDialog.discoveringNdi
+                    onClicked: {
+                        networkAddressDialog.discoveringNdi = studio.startNdiDiscovery()
+                        if (!networkAddressDialog.discoveringNdi)
+                            networkAddressDialog.ndiStatus = "NDI discovery is unavailable. Check the NDI runtime and plugin."
+                    }
+                }
+                ComboBox {
+                    Layout.fillWidth: true
+                    visible: count > 0
+                    model: networkAddressDialog.ndiChoices
+                    textRole: "name"
+                    valueRole: "url"
+                    Accessible.name: "Discovered NDI source"
+                    onActivated: networkAddress.text = currentValue
+                }
+            }
+            Label {
+                visible: networkAddressDialog.ndiStatus.length > 0
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: window.dim
+                text: networkAddressDialog.ndiStatus
             }
             CheckBox {
                 id: networkAudioOnly
@@ -3069,6 +3568,7 @@ ApplicationWindow {
         parent: monitorRow
         title: window.inputLabel(studio.sceneEditorSlot)
         property int selectedLayer: 1
+        property bool showSafeAreas: true
         cropAvailable: settings.source >= 0
         readonly property var layerSettings: [
             { source: studio.scene.background, size: 100, x: 0, y: 0, visible: true },
@@ -3085,6 +3585,9 @@ ApplicationWindow {
         readonly property var chromaSettings: studio.layerChroma[selectedLayer]
         readonly property bool chromaSourceSupported: !studio.mediaInputs.some(input =>
             input.slot === settings.source && (input.image || input.web))
+        readonly property int matteLayer: visible && chromaMode && matteSwitch.checked && matteSwitch.enabled
+                                          ? selectedLayer : -1
+        onMatteLayerChanged: studio.setLayerMattePreview(matteLayer)
 
         function updateTransform(index, changes) {
             if (!studio.sceneEditable || studio.preview !== studio.sceneEditorSlot)
@@ -3130,6 +3633,10 @@ ApplicationWindow {
             LayerTab { text: "PiP"; Accessible.name: "Picture-in-picture layer" }
             LayerTab { text: "Layer 3" }
             LayerTab { text: "Layer 4"; Accessible.name: "Layer 4, top" }
+        }
+        SafeAreaSwitch {
+            checked: sceneInspector.showSafeAreas
+            onToggled: sceneInspector.showSafeAreas = checked
         }
         ColumnLayout {
             Layout.fillWidth: true
@@ -3343,6 +3850,30 @@ ApplicationWindow {
                     enabled: studio.chromaAvailable && sceneInspector.chromaSourceSupported
                     onActivated: sceneInspector.updateChroma(currentIndex, sceneInspector.chromaSettings.angle)
                 }
+                CheckBox {
+                    id: matteSwitch
+                    objectName: "liveforgeLayerMatteSwitch"
+                    text: "Show matte"
+                    enabled: studio.chromaAvailable && studio.sceneEditable && studio.preview === studio.sceneEditorSlot
+                             && sceneInspector.chromaSourceSupported && sceneInspector.chromaSettings.mode !== 0
+                             && sceneInspector.settings.visible && sceneInspector.settings.source >= 0
+                    Accessible.description: "White is opaque, black is transparent, and gray is partially transparent."
+                }
+                VideoMonitor {
+                    id: matteDisplay
+                    objectName: "liveforgeLayerMatteMonitor"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(112, width * 9 / 16)
+                    visible: sceneInspector.matteLayer >= 0
+                    matte: true
+                    Accessible.name: "Selected layer matte"
+                    Label {
+                        anchors.centerIn: parent
+                        visible: !matteDisplay.hasPicture
+                        text: "Waiting for keyed video"
+                        color: window.dim
+                    }
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     visible: studio.chromaAvailable && sceneInspector.chromaSourceSupported
@@ -3371,7 +3902,8 @@ ApplicationWindow {
                     model: [
                         { key: "noiseRadius", name: "Noise radius", maximum: 64 },
                         { key: "darkSensitivity", name: "Dark sensitivity", maximum: 128 },
-                        { key: "lightSensitivity", name: "Light sensitivity", maximum: 128 }
+                        { key: "lightSensitivity", name: "Light sensitivity", maximum: 128 },
+                        { key: "despill", name: "Despill", maximum: 100 }
                     ]
                     delegate: ColumnLayout {
                         id: chromaAdjustment
@@ -3387,7 +3919,10 @@ ApplicationWindow {
                                 color: window.dim
                             }
                             Item { Layout.fillWidth: true }
-                            Label { text: String(chromaSlider.value); color: window.dim }
+                            Label {
+                                text: String(chromaSlider.value) + (chromaAdjustment.modelData.key === "despill" ? "%" : "")
+                                color: window.dim
+                            }
                         }
                         Slider {
                             id: chromaSlider
@@ -3395,10 +3930,14 @@ ApplicationWindow {
                             from: 0
                             to: chromaAdjustment.modelData.maximum
                             stepSize: 1
-                            value: sceneInspector.chromaSettings[chromaAdjustment.modelData.key]
+                            value: sceneInspector.chromaSettings[chromaAdjustment.modelData.key] || 0
                             Accessible.name: chromaAdjustment.modelData.name
                             onPressedChanged: pressed ? studio.beginSceneEdit() : studio.endSceneEdit()
                             onMoved: {
+                                if (chromaAdjustment.modelData.key === "despill") {
+                                    studio.setLayerDespill(sceneInspector.selectedLayer, Math.round(value))
+                                    return
+                                }
                                 const key = Object.assign({}, sceneInspector.chromaSettings,
                                                           {[chromaAdjustment.modelData.key]: Math.round(value)})
                                 studio.tuneLayerChroma(sceneInspector.selectedLayer, key.noiseRadius,
@@ -3436,6 +3975,7 @@ ApplicationWindow {
         id: playlistFiles
         title: "Add videos to the playlist"
         fileMode: FileDialog.OpenFiles
+        nameFilters: window.videoFileFilters
         onAccepted: studio.appendPlaylist(selectedFiles)
     }
     Dialog {
@@ -3515,21 +4055,23 @@ ApplicationWindow {
     ToolPanel {
         id: playlistDialog
         objectName: "liveforgePlaylist"
-        width: 610
-        title: "Playlist"
+        width: Math.min(740, window.width - 32)
+        title: "Playlist and rundown"
+        readonly property var selectedCue: studio.playlistNames.length > 0
+                                           ? studio.playlistCue(playlistList.currentIndex) : ({})
         function canEdit(row: int): bool {
             return row >= 0 && row < playlistList.count
                 && (!studio.playlistRunning || row > studio.playlistIndex)
         }
         function fallbackChoices(): var {
-            const stills = studio.mediaInputs.filter(input => input.image)
+            const sources = studio.mediaInputs.filter(input => input.playlistFallback)
             const choices = [{name: "None", id: ""}]
-            for (const input of stills) {
-                const state = input.available ? "" : " · Unavailable"
+            for (const input of sources) {
+                const state = input.playlistFallbackReady ? "" : " · Unavailable"
                 choices.push({name: input.name + state, id: input.id})
             }
-            if (studio.playlistFallbackId && !stills.some(input => input.id === studio.playlistFallbackId))
-                choices.push({name: "Missing still", id: studio.playlistFallbackId})
+            if (studio.playlistFallbackId && !sources.some(input => input.id === studio.playlistFallbackId))
+                choices.push({name: "Missing fallback", id: studio.playlistFallbackId})
             return choices
         }
         function durationLabel(ms: real): string {
@@ -3561,8 +4103,9 @@ ApplicationWindow {
                     text: {
                         const duration = playlistDialog.durationLabel(studio.playlistDurations[index] ?? -1)
                         const name = duration ? modelData + " · " + duration : modelData
-                        if (studio.playlistIndex === index)
-                            return name + (studio.program === 2 ? " · On Program" : " · Loading")
+                        const state = studio.playlistCueStates[index]
+                        if (state)
+                            return name + " · " + state
                         if (studio.nextPlaylistIndex === index)
                             return name + " · Up next"
                                 + (studio.nextPlaylistStatus ? " · " + studio.nextPlaylistStatus : "")
@@ -3570,20 +4113,33 @@ ApplicationWindow {
                     }
                     highlighted: ListView.isCurrentItem
                     onClicked: playlistList.currentIndex = index
+                    onDoubleClicked: {
+                        if (playlistDialog.canEdit(index) && studio.playlistCue(index).type)
+                            playlistCueEditor.openCue(index)
+                    }
                 }
                 Label {
-                                text: "Add videos to start a playlist."
+                    text: "Add clips or rundown cues."
                     visible: playlistList.count === 0
                 }
             }
             RowLayout {
                 ActionButton { text: "Add clips…"; onClicked: playlistFiles.open() }
                 ActionButton {
-                    text: "Trim…"
+                    objectName: "liveforgeAddRundownCue"
+                    text: "Add cue…"
+                    onClicked: playlistCueEditor.openCue(-1)
+                }
+                ActionButton {
+                    text: playlistDialog.selectedCue.type ? "Edit cue…" : "Trim…"
                     enabled: playlistDialog.canEdit(playlistList.currentIndex)
                     onClicked: {
-                        playlistTrim.index = playlistList.currentIndex
-                        playlistTrim.open()
+                        if (playlistDialog.selectedCue.type) {
+                            playlistCueEditor.openCue(playlistList.currentIndex)
+                        } else {
+                            playlistTrim.index = playlistList.currentIndex
+                            playlistTrim.open()
+                        }
                     }
                 }
                 ActionButton {
@@ -3633,19 +4189,16 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {
-                    text: "Next clip"
+                    text: "Next cue"
                     visible: studio.playlistRunning
-                    enabled: studio.nextPlaylistIndex >= 0 && studio.nextPlaylistIndex !== studio.playlistIndex
+                    enabled: studio.nextPlaylistIndex >= 0 && studio.nextPlaylistIndex !== studio.playlistIndex && !studio.transitioning
                     onClicked: studio.nextPlaylistClip()
                 }
                 ActionButton {
                     text: "Dry run…"
                     visible: !studio.playlistRunning
                     enabled: playlistList.count > 0 && !studio.playlistRunning
-                    onClicked: {
-                        rehearsalDialog.actions = studio.rehearsePlaylist(Math.max(0, playlistList.currentIndex))
-                        rehearsalDialog.open()
-                    }
+                    onClicked: rehearsalDialog.openPlaylist(Math.max(0, playlistList.currentIndex))
                 }
                 ActionButton {
                     text: studio.playlistRunning ? "Stop to black" : "Play on Program"
@@ -3660,14 +4213,14 @@ ApplicationWindow {
                 }
             }
             RowLayout {
-                Label { text: "Fallback still" }
+                Label { text: "Fallback source" }
                 ComboBox {
                     Layout.preferredWidth: 245
                     model: playlistDialog.fallbackChoices()
                     textRole: "name"
                     valueRole: "id"
                     currentIndex: model.findIndex(choice => choice.id === studio.playlistFallbackId)
-                    Accessible.name: "Fallback still when the playlist runs out of playable clips"
+                    Accessible.name: "Fallback source when the playlist runs out of playable clips"
                     onActivated: studio.playlistFallbackId = currentValue
                 }
                 Label {
@@ -3675,6 +4228,144 @@ ApplicationWindow {
                     text: "Used when no remaining clip plays."
                     wrapMode: Text.Wrap
                 }
+            }
+        }
+    }
+    Dialog {
+        id: playlistCueEditor
+        objectName: "liveforgeRundownCueEditor"
+        parent: playlistDialog.contentItem
+        anchors.centerIn: parent
+        width: Math.min(460, playlistDialog.width - 32)
+        title: cueIndex < 0 ? "Add rundown cue" : "Edit rundown cue"
+        modal: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        property int cueIndex: -1
+        readonly property bool takeCue: cueKind.currentIndex === 0
+        readonly property bool overlayCue: cueKind.currentIndex === 1
+        readonly property bool audioCue: cueKind.currentIndex === 2
+        readonly property bool waitCue: cueKind.currentIndex === 3
+        readonly property bool valid: (!takeCue && !audioCue || cueTarget.currentIndex >= 0)
+                                      && (cueIndex < 0 || playlistDialog.canEdit(cueIndex))
+        function openCue(index: int) {
+            cueIndex = index
+            const cue = studio.playlistCue(index)
+            const kind = ["take", "overlay", "audio", "wait"].indexOf(cue.type)
+            cueKind.currentIndex = kind < 0 ? 0 : kind
+            cueTarget.model = studio.rundownCueTargets(audioCue)
+            cueTarget.currentIndex = cue.target ? cueTarget.indexOfValue(cue.target) : 0
+            cueFade.currentIndex = takeCue && cue.durationMs > 0 ? cueFade.indexOfValue(cue.style || "fade") : 0
+            cueFadeMs.value = takeCue && cue.durationMs > 0 ? cue.durationMs : 500
+            cueWaitMs.value = waitCue ? cue.durationMs : 1000
+            cueChannel.value = overlayCue ? cue.channel + 1 : 1
+            cueLive.checked = overlayCue ? cue.live : true
+            cueGain.value = audioCue ? Math.round(cue.gain * 100) : 100
+            cueMute.checked = audioCue && cue.muted
+            open()
+        }
+        onAccepted: {
+            if (!valid)
+                return
+            const key = ["take", "overlay", "audio", "wait"][cueKind.currentIndex]
+            let cue = { type: key }
+            if (takeCue) {
+                cue.target = cueTarget.currentValue
+                cue.durationMs = cueFade.currentValue === "cut" ? 0 : cueFadeMs.value
+                cue.style = cueFade.currentValue
+            } else if (overlayCue) {
+                cue.channel = cueChannel.value - 1
+                cue.live = cueLive.checked
+            } else if (audioCue) {
+                cue.target = cueTarget.currentValue
+                cue.gain = cueGain.value / 100
+                cue.muted = cueMute.checked
+            } else {
+                cue.durationMs = cueWaitMs.value
+            }
+            studio.setPlaylistCue(cueIndex, cue)
+        }
+        Binding {
+            target: playlistCueEditor.standardButton(Dialog.Ok)
+            property: "enabled"
+            value: playlistCueEditor.valid
+        }
+        contentItem: GridLayout {
+            columns: 2
+            Label { text: "Type" }
+            ComboBox {
+                id: cueKind
+                objectName: "liveforgeRundownCueType"
+                Layout.fillWidth: true
+                Accessible.name: "Rundown cue type"
+                model: ["Transition", "Overlay", "Audio", "Wait"]
+                onActivated: {
+                    cueTarget.model = studio.rundownCueTargets(playlistCueEditor.audioCue)
+                    cueTarget.currentIndex = 0
+                }
+            }
+            Label { text: "Source"; visible: cueTarget.visible }
+            ComboBox {
+                id: cueTarget
+                Layout.fillWidth: true
+                visible: playlistCueEditor.takeCue || playlistCueEditor.audioCue
+                Accessible.name: "Rundown source"
+                model: studio.rundownCueTargets(playlistCueEditor.audioCue)
+                textRole: "name"
+                valueRole: "id"
+            }
+            Label { text: "Transition"; visible: cueFade.visible }
+            ComboBox {
+                id: cueFade
+                Layout.fillWidth: true
+                visible: playlistCueEditor.takeCue
+                Accessible.name: "Transition type"
+                textRole: "label"
+                valueRole: "style"
+                model: [{label: "Cut", style: "cut"}, {label: "Fade", style: "fade"},
+                        {label: "Merge", style: "merge"}, {label: "Stinger", style: "stinger"},
+                        {label: "Slide", style: "slide"}, {label: "Wipe", style: "wipe"},
+                        {label: "Zoom", style: "zoom"}, {label: "Fly", style: "fly"}]
+            }
+            Label { text: "Transition duration (ms)"; visible: cueFadeMs.visible }
+            SpinBox {
+                id: cueFadeMs
+                visible: playlistCueEditor.takeCue && cueFade.currentIndex > 0 && cueFade.currentValue !== "stinger"
+                from: 100; to: 3000; stepSize: 100; editable: true
+                Accessible.name: "Transition duration in milliseconds"
+            }
+            Label { text: "Overlay channel"; visible: cueChannel.visible }
+            SpinBox {
+                id: cueChannel
+                visible: playlistCueEditor.overlayCue
+                from: 1; to: 8; editable: true
+                Accessible.name: "Overlay channel"
+            }
+            CheckBox {
+                id: cueLive
+                Layout.columnSpan: 2
+                visible: playlistCueEditor.overlayCue
+                text: "Take the prepared overlay on this channel"
+            }
+            Label { text: "Gain (%)"; visible: cueGain.visible }
+            SpinBox {
+                id: cueGain
+                visible: playlistCueEditor.audioCue
+                from: 0; to: 100; editable: true
+                Accessible.name: "Audio gain percent"
+            }
+            CheckBox {
+                id: cueMute
+                Layout.columnSpan: 2
+                visible: playlistCueEditor.audioCue
+                text: "Mute source"
+            }
+            Label { text: "Wait duration (ms)"; visible: cueWaitMs.visible }
+            SpinBox {
+                id: cueWaitMs
+                objectName: "liveforgeRundownWaitMs"
+                visible: playlistCueEditor.waitCue
+                from: 100; to: 3600000; stepSize: 100; editable: true
+                Accessible.name: "Wait duration in milliseconds"
             }
         }
     }
@@ -3717,11 +4408,10 @@ ApplicationWindow {
                 color: window.dim
                 wrapMode: Text.WordWrap
             }
-            Label {
-                Layout.fillWidth: true
-                visible: studio.rundownArmed && !studio.rundownSaved
-                text: "Saved armed schedules run and resume when this project opens."
-                wrapMode: Text.WordWrap
+            CheckBox {
+                text: "Hold starts when this project opens"
+                checked: studio.rundownHoldOnOpen
+                onToggled: studio.rundownHoldOnOpen = checked
             }
             ListView {
                 id: rundownList
@@ -3742,7 +4432,7 @@ ApplicationWindow {
                             scheduledStart.openStart(modelData)
                     }
                     text: modelData.local + " · " + modelData.zone + " · " + modelData.mode
-                        + "\n" + (modelData.clip || "Missing clip") + " · " + modelData.state
+                        + "\n" + (modelData.clip || "Missing cue") + " · " + modelData.state
                         + (modelData.conflict ? " · Time conflict" : "")
                     contentItem: Label {
                         text: scheduledRow.text
@@ -3775,6 +4465,13 @@ ApplicationWindow {
                     text: "Remove start"
                     enabled: rundownDialog.selected !== null
                     onClicked: studio.removeRundownStart(rundownDialog.selected.id)
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    objectName: "liveforgeScheduleDryRun"
+                    text: "Dry run…"
+                    enabled: rundownList.count > 0
+                    onClicked: rehearsalDialog.openSchedule(rundownDialog.selected?.id ?? "")
                 }
             }
         }
@@ -3811,12 +4508,12 @@ ApplicationWindow {
             columns: 2
             columnSpacing: 12
             rowSpacing: 8
-            Label { text: "First clip" }
+            Label { text: "First cue" }
             ComboBox {
                 id: scheduledClip
                 Layout.fillWidth: true
                 model: studio.playlistNames
-                Accessible.name: "First clip"
+                Accessible.name: "First cue"
             }
             Label { text: "Local time" }
             TextField {
@@ -3941,21 +4638,101 @@ ApplicationWindow {
             }
         }
     }
-    Dialog {
+    ToolPanel {
         id: rehearsalDialog
-        anchors.centerIn: parent
-        width: 560
-        title: "Playlist dry run"
-        standardButtons: Dialog.Close
+        objectName: "liveforgeRundownRehearsal"
+        transientParent: scheduled ? rundownDialog : playlistDialog
+        width: Math.min(scheduled ? 660 : 560, window.width - 48)
+        title: scheduled ? "Schedule dry run" : "Playlist dry run"
+        property bool scheduled: false
+        property var starts: []
         property var actions: []
-        contentItem: ColumnLayout {
+        readonly property var selectedStart: starts[rehearsalStarts.currentIndex] ?? null
+        function updateScheduleActions() {
+            actions = selectedStart?.rehearsable ? studio.rehearsePlaylist(selectedStart.clipIndex) : []
+        }
+        function openPlaylist(index: int) {
+            scheduled = false
+            actions = studio.rehearsePlaylist(index)
+            open()
+        }
+        function openSchedule(id: string) {
+            scheduled = true
+            starts = studio.rehearseRundown()
+            rehearsalStarts.currentIndex = Math.max(0, starts.findIndex(entry => entry.id === id))
+            updateScheduleActions()
+            open()
+            rehearsalStarts.positionViewAtIndex(rehearsalStarts.currentIndex, ListView.Contain)
+            rehearsalStarts.forceActiveFocus()
+        }
+        panelContent: ColumnLayout {
+            ListView {
+                id: rehearsalStarts
+                objectName: "liveforgeRehearsalStarts"
+                visible: rehearsalDialog.scheduled
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(144, rehearsalDialog.starts.length * 44)
+                clip: true
+                model: rehearsalDialog.starts
+                onCurrentIndexChanged: if (rehearsalDialog.scheduled) rehearsalDialog.updateScheduleActions()
+                ScrollBar.vertical: ScrollBar {}
+                delegate: ItemDelegate {
+                    id: cueRow
+                    required property int index
+                    required property var modelData
+                    width: ListView.view.width
+                    height: 44
+                    topPadding: 4
+                    bottomPadding: 4
+                    highlighted: ListView.isCurrentItem
+                    readonly property string startLabel: modelData.local + " · " + modelData.zone + " · " + modelData.mode
+                    readonly property string statusLabel: modelData.state + (modelData.conflict ? " · Time conflict" : "")
+                    readonly property string clipLabel: modelData.clip || "Missing cue"
+                    text: startLabel + ". " + statusLabel + ". " + clipLabel
+                    contentItem: Column {
+                        spacing: 2
+                        Label {
+                            width: parent.width
+                            text: cueRow.startLabel
+                            elide: Text.ElideRight
+                            color: cueRow.highlighted ? window.surface : window.ink
+                        }
+                        Label {
+                            width: parent.width
+                            text: cueRow.statusLabel + " · " + cueRow.clipLabel
+                            elide: Text.ElideRight
+                            color: cueRow.highlighted ? window.surface : window.dim
+                        }
+                    }
+                    onClicked: rehearsalStarts.currentIndex = index
+                }
+            }
             Label {
                 Layout.fillWidth: true
+                visible: rehearsalDialog.scheduled && rehearsalDialog.selectedStart !== null
+                text: rehearsalDialog.selectedStart
+                    ? "UTC " + rehearsalDialog.selectedStart.utc + " · Late window " + rehearsalDialog.selectedStart.grace + " s"
+                    : ""
+                color: window.dim
+                wrapMode: Text.WordWrap
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: rehearsalDialog.scheduled && studio.rundownArmed && studio.rundownSaved && !studio.rundownHeld
+                text: "The armed schedule continues during rehearsal."
+                color: window.dim
+                wrapMode: Text.WordWrap
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: rehearsalDialog.actions.length > 0
                 wrapMode: Text.WordWrap
                 text: "File access is checked here. Codecs are checked during playback."
                 color: window.dim
             }
             ListView {
+                objectName: "liveforgeRehearsalActions"
+                visible: rehearsalDialog.actions.length > 0
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(280, rehearsalDialog.actions.length * 46)
                 clip: true
@@ -3969,8 +4746,9 @@ ApplicationWindow {
                           + (modelData.outMs >= 0 ? (modelData.outMs / 1000) + " s" : "end")
                         : ""
                     readonly property string duration: playlistDialog.durationLabel(modelData.durationMs ?? -1)
-                    text: modelData.name ? modelData.action + " · " + modelData.name + range
-                                          + (duration ? " · " + duration : "") : modelData.action
+                    text: modelData.action + (modelData.name ? " · " + modelData.name + range : "")
+                          + (duration ? " · " + duration : "")
+                          + (modelData.skipped && !modelData.path ? " · Unavailable" : "")
                     ToolTip.visible: hovered && !!modelData.path
                     ToolTip.text: modelData.path || ""
                 }
@@ -3991,7 +4769,35 @@ ApplicationWindow {
         fileMode: FileDialog.SaveFile
         defaultSuffix: "mkv"
         nameFilters: ["Matroska video (*.mkv)"]
-        onAccepted: studio.recordTo(selectedFile, programRecordProfile.currentIndex)
+        onAccepted: studio.recordTo(selectedFile, programRecordProfile.currentIndex, programRecordBuses.selectedBuses)
+    }
+    component RecordingBusTracks: ColumnLayout {
+        id: busOptions
+        property int excludedBus: -1
+        property int choices: 0
+        readonly property int selectedBuses: excludedBus < 0 ? choices : choices & ~(1 << excludedBus)
+        Label { text: "Additional audio tracks" }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 2
+            Repeater {
+                model: studio.audioBusNames
+                delegate: CheckBox {
+                    required property int index
+                    required property string modelData
+                    Layout.fillWidth: true
+                    enabled: index !== busOptions.excludedBus
+                    checked: index !== busOptions.excludedBus && (busOptions.choices & (1 << index)) !== 0
+                    text: modelData
+                    onToggled: {
+                        if (checked)
+                            busOptions.choices |= 1 << index
+                        else
+                            busOptions.choices &= ~(1 << index)
+                    }
+                }
+            }
+        }
     }
     Dialog {
         id: programRecordOptions
@@ -4011,10 +4817,66 @@ ApplicationWindow {
             }
         }
         onAccepted: recordDialog.open()
-        contentItem: ComboBox {
-            id: programRecordProfile
-            model: studio.recordingProfiles
-            Accessible.name: "Recorder A video profile"
+        contentItem: ColumnLayout {
+            ComboBox {
+                id: programRecordProfile
+                Layout.fillWidth: true
+                model: studio.recordingProfiles
+                Accessible.name: "Recorder A video profile"
+            }
+            RecordingBusTracks {
+                id: programRecordBuses
+                Layout.fillWidth: true
+                excludedBus: 0
+            }
+        }
+    }
+    Dialog {
+        id: recordingSegmentDialog
+        anchors.centerIn: parent
+        width: Math.min(420, window.width - 40)
+        title: "Recording segment limits"
+        modal: true
+        footer: DialogButtonBox {
+            ActionButton {
+                text: "Cancel"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            ActionButton {
+                text: "Apply to new recordings"
+                enabled: segmentTime.value > 0 || segmentSize.value > 0
+                accent: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+        onOpened: {
+            const limits = studio.recordingSegmentLimits()
+            segmentTime.value = limits.seconds
+            segmentSize.value = limits.mebibytes
+        }
+        onAccepted: studio.configureRecordingSegments(segmentTime.value, segmentSize.value)
+        contentItem: GridLayout {
+            columns: 2
+            Label { text: "Duration (seconds)" }
+            SpinBox {
+                id: segmentTime
+                to: 2147483647
+                editable: true
+                Accessible.name: "Segment duration in seconds"
+            }
+            Label { text: "Size (MiB)" }
+            SpinBox {
+                id: segmentSize
+                to: 2147483647
+                editable: true
+                Accessible.name: "Segment size in mebibytes"
+            }
+            Label {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                text: "Enter 0 to turn off a limit. Segments split on video keyframes."
+                wrapMode: Text.WordWrap
+            }
         }
     }
     Dialog {
@@ -4113,13 +4975,11 @@ ApplicationWindow {
     }
     FileDialog {
         id: overlayDataPicker
-        property int slot: -1
-        property int layoutIndex: 0
         title: "Link a title data file"
         nameFilters: ["Title data (*.json *.csv)"]
         onAccepted: {
-            if (studio.linkOverlayData(slot, layoutIndex, selectedFile) && overlayDesk.slot === slot)
-                overlayDesk.loadChannel()
+            overlayDataDialog.dataFile = selectedFile
+            overlayDataDialog.invalid = false
         }
     }
     FileDialog {
@@ -4138,26 +4998,37 @@ ApplicationWindow {
     ToolPanel {
         id: lumaScope
         objectName: "liveforgeLumaScope"
+        property alias scopeIndex: scopeMode.currentIndex
+        property alias sourceIndex: scopeSource.currentIndex
         width: Math.min(535, window.width - 40)
-        title: "Luma histogram"
+        title: "Video scopes"
         panelContent: ColumnLayout {
             spacing: 8
-            ComboBox {
-                id: scopeSource
-                model: ["Preview", "Program"]
-                Accessible.name: "Histogram source"
+            RowLayout {
+                ComboBox {
+                    id: scopeSource
+                    model: ["Preview", "Program"]
+                    Accessible.name: "Scope source"
+                }
+                ComboBox {
+                    id: scopeMode
+                    Layout.preferredWidth: 175
+                    model: ["Luma histogram", "Luma waveform", "Vectorscope"]
+                    Accessible.name: "Scope"
+                }
             }
             Loader {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 185
+                Layout.preferredHeight: scopeMode.currentIndex === 2 ? 240 : 185
                 active: lumaScope.visible
                 sourceComponent: VideoMonitor {
-                    histogram: true
+                    scope: [VideoMonitor.Histogram, VideoMonitor.Waveform, VideoMonitor.Vectorscope][scopeMode.currentIndex]
                     program: scopeSource.currentIndex === 1
-                    Accessible.name: "Luma distribution"
+                    Accessible.name: scopeMode.currentText
                 }
             }
             RowLayout {
+                visible: scopeMode.currentIndex === 0
                 Layout.fillWidth: true
                 Label { text: "0"; color: window.dim }
                 Item { Layout.fillWidth: true }
@@ -4180,7 +5051,7 @@ ApplicationWindow {
         fileMode: FileDialog.OpenFiles
         nameFilters: kind === "images" ? ["Images (*.png *.jpg *.jpeg *.webp *.bmp)"] :
                      kind === "audio" ? ["Audio (*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.opus *.aiff *.wma)", "All files (*)"] :
-                     ["Video (*.mp4 *.mov *.mkv *.webm *.avi *.m4v)", "All files (*)"]
+                     window.videoFileFilters
         onAccepted: {
             if (appendSlot >= 0) {
                 studio.appendSequenceFiles(appendSlot, selectedFiles)
@@ -4303,6 +5174,84 @@ ApplicationWindow {
     }
 
     ToolPanel {
+        id: commentDesk
+        objectName: "liveforgePublicComments"
+        title: "Public comments"
+        width: 600; height: 390
+        minimumWidth: 440; minimumHeight: 290
+        readonly property var selected: studio.publicComments[commentList.currentIndex] || null
+
+        panelContent: ColumnLayout {
+            spacing: 8
+            Label {
+                visible: commentList.count === 0
+                text: "No comments are waiting for review."
+                color: window.dim
+            }
+            ListView {
+                id: commentList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: studio.publicComments
+                delegate: ItemDelegate {
+                    id: entry
+                    required property int index
+                    required property var modelData
+                    width: ListView.view.width
+                    highlighted: ListView.isCurrentItem
+                    Accessible.name: modelData.author + ": " + modelData.text
+                    onClicked: commentList.currentIndex = index
+                    contentItem: Column {
+                        spacing: 3
+                        Label {
+                            width: parent.width
+                            text: entry.modelData.author + " · " + entry.modelData.provider
+                            textFormat: Text.PlainText
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            width: parent.width
+                            text: entry.modelData.text
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Label { text: "Overlay channel" }
+                SpinBox {
+                    id: commentOverlay
+                    from: 1; to: studio.overlayChannels.length
+                    Accessible.name: "Overlay channel"
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: "Remove"
+                    enabled: !!commentDesk.selected
+                    onClicked: studio.removePublicComment(commentDesk.selected.key)
+                }
+                ActionButton {
+                    text: "Approve for preview"
+                    accent: true
+                    enabled: !!commentDesk.selected
+                    onClicked: {
+                        const slot = commentOverlay.value - 1
+                        if (studio.approvePublicComment(commentDesk.selected.key, slot)) {
+                            commentDesk.close()
+                            overlayDesk.slot = slot
+                            overlayDesk.open()
+                            studio.previewOverlay(slot)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ToolPanel {
         id: inputCanvasPanel
         objectName: "liveforgeInputCanvas"
         title: "Input viewer and layers · " + studio.inputName(slot)
@@ -4311,6 +5260,9 @@ ApplicationWindow {
         property int slot: 0
         property int selectedLayer: 0
         property bool editing: true
+        property bool showSafeAreas: false
+        property bool cameraControls: false
+        property bool cameraAtHome: true
         readonly property var layers: studio.inputCanvases[String(slot)] || [{source: slot, x: 0, y: 0, scale: 100, opacity: 100, left: 0, right: 0, top: 0, bottom: 0, visible: true}]
         readonly property var selected: layers[Math.min(selectedLayer, layers.length - 1)] || {}
         readonly property var sources: window.switcherSources.filter(input => input.slot !== slot && !input.audioOnly && input.available !== false)
@@ -4323,19 +5275,29 @@ ApplicationWindow {
             RowLayout {
                 Label { text: studio.inputName(inputCanvasPanel.slot); font.bold: true; Layout.fillWidth: true }
                 CheckBox { text: "Edit layers"; checked: inputCanvasPanel.editing; onToggled: inputCanvasPanel.editing = checked }
+                CheckBox { text: "Virtual camera"; checked: inputCanvasPanel.cameraControls; onToggled: inputCanvasPanel.cameraControls = checked }
+                SafeAreaSwitch { checked: inputCanvasPanel.showSafeAreas; onToggled: inputCanvasPanel.showSafeAreas = checked }
                 ActionButton { text: "Full screen"; onClicked: inputCanvasPanel.visibility === Window.FullScreen ? inputCanvasPanel.showNormal() : inputCanvasPanel.showFullScreen() }
             }
             Rectangle {
                 id: canvasStage
                 Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: Math.min(inputCanvasPanel.width - 24, Math.max(300, inputCanvasPanel.height - (inputCanvasPanel.editing ? 310 : 90)) * 16 / 9)
+                Layout.preferredWidth: Math.min(inputCanvasPanel.width - 24, Math.max(220, inputCanvasPanel.height
+                    - (inputCanvasPanel.editing ? 420 : 90) - (inputCanvasPanel.cameraControls ? 110 : 0)) * 16 / 9)
                 Layout.preferredHeight: width * 9 / 16
                 color: "#080b0a"; clip: true
                 VideoMonitor { id: canvasPicture; thumbnail: true; anchors.fill: parent }
-                Timer { interval: 50; repeat: true; running: inputCanvasPanel.visible; onTriggered: canvasPicture.refreshInput(inputCanvasPanel.slot) }
+                SafeAreaGuides { anchors.fill: parent; visible: inputCanvasPanel.showSafeAreas }
+                Timer {
+                    interval: 50; repeat: true; running: inputCanvasPanel.visible
+                    onTriggered: {
+                        canvasPicture.refreshInput(inputCanvasPanel.slot)
+                        inputCanvasPanel.cameraAtHome = studio.inputCameraAtHome(inputCanvasPanel.slot)
+                    }
+                }
                 Rectangle {
                     id: selectedBounds
-                    visible: inputCanvasPanel.editing
+                    visible: inputCanvasPanel.editing && inputCanvasPanel.cameraAtHome
                     color: "transparent"; border.color: window.green; border.width: 2
                     x: canvasStage.width * ((inputCanvasPanel.selected.x || 0) + (inputCanvasPanel.selected.left || 0) * (inputCanvasPanel.selected.scale || 100) / 100) / 100
                     y: canvasStage.height * ((inputCanvasPanel.selected.y || 0) + (inputCanvasPanel.selected.top || 0) * (inputCanvasPanel.selected.scale || 100) / 100) / 100
@@ -4363,6 +5325,39 @@ ApplicationWindow {
                 }
             }
             InputTimeline { slot: inputCanvasPanel.slot; Layout.fillWidth: true; visible: !!transport.available }
+            GridLayout {
+                visible: inputCanvasPanel.cameraControls
+                columns: 3
+                Repeater {
+                    model: [
+                        {key: "depth", label: "Layer depth (%)", min: 0, max: 100, initial: 0},
+                        {key: "cameraPanX", label: "Camera pan X (%)", min: -50, max: 50, initial: 0},
+                        {key: "cameraPanY", label: "Camera pan Y (%)", min: -50, max: 50, initial: 0},
+                        {key: "cameraZoom", label: "Camera zoom (%)", min: 100, max: 160, initial: 100},
+                        {key: "cameraDurationMs", label: "Duration (ms)", min: 250, max: 10000, initial: 1000}
+                    ]
+                    delegate: RowLayout {
+                        required property var modelData
+                        readonly property bool layerDepth: modelData.key === "depth"
+                        Label { text: modelData.label; color: window.dim }
+                        SpinBox {
+                            from: modelData.min; to: modelData.max; editable: true
+                            stepSize: modelData.key === "cameraDurationMs" ? 250 : 1
+                            value: (layerDepth ? inputCanvasPanel.selected : inputCanvasPanel.layers[0])[modelData.key] ?? modelData.initial
+                            Accessible.name: modelData.label
+                            onValueModified: {
+                                const patch = {}
+                                patch[modelData.key] = value
+                                studio.editInputLayer(inputCanvasPanel.slot, layerDepth ? inputCanvasPanel.selectedLayer : 0, patch)
+                            }
+                        }
+                    }
+                }
+                RowLayout {
+                    ActionButton { text: "Move camera"; onClicked: studio.moveInputCamera(inputCanvasPanel.slot, true) }
+                    ActionButton { text: "Return camera"; onClicked: studio.moveInputCamera(inputCanvasPanel.slot, false) }
+                }
+            }
             RowLayout {
                 visible: inputCanvasPanel.editing
                 ComboBox {
@@ -4378,13 +5373,13 @@ ApplicationWindow {
             GridLayout {
                 visible: inputCanvasPanel.editing; columns: inputCanvasPanel.width < 1020 ? 2 : 4; columnSpacing: 12
                 Repeater {
-                    model: [{key:"x",label:"X (%)",min:-2000,max:4000}, {key:"y",label:"Y (%)",min:-2000,max:4000}, {key:"scale",label:"Scale (%)",min:10,max:4000}, {key:"opacity",label:"Opacity (%)",min:0,max:1000}, {key:"left",label:"Crop left (%)",min:0,max:950}, {key:"right",label:"Crop right (%)",min:0,max:950}, {key:"top",label:"Crop top (%)",min:0,max:950}, {key:"bottom",label:"Crop bottom (%)",min:0,max:950}]
+                    model: [{key:"x",label:"X (%)",min:-2000,max:4000}, {key:"y",label:"Y (%)",min:-2000,max:4000}, {key:"scale",label:"Scale (%)",min:10,max:4000}, {key:"opacity",label:"Opacity (%)",min:0,max:1000}, {key:"left",label:"Crop left (%)",min:0,max:950}, {key:"right",label:"Crop right (%)",min:0,max:950}, {key:"top",label:"Crop top (%)",min:0,max:950}, {key:"bottom",label:"Crop bottom (%)",min:0,max:950}, {key:"cornerRadius",label:"Corner radius (%)",min:0,max:500}, {key:"borderWidth",label:"Border width (%)",min:0,max:200}, {key:"shadowOpacity",label:"Shadow opacity (%)",min:0,max:1000}, {key:"shadowX",label:"Shadow X (%)",min:-200,max:200,initial:3}, {key:"shadowY",label:"Shadow Y (%)",min:-200,max:200,initial:3}]
                     delegate: RowLayout {
                         required property var modelData
                         Label { text: modelData.label; Layout.preferredWidth: 112; color: window.dim }
                         SpinBox {
                             Layout.preferredWidth: 134; from: modelData.min; to: modelData.max; editable: true
-                            value: Math.round((inputCanvasPanel.selected[modelData.key] || 0) * 10)
+                            value: Math.round((inputCanvasPanel.selected[modelData.key] ?? modelData.initial ?? 0) * 10)
                             textFromValue: (value, locale) => (value / 10).toLocaleString(locale, 'f', 1)
                             valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * 10)
                             validator: DoubleValidator { bottom: -200; top: 400; decimals: 1 }
@@ -4396,8 +5391,16 @@ ApplicationWindow {
             }
             RowLayout {
                 visible: inputCanvasPanel.editing
+                Label { text: "Border color"; color: window.dim }
+                EditorField {
+                    Layout.preferredWidth: 104
+                    text: inputCanvasPanel.selected.borderColor || "#ffffff"
+                    validator: RegularExpressionValidator { regularExpression: /^#[0-9a-fA-F]{6}$/ }
+                    Accessible.name: "Border color in hex"
+                    onEditingFinished: if (acceptableInput) inputCanvasPanel.change("borderColor", text)
+                }
                 CheckBox { text: "Layer visible"; checked: inputCanvasPanel.selected.visible !== false; onToggled: inputCanvasPanel.change("visible", checked) }
-                ActionButton { text: "Reset selected transform"; onClicked: studio.editInputLayer(inputCanvasPanel.slot, inputCanvasPanel.selectedLayer, {x:0,y:0,scale:100,opacity:100,left:0,right:0,top:0,bottom:0,visible:true}) }
+                ActionButton { text: "Reset layer"; onClicked: studio.editInputLayer(inputCanvasPanel.slot, inputCanvasPanel.selectedLayer, {x:0,y:0,scale:100,opacity:100,left:0,right:0,top:0,bottom:0,visible:true,cornerRadius:0,borderWidth:0,borderColor:"#ffffff",shadowOpacity:0,shadowX:3,shadowY:3,depth:0}) }
                 Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Drag the outlined layer to move it; drag its corner to scale. Larger layer numbers appear on top. Changes apply live."; color: window.dim; font.pixelSize: 11 }
             }
         }
@@ -4409,14 +5412,28 @@ ApplicationWindow {
         title: "Zoom and framing"
         width: 620
         property int slot: 0
+        property var delayInfo: ({supported: false})
         readonly property var settings: studio.inputFraming[String(slot)] || { zoom: 1, x: 0, y: 0 }
+        function refreshDelay() {
+            const current = studio.inputVideoDelay(slot)
+            if (JSON.stringify(current) !== JSON.stringify(delayInfo))
+                delayInfo = current
+        }
+        onSlotChanged: refreshDelay()
+        onVisibleChanged: if (visible) refreshDelay()
         panelContent: ColumnLayout {
             spacing: 12
             Label { text: (window.switcherSources.find(input => input.slot === framingPanel.slot) || {}).name || "Input"; font.bold: true }
             VideoMonitor {
                 id: framingPicture; thumbnail: true
                 Layout.fillWidth: true; Layout.preferredHeight: 260
-                Timer { interval: 150; running: framingPanel.visible; repeat: true; onTriggered: framingPicture.refreshThumbnail(framingPanel.slot) }
+                Timer {
+                    interval: 150; running: framingPanel.visible; repeat: true
+                    onTriggered: {
+                        framingPicture.refreshThumbnail(framingPanel.slot)
+                        framingPanel.refreshDelay()
+                    }
+                }
             }
             Label { text: "Applies to this source in Preview, Program and scenes."; color: window.dim }
             RowLayout {
@@ -4441,6 +5458,146 @@ ApplicationWindow {
                     onMoved: studio.configureInputFraming(framingPanel.slot, framingPanel.settings.zoom, framingPanel.settings.x, value)
                 }
                 ActionButton { text: "Reset"; onClicked: studio.configureInputFraming(framingPanel.slot, 1, 0, 0) }
+            }
+            RowLayout {
+                visible: framingPanel.delayInfo.supported
+                Label { text: "Video delay (ms)" }
+                SpinBox {
+                    from: 0; to: framingPanel.delayInfo.limitMs || 0; stepSize: 10; editable: true
+                    value: framingPanel.delayInfo.delayMs || 0
+                    onValueModified: {
+                        studio.configureInputVideoDelay(framingPanel.slot, value)
+                        framingPanel.refreshDelay()
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: {
+                        const info = framingPanel.delayInfo
+                        if (!info.delayMs) return "Audio and source ISO use live timing."
+                        if (info.memoryLimited) return "Video delay memory limit reached."
+                        const state = info.ready ? "Delayed video ready" : "Buffering delayed video"
+                        return info.historyLosses ? state + " · History lost " + info.historyLosses + " time(s)" : state
+                    }
+                    color: framingPanel.delayInfo.memoryLimited ? window.red : window.dim
+                }
+            }
+        }
+    }
+
+    ToolPanel {
+        id: documentPanel
+        objectName: "liveforgeDocumentPages"
+        title: "Document pages"
+        width: 560
+        property int slot: -1
+        readonly property var input: studio.mediaInputs.find(entry => entry.slot === slot && entry.document)
+        panelContent: ColumnLayout {
+            VideoMonitor {
+                id: documentPicture; thumbnail: true
+                Layout.fillWidth: true; Layout.preferredHeight: 280
+                Timer { interval: 150; running: documentPanel.visible; repeat: true; onTriggered: documentPicture.refreshThumbnail(documentPanel.slot) }
+            }
+            RowLayout {
+                enabled: documentPanel.input?.documentPages > 0 && !documentPanel.input?.documentRendering
+                ActionButton {
+                    text: "Previous"
+                    enabled: documentPanel.input?.documentPage > 0
+                    onClicked: studio.selectDocumentPage(documentPanel.slot, documentPanel.input.documentPage - 1)
+                }
+                SpinBox {
+                    from: 1; to: Math.max(1, documentPanel.input?.documentPages || 0); editable: true
+                    value: (documentPanel.input?.documentPage || 0) + 1
+                    Accessible.name: "Document page"
+                    onValueModified: studio.selectDocumentPage(documentPanel.slot, value - 1)
+                }
+                Label { text: "of " + (documentPanel.input?.documentPages || 0) }
+                ActionButton {
+                    text: "Next"
+                    enabled: (documentPanel.input?.documentPage || 0) + 1 < (documentPanel.input?.documentPages || 0)
+                    onClicked: studio.selectDocumentPage(documentPanel.slot, documentPanel.input.documentPage + 1)
+                }
+            }
+            Label {
+                Layout.fillWidth: true; wrapMode: Text.Wrap
+                text: documentPanel.input?.error || (documentPanel.input?.documentRendering ? "Rendering page…" : (documentPanel.input?.name || "Source unavailable"))
+                color: documentPanel.input?.error ? window.red : window.dim
+            }
+        }
+    }
+
+    FileDialog {
+        id: browserDataFile
+        title: "Load graphics data"
+        nameFilters: ["JSON data (*.json)"]
+        property string inputId: ""
+        onAccepted: studio.loadWebInputData(inputId, selectedFile)
+    }
+
+    FileDialog {
+        id: browserFeedFile
+        title: "Choose a graphics data file"
+        nameFilters: ["Graphics data (*.json *.csv)"]
+        onAccepted: {
+            browserFeedAddress.text = selectedFile.toString()
+            browserFeedFormat.currentIndex = /\.csv$/i.test(browserFeedAddress.text) ? 1 : 0
+        }
+    }
+
+    Dialog {
+        id: browserFeedDialog
+        parent: browserPanel.contentItem
+        anchors.centerIn: parent
+        width: Math.min(540, parent.width - 24)
+        title: "Link a graphics data feed"
+        modal: true
+        property string inputId: ""
+        property bool invalid: false
+        contentItem: ColumnLayout {
+            RowLayout {
+                TextField {
+                    id: browserFeedAddress
+                    Layout.fillWidth: true
+                    Accessible.name: "Graphics data feed address"
+                    placeholderText: "HTTP or HTTPS address"
+                    maximumLength: 2048
+                    selectByMouse: true
+                    onTextEdited: browserFeedDialog.invalid = false
+                }
+                Button { text: "Choose file…"; onClicked: browserFeedFile.open() }
+            }
+            ComboBox { id: browserFeedFormat; Accessible.name: "Graphics data format"; model: ["JSON", "CSV"] }
+            TextField {
+                id: browserFeedMapping
+                Layout.fillWidth: true
+                Accessible.name: "Graphics field mapping"
+                placeholderText: "Optional mapping, e.g. {\"homeScore\":\"/scores/home\"}"
+                maximumLength: 16384
+                selectByMouse: true
+                onTextEdited: browserFeedDialog.invalid = false
+            }
+            Label { text: "Updates reach this graphic while it is on air." }
+            Label {
+                Layout.fillWidth: true
+                color: window.red
+                wrapMode: Text.Wrap
+                visible: browserFeedDialog.invalid
+                text: studio.notice || "Could not link the graphics data feed."
+            }
+        }
+        footer: DialogButtonBox {
+            Button { text: "Cancel"; onClicked: browserFeedDialog.close() }
+            Button {
+                text: "Link"
+                enabled: browserFeedAddress.text.trim().length > 0
+                onClicked: {
+                    if (studio.linkWebInputData(browserFeedDialog.inputId, browserFeedAddress.text,
+                                                browserFeedFormat.currentIndex === 1, browserFeedMapping.text))
+                        browserFeedDialog.close()
+                    else
+                        browserFeedDialog.invalid = true
+                }
             }
         }
     }
@@ -4483,8 +5640,48 @@ ApplicationWindow {
                     onActivated: browserPanel.send({ type: "zoom", value: [0.5, 0.75, 1, 1.25, 1.5, 2, 3][currentIndex] })
                 }
                 ActionButton { text: "Reload"; enabled: !!browserPanel.input; onClicked: { pageZoom.currentIndex = 2; studio.reloadWebInput(browserPanel.slot) } }
+                ActionButton {
+                    text: "Load JSON…"
+                    visible: browserPanel.input?.localHtml ?? false
+                    enabled: !browserPanel.input?.replacing
+                    onClicked: {
+                        browserDataFile.inputId = browserPanel.input.id
+                        browserDataFile.open()
+                    }
+                }
+                ActionButton {
+                    text: "Clear data"
+                    visible: browserPanel.input?.hasWebData ?? false
+                    enabled: !browserPanel.input?.replacing
+                    onClicked: studio.loadWebInputData(browserPanel.input.id, "")
+                }
+                ActionButton {
+                    text: "Link data feed…"
+                    visible: browserPanel.input?.localHtml ?? false
+                    enabled: !browserPanel.input?.replacing
+                    onClicked: {
+                        browserFeedDialog.inputId = browserPanel.input.id
+                        browserFeedDialog.invalid = false
+                        browserFeedAddress.text = ""
+                        browserFeedMapping.text = ""
+                        browserFeedFormat.currentIndex = 0
+                        browserFeedDialog.open()
+                    }
+                }
+                ActionButton {
+                    text: "Start feed"
+                    visible: browserPanel.input?.webDataPaused ?? false
+                    enabled: !browserPanel.input?.replacing
+                    onClicked: studio.startWebInputData(browserPanel.slot)
+                }
                 ActionButton { text: "Frame output…"; onClicked: { framingPanel.slot = browserPanel.slot; framingPanel.open() } }
                 Item { Layout.fillWidth: true }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: browserPanel.input?.webDataStatus || ""
+                color: window.dim
             }
             Item {
                 id: browserSurface
@@ -4527,6 +5724,12 @@ ApplicationWindow {
         property int slot: -100
         property string channelName: "Master"
         property var draft: ({})
+        property url pluginBundle: ""
+        FolderDialog {
+            id: pluginFolder
+            title: "Select an installed LV2 bundle"
+            onAccepted: processingPanel.pluginBundle = selectedFolder
+        }
         readonly property var reduction: studio.audioProcessingReduction[String(slot)] || ({})
         function editChannel(source, name) {
             slot = source
@@ -4566,7 +5769,7 @@ ApplicationWindow {
         panelContent: ColumnLayout {
             spacing: 8
             Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: processingPanel.slot === -100 ? "Master processing follows the master fader and feeds Program recording and streaming." : "Source processing precedes the fader and feeds Program, Aux 1 and guest returns. Source ISO recordings remain unprocessed."; color: window.dim }
-            CheckBox { text: "Bypass all processing"; checked: processingPanel.draft.bypass === true; onToggled: processingPanel.change("bypass", checked) }
+            CheckBox { text: "Bypass built-in processing"; checked: processingPanel.draft.bypass === true; onToggled: processingPanel.change("bypass", checked) }
             CheckBox { text: "Three-band parametric EQ"; checked: processingPanel.draft.eqEnabled === true; onToggled: processingPanel.change("eqEnabled", checked) }
             Repeater {
                 model: 3
@@ -4611,6 +5814,37 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 ActionButton { objectName: "liveforgeApplyProcessing"; text: "Apply processing"; accent: true; onClicked: { if (studio.configureAudioProcessing(processingPanel.slot, processingPanel.draft)) processingPanel.reload() } }
             }
+            ColumnLayout {
+                visible: processingPanel.slot === -100 && studio.audioPluginAvailable
+                Layout.fillWidth: true
+                Label { text: "Master LV2 effect" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    ActionButton { text: "Choose bundle…"; onClicked: pluginFolder.open() }
+                    Label {
+                        Layout.fillWidth: true
+                        text: processingPanel.pluginBundle.toString()
+                        elide: Text.ElideMiddle
+                        textFormat: Text.PlainText
+                    }
+                }
+                TextField {
+                    id: pluginUri
+                    Layout.fillWidth: true
+                    placeholderText: "Plugin URI"
+                    Accessible.name: "LV2 plugin URI"
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: studio.audioPluginStatus; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                    ActionButton {
+                        text: "Start effect"
+                        enabled: processingPanel.pluginBundle.toString().length > 0 && pluginUri.text.trim().length > 0
+                        onClicked: studio.startAudioPlugin(processingPanel.pluginBundle, pluginUri.text)
+                    }
+                    ActionButton { text: "Stop effect"; onClicked: studio.stopAudioPlugin() }
+                }
+            }
         }
     }
 
@@ -4618,7 +5852,7 @@ ApplicationWindow {
         id: busOutputPanel
         objectName: "liveforgeBusDeviceOutputs"
         title: "Audio device outputs"
-        width: 650
+        width: 800
         property var devices: []
         onOpened: devices = studio.busOutputDevices()
         panelContent: ColumnLayout {
@@ -4646,6 +5880,20 @@ ApplicationWindow {
                         Layout.preferredWidth: 120
                         text: studio.audioBusNames[outputRow.index]
                         elide: Text.ElideRight
+                    }
+                    Repeater {
+                        model: ["L→L", "R→L", "L→R", "R→R"]
+                        delegate: CheckBox {
+                            required property int index
+                            required property string modelData
+                            text: modelData
+                            spacing: 2
+                            leftPadding: 2
+                            rightPadding: 2
+                            checked: (studio.audioBusChannelMatrices[outputRow.index] & (1 << index)) !== 0
+                            Accessible.name: studio.audioBusNames[outputRow.index] + " · " + modelData
+                            onToggled: studio.setAudioBusChannelRoute(outputRow.index, index, checked)
+                        }
                     }
                     ComboBox {
                         id: selectedDevice
@@ -4941,7 +6189,7 @@ ApplicationWindow {
                     value: studio.programAudioDelay
                     editable: true
                     enabled: !window.programRecording && !window.backupRecording
-                             && !studio.streaming && !window.srtOutputActive
+                             && window.activeStreams === 0
                     Accessible.name: "Program audio delay in milliseconds"
                     onValueModified: studio.programAudioDelay = value
                 }
@@ -5125,7 +6373,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Label {
                     Layout.fillWidth: true
-                    text: "Returns use the sources sent to Aux 1. Exclude each guest’s own source and choose a separate audio output."
+                    text: "Returns use the sources sent to Aux 1. Exclude the guest’s audio and any separate screen-share audio from their return."
                     color: window.dim
                     wrapMode: Text.WordWrap
                 }
@@ -5158,18 +6406,37 @@ ApplicationWindow {
                     ComboBox {
                         id: guestSource
                         Layout.fillWidth: true
-                        Layout.preferredWidth: 210
+                        Layout.preferredWidth: 180
                         visible: !guestRow.route.active
                         textRole: "name"
                         valueRole: "slot"
-                        model: [{ name: "Source to exclude…", slot: -2 }].concat(studio.audioChannels)
+                        model: [{ name: "Guest audio…", slot: -2 }]
+                            .concat(studio.audioChannels.filter(source => source.hasAudio !== false))
                         onModelChanged: currentIndex = 0
                         Accessible.name: "Source excluded from guest " + (guestRow.index + 1)
                     }
                     ComboBox {
+                        id: guestShareAudio
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 180
+                        textRole: "name"
+                        valueRole: "slot"
+                        model: [{ name: "Share audio…", slot: -2 }]
+                            .concat(studio.audioChannels.filter(source => source.hasAudio === true
+                                && source.slot !== (guestRow.route.active ? guestRow.route.guestSlot
+                                                                         : guestSource.currentValue)))
+                        onModelChanged: currentIndex = guestRow.route.active
+                            ? Math.max(0, indexOfValue(guestRow.route.shareAudioSlot)) : 0
+                        onActivated: {
+                            if (guestRow.route.active && !studio.setGuestReturnShareAudio(guestRow.index, currentValue))
+                                currentIndex = Math.max(0, indexOfValue(guestRow.route.shareAudioSlot))
+                        }
+                        Accessible.name: "Optional screen-share audio excluded from guest " + (guestRow.index + 1)
+                    }
+                    ComboBox {
                         id: guestOutput
                         Layout.fillWidth: true
-                        Layout.preferredWidth: 210
+                        Layout.preferredWidth: 180
                         visible: !guestRow.route.active
                         model: ["Audio output…"].concat(guestReturnsDialog.outputs)
                         onModelChanged: currentIndex = 0
@@ -5203,7 +6470,8 @@ ApplicationWindow {
                                 studio.stopGuestReturn(guestRow.index)
                             else
                                 studio.startGuestReturn(guestRow.index, guestSource.currentValue,
-                                                        guestOutput.currentIndex - 1)
+                                                        guestOutput.currentIndex - 1,
+                                                        guestShareAudio.currentValue ?? -2)
                         }
                     }
                 }
@@ -5213,6 +6481,92 @@ ApplicationWindow {
                 text: studio.notice
                 visible: text.length > 0
                 color: window.dim
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+    Dialog {
+        id: ndiOutputDialog
+        anchors.centerIn: parent
+        width: Math.min(460, window.width - 40)
+        title: "NDI output"
+        readonly property var routes: [{name: "Program", index: -1}].concat(studio.internalRoutes
+            .map((route, index) => ({name: route.name, index: index, available: route.available}))
+            .filter(route => route.available))
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: ndiOutputName.forceActiveFocus()
+        onAccepted: studio.startNdiOutput(ndiOutputName.text, ndiOutputBus.currentIndex, ndiOutputRoute.currentValue)
+        Binding {
+            target: ndiOutputDialog.standardButton(Dialog.Ok)
+            property: "enabled"
+            value: ndiOutputName.text.trim().length > 0 && ndiOutputRoute.currentIndex >= 0
+                   && (ndiOutputRoute.currentValue >= 0 || ndiOutputBus.currentIndex >= 0)
+        }
+        contentItem: ColumnLayout {
+            Label { text: "Sender name" }
+            EditorField {
+                id: ndiOutputName
+                Layout.fillWidth: true
+                maximumLength: 80
+                text: "LiveForge Program"
+                Accessible.name: "NDI sender name"
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "Source" }
+                ComboBox {
+                    id: ndiOutputRoute
+                    Layout.fillWidth: true
+                    model: ndiOutputDialog.routes
+                    textRole: "name"
+                    valueRole: "index"
+                    Accessible.name: "NDI output source"
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: ndiOutputRoute.currentValue === -1
+                Label { text: "Audio bus" }
+                ComboBox {
+                    id: ndiOutputBus
+                    Layout.fillWidth: true
+                    model: studio.audioBusNames
+                    Accessible.name: "NDI audio bus"
+                }
+            }
+        }
+    }
+    Dialog {
+        id: deckLinkDialog
+        anchors.centerIn: parent
+        width: Math.min(460, window.width - 40)
+        title: "DeckLink Program output"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: {
+            deckLinkChoice.model = studio.deckLinkOutputs()
+            deckLinkChoice.currentIndex = -1
+        }
+        onAccepted: studio.startDeckLinkOutput(deckLinkChoice.currentValue)
+        Binding {
+            target: deckLinkDialog.standardButton(Dialog.Ok)
+            property: "enabled"
+            value: deckLinkChoice.currentIndex >= 0
+        }
+        contentItem: ColumnLayout {
+            ComboBox {
+                id: deckLinkChoice
+                Layout.fillWidth: true
+                enabled: count > 0
+                textRole: "label"
+                valueRole: "id"
+                displayText: currentIndex >= 0 ? currentText : "Select an output"
+                Accessible.name: "DeckLink output"
+            }
+            Label {
+                Layout.fillWidth: true
+                text: deckLinkChoice.count > 0
+                      ? "Sends Program at the studio frame rate with stereo audio."
+                      : "No compatible DeckLink output detected. Check the card and Desktop Video driver."
                 wrapMode: Text.WordWrap
             }
         }
@@ -5289,6 +6643,11 @@ ApplicationWindow {
                 visible: backupAudio.currentIndex === 1
                 text: "Send enabled microphone to Aux 1"
             }
+            RecordingBusTracks {
+                id: backupRecordBuses
+                Layout.fillWidth: true
+                excludedBus: backupAudio.currentIndex
+            }
         }
     }
     FileDialog {
@@ -5302,7 +6661,31 @@ ApplicationWindow {
                 studio.auxiliaryClip = backupClip.checked
                 studio.auxiliaryMic = backupMic.checked
             }
-            studio.recordBackupBus(selectedFile, backupAudio.currentIndex, backupProfile.currentIndex)
+            studio.recordBackupBus(selectedFile, backupAudio.currentIndex, backupProfile.currentIndex,
+                                   backupRecordBuses.selectedBuses)
+        }
+    }
+    component RecordingWriteCheck: ColumnLayout {
+        id: writeCheck
+        required property url folder
+        required property var estimate
+        readonly property var result: studio.recordingWriteCheck
+        readonly property bool matchesFolder: result.folder !== undefined && result.folder.toString() === folder.toString()
+
+        ActionButton {
+            text: writeCheck.result.pending ? "Measuring write speed…" : "Measure write speed"
+            enabled: writeCheck.estimate.bytesPerSecond !== undefined && !writeCheck.result.pending
+            onClicked: studio.checkRecordingWrite(writeCheck.folder)
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: !writeCheck.matchesFolder || writeCheck.result.pending ? "" : writeCheck.result.error ||
+                  "%1/s measured · %2/s estimated for these recordings"
+                      .arg(writeCheck.result.rate).arg(writeCheck.estimate.writeRate)
+            color: writeCheck.result.error || writeCheck.result.bytesPerSecond < writeCheck.estimate.bytesPerSecond
+                   ? window.red : window.dim
+            wrapMode: Text.WordWrap
         }
     }
     Dialog {
@@ -5349,10 +6732,16 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 visible: recordingStorageDialog.storageInfo.available !== undefined
-                text: "%1 free · about %2 per hour\nEstimated recording time %3 h %4 min"
+                text: "%1 free · about %2 per hour with %3% reserve\nEstimated recording time %4 h %5 min"
                     .arg(recordingStorageDialog.storageInfo.available || "").arg(recordingStorageDialog.storageInfo.perHour || "")
+                    .arg(recordingStorageDialog.storageInfo.marginPercent || "")
                     .arg(recordingStorageDialog.storageInfo.hours || "").arg(recordingStorageDialog.storageInfo.minutes || "")
                 wrapMode: Text.Wrap
+            }
+            RecordingWriteCheck {
+                Layout.fillWidth: true
+                folder: recordingStorageDialog.folder
+                estimate: recordingStorageDialog.storageInfo
             }
         }
     }
@@ -5402,8 +6791,9 @@ ApplicationWindow {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: modelData.height + "p · " +
-                                  (modelData.audio ? "Source audio · " : "Video only · ") + modelData.path
+                            text: modelData.height + "p · " + (modelData.audioTracks === 1 ? "1 audio track"
+                                  : modelData.audioTracks > 1 ? modelData.audioTracks + " audio tracks" : "Video only")
+                                  + " · " + modelData.path
                             textFormat: Text.PlainText
                             color: window.dim
                             elide: Text.ElideMiddle
@@ -5438,6 +6828,7 @@ ApplicationWindow {
                         isoFileDialog.source = isoSource.currentValue
                         isoFileDialog.audio = isoAudio.checked
                         isoFileDialog.profile = isoProfile.currentIndex
+                        isoFileDialog.additionalAudioBuses = isoRecordBuses.selectedBuses
                         isoFileDialog.open()
                     }
                 }
@@ -5452,6 +6843,10 @@ ApplicationWindow {
                 id: isoAudio
                 text: "Include source audio when available"
             }
+            RecordingBusTracks {
+                id: isoRecordBuses
+                Layout.fillWidth: true
+            }
             Label {
                 visible: isoSourceDialog.sources.length === 0
                 text: "Load another video or camera to start an isolated recording."
@@ -5465,23 +6860,51 @@ ApplicationWindow {
         property int source: -1
         property bool audio: false
         property int profile: 0
+        property int additionalAudioBuses: 0
         title: "Save the isolated recording"
         fileMode: FileDialog.SaveFile
         defaultSuffix: "mkv"
         nameFilters: ["Matroska video (*.mkv)"]
-        onAccepted: studio.recordIsoTo(selectedFile, source, audio, profile)
+        onAccepted: studio.recordIsoTo(selectedFile, source, audio, profile, additionalAudioBuses)
     }
     ToolPanel {
         id: streamDialog
         objectName: "liveforgeStreamSettings"
-        width: 580; height: 550
+        width: 580; height: 595
         title: "Streaming · RTMP / RTMPS"
+        property int destinationIndex: 0
+        property var drafts: []
+        readonly property var route: studio.rtmpDestinations[destinationIndex]
+
+        function selectDestination(index) {
+            drafts[destinationIndex] = {
+                server: destination.text, key: streamKey.text,
+                bus: rtmpAudioBus.currentIndex, reconnect: autoReconnect.checked
+            }
+            const draft = drafts[index] || { server: "", key: "", bus: 0, reconnect: true }
+            showStreamKey.checked = false
+            destinationIndex = index
+            destination.text = draft.server
+            streamKey.text = draft.key
+            rtmpAudioBus.currentIndex = draft.bus
+            autoReconnect.checked = draft.reconnect
+        }
+
         panelContent: ColumnLayout {
             spacing: 12
+            RowLayout {
+                Label { text: "Destination"; font.bold: true }
+                ComboBox {
+                    Layout.fillWidth: true
+                    model: Array.from({length: studio.rtmpDestinationLimit}, (_, index) => "RTMP " + (index + 1))
+                    Accessible.name: "RTMP destination"
+                    onActivated: index => streamDialog.selectDestination(index)
+                }
+            }
             Label { text: "Server URL"; font.bold: true }
             TextField {
                 id: destination; Layout.fillWidth: true
-                enabled: !studio.streaming
+                enabled: !streamDialog.route.active
                 placeholderText: "rtmps://server.example/live"
                 Accessible.name: "Streaming server URL"
                 selectByMouse: true
@@ -5489,7 +6912,7 @@ ApplicationWindow {
             Label { text: "Stream key"; font.bold: true }
             RowLayout {
                 TextField {
-                    id: streamKey; Layout.fillWidth: true; enabled: !studio.streaming
+                    id: streamKey; Layout.fillWidth: true; enabled: !streamDialog.route.active
                     placeholderText: "Paste the key from your streaming service"
                     echoMode: showStreamKey.checked ? TextInput.Normal : TextInput.Password
                     Accessible.name: "Stream key"; selectByMouse: true
@@ -5502,38 +6925,155 @@ ApplicationWindow {
                 ComboBox {
                     id: rtmpAudioBus
                     Layout.fillWidth: true
-                    enabled: !studio.streaming
+                    enabled: !streamDialog.route.active
                     model: studio.audioBusNames
                     Accessible.name: "RTMP audio bus"
                 }
             }
-            CheckBox { id: autoReconnect; text: "Reconnect automatically"; checked: true; enabled: !studio.streaming }
+            CheckBox { id: autoReconnect; text: "Reconnect automatically"; checked: true; enabled: !streamDialog.route.active }
             RowLayout {
-                ActionButton { text: studio.streaming ? "Stop streaming" : "Start streaming"; accent: studio.streamState === "Sending"; enabled: studio.streaming || destination.text.trim().length > 0; onClicked: studio.streaming ? studio.stopStreaming() : studio.startStream(destination.text, streamKey.text, autoReconnect.checked, rtmpAudioBus.currentIndex) }
-                BusyIndicator { running: studio.streamState === "Starting" || studio.streamState === "Reconnecting"; visible: running; Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
-                Label { text: studio.streamState === "Sending" ? "Connected · Sending" : studio.streamState === "Starting" ? "Connecting…" : studio.streamState; color: studio.streamState === "Sending" ? window.green : studio.streamState === "Error" ? window.red : window.ink; font.bold: true }
+                ActionButton {
+                    text: streamDialog.route.active ? "Stop streaming" : "Start streaming"
+                    accent: streamDialog.route.state === "Sending"
+                    enabled: streamDialog.route.active || destination.text.trim().length > 0
+                    onClicked: {
+                        if (streamDialog.route.active)
+                            studio.stopRtmpDestination(streamDialog.destinationIndex)
+                        else
+                            studio.startRtmpDestination(streamDialog.destinationIndex, destination.text, streamKey.text,
+                                                        autoReconnect.checked, rtmpAudioBus.currentIndex)
+                    }
+                }
+                BusyIndicator { running: streamDialog.route.state === "Starting" || streamDialog.route.state === "Reconnecting"; visible: running; Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
+                Label { text: streamDialog.route.state === "Sending" ? "Connected · Sending" : streamDialog.route.state === "Starting" ? "Connecting…" : streamDialog.route.state; color: streamDialog.route.state === "Sending" ? window.green : streamDialog.route.state === "Error" ? window.red : window.ink; font.bold: true }
             }
-            Label { text: Math.round(studio.streamKbps) + " kb/s · " + (studio.streamBytes / 1048576).toFixed(1) + " MB sent"; color: window.dim }
-            Label { visible: studio.streamRetryCount > 0; text: "Reconnect attempt " + studio.streamRetryCount; color: window.dim }
-            Label { Layout.fillWidth: true; visible: !!studio.streamError; text: studio.streamError; textFormat: Text.PlainText; wrapMode: Text.Wrap; color: window.red }
+            Label { text: Math.round(streamDialog.route.kbps) + " kb/s · " + (streamDialog.route.bytes / 1048576).toFixed(1) + " MB sent · " + streamDialog.route.queuedVideoFrames + " video frames queued"; color: window.dim }
+            Label { visible: streamDialog.route.retryCount > 0; text: "Reconnect attempt " + streamDialog.route.retryCount; color: window.dim }
+            Label { Layout.fillWidth: true; visible: !!streamDialog.route.error; text: streamDialog.route.error; textFormat: Text.PlainText; wrapMode: Text.Wrap; color: window.red }
             Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: window.dim; text: "Connected means data is being sent to the server. Check the preview on your streaming service to confirm the public broadcast." }
         }
     }
-    Dialog {
+    ToolPanel {
+        id: internalRoutePanel
+        objectName: "liveforgeInternalRoutes"
+        width: 480; height: 350
+        title: "Internal routes"
+        property int routeIndex: 0
+        property string pictureKey: "program"
+        readonly property var route: studio.internalRoutes[routeIndex]
+        readonly property var pictures: window.outputPictures.some(picture => picture.key === pictureKey)
+            ? window.outputPictures : window.outputPictures.concat([{name: "Source unavailable", key: pictureKey}])
+        function loadRoute(index: int) {
+            routeIndex = index
+            routeName.text = route.customName
+            pictureKey = route.source
+            routeAudio.currentIndex = route.audioBus
+        }
+        onVisibleChanged: if (visible) loadRoute(routeIndex)
+        Connections {
+            target: studio
+            function onProjectOpening() { internalRoutePanel.close() }
+        }
+        panelContent: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                Label { text: "Route" }
+                ComboBox {
+                    Layout.fillWidth: true
+                    model: studio.internalRoutes
+                    textRole: "name"
+                    currentIndex: internalRoutePanel.routeIndex
+                    Accessible.name: "Internal route"
+                    onActivated: index => internalRoutePanel.loadRoute(index)
+                }
+            }
+            EditorField {
+                id: routeName
+                Layout.fillWidth: true
+                maximumLength: 80
+                placeholderText: "Route " + (internalRoutePanel.routeIndex + 1)
+                enabled: !internalRoutePanel.route.publishing
+                Accessible.name: "Route name"
+            }
+            RowLayout {
+                Label { text: "Video source" }
+                ComboBox {
+                    id: routePicture
+                    objectName: "liveforgeInternalRoutePicture"
+                    Layout.fillWidth: true
+                    model: internalRoutePanel.pictures
+                    textRole: "name"
+                    valueRole: "key"
+                    currentIndex: model.findIndex(picture => picture.key === internalRoutePanel.pictureKey)
+                    onActivated: internalRoutePanel.pictureKey = currentValue
+                    enabled: !internalRoutePanel.route.publishing
+                    Accessible.name: "Route video source"
+                }
+            }
+            RowLayout {
+                Label { text: "Audio bus" }
+                ComboBox {
+                    id: routeAudio
+                    Layout.fillWidth: true
+                    model: studio.audioBusNames
+                    enabled: !internalRoutePanel.route.publishing
+                    Accessible.name: "Route audio bus"
+                }
+            }
+            RowLayout {
+                ActionButton {
+                    text: "Apply"
+                    accent: true
+                    enabled: !internalRoutePanel.route.publishing && routePicture.currentIndex >= 0 && routeAudio.currentIndex >= 0
+                    onClicked: if (studio.configureInternalRoute(internalRoutePanel.routeIndex, routeName.text,
+                                                                internalRoutePanel.pictureKey, routeAudio.currentIndex))
+                        internalRoutePanel.loadRoute(internalRoutePanel.routeIndex)
+                }
+                Label {
+                    visible: internalRoutePanel.route.publishing
+                    text: "Publishing"
+                    color: window.green
+                }
+            }
+        }
+    }
+    ToolPanel {
         id: srtDialog
-        anchors.centerIn: parent
-        width: 420
-        title: "SRT output"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        onAccepted: {
-            studio.sendSrtMode(srtDestination.text, srtMode.currentValue, srtAudioBus.currentIndex)
+        objectName: "liveforgeSrtOutputs"
+        width: 520; height: 462
+        title: "SRT outputs"
+        property int destinationIndex: 0
+        property var drafts: []
+        readonly property var route: studio.srtDestinations[destinationIndex]
+        readonly property bool canConfigure: !route.active && route.state !== "Stopping" && !route.closing
+        readonly property var videoSources: window.outputPictures.concat(studio.internalRoutes.filter(route => route.available))
+        readonly property var selectedInternalRoute: studio.internalRoutes.find(route => route.key === srtVideoSource.currentValue)
+        function selectDestination(index) {
+            drafts[destinationIndex] = { mode: srtMode.currentIndex, bus: srtAudioBus.currentIndex,
+                                        video: srtVideoSource.currentValue }
+            destinationIndex = index
+            const draft = drafts[index] || { mode: 0, bus: 0, video: "program" }
+            srtMode.currentIndex = draft.mode
+            srtAudioBus.currentIndex = draft.bus
+            srtVideoSource.currentIndex = Math.max(0, videoSources.findIndex(source => source.key === draft.video))
             srtDestination.clear()
         }
-        onRejected: srtDestination.clear()
-        contentItem: ColumnLayout {
+        onVisibleChanged: if (!visible && srtDestination) srtDestination.clear()
+        panelContent: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                Label { text: "Destination" }
+                ComboBox {
+                    Layout.fillWidth: true
+                    model: Array.from({length: studio.srtDestinationLimit}, (_, index) => "SRT " + (index + 1))
+                    Accessible.name: "SRT destination"
+                    onActivated: index => srtDialog.selectDestination(index)
+                }
+            }
             TextField {
                 id: srtDestination
                 Layout.fillWidth: true
+                enabled: srtDialog.canConfigure
                 placeholderText: srtMode.currentValue === "listener" ? "srt://127.0.0.1:7001"
                     : srtMode.currentValue === "rendezvous" ? "srt://host:port?localport=7001" : "srt://host:port"
                 echoMode: TextInput.Password
@@ -5542,6 +7082,7 @@ ApplicationWindow {
             ComboBox {
                 id: srtMode
                 Layout.fillWidth: true
+                enabled: srtDialog.canConfigure
                 textRole: "label"
                 valueRole: "mode"
                 Accessible.name: "SRT connection mode"
@@ -5552,19 +7093,88 @@ ApplicationWindow {
                 ]
             }
             RowLayout {
+                Label { text: "Video source" }
+                ComboBox {
+                    id: srtVideoSource
+                    Layout.fillWidth: true
+                    enabled: srtDialog.canConfigure
+                    model: srtDialog.videoSources
+                    textRole: "name"
+                    valueRole: "key"
+                    Accessible.name: "SRT video source"
+                }
+            }
+            RowLayout {
                 Label { text: "Audio bus" }
                 ComboBox {
                     id: srtAudioBus
                     Layout.fillWidth: true
+                    visible: !srtDialog.selectedInternalRoute
+                    enabled: srtDialog.canConfigure
                     model: studio.audioBusNames
                     Accessible.name: "SRT audio bus"
                 }
+                Label {
+                    visible: !!srtDialog.selectedInternalRoute
+                    text: srtDialog.selectedInternalRoute ? studio.audioBusNames[srtDialog.selectedInternalRoute.audioBus] : ""
+                }
+            }
+            RowLayout {
+                ActionButton {
+                    text: srtDialog.route.active ? "Stop" : "Start"
+                    accent: srtDialog.route.state === "Sending"
+                    enabled: srtDialog.route.active || (srtDialog.canConfigure && srtVideoSource.currentIndex >= 0
+                                                         && srtDestination.text.trim().length > 0)
+                    onClicked: {
+                        if (srtDialog.route.active) {
+                            studio.stopSrtDestination(srtDialog.destinationIndex)
+                        } else {
+                            studio.startSrtDestination(srtDialog.destinationIndex, srtDestination.text,
+                                                       srtMode.currentValue, srtAudioBus.currentIndex, srtVideoSource.currentValue)
+                            if (srtDialog.route.active)
+                                srtDestination.clear()
+                        }
+                    }
+                }
+                Label {
+                    text: srtDialog.route.state
+                    color: srtDialog.route.state === "Sending" ? window.green :
+                           srtDialog.route.state === "Error" ? window.red : window.ink
+                    font.bold: true
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: srtDialog.route.endpoint.length > 0
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: srtDialog.route.videoName + " · " + (srtDialog.route.sharedVideoEncoder ? "shared H.264 encoder" : "H.264 encoder")
+                      + " · " + studio.audioBusNames[srtDialog.route.audioBus]
+                      + " AAC · " + srtDialog.route.endpoint
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: window.dim
+                visible: srtDialog.route.endpoint.length > 0
+                text: Math.round(srtDialog.route.kbps) + " kb/s · " + (srtDialog.route.bytes / 1048576).toFixed(1)
+                      + " MB sent · " + srtDialog.route.videoFrames + " video frames accepted"
+                      + (srtDialog.route.mode === "listener" ? " · " + srtDialog.route.callers + " connected" : "")
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: srtDialog.route.error.length > 0
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: window.red
+                text: srtDialog.route.error
             }
         }
     }
 
     Dialog {
         id: productionCheck
+        objectName: "liveforgeProductionCheck"
         anchors.centerIn: parent
         width: Math.min(660, window.width - 40)
         height: Math.min(525, window.height - 52)
@@ -5627,9 +7237,10 @@ ApplicationWindow {
                     }
                     ComboBox {
                         id: checkProfile
+                        objectName: "liveforgePreflightProfile"
                         Layout.fillWidth: true
                         model: studio.recordingProfiles
-                        Accessible.name: "Recording profile for the estimate"
+                        Accessible.name: "Recording profile"
                         onActivated: productionCheck.refresh()
                     }
                     SpinBox {
@@ -5644,11 +7255,58 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: productionCheck.storage.error ||
                           (productionCheck.storage.available === undefined ? "Choose a recording folder to estimate capacity."
-                           : "%1 free · %2 per hour · %3 h %4 min".arg(productionCheck.storage.available)
-                               .arg(productionCheck.storage.perHour).arg(productionCheck.storage.hours)
+                           : "%1 free · %2 per hour with %3% reserve · %4 h %5 min".arg(productionCheck.storage.available)
+                               .arg(productionCheck.storage.perHour).arg(productionCheck.storage.marginPercent)
+                               .arg(productionCheck.storage.hours)
                                .arg(productionCheck.storage.minutes))
                     wrapMode: Text.WordWrap
                     color: productionCheck.storage.error ? window.red : window.dim
+                }
+                RecordingWriteCheck {
+                    Layout.fillWidth: true
+                    folder: productionCheck.folder
+                    estimate: productionCheck.storage
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: "Software H.264 encoder capacity"
+                    font.weight: Font.DemiBold
+                    color: window.ink
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: "Independent encoders" }
+                    SpinBox {
+                        id: checkEncoders
+                        objectName: "liveforgePreflightEncoderCount"
+                        from: 1
+                        to: studio.encoderPreflightLimit
+                        enabled: !studio.encoderPreflight.pending
+                        Accessible.name: "Number of independent encoders to test"
+                    }
+                    ActionButton {
+                        objectName: "liveforgeMeasureEncoders"
+                        compact: true
+                        text: studio.encoderPreflight.pending ? "Measuring…" : "Measure encoders"
+                        enabled: !studio.encoderPreflight.pending && !studio.hasActiveMediaOutputs && checkProfile.currentIndex >= 0
+                        onClicked: studio.checkEncoders(checkProfile.currentIndex, checkEncoders.value)
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    readonly property var result: studio.encoderPreflight
+                    visible: studio.hasActiveMediaOutputs || (!result.pending &&
+                        result.profile === checkProfile.currentIndex && result.encoders === checkEncoders.value)
+                    text: studio.hasActiveMediaOutputs ? "Stop active outputs to measure encoder capacity."
+                          : result.error || (result.finished
+                            ? "%1 fps on the slowest encoder · %2 fps target · %3"
+                                .arg(Number(result.slowestFps).toFixed(1)).arg(result.targetFps)
+                                .arg(result.meetsTarget ? "Target met" : "Below target")
+                            : "%1 fps on the slowest encoder when the sample timed out."
+                                .arg(Number(result.slowestFps).toFixed(1)))
+                    color: studio.hasActiveMediaOutputs ? window.dim : result.meetsTarget ? window.green : window.red
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
                 }
                 Label {
                     Layout.fillWidth: true
@@ -5750,6 +7408,254 @@ ApplicationWindow {
             displayText: currentIndex < 0 ? "Select a display or window" : currentText
             Accessible.name: "Screen capture target"
         }
+    }
+    Dialog {
+        id: ptzDialog
+        objectName: "liveforgeCameraPtz"
+        anchors.centerIn: parent
+        width: Math.min(560, window.width - 40)
+        title: "Camera PTZ"
+        standardButtons: Dialog.Close
+        readonly property bool canMove: cameraPtz.configured && !cameraPtz.busy && !cameraPtz.moving && !cameraPtz.blocked
+        function loadSettings() {
+            const settings = cameraPtz.settings
+            ptzProtocol.currentIndex = settings.visca ? 1 : 0
+            ptzAddress.text = settings.visca ? settings.address : ""
+            ptzPort.value = settings.port
+            ptzEndpoint.text = settings.visca ? "" : settings.endpoint
+            ptzProfile.text = settings.profile
+            ptzOnvifAuth.currentIndex = settings.httpDigest ? 1 : 0
+            ptzUser.text = settings.username
+            ptzPassword.text = ""
+            ptzInhibit.checked = settings.inhibit
+        }
+        onOpened: {
+            if (!cameraPtz.sourceId && cameraPtz.sources.length) {
+                const selected = cameraPtz.sources.find(source => source.slot === studio.preview)
+                cameraPtz.selectSource((selected || cameraPtz.sources[0]).id)
+            }
+            loadSettings()
+        }
+        onClosed: {
+            cameraPtz.cancelRecall()
+            if (cameraPtz.moving)
+                cameraPtz.stop()
+            ptzPassword.text = ""
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            ComboBox {
+                id: ptzSource
+                Layout.fillWidth: true
+                model: cameraPtz.sources
+                textRole: "name"
+                valueRole: "id"
+                currentIndex: indexOfValue(cameraPtz.sourceId)
+                enabled: !cameraPtz.busy && !cameraPtz.moving
+                Accessible.name: "Video input to control"
+                onActivated: if (cameraPtz.selectSource(currentValue)) ptzDialog.loadSettings()
+            }
+            ComboBox {
+                id: ptzProtocol
+                Layout.fillWidth: true
+                model: ["ONVIF", "VISCA over IP (Sony UDP)"]
+                Accessible.name: "Camera control protocol"
+                enabled: !cameraPtz.busy && !cameraPtz.moving
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                visible: ptzProtocol.currentIndex === 1
+                Label { text: "Camera IPv4 address" }
+                TextField {
+                    id: ptzAddress
+                    Layout.fillWidth: true
+                    Accessible.name: "VISCA camera IPv4 address"
+                }
+                Label { text: "UDP port" }
+                SpinBox {
+                    id: ptzPort
+                    from: 1
+                    to: 65535
+                    value: 52381
+                    editable: true
+                    Accessible.name: "VISCA UDP port"
+                }
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                visible: ptzProtocol.currentIndex === 0
+                Label { text: "PTZ service URL" }
+                TextField {
+                    id: ptzEndpoint
+                    Layout.fillWidth: true
+                    placeholderText: "http://camera/onvif/ptz_service"
+                    Accessible.name: "ONVIF PTZ service URL"
+                }
+                Label { text: "Profile token" }
+                TextField { id: ptzProfile; Layout.fillWidth: true; Accessible.name: "ONVIF media profile token" }
+                Label { text: "Authentication" }
+                ComboBox {
+                    id: ptzOnvifAuth
+                    Layout.fillWidth: true
+                    model: ["WS-Security UsernameToken", "HTTP Digest"]
+                    Accessible.name: "ONVIF authentication"
+                }
+                Label { text: "Username" }
+                TextField { id: ptzUser; Layout.fillWidth: true; Accessible.name: "Camera username" }
+                Label { text: "Password" }
+                TextField {
+                    id: ptzPassword
+                    Layout.fillWidth: true
+                    echoMode: TextInput.Password
+                    placeholderText: cameraPtz.settings.hasPassword ? "Saved for this session" : ""
+                    Accessible.name: "Camera password"
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                CheckBox { id: ptzInhibit; text: "Block moves on Program"; checked: true }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: "Apply"
+                    enabled: ptzSource.currentIndex >= 0 && !cameraPtz.busy && !cameraPtz.moving
+                    onClicked: {
+                        const applied = ptzProtocol.currentIndex === 1
+                            ? cameraPtz.configureVisca(ptzAddress.text, ptzPort.value, ptzInhibit.checked)
+                            : cameraPtz.configure(ptzEndpoint.text, ptzProfile.text, ptzUser.text, ptzPassword.text,
+                                                  ptzInhibit.checked, ptzOnvifAuth.currentIndex === 1)
+                        if (applied)
+                            ptzPassword.text = ""
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "Jog speed" }
+                Slider {
+                    id: ptzSpeed
+                    Layout.fillWidth: true
+                    from: 0.05
+                    to: 1.0
+                    stepSize: 0.05
+                    value: 0.25
+                    Accessible.name: "Camera jog speed"
+                }
+                Label { text: Math.round(ptzSpeed.value * 100) + "%" }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Repeater {
+                    model: [
+                        { label: "Left", pan: -1, tilt: 0, zoom: 0 }, { label: "Right", pan: 1, tilt: 0, zoom: 0 },
+                        { label: "Up", pan: 0, tilt: 1, zoom: 0 }, { label: "Down", pan: 0, tilt: -1, zoom: 0 },
+                        { label: "Zoom +", pan: 0, tilt: 0, zoom: 1 }, { label: "Zoom −", pan: 0, tilt: 0, zoom: -1 }
+                    ]
+                    ActionButton {
+                        required property var modelData
+                        compact: true
+                        text: modelData.label
+                        enabled: ptzDialog.canMove
+                        onClicked: cameraPtz.jog(modelData.pan * ptzSpeed.value, modelData.tilt * ptzSpeed.value,
+                                                  modelData.zoom * ptzSpeed.value)
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton { compact: true; text: "Stop"; enabled: cameraPtz.configured && (!cameraPtz.settings.visca || cameraPtz.moving); onClicked: cameraPtz.stop() }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ActionButton {
+                    compact: true
+                    text: "Read position"
+                    enabled: cameraPtz.configured && !cameraPtz.busy
+                    onClicked: cameraPtz.refreshPosition()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: {
+                        const p = cameraPtz.position
+                        const digits = cameraPtz.settings.visca ? 0 : 2
+                        const coords = [p.pan !== undefined ? "Pan " + p.pan.toFixed(digits) : "",
+                                        p.tilt !== undefined ? "Tilt " + p.tilt.toFixed(digits) : "",
+                                        p.zoom !== undefined ? "Zoom " + p.zoom.toFixed(digits) : ""]
+                        const motion = [p.panTiltState || "", p.zoomState || ""].filter(value => value.length)
+                        return coords.concat(motion).filter(value => value.length).join(" · ")
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ComboBox {
+                    id: ptzPreset
+                    Layout.fillWidth: true
+                    model: cameraPtz.presets
+                    textRole: "name"
+                    valueRole: "id"
+                    Accessible.name: "Camera preset"
+                }
+                ActionButton {
+                    compact: true
+                    text: "Read presets"
+                    visible: !cameraPtz.settings.visca
+                    enabled: cameraPtz.configured && !cameraPtz.busy
+                    onClicked: cameraPtz.refreshPresets()
+                }
+                ActionButton {
+                    compact: true
+                    text: "Recall…"
+                    enabled: ptzDialog.canMove && ptzPreset.currentIndex >= 0
+                    onClicked: if (cameraPtz.prepareRecall(ptzPreset.currentValue)) ptzRecallDialog.open()
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !cameraPtz.settings.visca
+                TextField {
+                    id: ptzPresetName
+                    Layout.fillWidth: true
+                    placeholderText: "New preset name"
+                    Accessible.name: "New camera preset name"
+                }
+                ActionButton {
+                    compact: true
+                    text: "Store preset"
+                    enabled: cameraPtz.configured && !cameraPtz.busy && !cameraPtz.moving && ptzPresetName.text.trim().length > 0
+                    onClicked: if (cameraPtz.storePreset(ptzPresetName.text)) ptzPresetName.clear()
+                }
+            }
+            ActionButton {
+                compact: true
+                text: "Store in selected slot"
+                visible: cameraPtz.settings.visca
+                enabled: cameraPtz.configured && !cameraPtz.busy && !cameraPtz.moving && ptzPreset.currentIndex >= 0
+                onClicked: cameraPtz.storePreset(ptzPreset.currentValue)
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: cameraPtz.message || (cameraPtz.blocked ? "Moves blocked while this input is on Program."
+                                                           : cameraPtz.moving ? "Camera move in progress." : "")
+                visible: text.length > 0
+                color: window.dim
+            }
+        }
+    }
+    Dialog {
+        id: ptzRecallDialog
+        anchors.centerIn: parent
+        width: Math.min(380, window.width - 40)
+        title: "Recall camera preset?"
+        modal: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: Label {
+            wrapMode: Text.WordWrap
+            text: "The camera will move to “" + cameraPtz.pendingPreset + "”."
+        }
+        onAccepted: cameraPtz.confirmRecall()
+        onRejected: cameraPtz.cancelRecall()
     }
     Dialog {
         id: camerasDialog
@@ -5889,8 +7795,11 @@ ApplicationWindow {
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAccepted: {
             window.closing = true
-            studio.stopStreaming()
-            studio.stopSrt()
+            for (let index = 0; index < studio.rtmpDestinationLimit; ++index)
+                studio.stopRtmpDestination(index)
+            for (let index = 0; index < studio.srtDestinations.length; ++index)
+                studio.stopSrtDestination(index)
+            studio.stopNdiOutput()
             studio.stopRecording()
             studio.stopBackupRecording()
             studio.stopIso()

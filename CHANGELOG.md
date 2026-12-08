@@ -2,6 +2,67 @@
 
 These entries describe source revisions. Check [Releases](https://github.com/diegodella1/LiveForge/releases) for published binaries and [validation](docs/validation.md) for test scope.
 
+## Unreleased
+
+- The Aux 1 mixer allows 20 ms for late audio buffers to reduce short audio dropouts during concurrent output.
+- Prepare production measures capacity for independent software H.264 encoders. Recording storage estimates include a 10% reserve.
+- Rundowns can combine clips, supported transitions, overlay takes and hides, source and master audio changes, and waits. Inspect a dry run, edit future cues during playback and resume a saved cursor after restart.
+- ONVIF camera controls accept HTTP Digest challenges with SHA-256 or legacy MD5.
+- Camera PTZ controls for ONVIF UsernameToken and Sony-framed VISCA over UDP, with position, jog speed, preset confirmation and configurable Program movement inhibition.
+- Schedule dry runs show local and UTC start times, conflicts, clip trims and fallback actions. Schedule recovery retains confirmed decisions and resumes from the saved clip cursor.
+- Playlist playback skips clips that stop delivering video for seven seconds. A preloaded local video can serve as the fallback and resumes when taken to Program.
+- The **Network stream…** input accepts RTSP over TCP, SRT, RTMP/RTMPS playback, HTTP media and HLS playlists.
+- The studio can start at 1080p60 with `--video-rate 60`. Verification reports measure actual cadence and gaps under the selected workload.
+- Preview and Program expose a histogram, luma waveform and vectorscope. Video tally follows visible inputs through nested scenes and live overlays.
+- Added original local HTML templates for a lower third, ticker, clock and scoreboard.
+- Local HTML inputs can prepare per-source JSON snapshots in Preview. The scoreboard reads its values from the snapshot, and projects store the prepared values using schema 20.
+- Added a local Program telestrator with selectable stroke color and width, eraser, clear and an independent live tally. Hiding the layer preserves its drawing for the current project session.
+- Video pickers expose local MPEG Program Stream files, with a system check for the MPEG-2 and AC-3 playback components.
+- Windows and Ubuntu validation installers include SPDX inventories with package hashes and source revisions. See the [M6 validation plan](docs/plan-continuidad-m6.md) for the exact tested builds, open profile checks and hardware acceptance.
+
+## 0.36.0 M5 rehearsal prerelease
+
+- Local HTML graphics accept live JSON and CSV from files or HTTP endpoints. Field mappings can update an on-air graphic, and the source retains its last valid snapshot when a feed fails.
+- Windows x64 and Ubuntu 24.04 x64 installers include SHA-256 checksums and SPDX inventories. The camera-free kit includes live scoreboard, mixed rundown and simulated PTZ exercises. [M5 rehearsal downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m5-rehearsal.1) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48157766427)
+
+## 0.36.0 M6.17 prerelease
+
+- Network decoders refresh pipeline latency as tracks reconnect. RTSP and HTTP checks verified picture and sound recovery during Program recording.
+- Opening a project closes the Internal routes editor so an edit from the previous project cannot be applied to the newly opened one.
+- The Windows and Ubuntu installers include their SPDX inventories and SHA-256 checksums. The camera-free M5 kit accompanies both. [M6.17 downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.17) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48072469539)
+
+## 0.36.0 M6.16 prerelease
+
+- Four project-saved internal routes bind a picture to a stereo audio bus and can be published through SRT or optional NDI. SRT destinations using the same internal route share its encoder.
+- SRT can send a Multiview picture with live Preview and Program and the project's assigned input cells.
+- Windows and Ubuntu installers and the camera-free M5 kit are available with SHA-256 checksums. [M6.16 downloads](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.16) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48063849477)
+
+## 0.36.0 M6.15 prerelease
+
+- Each SRT destination can select Program, Preview, a loaded video input or a scene, with an independent choice of audio bus.
+- Reloading an off-air local HTML input keeps its existing picture until the updated page has rendered with the saved JSON data.
+- Single-file WAV playback retains the decoder between loops to reduce gaps around file boundaries.
+- The camera-free M5 tests cover clock jumps, mixed-cue recovery and simulated PTZ, tally and MIDI. [M6.15 installers and M5 kit](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.15) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48047382428)
+
+## 0.36.0 M6.14 prerelease
+
+- The Preview scene inspector can show the selected layer’s alpha matte and reduce green or blue spill on that layer.
+- The mixer reads gain-reduction meters from cached audio processors during project reload.
+- Untrimmed Clip picture is scheduled 20 ms earlier on Windows and Ubuntu to reduce the measured Program-to-ISO flash gap. [M6.14 installers and M5 kit](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.14) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48035406818)
+
+## 0.36.0 M6.13 prerelease
+
+- Program and ISO recorders can save additional stereo audio buses as separate 24-bit PCM tracks in each Matroska segment. The recording timeline identifies the tracks, buses, and ISO source.
+- Four independently controlled SRT outputs expose connection and traffic metrics per route. Each RTMP or SRT route can select its own audio bus. Up to five RTMP and SRT outputs can run together.
+- With the optional GStreamer NDI plugins and vendor runtime, LiveForge can receive a named or directly addressed NDI source and send Program picture with stereo audio from Program or a selected Aux bus.
+- The camera-free M5 kit covers mixed rundown cues, simulated ONVIF and Sony VISCA, and loopback TSL tally. Windows and Ubuntu CI verified the exact installers for recording, upgrade and removal. [M6.13 installers and kit](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.13) [Installer verification](https://github.com/diegodella1/LiveForge/actions/runs/48022425091)
+
+## 0.36.0 M6.12 prerelease
+
+- Rounded masks over opaque video blend onto black before conversion. Transparent layers retain alpha.
+- Finalized recording timelines use the next segment's confirmed opening time when a rollover reports a stale close time.
+- Verified recorded MPEG-2 and AC-3 playback in the Windows installation, including top-field-first and bottom-field-first material. [M6.12 installers and test kit](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.12)
+
 ## 0.36.0
 
 - Input cards expose overlay buttons 1–8, active/pending tally and a preferred channel. `O` toggles the preferred channel; number keys act only on the focused card. Takes preserve the underlying Preview/Program selections.

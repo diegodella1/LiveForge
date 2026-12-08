@@ -8,6 +8,14 @@
 #include <QLockFile>
 #include <QTimeZone>
 #include <algorithm>
+#include <utility>
+
+namespace {
+QDateTime startDeadline(const Rundown::Start &start)
+{
+    return start.utc.addSecs(start.graceSeconds + 1);
+}
+}
 
 int Studio::rundownClipIndex(const QString &id) const
 {
@@ -26,7 +34,7 @@ QVariantList Studio::rundownStarts() const
     QVariantList rows;
     for (const auto &start : rundownStarts_) {
         const int index = rundownClipIndex(start.clipId);
-        QString state = index < 0 ? tr("Missing clip") : tr("Pending");
+        QString state = index < 0 ? tr("Missing cue") : tr("Pending");
         if (start.id == rundownPreloadId_) {
             if (preload_.state == PreloadState::Preparing)
                 state = tr("Preparing");
@@ -47,13 +55,36 @@ QVariantList Studio::rundownStarts() const
             [&start](const auto &other) { return other.id != start.id && other.utc == start.utc; });
         rows.append(QVariantMap{{"id", start.id}, {"local", start.local}, {"zone", QString::fromUtf8(start.zone)},
                                 {"utc", start.utc.toString(Qt::ISODate)},
-                                {"clip", index >= 0 ? QFileInfo(playlist_[index].path).fileName() : QString{}},
+                                {"clip", index >= 0 ? playlistCueName(playlist_[index]) : QString{}},
                                 {"clipIndex", index}, {"occurrence", start.occurrence}, {"grace", start.graceSeconds},
                                 {"hard", start.mode == Rundown::Mode::Hard},
                                 {"mode", start.mode == Rundown::Mode::Hard ? tr("Hard start") : tr("Soft start")},
                                 {"state", state}, {"conflict", conflict},
+                                {"deadline", startDeadline(start)},
                                 {"editable", decision == rundownExecution_.decided.cend()}});
     }
+    return rows;
+}
+
+QVariantList Studio::rehearseRundown() const
+{
+    const auto now = QDateTime::currentDateTimeUtc();
+    auto rows = rundownStarts();
+    for (auto &entry : rows) {
+        auto row = entry.toMap();
+        const bool expired = now >= row.value("deadline").toDateTime();
+        const bool pending = row.value("editable").toBool() && row.value("clipIndex").toInt() >= 0;
+        if (pending && expired)
+            row.insert("state", tr("Late window expired"));
+        row.insert("rehearsable", pending && !expired);
+        entry = row;
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const QVariant &left, const QVariant &right) {
+        const auto a = left.toMap();
+        const auto b = right.toMap();
+        return std::pair(a.value("utc").toString(), !a.value("hard").toBool())
+            < std::pair(b.value("utc").toString(), !b.value("hard").toBool());
+    });
     return rows;
 }
 
@@ -88,11 +119,19 @@ void Studio::setRundownHeld(bool held)
     emit rundownChanged();
 }
 
+void Studio::setRundownHoldOnOpen(bool hold)
+{
+    if (rundownHoldOnOpen_ == hold)
+        return;
+    rundownHoldOnOpen_ = hold;
+    refreshRundownConfiguration();
+}
+
 QString Studio::addRundownStart(int index, const QString &local, const QString &zone, int occurrence,
                                bool hard, int graceSeconds, const QString &id)
 {
     if (index < 0 || index >= playlist_.size())
-        return tr("Choose the first clip for this start.");
+        return tr("Choose the first cue for this start.");
     if (id.isEmpty() && rundownStarts_.size() >= rundownStartLimit)
         return tr("The schedule can contain up to %1 entries.").arg(rundownStartLimit);
     const auto existing = std::find_if(rundownStarts_.begin(), rundownStarts_.end(),
@@ -135,12 +174,14 @@ void Studio::refreshRundownConfiguration()
 {
     QJsonArray clips;
     for (const auto &clip : playlist_)
-        clips.append(QJsonArray{clip.id, clip.path, clip.range.inMs, clip.range.outMs});
+        clips.append(clip.cue ? QJsonArray{clip.id, Rundown::toJson(*clip.cue)}
+                             : QJsonArray{clip.id, clip.path, clip.range.inMs, clip.range.outMs});
     QJsonArray starts;
     for (const auto &start : rundownStarts_)
         starts.append(Rundown::toJson(start));
     const auto *fallback = playlistFallback();
-    const auto config = QJsonObject{{"armed", rundownArmed_}, {"starts", starts}, {"clips", clips},
+    const auto config = QJsonObject{{"armed", rundownArmed_}, {"holdOnOpen", rundownHoldOnOpen_},
+                                    {"starts", starts}, {"clips", clips},
                                     {"repeat", playlistRepeat_}, {"restoreProgram", playlistRestoreProgram_},
                                     {"fallbackId", playlistFallbackId_},
                                     {"fallbackPath", fallback ? fallback->path : QString{}},
@@ -216,11 +257,11 @@ bool Studio::saveRundownExecution(const Rundown::Execution &next)
     return true;
 }
 
-bool Studio::checkpointPlaylistTake()
+bool Studio::checkpointPlaylistTake(bool resumeCurrent)
 {
     if (!rundownTracking_)
         return true;
-    const int nextIndex = nextPlaylistIndex();
+    const int nextIndex = resumeCurrent ? playlistIndex_ : nextPlaylistIndex();
     auto next = rundownExecution_;
     next.nextClip = nextIndex >= 0 ? playlist_[nextIndex].id : QString{};
     if (saveRundownExecution(next))
@@ -236,8 +277,9 @@ void Studio::prepareScheduledCue(const QDateTime &now)
         && !rundownResume_ && !playlistRunning_ && rundownCanTake()) {
         const auto horizon = now.addMSecs(4000);
         for (const auto &start : rundownStarts_) {
+            const int index = rundownClipIndex(start.clipId);
             if (start.utc <= now || start.utc > horizon || rundownExecution_.decided.contains(start.id)
-                || rundownClipIndex(start.clipId) < 0)
+                || index < 0 || playlist_[index].cue)
                 continue;
             if (!upcoming || start.utc < upcoming->utc
                 || (start.utc == upcoming->utc && start.mode == Rundown::Mode::Hard
@@ -259,9 +301,8 @@ void Studio::prepareScheduledCue(const QDateTime &now)
         emit rundownChanged();
 }
 
-void Studio::pollRundown()
+void Studio::pollRundown(const QDateTime &now)
 {
-    const auto now = QDateTime::currentDateTimeUtc();
     if (!pipeline_ || !rundownArmed_ || !rundownSaved() || rundownHeld_ || rundownExecutionPath_.isEmpty()) {
         prepareScheduledCue(now);
         return;
@@ -282,7 +323,7 @@ void Studio::pollRundown()
     for (const auto &start : rundownStarts_) {
         if (start.utc > now || next.decided.contains(start.id))
             continue;
-        if (now >= start.utc.addSecs(start.graceSeconds + 1) || rundownClipIndex(start.clipId) < 0) {
+        if (now >= startDeadline(start) || rundownClipIndex(start.clipId) < 0) {
             next.decided.insert(start.id, Rundown::Decision::Missed);
         } else if (canTake && (!playlistRunning_ || start.mode == Rundown::Mode::Hard)) {
             const auto priority = [](const auto &rule) {
@@ -298,7 +339,7 @@ void Studio::pollRundown()
         return;
     QFile project(projectUrl_.toLocalFile());
     const bool savedProjectCurrent = project.open(QIODevice::ReadOnly)
-        && QCryptographicHash::hash(project.read(1024 * 1024 + 1), QCryptographicHash::Sha256) == rundownSavedProjectDigest_;
+        && QCryptographicHash::hash(project.read(projectSizeLimit + 1), QCryptographicHash::Sha256) == rundownSavedProjectDigest_;
     project.close();
     if (!savedProjectCurrent) {
         rundownOutdated_ = true;

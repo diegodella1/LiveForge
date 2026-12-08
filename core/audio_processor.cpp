@@ -1,4 +1,7 @@
 #include "audio_processor.h"
+#if defined(Q_OS_LINUX)
+#include "audio_plugin.h"
+#endif
 #include <gst/audio/gstaudiofilter.h>
 #include <algorithm>
 #include <array>
@@ -65,6 +68,10 @@ struct Processor {
         ceiling = amplitude(v["ceilingDb"].toDouble()); limitRelease = coefficient(v["limiterReleaseMs"].toDouble());
         settings = v;
     }
+#if defined(Q_OS_LINUX)
+    std::mutex pluginMutex;
+    std::shared_ptr<PluginAudio::Transport> plugin;
+#endif
     std::atomic<int> channelMatrix{AudioProcessing::identityMatrix};
 
     void process(float *data, size_t frames, bool discontinuity) {
@@ -141,7 +148,13 @@ static GstFlowReturn transform(GstBaseTransform *base, GstBuffer *buffer) {
     auto *self = reinterpret_cast<LiveForgeAudio *>(base);
     GstMapInfo map{};
     if (!gst_buffer_map(buffer, &map, GST_MAP_READWRITE)) return GST_FLOW_ERROR;
-    self->processor->process(reinterpret_cast<float *>(map.data), map.size / (2 * sizeof(float)),
+    auto *samples = reinterpret_cast<float *>(map.data);
+    const auto frames = map.size / (2 * sizeof(float));
+#if defined(Q_OS_LINUX)
+    if (std::unique_lock lock(self->processor->pluginMutex, std::try_to_lock); lock && self->processor->plugin)
+        self->processor->plugin->process(samples, frames);
+#endif
+    self->processor->process(samples, frames,
                              GST_BUFFER_FLAG_IS_SET(buffer, GST_BUFFER_FLAG_DISCONT));
     gst_buffer_unmap(buffer, &map);
     return GST_FLOW_OK;
@@ -209,6 +222,16 @@ void setChannelMatrix(GstElement *element, int matrix) {
         && G_TYPE_CHECK_INSTANCE_TYPE(element, live_forge_audio_get_type()))
         reinterpret_cast<LiveForgeAudio *>(element)->processor->channelMatrix.store(matrix, std::memory_order_relaxed);
 }
+#if defined(Q_OS_LINUX)
+void setPlugin(GstElement *element, std::shared_ptr<PluginAudio::Transport> transport)
+{
+    if (element && G_TYPE_CHECK_INSTANCE_TYPE(element, live_forge_audio_get_type())) {
+        auto *processor = reinterpret_cast<LiveForgeAudio *>(element)->processor;
+        std::lock_guard lock(processor->pluginMutex);
+        processor->plugin = std::move(transport);
+    }
+}
+#endif
 QVariantMap reduction(GstElement *element) {
     if (!element || !G_TYPE_CHECK_INSTANCE_TYPE(element, live_forge_audio_get_type())) return {};
     const auto *p = reinterpret_cast<LiveForgeAudio *>(element)->processor;

@@ -2,6 +2,7 @@
 """Inspect an uninterrupted Program recording with three independent graphics."""
 
 import argparse
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -99,9 +100,50 @@ def verify(binary, directory):
     print("PASS three independent graphics, preview isolation, title update, removal, cut and blackout in one recording")
 
 
+def verify_telestrator(binary, directory):
+    directory.mkdir(parents=True, exist_ok=False)
+    graphic = directory / "corner.png"
+    write_graphic(graphic)
+    env = os.environ.copy()
+    env.pop("QT_QPA_PLATFORMTHEME", None)
+    env.pop("QT_STYLE_OVERRIDE", None)
+    env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    with (directory / "native.log").open("wb") as log:
+        run(str(binary.resolve()), "--telestrator-test", "--bank-file", str(graphic),
+            "--record", str(directory / "drawing.mkv"), env=env, timeout=30,
+            stdout=log, stderr=subprocess.STDOUT)
+    footage = run(
+        "ffmpeg", "-v", "error", "-i", str(directory / "drawing-00000.mkv"),
+        "-vf", "fps=8,scale=640:360", "-pix_fmt", "rgb24", "-threads:v", "1",
+        "-f", "rawvideo", "-", stdout=subprocess.PIPE,
+    ).stdout
+    frame_size = 640 * 360 * 3
+    assert len(footage) % frame_size == 0
+    states = []
+    widths = []
+    for offset in range(0, len(footage), frame_size):
+        frame = footage[offset:offset + frame_size]
+        corner = pixel(frame, 70, 56)
+        assert min(corner[:2]) > 175 and corner[2] < 65, corner
+        left, center, dot = (pixel(frame, *point) for point in ((265, 180), (320, 180), (141, 237)))
+        state = (left[0] > 175, center[0] > 175, dot[1] > 160)
+        states.append(state)
+        if all(state):
+            widths.append(sum(pixel(frame, 265, row)[0] > 175 for row in range(165, 196)))
+    stable = [state for state, group in groupby(states) if len(list(group)) >= 2]
+    blank = (False, False, False)
+    drawn = (True, True, True)
+    erased = (True, False, True)
+    assert stable == [blank, drawn, erased, blank, erased, blank], (stable, states)
+    assert widths and all(6 <= width <= 12 for width in widths), widths
+    print("PASS independent Program drawing, color and width, eraser, hide, restore and clear")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--telestrator-only", action="store_true")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve())
+    check = verify_telestrator if args.telestrator_only else verify
+    check(args.binary, args.directory.resolve())

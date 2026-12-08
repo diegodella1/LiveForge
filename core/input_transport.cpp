@@ -21,6 +21,17 @@ qint64 durationMs(GstElement *decoder)
     gint64 value = 0;
     return decoder && gst_element_query_duration(decoder, GST_FORMAT_TIME, &value) && value > 0 ? value / GST_MSECOND : -1;
 }
+
+bool seekSourcePicture(GstElement *decoder, const char *sinkName, qint64 milliseconds, GstSeekFlags flags)
+{
+    // Sending the seek through the picture sink also works when the audio branch is unlinked.
+    auto *picture = gst_bin_get_by_name(GST_BIN(decoder), sinkName);
+    if (!picture)
+        return false;
+    const bool sought = gst_element_seek_simple(picture, GST_FORMAT_TIME, flags, milliseconds * GST_MSECOND);
+    gst_object_unref(picture);
+    return sought;
+}
 }
 
 void Studio::probeNextInputDuration()
@@ -77,11 +88,16 @@ bool Studio::seekInput(int slot, qint64 milliseconds)
     const auto duration = durationMs(decoder);
     if (duration <= 0) return false;
     const auto position = std::clamp<qint64>(milliseconds, 0, std::max<qint64>(0, duration - 1));
-    if (!gst_element_seek_simple(decoder, GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), position * GST_MSECOND)) {
+    const bool sought = seekSourcePicture(decoder, input ? "picture" : "clip_sink", position,
+                                          GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE));
+    if (!sought) {
         report(tr("This source does not support seeking."));
         return false;
     }
     if (input) {
+        input->audioLoopSegment = false;
+        input->audioLoopSegmentDone = false;
+        resetInputVideoDelay(*input);
         input->stopped = false;
         if (input->state == tr("Ended")) { input->paused = true; gst_element_set_state(decoder, GST_STATE_PAUSED); input->state = tr("Paused"); }
     } else clipStopped_ = false;
@@ -155,6 +171,17 @@ int Studio::addSequenceInput(const QString &kind, const QList<QUrl> &files)
     setMediaInputLoaded(slot, true);
     emit mediaInputsChanged();
     return slot;
+}
+
+void Studio::playClip(bool play)
+{
+    if (!clip_ || playlistRunning_)
+        return;
+    clipStopped_ = false;
+    if (play && sourceState_ == tr("Clip ended"))
+        seekSourcePicture(clip_, "clip_sink", 0, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT));
+    setClipIsoHold(!play);
+    gst_element_set_state(clip_, play ? GST_STATE_PLAYING : GST_STATE_PAUSED);
 }
 
 void Studio::playInput(int slot, bool play)
@@ -251,8 +278,9 @@ void Studio::stopInput(int slot)
     if (slot == clipSource) {
         if (!clip_ || playlistRunning_)
             return;
+        setClipIsoHold(true);
         gst_element_set_state(clip_, GST_STATE_PAUSED);
-        gst_element_seek_simple(clip_, GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), 0);
+        seekSourcePicture(clip_, "clip_sink", 0, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE));
         clipStopped_ = true;
         sourceState_ = tr("Clip paused");
         emit statusChanged();
@@ -336,7 +364,11 @@ void Studio::restartInput(int slot)
         if (!clip_ || playlistRunning_)
             return;
         clipStopped_ = false;
-        gst_element_seek_simple(clip_, GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), 0);
+        // A flushing seek resets running time. Transition through PAUSED so
+        // the clip sinks receive a new base time before rendering again.
+        gst_element_set_state(clip_, GST_STATE_PAUSED);
+        seekSourcePicture(clip_, "clip_sink", 0, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE));
+        setClipIsoHold(false);
         gst_element_set_state(clip_, GST_STATE_PLAYING);
         sourceState_ = tr("Clip playing");
         emit statusChanged();
@@ -359,11 +391,14 @@ void Studio::restartInput(int slot)
 
 void Studio::cueProgramInputs(int target)
 {
-    // Sources already audible/on air continue; newly taken files start at zero.
-    if (usesSource(target, clipSource) && !usesSource(program_, clipSource))
+    // Keep the current playhead when another output is already recording the source.
+    const auto needsCue = [this, target](int source) {
+        return usesSource(target, source) && !usesSource(program_, source) && !isoActive(source);
+    };
+    if (needsCue(clipSource))
         restartInput(clipSource);
     for (const auto &input : mediaInputs_)
-        if (usesSource(target, input->slot) && !usesSource(program_, input->slot))
+        if (needsCue(input->slot))
             restartInput(input->slot);
 }
 

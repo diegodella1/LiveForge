@@ -1,0 +1,10 @@
+{
+  "action": "startMacro",
+  "timeoutMs": 5000,
+  "steps": [
+    {"action": "preview", "id": "builtin:0"},
+    {"action": "pause", "milliseconds": 250},
+    {"action": "cut", "id": "builtin:0"},
+    {"action": "waitForProgram", "id": "builtin:0"}
+  ]
+}

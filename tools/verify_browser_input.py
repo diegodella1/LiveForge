@@ -5,10 +5,9 @@ import argparse
 import json
 import os
 from pathlib import Path
-import signal
 import subprocess
-import time
 
+from verify_html_failure import stop_worker_during_recording
 from verify_scene import frame, sample
 
 
@@ -29,18 +28,8 @@ div { position: absolute; inset: 22% 12% 22% 60%; background: #f00080; }
         "--browser-source", str(page), "--browser-project", str(project),
     ], env=env) as app:
         try:
-            time.sleep(6.5)
-            workers = []
-            for pid in Path(f"/proc/{app.pid}/task/{app.pid}/children").read_text().split():
-                try:
-                    arguments = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-                except FileNotFoundError:
-                    continue
-                if arguments[-2:-1] == [os.fsencode(page)]:
-                    workers.append(int(pid))
-            assert len(workers) == 1, workers
-            os.kill(workers[0], signal.SIGTERM)
-            assert app.wait(timeout=15) == 0
+            stop_worker_during_recording(app, page, directory / "program.timeline.json")
+            assert app.wait(timeout=15) == 0, "Program recording failed after renderer exit"
         finally:
             if app.poll() is None:
                 app.kill()

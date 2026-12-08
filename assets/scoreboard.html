@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>LiveForge scoreboard</title>
+<style>
+  body { margin: 0; font: 18px system-ui, sans-serif; color: white; }
+  aside {
+    position: absolute; top: 7%; left: 5%; display: flex; align-items: stretch;
+    background: #17191f; border-radius: 6px; overflow: hidden;
+  }
+  section { display: flex; align-items: center; gap: 12px; padding: 8px 14px; }
+  section + section { border-left: 1px solid #4a525a; }
+  strong { color: #a6e8ca; font-size: 26px; font-variant-numeric: tabular-nums; }
+  .period { display: grid; place-items: center; padding: 0 14px; background: #a6e8ca; color: #12261d; }
+</style>
+<aside aria-label="Match scoreboard">
+  <section aria-label="Home"><span id="home">North</span><strong id="homeScore">2</strong></section>
+  <section aria-label="Away"><span id="away">South</span><strong id="awayScore">1</strong></section>
+  <span class="period" id="period">Second half</span>
+</aside>
+<script>
+  function updateScoreboard() {
+    const data = window.liveforge?.data;
+    for (const key of ["home", "away", "homeScore", "awayScore", "period"]) {
+      const value = data?.[key];
+      if (typeof value === "string" || typeof value === "number") {
+        document.getElementById(key).textContent = value;
+      }
+    }
+  }
+  updateScoreboard();
+  window.addEventListener("liveforge-data", updateScoreboard);
+</script>
+</html>

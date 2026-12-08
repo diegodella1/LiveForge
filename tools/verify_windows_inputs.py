@@ -135,8 +135,13 @@ def verify(args):
         media('-f', 'lavfi', '-i', 'color=blue:s=640x360', '-frames:v', 1, blue_image)
         media('-f', 'lavfi', '-i', 'sine=frequency=900:sample_rate=48000', '-t', 1.4, song)
         if args.canvas_only:
+            canvas_clip = output / 'canvas-clip.mp4'
+            media('-f', 'lavfi', '-i', 'color=c=blue:s=640x360:r=30,'
+                  'drawbox=x=320:y=0:w=320:h=360:color=lime:t=fill,'
+                  "drawbox=x=0:y=0:w=320:h=360:color=yellow:t=fill:enable='gte(t,10)'",
+                  '-t', 15, '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', canvas_clip)
             app('startup', '--loading-snapshot', output / 'loading.png', '--ui-snapshot', output / 'startup.png')
-            app('canvas', '--input-canvas-test', output / 'canvas', '--bank-file', first, '--bank-file', second)
+            app('canvas', '--input-canvas-test', output / 'canvas', '--bank-file', canvas_clip)
             app('stream-errors', '--stream-status-test')
             app('canvas-panels', '--panels-test', output / 'panels', '--bank-file', red_image, '--bank-file', blue_image)
             app('input-overlays-ui', '--input-tiles-test', red_image)

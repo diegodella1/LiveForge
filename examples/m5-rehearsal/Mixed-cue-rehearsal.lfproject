@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 23,
+  "preview": 0,
+  "clip": "",
+  "graphic": "",
+  "inputs": [
+    {
+      "slot": 8,
+      "id": "c0be4049-ce23-4c94-9bc2-a44b3169df39",
+      "kind": "image",
+      "name": "Fallback slate",
+      "path": "media/fallback.png",
+      "loaded": true
+    }
+  ],
+  "playlist": [
+    {
+      "id": "88e29e59-98f9-54c4-9c53-ba7e6cd006ad",
+      "cue": {
+        "type": "take",
+        "target": "c0be4049-ce23-4c94-9bc2-a44b3169df39",
+        "durationMs": 500,
+        "style": "slide"
+      }
+    },
+    {
+      "id": "d145ba53-ead2-500b-9f01-90bdc9cf3b1c",
+      "cue": {
+        "type": "overlay",
+        "channel": 0,
+        "live": true
+      }
+    },
+    {
+      "id": "3d52f9e7-7f62-5642-bf8a-e7ae686bbd10",
+      "cue": {
+        "type": "wait",
+        "durationMs": 8000
+      }
+    },
+    {
+      "id": "8ffc4476-1898-5e20-9772-806a28fd0577",
+      "cue": {
+        "type": "audio",
+        "target": "master",
+        "gain": 0.45,
+        "muted": false
+      }
+    },
+    {
+      "id": "a81751c6-dcca-4e90-9280-ed2b774147a6",
+      "path": "media/01-opening.mp4",
+      "inMs": 1000,
+      "outMs": 3200
+    },
+    {
+      "id": "22af11b4-1824-59c6-9c21-53f7e11b1da3",
+      "cue": {
+        "type": "overlay",
+        "channel": 0,
+        "live": false
+      }
+    },
+    {
+      "id": "8d347ec0-e167-5976-a986-2154eb13c0e1",
+      "cue": {
+        "type": "audio",
+        "target": "master",
+        "gain": 1.0,
+        "muted": false
+      }
+    },
+    {
+      "id": "ef57f461-402f-57eb-930e-4b1c7eb9ba31",
+      "cue": {
+        "type": "take",
+        "target": "0",
+        "durationMs": 0
+      }
+    },
+    {
+      "id": "e75c22d5-99d9-5804-9bc8-bdb83ce39564",
+      "cue": {
+        "type": "wait",
+        "durationMs": 1500
+      }
+    }
+  ],
+  "playlistFallbackId": "c0be4049-ce23-4c94-9bc2-a44b3169df39",
+  "playlistRepeat": false,
+  "rundown": {
+    "armed": false,
+    "starts": [
+      {
+        "id": "f13ad1cb-8087-4f71-a005-7557416a570c",
+        "clipId": "3d52f9e7-7f62-5642-bf8a-e7ae686bbd10",
+        "local": "2099-01-01 12:00:00",
+        "zone": "UTC",
+        "occurrence": 0,
+        "utc": "2099-01-01T12:00:00Z",
+        "hard": false,
+        "graceSeconds": 120
+      },
+      {
+        "id": "08e7e206-2110-4006-af3d-e0eb1fd7593b",
+        "clipId": "88e29e59-98f9-54c4-9c53-ba7e6cd006ad",
+        "local": "2099-01-01 12:00:00",
+        "zone": "UTC",
+        "occurrence": 0,
+        "utc": "2099-01-01T12:00:00Z",
+        "hard": true,
+        "graceSeconds": 120
+      }
+    ]
+  },
+  "overlays": [
+    {
+      "source": -1,
+      "layout": 0,
+      "headline": "Channel rehearsal",
+      "detail": "Local title data"
+    }
+  ],
+  "overlayData": {
+    "0": {
+      "file": "title.json",
+      "followOnAir": true
+    }
+  },
+  "playlistRestoreProgram": true
+}
