@@ -589,6 +589,8 @@ The local screen capture check took a fixed 24 fps source to Preview and Program
 
 The local four-return fixture passed with a separate screen-share audio input excluded from its owner's return. It added and cleared a different share exclusion with the return running. Removing an excluded input stopped the affected returns while the others and Program kept running. [Guest return controls](operations.md#guest-returns)
 
+The local fixture also renamed a guest input while all four returns were sending. The return displayed the updated input name immediately, kept its source assignment and passed the same recorded mix-minus checks.
+
 The local SRT and RTMP fixtures kept a guest's return running across an interrupted incoming stream. Program recorded the guest's first and replacement audio tones. The return continued carrying a separate reference voice and excluded both of the guest's tones. The source retained its identity and restored its picture after the restart. The return check now measures successive 200 ms windows across the outage and verifies the audio even if the Program picture or sync check fails. Zoom, Teams and Google Meet rehearsals remain open.
 
 The focused Windows run kept the unrelated reference audible in all 66 checked audio windows of each default RTMP return. Neither guest tone reached those returns. Reviewing every frame of the Program recording exposed a black picture before the original RTMP publisher was stopped. The reconnect check now measures the opening picture as well as the outage and recovery. [Windows guest reconnect comparison](https://github.com/diegodella1/LiveForge/actions/runs/48113646305)

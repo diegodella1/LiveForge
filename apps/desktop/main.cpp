@@ -1802,6 +1802,21 @@ static bool probeGuestReturns(Studio &studio, const QStringList &files, const QD
         return sending(0) && sending(1) && sending(2) && sending(3) && studio.recordState() == "Recording";
     }, 3500))
         return false;
+    {
+        const QString guestName = QStringLiteral("Rehearsal guest");
+        bool renamedReturn = false;
+        QObject observer;
+        QObject::connect(&studio, &Studio::guestReturnsChanged, &observer, [&] {
+            const auto route = studio.guestReturns().at(0).toMap();
+            renamedReturn = route.value("source") == guestName && route.value("guestSlot") == inputs[0]
+                && sending(0);
+        });
+        studio.renameMediaInput(inputs[0], guestName);
+        if (!renamedReturn) {
+            qWarning("The sending guest return did not show the renamed input.");
+            return false;
+        }
+    }
     const auto waitSamples = [&](int i, qint64 bytes) {
         return waitFor([&] { return QFileInfo(output(i)).size() >= bytes; }, 4500);
     };

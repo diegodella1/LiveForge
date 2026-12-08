@@ -1923,6 +1923,9 @@ void Studio::renameMediaInput(int slot, const QString &name)
         return;
     input->name = value;
     emit mediaInputsChanged();
+    if (std::any_of(guestRoutes_.cbegin(), guestRoutes_.cend(),
+                    [slot](const auto &route) { return route.guest.slot == slot; }))
+        emit guestReturnsChanged();
 }
 
 void Studio::moveMediaInput(int slot, int steps)
