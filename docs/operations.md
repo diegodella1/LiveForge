@@ -473,7 +473,7 @@ Use the same header with `GET /v1/state` to look up `inputs[].id` for project so
 
 ## Installation
 
-Download the package for your operating system. M6.9 provides matching Windows x64 and Ubuntu 24.04 x64 installers built from `21fde43`. Both passed installation, recording, upgrade and uninstall checks in CI. The same release provides the M5 practice kit with the mixed-cue and Channel rehearsals, plus the optional physical PTZ check. [M6.9 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.9)
+Download the package for your operating system. M6.10 provides matching Windows x64 and Ubuntu 24.04 x64 installers built from `c9b31f3`. Both passed installation, recording, upgrade and uninstall checks in CI. The same release provides the M5 practice kit with the mixed-cue and Channel rehearsals, macro events and loopback PTZ. [M6.10 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.10)
 
 The `release-manifest` CI artifact is generated after both platform suites and installer checks pass. It contains `release-manifest.json` with the source revision and workflow run, plus `SHA256SUMS` for both installers and their SPDX inventories. To verify all four downloads, place them beside `SHA256SUMS` and run `sha256sum --check SHA256SUMS`. On Windows, use `Get-FileHash -Algorithm SHA256` and compare each installed package download with the matching entry.
 

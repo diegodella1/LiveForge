@@ -4,7 +4,7 @@ Updated for the 0.36.0 development source. The final product is an installable r
 
 ## Current checkpoint
 
-The verified M6.9 prerelease contains Windows x64 and Ubuntu 24.04 x64 installers from `21fde43` and the English M5 test kit with a mixed-cue rehearsal. Both platform suites and installer checks passed and the seven published files matched their recorded hashes. The short default Production rehearsal remains below the cadence and A/V targets. Channel evidence comes from the analyzed 8 h 40 min rehearsal. Reference desktops, physical devices and authorized guest accounts still need acceptance. The product owner deferred the LiveForge license decision. [M6.9 prerelease](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.9) [Development checkpoint](docs/progress.md) [M6 evidence](docs/plan-continuidad-m6.md)
+The verified M6.10 prerelease contains Windows x64 and Ubuntu 24.04 x64 installers from `c9b31f3` and the English M5 test kit with scheduled mixed cues and a camera-free PTZ rehearsal. Both platform suites and installer checks passed and the seven published files matched their recorded hashes. The short default Production rehearsal met the A/V limit and missed the 59.5 fps cadence target on both runners. Channel evidence comes from the analyzed 8 h 40 min rehearsal. Reference desktops, physical devices and authorized guest accounts still need acceptance. The product owner deferred the LiveForge license decision. [M6.10 prerelease](https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m6.10) [Development checkpoint](docs/progress.md) [M6 evidence](docs/plan-continuidad-m6.md)
 
 | Area | Available for testing | Remaining work |
 | --- | --- | --- |
