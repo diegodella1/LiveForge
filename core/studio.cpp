@@ -255,6 +255,7 @@ constexpr int channelRecoveryProjectVersion = 22;
 constexpr int rundownCueProjectVersion = 23;
 constexpr int despillProjectVersion = 24;
 constexpr int internalRoutesProjectVersion = 25;
+constexpr int webDataFeedProjectVersion = 26;
 constexpr auto clipPictureTimeKey = "liveforge-clip-picture-time";
 constexpr auto playlistPictureTimeout = 7 * GST_SECOND;
 constexpr int lumaKeyMode = 3;
@@ -5634,6 +5635,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     bool inputDelayUsed = false;
     bool documentsUsed = false;
     bool webDataUsed = false;
+    bool webDataFeedUsed = false;
     bool customNetworkRetryUsed = false;
     for (const auto &input : mediaInputs_) {
         const auto address = mediaUrl(*input);
@@ -5659,6 +5661,17 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         if (!input->webData.isEmpty()) {
             entry.insert("webData", QJsonDocument::fromJson(input->webData).object());
             webDataUsed = true;
+        }
+        const auto &feed = input->webDataFeed;
+        if (!mapAsset && !feed.url.isEmpty()) {
+            QJsonObject definition{
+                {feed.url.isLocalFile() ? "file" : "url", feed.url.isLocalFile()
+                    ? relative(feed.url.toLocalFile()) : feed.url.toString(QUrl::FullyEncoded)},
+                {"format", feed.csv ? "csv" : "json"}};
+            if (!feed.fields.isEmpty())
+                definition.insert("fields", feed.fields);
+            entry.insert("webDataFeed", definition);
+            webDataFeedUsed = true;
         }
         if (input->videoDelayMs > 0) {
             entry.insert("videoDelayMs", input->videoDelayMs);
@@ -5769,6 +5782,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
     });
     if (customInternalRoutes)
         projectVersion = internalRoutesProjectVersion;
+    if (webDataFeedUsed)
+        projectVersion = webDataFeedProjectVersion;
     const bool storesRundown = projectVersion >= rundownProjectVersion;
     for (const auto &entry : playlist_) {
         if (entry.cue) {
@@ -6017,7 +6032,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= internalRoutesProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= webDataFeedProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -6081,7 +6096,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > internalRoutesProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > webDataFeedProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -6276,6 +6291,25 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
                 report(tr("Graphics data for input %1 exceeds 64 KiB.").arg(name));
                 return false;
             }
+        }
+        if (const auto data = item.value("webDataFeed"); !data.isUndefined()) {
+            const auto definition = data.toObject();
+            const auto file = definition.value("file").toString();
+            const auto url = overlayDataAddress(definition.value("url").toString());
+            const auto format = definition.value("format").toString();
+            const auto fields = definition.value("fields");
+            if (verified || projectVersion < webDataFeedProjectVersion || !input->web || isRemotePage(QUrl(path))
+                || file.isEmpty() == url.isEmpty() || (format != "json" && format != "csv")
+                || (!fields.isUndefined() && (!fields.isObject() || !validWebDataFields(fields.toObject(), format == "csv")))) {
+                report(tr("Invalid graphics feed for input %1.").arg(name));
+                return false;
+            }
+            auto &feed = input->webDataFeed;
+            feed.url = file.isEmpty() ? url : QUrl::fromLocalFile(projectFolder.absoluteFilePath(file));
+            feed.fields = fields.toObject();
+            feed.csv = format == "csv";
+            feed.active = feed.url.isLocalFile();
+            feed.status = feed.active ? tr("Waiting for graphics data") : tr("Graphics data feed paused");
         }
         input->image = kind.isUndefined() ? isImageFile(path) : kind.toString() == "image";
         if (const auto value = item.value("documentPage"); !value.isUndefined()) {

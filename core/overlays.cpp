@@ -1,4 +1,5 @@
 #include "studio.h"
+#include "browser_renderer.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -70,7 +71,7 @@ QStringList csvFields(const QString &line)
     return values;
 }
 
-QJsonValue jsonTitleValue(const QJsonObject &document, const QString &field)
+QJsonValue jsonDataValue(const QJsonObject &document, const QString &field)
 {
     if (!field.startsWith('/'))
         return document.value(field);
@@ -98,7 +99,7 @@ std::optional<QString> jsonTitleText(const QJsonObject &document, const QString 
 {
     if (field.isEmpty())
         return QString{};
-    const auto value = jsonTitleValue(document, field);
+    const auto value = jsonDataValue(document, field);
     if (value.isString())
         return value.toString();
     const bool legacyField = headline ? field == "headline" : field == "detail";
@@ -445,6 +446,18 @@ bool Studio::validOverlayDataFields(const QString &headline, const QString &deta
     return !headline.trimmed().isEmpty() && valid(headline) && valid(detail);
 }
 
+bool Studio::validWebDataFields(const QJsonObject &fields, bool csv)
+{
+    if (fields.size() > 32)
+        return false;
+    for (auto field = fields.constBegin(); field != fields.constEnd(); ++field) {
+        if (field.key().trimmed().isEmpty() || field.key().size() > 128 || field.key().contains(QChar::Null)
+            || !validOverlayDataFields(field.value().toString(), {}, csv))
+            return false;
+    }
+    return true;
+}
+
 bool Studio::linkOverlayData(int slot, int layout, const QUrl &file, const QString &headlineField, const QString &detailField)
 {
     const auto path = file.toLocalFile();
@@ -540,19 +553,32 @@ void Studio::followOverlayDataOnAir(int slot, bool follow)
 void Studio::requestOverlayData(int slot)
 {
     auto &data = overlays_[slot].data;
+    auto *reply = requestGraphicsData(data.url, data.csv);
+    data.reply = reply;
+    data.lastRequest.start();
+    connect(reply, &QNetworkReply::finished, this, [this, reply, slot] {
+        reply->deleteLater();
+        auto &current = overlays_[slot].data;
+        if (current.reply != reply)
+            return;
+        current.reply = nullptr;
+        updateOverlayData(slot, readGraphicsDataReply(reply));
+    });
+}
+
+QNetworkReply *Studio::requestGraphicsData(const QUrl &url, bool csv)
+{
     if (!overlayDataNetwork_)
         overlayDataNetwork_ = new QNetworkAccessManager(this);
-    QNetworkRequest request(data.url);
+    QNetworkRequest request(url);
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
-    request.setRawHeader("Accept", data.csv ? "text/csv" : "application/json");
+    request.setRawHeader("Accept", csv ? "text/csv" : "application/json");
     auto *reply = overlayDataNetwork_->get(request);
     reply->setReadBufferSize(overlayDataLimit + 1);
-    data.reply = reply;
-    data.lastRequest.start();
     connect(reply, &QNetworkReply::readyRead, reply, [reply] {
         if (reply->bytesAvailable() > overlayDataLimit)
             reply->abort();
@@ -561,17 +587,96 @@ void Studio::requestOverlayData(int slot)
         if (!reply->isFinished())
             reply->abort();
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, slot] {
-        reply->deleteLater();
-        auto &current = overlays_[slot].data;
-        if (current.reply != reply)
-            return;
-        current.reply = nullptr;
-        const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const bool received = status == 200 && reply->error() == QNetworkReply::NoError
-            && reply->bytesAvailable() <= overlayDataLimit;
-        updateOverlayData(slot, received ? reply->readAll() : QByteArray{});
-    });
+    return reply;
+}
+
+QByteArray Studio::readGraphicsDataReply(QNetworkReply *reply)
+{
+    const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    return status == 200 && reply->error() == QNetworkReply::NoError && reply->bytesAvailable() <= overlayDataLimit
+        ? reply->readAll() : QByteArray{};
+}
+
+void Studio::updateWebInputData(MediaInput &input, const QByteArray &bytes)
+{
+    auto &feed = input.webDataFeed;
+    auto document = QJsonDocument::fromJson(bytes);
+    if (feed.csv) {
+        document = {};
+        auto text = QString::fromUtf8(bytes);
+        if (text.startsWith(QChar::ByteOrderMark))
+            text.remove(0, 1);
+        auto rows = text.split('\n', Qt::SkipEmptyParts);
+        for (auto &row : rows) {
+            if (row.endsWith('\r'))
+                row.chop(1);
+        }
+        if (rows.size() == 2) {
+            const auto columns = csvFields(rows[0]);
+            const auto record = csvFields(rows[1]);
+            QJsonObject values;
+            if (columns.size() == record.size()) {
+                for (qsizetype index = 0; index < columns.size(); ++index) {
+                    if (columns[index].isEmpty() || values.contains(columns[index]))
+                        break;
+                    values.insert(columns[index], record[index]);
+                }
+            }
+            if (!values.isEmpty() && values.size() == columns.size())
+                document = QJsonDocument(values);
+        }
+    }
+    if (document.isObject() && !feed.fields.isEmpty()) {
+        const auto source = document.object();
+        QJsonObject mapped;
+        for (auto field = feed.fields.constBegin(); field != feed.fields.constEnd(); ++field) {
+            const auto name = field.value().toString();
+            const auto value = feed.csv ? source.value(name) : jsonDataValue(source, name);
+            if (value.isUndefined())
+                break;
+            mapped.insert(field.key(), value);
+        }
+        document = mapped.size() == feed.fields.size() ? QJsonDocument(mapped) : QJsonDocument{};
+    }
+    const auto snapshot = document.isObject() ? document.toJson(QJsonDocument::Compact) : QByteArray{};
+    const bool valid = !snapshot.isEmpty() && snapshot.size() <= BrowserRenderer::graphicsDataLimit;
+    const auto status = valid ? tr("Data ready") : tr("Data unavailable or invalid");
+    if (valid && snapshot != input.webData) {
+        input.webData = snapshot;
+        if (input.browser)
+            input.browser->updateGraphicsData(snapshot);
+    }
+    if (feed.status != status) {
+        feed.status = status;
+        emit mediaInputsChanged();
+    }
+}
+
+void Studio::pollWebInputData()
+{
+    for (const auto &entry : mediaInputs_) {
+        auto &input = *entry;
+        auto &feed = input.webDataFeed;
+        if (!feed.active || !input.loaded || input.replacement || feed.reply
+            || (feed.lastRequest.isValid() && !feed.lastRequest.hasExpired(overlayFeedRefreshMs)))
+            continue;
+        feed.lastRequest.start();
+        if (feed.url.isLocalFile()) {
+            updateWebInputData(input, readDataFile(feed.url.toLocalFile()));
+            continue;
+        }
+        auto *reply = requestGraphicsData(feed.url, feed.csv);
+        feed.reply = reply;
+        connect(reply, &QNetworkReply::finished, this, [this, reply, slot = input.slot] {
+            reply->deleteLater();
+            auto *current = mediaInput(slot);
+            if (!current || current->webDataFeed.reply != reply)
+                return;
+            current->webDataFeed.reply = nullptr;
+            if (!current->replacement)
+                updateWebInputData(*current, readGraphicsDataReply(reply));
+        });
+    }
 }
 
 void Studio::updateOverlayData(int slot, const QByteArray &bytes)
@@ -606,6 +711,7 @@ void Studio::pollOverlayData()
     if (overlayDataPoll_.isValid() && !overlayDataPoll_.hasExpired(750))
         return;
     overlayDataPoll_.start();
+    pollWebInputData();
     for (int slot = 0; slot < overlayCount; ++slot) {
         const auto &data = overlays_[slot].data;
         if (!data.path.isEmpty())

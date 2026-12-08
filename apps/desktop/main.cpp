@@ -33,6 +33,8 @@
 #include <QSettings>
 #include <QKeyEvent>
 #include <QTemporaryDir>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -1434,12 +1436,15 @@ static bool probeWebGraphicsData(Studio &studio)
     if (!directory.isValid() || !write("graphic.html", R"HTML(<!doctype html><meta charset="utf-8">
         <style>html{background:#0000ff}iframe{position:absolute;top:0;left:0;width:120px;height:120px;border:0}</style>
         <iframe src="child.html"></iframe><script>
-        const data = window.liveforge?.data;
-        if (data) {
+        function paint() {
+            const data = window.liveforge?.data;
+            if (!data?.marker) return;
             const safe = Object.isFrozen(window.liveforge) && Object.isFrozen(data) && Object.isFrozen(data.score)
                 && data.marker.includes('window.unexpected') && !window.unexpected;
-            document.documentElement.style.background = safe ? data.score.color : 'black';
+            document.documentElement.style.background = safe ? (data.score?.color || data.color) : 'black';
         }
+        window.addEventListener('liveforge-data', paint);
+        paint();
         </script>)HTML") || !write("child.html", R"HTML(<!doctype html><script>
            document.documentElement.style.background = window.liveforge ? 'black' : 'white';
         </script>)HTML")
@@ -1494,6 +1499,69 @@ static bool probeWebGraphicsData(Studio &studio)
         || !studio.loadWebInputData(secondId, {}) || !waitFor([&] { return pixel(second, Qt::blue); }, 12000))
         return failure("project reopen or clearing data");
     qInfo("PASS local HTML data isolation, literal strings, Preview reload, Program promotion and project restore");
+
+    const auto dataStatus = [&](const QString &id) {
+        for (const auto &entry : studio.mediaInputs()) {
+            const auto row = entry.toMap();
+            if (row.value("id") == id)
+                return row.value("webDataStatus").toString();
+        }
+        return QString{};
+    };
+    const auto csv = QStringLiteral("score.csv");
+    if (!write(csv, "score_color,marker\r\n#00ff00,\"score, window.unexpected\"\r\n")
+        || !studio.linkWebInputData(firstId, path(csv).toString(), true, R"({"color":"score_color","marker":"marker"})")
+        || !waitFor([&] { return dataStatus(firstId) == "Data ready" && pixel(first, Qt::green); }, 14000))
+        return failure("local CSV link");
+    studio.select(first);
+    studio.take();
+    if (!waitFor(programIsGreen, 5500) || !write(csv, "score_color,marker\n#ff0000,window.unexpected\n")
+        || !waitFor([&] { return matches(program, program.rect().center(), Qt::red); }, 6000)
+        || !pixel(second, Qt::blue))
+        return failure("on-air CSV update and independent source");
+    if (!write(csv, "color,color\n#000000,#000000\n")
+        || !waitFor([&] { return dataStatus(firstId) == "Data unavailable or invalid"; }, 6000)
+        || !matches(program, program.rect().center(), Qt::red))
+        return failure("invalid CSV preserves Program");
+
+    QByteArray body = R"({"score":{"color":"#ffff00"},"marker":"window.unexpected"})";
+    int requests = 0;
+    QTcpServer server;
+    if (!server.listen(QHostAddress::LocalHost))
+        return failure("HTTP fixture listen");
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        while (auto *socket = server.nextPendingConnection()) {
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket, request = QByteArray{}]() mutable {
+                request += socket->readAll();
+                if (!request.contains("\r\n\r\n"))
+                    return;
+                ++requests;
+                socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
+                              + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    const auto address = QStringLiteral("http://127.0.0.1:%1/score").arg(server.serverPort());
+    if (!studio.linkWebInputData(secondId, address, false, R"({"color":"/score/color","marker":"marker"})")
+        || !waitFor([&] { return dataStatus(secondId) == "Data ready" && pixel(second, Qt::yellow); }, 14000))
+        return failure("live HTTP link");
+    body = R"({"marker":"missing color"})";
+    if (!waitFor([&] { return dataStatus(secondId) == "Data unavailable or invalid"; }, 6000) || !pixel(second, Qt::yellow))
+        return failure("invalid HTTP response preserves the last picture");
+    studio.saveProject(project);
+    studio.openProject(project);
+    const int beforeResume = requests;
+    if (!waitFor([&] { return pixel(first, Qt::red) && pixel(second, Qt::yellow); }, 28000)
+        || dataStatus(secondId) != "Graphics data feed paused" || requests != beforeResume)
+        return failure("feed project restore with last valid values and HTTP paused");
+    body = R"({"score":{"color":"#00ff00"},"marker":"window.unexpected"})";
+    studio.startWebInputData(second);
+    if (!waitFor([&] { return dataStatus(secondId) == "Data ready" && pixel(second, Qt::green); }, 6500)
+        || requests <= beforeResume)
+        return failure("resumed HTTP feed");
+    qInfo("PASS live CSV on Program, HTTP JSON refresh, source isolation and saved last valid graphics data");
     return true;
 }
 

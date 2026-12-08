@@ -228,22 +228,53 @@ def wait_for_windows_devtools(endpoint, process, stopped):
     return None
 
 
-def graphics_data_script(target_url, payload):
+def graphics_data_script(target_url, payload, update_event):
     return f"""
         (() => {{
             if (window !== window.top || location.href !== {json.dumps(target_url)}) return;
-            const data = JSON.parse({json.dumps(payload)});
-            const pending = [data];
-            while (pending.length) {{
-                const node = pending.pop();
-                for (const value of Object.values(node)) {{
-                    if (value !== null && typeof value === 'object') pending.push(value);
-                }}
-                Object.freeze(node);
+            if (Object.hasOwn(window, 'liveforge')) {{
+                window.dispatchEvent(new CustomEvent({json.dumps(update_event)}, {{detail: {json.dumps(payload)}}}));
+                return;
             }}
-            Object.defineProperty(window, 'liveforge', {{value: Object.freeze({{data}})}});
+            const parse = JSON.parse;
+            const freeze = Object.freeze;
+            const values = Object.values;
+            const notify = window.dispatchEvent.bind(window);
+            const EventType = Event;
+            function snapshot(payload) {{
+                const next = parse(payload);
+                const pending = [next];
+                while (pending.length) {{
+                    const node = pending.pop();
+                    for (const value of values(node)) {{
+                        if (value !== null && typeof value === 'object') pending.push(value);
+                    }}
+                    freeze(node);
+                }}
+                return next;
+            }}
+            let data = snapshot({json.dumps(payload)});
+            Object.defineProperty(window, 'liveforge', {{value: freeze({{get data() {{ return data; }}}})}});
+            window.addEventListener({json.dumps(update_event)}, event => {{
+                data = snapshot(event.detail);
+                notify(new EventType('liveforge-data'));
+            }});
         }})();
     """
+
+
+def publish_graphics_data(browser, session, target_url, payload, update_event, previous_script):
+    script = browser.call("Page.addScriptToEvaluateOnNewDocument", {
+        "source": graphics_data_script(target_url, payload, update_event),
+    }, session)["identifier"]
+    if previous_script is not None:
+        browser.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": previous_script}, session)
+        browser.call("Runtime.evaluate", {"expression": f"""
+            if (window === window.top && location.href === {json.dumps(target_url)}) {{
+                window.dispatchEvent(new CustomEvent({json.dumps(update_event)}, {{detail: {json.dumps(payload)}}}));
+            }}
+        """}, session)
+    return script
 
 
 def render(page, executable=None, read_graphics_data=False):
@@ -254,6 +285,7 @@ def render(page, executable=None, read_graphics_data=False):
     root = None if remote else Path(page).resolve(strict=True).parent
     target_url = page if remote else Path(page).resolve(strict=True).as_uri()
     payload = None
+    update_event = None
     if read_graphics_data:
         if remote:
             raise RuntimeError("Graphics data is available only to a local HTML source")
@@ -261,6 +293,7 @@ def render(page, executable=None, read_graphics_data=False):
         if not line.endswith(b"\n") or len(line) > 64 * 1024 + 1:
             raise RuntimeError("Invalid graphics data length")
         payload = line[:-1].decode("utf-8")
+        update_event = "liveforge-" + os.urandom(16).hex()
     with (https_proxy() if remote else nullcontext("http://127.0.0.1:9")) as proxy, \
             tempfile.TemporaryDirectory(prefix="liveforge-browser-", ignore_cleanup_errors=True) as profile:
         args = [
@@ -310,10 +343,9 @@ def render(page, executable=None, read_graphics_data=False):
                 })["sessionId"]
                 browser.call("Page.enable", session=session)
                 browser.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]}, session)
+                graphics_script = None
                 if payload is not None:
-                    browser.call("Page.addScriptToEvaluateOnNewDocument", {
-                        "source": graphics_data_script(target_url, payload),
-                    }, session)
+                    graphics_script = publish_graphics_data(browser, session, target_url, payload, update_event, None)
                 browser.call("Emulation.setDeviceMetricsOverride", {
                     "width": 960, "height": 540, "deviceScaleFactor": 1, "mobile": False,
                 }, session)
@@ -335,7 +367,16 @@ def render(page, executable=None, read_graphics_data=False):
                         except queue.Empty:
                             break
                         kind = event.get("type")
-                        if kind == "zoom":
+                        if kind == "graphicsData" and graphics_script is not None:
+                            data = event.get("data")
+                            if not isinstance(data, dict):
+                                continue
+                            next_payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+                            if next_payload != payload and len(next_payload.encode("utf-8")) <= 64 * 1024:
+                                payload = next_payload
+                                graphics_script = publish_graphics_data(
+                                    browser, session, target_url, payload, update_event, graphics_script)
+                        elif kind == "zoom":
                             page_zoom = max(0.5, min(3.0, float(event.get("value", 1))))
                             browser.call("Emulation.setDeviceMetricsOverride", {
                                 "width": round(960 / page_zoom), "height": round(540 / page_zoom),

@@ -444,7 +444,9 @@ QVariantList Studio::mediaInputsMatching(const QString &query) const
                                   {"playlistFallback", input->canBePlaylistFallback()},
                                   {"playlistFallbackReady", input->playlistFallbackReady()},
                                   {"localHtml", input->web && mediaUrl(*input).isLocalFile()},
-                                  {"hasWebData", !input->webData.isEmpty()},
+                                  {"hasWebData", !input->webData.isEmpty() || !input->webDataFeed.url.isEmpty()},
+                                  {"webDataStatus", input->webDataFeed.status},
+                                  {"webDataPaused", !input->webDataFeed.url.isEmpty() && !input->webDataFeed.active},
                                   {"network", input->network}, {"networkRetryLimit", input->networkRetryLimit},
                                   {"networkRetries", input->networkRetries},
                                   {"canRetryNetwork", input->network && input->bin && !input->decoder && !input->replacement},
@@ -1289,7 +1291,8 @@ void Studio::openWebInput(MediaInput &input)
             }
         }
     });
-    input.browser->start(mediaUrl(input), input.webData);
+    input.browser->start(mediaUrl(input), input.webData.isEmpty() && !input.webDataFeed.url.isEmpty()
+                         ? QByteArrayLiteral("{}") : input.webData);
 }
 
 bool Studio::omtAvailable() const
@@ -1780,6 +1783,10 @@ int Studio::duplicateMediaInput(int slot)
         copy->videoDelayMs = input->videoDelayMs;
         copy->documentPage = input->documentPage;
         copy->webData = input->webData;
+        copy->webDataFeed.url = input->webDataFeed.url;
+        copy->webDataFeed.fields = input->webDataFeed.fields;
+        copy->webDataFeed.csv = input->webDataFeed.csv;
+        copy->webDataFeed.active = copy->webDataFeed.url.isLocalFile();
         copy->networkRetryLimit = input->networkRetryLimit;
         copy->files = input->files;
         copy->imageSeconds = input->imageSeconds;
@@ -1828,8 +1835,10 @@ void Studio::relinkMediaInput(int slot, const QUrl &url)
     }
     if (!isPdfFile(input->path) || !isPdfFile(file.filePath()))
         input->documentPage = 0;
-    if (input->web && url != mediaUrl(*input))
+    if (input->web && url != mediaUrl(*input)) {
         input->webData.clear();
+        input->webDataFeed = {};
+    }
     input->path = remote ? QString::fromUtf8(url.toEncoded()) : file.absoluteFilePath();
     report({});
     if (input->loaded) {
@@ -1846,7 +1855,8 @@ bool Studio::changeMediaSource(const QString &id, const QUrl &url)
     return stageMediaReplacement(id, url, {});
 }
 
-bool Studio::stageMediaReplacement(const QString &id, const QUrl &url, const QByteArray &webData)
+bool Studio::stageMediaReplacement(const QString &id, const QUrl &url, const QByteArray &webData,
+                                   const QUrl &feed, bool csv, bool active, const QJsonObject &fields)
 {
     const auto found = std::find_if(mediaInputs_.begin(), mediaInputs_.end(),
                                     [&id](const auto &entry) { return entry->id == id; });
@@ -1872,6 +1882,12 @@ bool Studio::stageMediaReplacement(const QString &id, const QUrl &url, const QBy
     if (!setMediaLocation(*next, url, input.network && isNetworkStream(url)))
         return false;
     next->webData = webData;
+    next->webDataFeed.url = feed;
+    next->webDataFeed.fields = fields;
+    next->webDataFeed.csv = csv;
+    next->webDataFeed.active = active;
+    if (!feed.isEmpty())
+        next->webDataFeed.status = active ? tr("Waiting for graphics data") : tr("Graphics data feed paused");
     next->slot = input.slot;
     next->id = input.id;
     next->name = input.name;
@@ -1935,6 +1951,43 @@ bool Studio::loadWebInputData(const QString &id, const QUrl &file)
     return stageMediaReplacement(id, page, compact);
 }
 
+bool Studio::linkWebInputData(const QString &id, const QString &address, bool csv, const QString &mapping)
+{
+    const auto found = std::find_if(mediaInputs_.cbegin(), mediaInputs_.cend(),
+                                    [&id](const auto &input) { return input->id == id; });
+    if (found == mediaInputs_.cend() || !(*found)->web || !mediaUrl(**found).isLocalFile()) {
+        report(tr("Choose a local HTML source."));
+        return false;
+    }
+    const QUrl entered(address);
+    const auto feed = entered.isLocalFile() && QFileInfo(entered.toLocalFile()).isFile()
+        ? QUrl::fromLocalFile(QFileInfo(entered.toLocalFile()).absoluteFilePath()) : overlayDataAddress(address);
+    if (feed.isEmpty()) {
+        report(tr("Choose a data file or enter an HTTP or HTTPS feed address."));
+        return false;
+    }
+    QJsonObject fields;
+    if (!mapping.trimmed().isEmpty()) {
+        const auto document = QJsonDocument::fromJson(mapping.toUtf8());
+        fields = document.object();
+        if (mapping.size() > 16384 || !document.isObject() || !validWebDataFields(fields, csv)) {
+            report(tr("Enter a JSON object that maps graphics keys to feed fields."));
+            return false;
+        }
+    }
+    return stageMediaReplacement(id, mediaUrl(**found), (*found)->webData, feed, csv, true, fields);
+}
+
+void Studio::startWebInputData(int slot)
+{
+    auto *input = mediaInput(slot);
+    if (!input || input->webDataFeed.url.isEmpty() || input->webDataFeed.active)
+        return;
+    input->webDataFeed.active = true;
+    input->webDataFeed.status = tr("Waiting for graphics data");
+    emit mediaInputsChanged();
+}
+
 void Studio::reloadWebInput(int slot)
 {
     const auto *input = mediaInput(slot);
@@ -1942,7 +1995,8 @@ void Studio::reloadWebInput(int slot)
         return;
     const auto page = mediaUrl(*input);
     if (page.isLocalFile())
-        stageMediaReplacement(input->id, page, input->webData);
+        stageMediaReplacement(input->id, page, input->webData, input->webDataFeed.url,
+                              input->webDataFeed.csv, input->webDataFeed.active, input->webDataFeed.fields);
     else
         relinkMediaInput(slot, page);
 }

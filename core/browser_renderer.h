@@ -21,6 +21,7 @@ public:
     static constexpr QSize frameSize{960, 540};
     static constexpr int graphicsDataLimit = 64 * 1024;
     void start(const QUrl &page, const QByteArray &graphicsData = {});
+    void updateGraphicsData(const QByteArray &graphicsData);
     void stop(bool wait = false);
     void input(const QVariantMap &event);
 
@@ -41,5 +42,6 @@ private:
     quint64 generation_ = 0;
     quint64 decodingGeneration_ = 0;
     bool decoding_ = false;
+    QByteArray graphicsData_;
     QTimer watchdog_;
 };

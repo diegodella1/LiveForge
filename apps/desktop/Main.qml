@@ -5535,6 +5535,73 @@ ApplicationWindow {
         onAccepted: studio.loadWebInputData(inputId, selectedFile)
     }
 
+    FileDialog {
+        id: browserFeedFile
+        title: "Choose a graphics data file"
+        nameFilters: ["Graphics data (*.json *.csv)"]
+        onAccepted: {
+            browserFeedAddress.text = selectedFile.toString()
+            browserFeedFormat.currentIndex = /\.csv$/i.test(browserFeedAddress.text) ? 1 : 0
+        }
+    }
+
+    Dialog {
+        id: browserFeedDialog
+        parent: browserPanel.contentItem
+        anchors.centerIn: parent
+        width: Math.min(540, parent.width - 24)
+        title: "Link a graphics data feed"
+        modal: true
+        property string inputId: ""
+        property bool invalid: false
+        contentItem: ColumnLayout {
+            RowLayout {
+                TextField {
+                    id: browserFeedAddress
+                    Layout.fillWidth: true
+                    Accessible.name: "Graphics data feed address"
+                    placeholderText: "HTTP or HTTPS address"
+                    maximumLength: 2048
+                    selectByMouse: true
+                    onTextEdited: browserFeedDialog.invalid = false
+                }
+                Button { text: "Choose file…"; onClicked: browserFeedFile.open() }
+            }
+            ComboBox { id: browserFeedFormat; Accessible.name: "Graphics data format"; model: ["JSON", "CSV"] }
+            TextField {
+                id: browserFeedMapping
+                Layout.fillWidth: true
+                Accessible.name: "Graphics field mapping"
+                placeholderText: "Optional mapping, e.g. {\"homeScore\":\"/scores/home\"}"
+                maximumLength: 16384
+                selectByMouse: true
+                onTextEdited: browserFeedDialog.invalid = false
+            }
+            Label { text: "Updates reach this graphic while it is on air." }
+            Label {
+                Layout.fillWidth: true
+                color: window.red
+                wrapMode: Text.Wrap
+                visible: browserFeedDialog.invalid
+                text: studio.notice || "Could not link the graphics data feed."
+            }
+        }
+        footer: DialogButtonBox {
+            Button { text: "Cancel"; onClicked: browserFeedDialog.close() }
+            Button {
+                text: "Link"
+                enabled: browserFeedAddress.text.trim().length > 0
+                onClicked: {
+                    if (studio.linkWebInputData(browserFeedDialog.inputId, browserFeedAddress.text,
+                                                browserFeedFormat.currentIndex === 1, browserFeedMapping.text))
+                        browserFeedDialog.close()
+                    else
+                        browserFeedDialog.invalid = true
+                }
+            }
+        }
+    }
+
     ToolPanel {
         id: browserPanel
         objectName: "liveforgeBrowserInteraction"
@@ -5588,8 +5655,33 @@ ApplicationWindow {
                     enabled: !browserPanel.input?.replacing
                     onClicked: studio.loadWebInputData(browserPanel.input.id, "")
                 }
+                ActionButton {
+                    text: "Link data feed…"
+                    visible: browserPanel.input?.localHtml ?? false
+                    enabled: !browserPanel.input?.replacing
+                    onClicked: {
+                        browserFeedDialog.inputId = browserPanel.input.id
+                        browserFeedDialog.invalid = false
+                        browserFeedAddress.text = ""
+                        browserFeedMapping.text = ""
+                        browserFeedFormat.currentIndex = 0
+                        browserFeedDialog.open()
+                    }
+                }
+                ActionButton {
+                    text: "Start feed"
+                    visible: browserPanel.input?.webDataPaused ?? false
+                    enabled: !browserPanel.input?.replacing
+                    onClicked: studio.startWebInputData(browserPanel.slot)
+                }
                 ActionButton { text: "Frame output…"; onClicked: { framingPanel.slot = browserPanel.slot; framingPanel.open() } }
                 Item { Layout.fillWidth: true }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: browserPanel.input?.webDataStatus || ""
+                color: window.dim
             }
             Item {
                 id: browserSurface

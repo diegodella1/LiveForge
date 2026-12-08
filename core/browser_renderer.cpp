@@ -5,8 +5,18 @@
 
 void BrowserRenderer::input(const QVariantMap &event)
 {
-    if (process_ && process_->state() == QProcess::Running)
+    if (process_ && process_->state() == QProcess::Running && event.value("type") != "graphicsData")
         process_->write(QJsonDocument(QJsonObject::fromVariantMap(event)).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void BrowserRenderer::updateGraphicsData(const QByteArray &graphicsData)
+{
+    if (graphicsData_.isEmpty() || graphicsData == graphicsData_ || graphicsData.size() > graphicsDataLimit
+        || !QJsonDocument::fromJson(graphicsData).isObject())
+        return;
+    graphicsData_ = graphicsData;
+    if (process_ && process_->state() == QProcess::Running)
+        process_->write("{\"type\":\"graphicsData\",\"data\":" + graphicsData_ + "}\n");
 }
 
 #include <QCoreApplication>
@@ -123,12 +133,14 @@ void BrowserRenderer::start(const QUrl &page, const QByteArray &graphicsData)
         fail(error.isEmpty() ? tr("The browser renderer stopped.") : error);
     });
     watchdog_.start(30000);
-    QStringList arguments{QStringLiteral("-u"), QStringLiteral("-c"), QString::fromUtf8(script.readAll()),
+    QStringList arguments{QStringLiteral("-X"), QStringLiteral("utf8"), QStringLiteral("-u"),
+                          QStringLiteral("-c"), QString::fromUtf8(script.readAll()),
                           page.isLocalFile() ? page.toLocalFile() : QString::fromUtf8(page.toEncoded()), browserExecutable()};
     if (page.isLocalFile() && !graphicsData.isEmpty()) {
+        graphicsData_ = graphicsData;
         arguments.append(QStringLiteral("--graphics-data"));
         auto *process = process_;
-        connect(process, &QProcess::started, this, [process, graphicsData] { process->write(graphicsData + '\n'); });
+        connect(process, &QProcess::started, this, [this, process] { process->write(graphicsData_ + '\n'); });
     }
     process_->start(pythonExecutable(), arguments);
 }
@@ -136,6 +148,7 @@ void BrowserRenderer::start(const QUrl &page, const QByteArray &graphicsData)
 void BrowserRenderer::stop(bool wait)
 {
     watchdog_.stop();
+    graphicsData_.clear();
     data_.clear();
     pendingFrame_.clear();
     ++generation_;

@@ -179,6 +179,12 @@ The scoreboard accepts this shape.
 
 A local widget can read `window.liveforge?.data` when its script starts. The data is read-only and available to the source's main document. Use `textContent` for text fields. Each source keeps its own snapshot. Save the project to retain those values, and load the file again when its contents change. Portable project exports include the saved values.
 
+For automatic updates, take the local HTML source off air and choose **Interact with page → Link data feed…**. Choose a JSON or CSV file, or enter an HTTP or HTTPS address and select the format. Use a JSON object or a CSV header followed by one data row with unique column names. LiveForge checks about every two seconds, times out HTTP requests after three seconds, and keeps the last valid snapshot when data is missing, invalid, or exceeds 64 KiB. Updates also reach the graphic while it is on air.
+
+The optional mapping is a JSON object whose keys are the properties the graphic expects. For example, `{"homeScore":"/scores/home"}` reads a nested JSON value, and `{"homeScore":"Home Points"}` reads a CSV column. A missing mapped field leaves the previous snapshot in place. Leave the mapping empty to pass through every property or column. In a custom template, read the initial value and listen for `window`'s `liveforge-data` event to read each new snapshot. The bundled scoreboard already listens for updates.
+
+Reopening a project restores the last valid snapshot. Local files resume automatically. Choose **Start feed** to resume an HTTP feed. Portable exports carry the snapshot. **Clear data** removes the feed and restores template defaults after the graphic is off air.
+
 ## Cameras, screen capture and network inputs
 
 **Add input… → Camera…**, a camera card's menu or **Tools → Camera assignments…** opens assignment settings. Stable device identifiers persist where the backend supports them; reconnection retries the same identity. Select the associated audio device before taking it live and check its mixer channel.
