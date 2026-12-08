@@ -121,7 +121,7 @@ if ($MediaTools) {
         $env:Path = "$MediaTools;$testPath"
         $env:GST_DEBUG = '2'
         $script = Join-Path $PSScriptRoot '../../tools/verify_legacy_input.py'
-        & $testPython -u $script $binary "$work/installed-legacy" --runtime-path $appPath
+        & $testPython -u $script $binary "$work/installed-legacy" --runtime-path $appPath --qt-platform windows
         if ($LASTEXITCODE -ne 0) { throw 'Installed MPEG-2 and AC-3 playback verification failed.' }
         & (Join-Path $MediaTools 'ffmpeg.exe') -v error -f lavfi -i 'color=red:s=640x360:r=30' `
             -t 90 -threads 2 -c:v libx264 -preset ultrafast "$work/opaque-canvas-base.mp4"

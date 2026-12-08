@@ -50,9 +50,10 @@ def check_interlaced(binary, directory, mode, order, runtime_environment):
     print(f"PASS {mode} VOB produced distinct dark and bright progressive fields ({dark} / {bright})")
 
 
-def verify(binary, directory, runtime_path=None):
+def verify(binary, directory, runtime_path=None, qt_platform="offscreen"):
     directory.mkdir(parents=True, exist_ok=False)
     runtime_environment = media_environment()
+    runtime_environment["QT_QPA_PLATFORM"] = qt_platform
     if runtime_path is not None:
         runtime_environment['PATH'] = runtime_path
     clip = directory / "authored.vob"
@@ -72,5 +73,6 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--runtime-path", help="Set PATH for LiveForge only, leaving the test tools on PATH.")
+    parser.add_argument("--qt-platform", default="offscreen", help="Select the Qt platform bundled with LiveForge.")
     args = parser.parse_args()
-    verify(args.binary, args.directory.resolve(), args.runtime_path)
+    verify(args.binary, args.directory.resolve(), args.runtime_path, args.qt_platform)

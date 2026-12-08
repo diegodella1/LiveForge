@@ -12,7 +12,10 @@ on:
         description: Program/ISO pulses, Program audio delay, Clip audio, Base, Production, Channel, simultaneous outputs, RTMP reconnect, network inputs, or the OMT SDK
         type: choice
         default: sync
-        options: [sync, bank-sync, audio-delay, clip-audio, clip-iso, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt]
+        options: [sync, bank-sync, audio-delay, clip-audio, clip-iso, base, outputs, outputs-shared-aac, rtmp-reconnect, production, production-windows, production-crop, production-canvas-output, production-canvas-convert, production-canvas-prescale, production-threads, production-program-workers, production-program-format, production-aac, production-canvas-queue, production-browser-canvas, production-file-canvas, production-file-upscale, production-browser-upscale, production-browser-tiles, channel, network, omt, installed-windows]
+      installer_run:
+        description: Installer workflow run ID for the Windows installed-app retest
+        type: string
       video_rate:
         description: Video rate for the pulses or simultaneous output exercise
         type: choice
@@ -64,6 +67,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.workload != 'omt'
       && inputs.workload != 'rtmp-reconnect'
       && inputs.workload != 'production-windows'
+      && inputs.workload != 'installed-windows'
       && inputs.workload != 'clip-audio' && inputs.workload != 'clip-iso'
       && (inputs.workload != 'audio-delay' || !inputs.direct_clip_iso))
       || contains(github.event.head_commit.message, '[sync-check]')
@@ -462,6 +466,63 @@ jobs:
           path: |
             build/sustained-sync/sync-*.mkv
             build/sustained-sync/clip-iso-*.mkv
+
+  installed-windows:
+    if: github.event_name == 'workflow_dispatch' && inputs.workload == 'installed-windows'
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the installer workflow source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER_RUN: ${{ inputs.installer_run }}
+        run: |
+          if ($env:INSTALLER_RUN -notmatch '^[0-9]+$') { throw 'Enter a numeric installer workflow run ID.' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:INSTALLER_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.path -ne '.github/workflows/build.yml' -or
+              $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY) {
+            throw 'Use an installer run built from this repository.'
+          }
+          Write-Host "Testing installed bytes from $($run.head_sha)"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.installer_run }}
+          name: windows-installer
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.installer_run }}
+          name: portable-project-fixture
+          path: dist/portable-fixture
+      - uses: msys2/setup-msys2@v2
+        id: media-tools
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-ffmpeg
+      - name: Verify the installed application
+        shell: pwsh
+        env:
+          LIVEFORGE_TEST_MSYS2_ROOT: ${{ steps.media-tools.outputs.msys2-location }}
+        run: |
+          ./packaging/windows/verify-installer.ps1 `
+            -MediaTools (Join-Path $env:LIVEFORGE_TEST_MSYS2_ROOT 'ucrt64/bin') `
+            -PortableFixture (Resolve-Path 'dist/portable-fixture').Path
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-installed-playback
+          path: |
+            ${{ runner.temp }}/liveforge-installed/installed-legacy/*.log
+            ${{ runner.temp }}/liveforge-installed/installed-legacy/*.mkv
+            ${{ runner.temp }}/liveforge-installed/installed-opaque-canvas/layer-finish-failure.png
+          if-no-files-found: ignore
 
   windows-audio-delay:
     name: ${{ inputs.workload == 'base' && 'windows-base' || inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || 'windows-audio-delay' }}
