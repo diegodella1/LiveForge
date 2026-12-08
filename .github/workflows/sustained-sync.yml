@@ -390,6 +390,13 @@ jobs:
             values=(0 1)
             seconds=30
             extra+=(--measure-av)
+            if [[ "$WORKLOAD" == production-canvas-prescale ]]; then
+              # Compare against the current compact-source and paced-audio defaults.
+              unset LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO
+              unset LIVEFORGE_TEST_COMPACT_BROWSER_CANVAS LIVEFORGE_TEST_COMPACT_FILE_CANVAS
+              unset LIVEFORGE_TEST_ALWAYS_FULL_BROWSER_VIDEO LIVEFORGE_TEST_ALWAYS_FULL_FILE_VIDEO
+              seconds=60
+            fi
           fi
           failed=0
           for value in "${values[@]}"; do
@@ -625,10 +632,10 @@ jobs:
           if-no-files-found: ignore
 
   windows-audio-delay:
-    name: ${{ inputs.workload == 'base' && 'windows-base' || inputs.workload == 'production-windows' && 'windows-production' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || inputs.workload == 'output-regression' && 'windows-output-regression' || 'windows-audio-delay' }}
+    name: ${{ inputs.workload == 'base' && 'windows-base' || startsWith(inputs.workload, 'production-') && 'windows-production' || inputs.workload == 'aux-sync' && 'windows-aux-sync' || inputs.workload == 'rtmp-reconnect' && 'windows-rtmp-reconnect' || inputs.workload == 'clip-audio' && 'windows-clip-audio' || inputs.workload == 'clip-iso' && 'windows-clip-iso' || inputs.workload == 'output-regression' && 'windows-output-regression' || 'windows-audio-delay' }}
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "production-windows"]'), inputs.workload)
+      contains(fromJSON('["audio-delay", "aux-sync", "base", "clip-audio", "clip-iso", "output-regression", "rtmp-reconnect", "production-windows", "production-canvas-prescale"]'), inputs.workload)
     runs-on: windows-2025
     timeout-minutes: ${{ inputs.workload == 'base' && (inputs.minutes == '120' && 155 || 55) || 15 }}
     defaults:
@@ -702,7 +709,7 @@ jobs:
             build/audio-file-loops/*/*.log
             build/audio-file-loops/*/*.json
       - name: Prepare the Windows loopback RTMP receiver
-        if: ${{ inputs.workload == 'base' || inputs.workload == 'rtmp-reconnect' || inputs.workload == 'production-windows' }}
+        if: ${{ inputs.workload == 'base' || inputs.workload == 'rtmp-reconnect' || inputs.workload == 'production-windows' || inputs.workload == 'production-canvas-prescale' }}
         run: |
           set -euo pipefail
           archive=build/mediamtx_v1.22.1_windows_amd64.zip
@@ -851,8 +858,9 @@ jobs:
             build/clip-audio/*/*.json
             build/clip-audio/*/nested-00000.mkv
       - name: Check the Windows Production workload and A/V sync for one minute
-        if: ${{ inputs.workload == 'production-windows' }}
+        if: ${{ inputs.workload == 'production-windows' || inputs.workload == 'production-canvas-prescale' }}
         env:
+          WORKLOAD: ${{ inputs.workload }}
           LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO: ${{ inputs.rtmp_paced_audio && '1' || '' }}
           LIVEFORGE_TEST_PROGRAM_CROP_QOS_OFF: ${{ inputs.program_crop_qos_off && '1' || '0' }}
           LIVEFORGE_TEST_PROGRAM_A420: ${{ inputs.program_planar_alpha && '1' || '' }}
@@ -863,16 +871,22 @@ jobs:
         run: |
           set -o pipefail
           profiles=("$LIVEFORGE_TEST_PROGRAM_A420:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
-          if [[ "$LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS" == '1' ]]; then
+          if [[ "$WORKLOAD" == production-canvas-prescale ]]; then
+            profiles=(::0 ::1)
+          elif [[ "$LIVEFORGE_COMPARE_WINDOWS_PROGRAM_FORMATS" == '1' ]]; then
             profiles=("0:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO" "1:$LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO")
           elif [[ "$LIVEFORGE_COMPARE_WINDOWS_RTMP_PACING" == '1' ]]; then
             profiles=("$LIVEFORGE_TEST_PROGRAM_A420:0" "$LIVEFORGE_TEST_PROGRAM_A420:1")
           fi
           failed=0
           for profile in "${profiles[@]}"; do
-            IFS=: read -r format paced_audio <<< "$profile"
+            IFS=: read -r format paced_audio prescale <<< "$profile"
             directory="build/production-profile-${format:-default}-${paced_audio:-default}"
+            if [[ -n "$prescale" ]]; then
+              directory="build/production-profile-prescale-$prescale"
+            fi
             LIVEFORGE_TEST_PROGRAM_A420="$format" LIVEFORGE_TEST_RTMP_VIDEO_PACED_AUDIO="$paced_audio" \
+              LIVEFORGE_TEST_CANVAS_PRESCALE="$prescale" \
               python -u tools/verify_base_profile.py build/liveforge.exe "$directory" \
               --production --seconds 60 --measure-av --mediamtx build/ingest-service/mediamtx.exe \
               2>&1 | tee "$directory.log" || failed=1
@@ -886,7 +900,7 @@ jobs:
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && inputs.workload == 'production-windows' }}
+        if: ${{ always() && (inputs.workload == 'production-windows' || inputs.workload == 'production-canvas-prescale') }}
         with:
           name: windows-production-profile-report
           path: |
