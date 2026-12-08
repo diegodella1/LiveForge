@@ -250,6 +250,9 @@ jobs:
             --input-canvas-test build/installed-opaque-canvas --clip build/canvas-base.mp4
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --input-camera-test build/installed-camera
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 /usr/bin/liveforge --remote-control-test
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/bin/liveforge --title-data-feed-test
+          PATH="$PWD/build/browser-tools:$PATH" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+            /usr/bin/liveforge --web-graphics-data-test
           python3 tools/verify_av.py /usr/bin/liveforge --directory build/installed-av
           python3 tools/verify_lv2.py /usr/bin/liveforge build/installed-lv2
           python3 tools/verify_legacy_input.py /usr/bin/liveforge build/installed-legacy-input
@@ -664,6 +667,7 @@ jobs:
             ${{ runner.temp }}/liveforge-installed/installed-graphics/*.log
             ${{ runner.temp }}/liveforge-installed/installed-graphics/*-00000.mkv
             ${{ runner.temp }}/liveforge-installed/installed-graphics/report.json
+            ${{ runner.temp }}/liveforge-installed/installed-m5-*.log
           if-no-files-found: ignore
   verify-release-manifest:
     needs: [ubuntu, windows, verify-windows-installer]

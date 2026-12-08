@@ -62,15 +62,15 @@ $env:GST_REGISTRY = Join-Path $work.FullName 'gstreamer-registry.bin'
 Remove-Item Env:QT_PLUGIN_PATH, Env:QML_IMPORT_PATH, Env:QML2_IMPORT_PATH, Env:GST_PLUGIN_PATH, Env:GST_PLUGIN_PATH_1_0, `
     Env:GST_PLUGIN_SYSTEM_PATH, Env:GST_PLUGIN_SYSTEM_PATH_1_0 -ErrorAction SilentlyContinue
 
-function Invoke-LiveForge([string] $Arguments) {
+function Invoke-LiveForge([string] $Arguments, [string] $LogName = 'liveforge') {
     Write-Host "Running LiveForge $Arguments"
     $process = Start-Process $binary -ArgumentList $Arguments -WorkingDirectory $work.FullName `
-        -RedirectStandardOutput "$work/liveforge-out.log" -RedirectStandardError "$work/liveforge.log" -PassThru
+        -RedirectStandardOutput "$work/$LogName-out.log" -RedirectStandardError "$work/$LogName.log" -PassThru
     try {
         Wait-ForProcess $process 'LiveForge' 45
     } catch {
-        Get-Content "$work/liveforge-out.log" -Tail 50
-        Get-Content "$work/liveforge.log" -Tail 120
+        Get-Content "$work/$LogName-out.log" -Tail 50
+        Get-Content "$work/$LogName.log" -Tail 120
         throw
     }
 }
@@ -137,7 +137,9 @@ if ($MediaTools) {
     Invoke-LiveForge '--input-canvas-test installed-opaque-canvas --clip opaque-canvas-base.mp4'
 }
 Invoke-LiveForge '--input-camera-test installed-camera'
-Invoke-LiveForge '--remote-control-test'
+Invoke-LiveForge '--remote-control-test' 'installed-m5-remote-ptz'
+Invoke-LiveForge '--title-data-feed-test' 'installed-m5-title-feeds'
+Invoke-LiveForge '--web-graphics-data-test' 'installed-m5-html-data'
 if ($PortableFixture) {
     Invoke-LiveForge "--read-portable-fixture `"$PortableFixture`""
     Write-Host 'Opened the Ubuntu portable project fixture in the Windows installation.'
