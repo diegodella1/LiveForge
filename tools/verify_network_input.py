@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify network input and reconnection during a continuous Program recording."""
 import argparse
+from array import array
 from contextlib import ExitStack
 import json
 import os
@@ -12,7 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 from verify_av import run
-from verify_input_audio import levels
+from verify_input_audio import levels, tone_levels
 from verify_rtmp_reconnect import receiver
 
 
@@ -79,6 +80,11 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
     }[protocol]
     recording = directory / "program.mkv"
     log = directory / "studio.log"
+    reference = directory / "other-guest.wav"
+    reference_frequency = 950
+    if protocol in ("srt", "rtmp"):
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency={reference_frequency}:sample_rate=48000",
+            "-t", "90", "-c:a", "pcm_s16le", str(reference))
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORMTHEME", None)
     env.pop("QT_STYLE_OVERRIDE", None)
@@ -153,6 +159,8 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
         first = sender("magenta")
         output = cleanup.enter_context(log.open("wb"))
         command = [str(binary.resolve()), "--network-input-test", address, "--record", str(recording)]
+        if reference.exists():
+            command += ["--bank-file", str(reference)]
         if limit_retries:
             command.append("--network-retry-limit-test")
         program = subprocess.Popen(command, env=env, stderr=output)
@@ -191,6 +199,15 @@ def verify(binary, directory, protocol, rtmp_server_module, mediamtx, limit_retr
     recovered = levels(saved, cyan[-1] / 3 - 0.6, (tones["cyan"],), align_to_recording=True)[0]
     assert min(early, recovered) > 400 and max(missing) < 150, (early, missing, recovered)
     print(f"PASS {protocol.upper()} input recovered video and audio without interrupting the Program recording")
+    if reference.exists():
+        mix = array("h", Path(str(recording) + ".guest.pcm").read_bytes())[::2]
+        window = 9600
+        assert len(mix) >= 4 * 48000, len(mix)
+        for start in (48000, len(mix) // 2, len(mix) - 48000):
+            own_original, own_reconnected, other = tone_levels(
+                mix[start:start + window].tobytes(), (*tones.values(), reference_frequency))
+            assert max(own_original, own_reconnected) < 50 and other > 400, (start, own_original, own_reconnected, other)
+        print("PASS the guest return stayed active and excluded both versions of the guest's audio across reconnect")
     if limit_retries:
         project = json.loads(Path(str(recording) + ".liveforge").read_text(encoding="utf-8"))
         assert project["schemaVersion"] == 22 and project["inputs"][0]["networkRetryLimit"] == 1, project

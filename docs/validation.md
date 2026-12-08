@@ -553,6 +553,12 @@ The development build covers a small portion of P0. Complete source lifecycle an
 - The extracted Ubuntu candidate passed the four-guest test. An isolated upgrade from the published 0.26.0 package to the local 0.27.0 candidate launched the workspace and passed the runtime check. The project saved with 0.26.0 kept the same SHA-256 after the upgrade and removal.
 - In short six-output loopback tests, all four recorders measured 30.05 to 30.07 fps and closed after RTMP was stopped. The all-1080p case measured a stop-to-last-video gap of roughly 105 ms on both Program recordings and 0.8 to 2.1 ms on the ISOs. With secondary outputs set to 720p, the gap was roughly 116 ms on the Program recordings and 4.9 to 11.3 ms on the ISOs. Both tests reported zero estimated gaps between encoded frames. The combined load still needs a sustained test.
 
+## M6 guest screen-share audio and reconnection
+
+The local four-return fixture passed with a separate screen-share audio input excluded from its owner's return. It added and cleared a different share exclusion with the return running. Removing an excluded input stopped the affected returns while the others and Program kept running. [Guest return controls](operations.md#guest-returns)
+
+The local SRT and RTMP fixtures kept a guest's return running across an interrupted incoming stream. Program recorded the guest's first and replacement audio tones. The return continued carrying a separate reference voice and excluded both of the guest's tones. The source retained its identity and restored its picture after the restart. Zoom, Teams and Google Meet rehearsals remain open.
+
 ## Installer component inventory
 
 - The 0.27 release workflow generated a separate SPDX 2.3 document for each installer and included the document hashes in the release manifest. The Ubuntu document records the installed required dependency closure. The Windows document records the MSYS2 package owners represented in the staged payload and the NSIS package used for the setup stub. [0.27.0 release](https://github.com/diegodella1/LiveForge/releases/tag/v0.27.0) · [CI run](https://github.com/diegodella1/LiveForge/actions/runs/47262288588)

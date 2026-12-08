@@ -2169,7 +2169,8 @@ static bool probeNestedScenes(Studio &studio, const QString &clip, const QString
     return waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
 }
 
-static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString &recording, bool limitRetries)
+static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString &recording, bool limitRetries,
+                              const QString &guestReference)
 {
     const bool discoverNdi = address.scheme() == "ndi" && address.host().isEmpty();
     if (!studio.acceptsNetworkAddress(address) || (!discoverNdi && address.host() != "127.0.0.1") || recording.isEmpty())
@@ -2252,6 +2253,29 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
         qWarning("Network source did not receive the audio fixture");
         return false;
     }
+    const bool checkGuestReturn = !guestReference.isEmpty();
+    const auto guestReturnSending = [&] {
+        if (!checkGuestReturn)
+            return true;
+        const auto route = studio.guestReturns().value(0).toMap();
+        return route.value("state") == QStringLiteral("Sending") && route.value("guestSlot").toInt() == slot
+            && entry().value("id") == id;
+    };
+    if (checkGuestReturn) {
+        const int otherGuest = studio.addAudioInput(QUrl::fromLocalFile(guestReference));
+        if (otherGuest < 0)
+            return false;
+        studio.setProgramSend(otherGuest, false);
+        studio.setAuxiliarySend(otherGuest, true);
+        studio.setAuxiliarySend(slot, true);
+        studio.playInput(otherGuest, true);
+        if (!waitFor([&] { return studio.audioLevels().value(QString::number(otherGuest)).toDouble() > 0.02; }, 4000)
+            || !studio.probeGuestReturn(0, slot, recording + QStringLiteral(".guest.pcm"))
+            || !waitFor(guestReturnSending, 4000)) {
+            qWarning("The mix-minus for the network guest did not start");
+            return false;
+        }
+    }
     studio.select(slot);
     studio.take();
     if (!waitFor([&] { return studio.program() == slot && studio.peak() > 0.02; }, 4000)) {
@@ -2268,6 +2292,10 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
     }
     if (!waitFor([&] { return !audioPresent(); }, 2000)) {
         qWarning("Network audio did not go silent during the interruption");
+        return false;
+    }
+    if (!guestReturnSending()) {
+        qWarning("The guest return stopped during the input interruption");
         return false;
     }
     std::fprintf(stderr, "Network source reconnecting\n");
@@ -2287,7 +2315,7 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
             return false;
         studio.retryNetworkInput(slot);
     }
-    if (!waitFor(receiving, 19000) || studio.program() != slot || studio.recordState() != "Recording") {
+    if (!waitFor(receiving, 19000) || studio.program() != slot || studio.recordState() != "Recording" || !guestReturnSending()) {
         qWarning("Network source did not recover during Program recording");
         return false;
     }
@@ -2312,9 +2340,12 @@ static bool probeNetworkInput(Studio &studio, const QUrl &address, const QString
         std::fprintf(stderr, "Network source recovered\n");
         waitFor([] { return false; }, 3400);
     }
+    const bool guestReturnRetained = guestReturnSending();
+    if (checkGuestReturn)
+        studio.stopGuestReturn(0);
     studio.stopRecording();
     const bool finalized = waitFor([&] { return studio.recordState() == "Idle"; }, 9000);
-    return programRecovered && finalized;
+    return programRecovered && guestReturnRetained && finalized;
 }
 
 static bool probeTelestrator(Studio &studio, const QString &image, const QString &recording)
@@ -3779,7 +3810,7 @@ int main(int argc, char **argv)
     }
     if (parser.isSet(networkInputTest))
         return probeNetworkInput(studio, QUrl(parser.value(networkInputTest)), parser.value(recording),
-                                 parser.isSet(networkRetryLimitTest)) ? 0 : 29;
+                                 parser.isSet(networkRetryLimitTest), parser.value(bankFile)) ? 0 : 29;
     if (parser.isSet(videoTallyTest)) {
         const auto tally = [&](int slot, const QString &output) {
             return studio.videoTally().value(QString::number(slot)).toMap().value(output).toBool();
