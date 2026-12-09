@@ -256,6 +256,7 @@ constexpr int rundownCueProjectVersion = 23;
 constexpr int despillProjectVersion = 24;
 constexpr int internalRoutesProjectVersion = 25;
 constexpr int webDataFeedProjectVersion = 26;
+constexpr int inputLifecycleProjectVersion = 27;
 constexpr auto clipPictureTimeKey = "liveforge-clip-picture-time";
 constexpr auto playlistPictureTimeout = 7 * GST_SECOND;
 constexpr int lumaKeyMode = 3;
@@ -691,7 +692,7 @@ QStringList audioDeviceLabels(const char *deviceClass, QList<GstDevice *> &devic
 }
 }
 
-Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
+Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate, bool demoInputs)
     : QObject(parent), videoRate_(int(rate)), relay_(videoRate_)
 {
 #if defined(Q_OS_LINUX)
@@ -705,7 +706,7 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
     connect(this, &Studio::statusChanged, this, &Studio::transportChanged);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::transportChanged);
     connect(this, &Studio::mediaInputsChanged, this, &Studio::refreshInputCanvases);
-    for (const auto changed : {&Studio::multiviewSourcesChanged, &Studio::sceneCatalogChanged, &Studio::mediaInputsChanged}) {
+    for (const auto changed : {&Studio::multiviewSourcesChanged, &Studio::sceneCatalogChanged, &Studio::mediaInputsChanged, &Studio::builtInInputNamesChanged}) {
         connect(this, changed, this, [this] { multiviewOutputDirty_ = multiviewOutput_ != nullptr; });
     }
     for (const auto changed : {&Studio::builtInInputNamesChanged, &Studio::sceneCatalogChanged, &Studio::mediaInputsChanged})
@@ -724,8 +725,13 @@ Studio::Studio(QObject *parent, LiveForgeMedia::FrameRate rate)
     loudnessTarget_ = std::clamp(settings.value("audio/loudnessTarget", -23).toInt(), -36, -8);
     truePeakTarget_ = std::clamp(settings.value("audio/truePeakTarget", -1).toInt(), -12, 0);
     savedSceneLayouts_ = settings.value(QStringLiteral("scenes/layouts")).toList();
-    scenes_[0] = defaultScene(0);
-    scenes_[1] = defaultScene(1);
+    if (demoInputs) {
+        scenes_[0] = defaultScene(0);
+        scenes_[1] = defaultScene(1);
+        sceneOrder_ = {0, 1};
+        enabledBuiltInInputs_ = {0, 1, 2, 3, 4};
+        preview_ = 0;
+    }
     timer_.setInterval(16);
     connect(&timer_, &QTimer::timeout, this, &Studio::tick);
     connect(this, &Studio::playlistChanged, this, &Studio::prepareNextPlaylistClip);
@@ -982,7 +988,7 @@ bool Studio::start()
         // Keep clip lanes and Preview on the studio format across live pad changes.
         "intervideosrc name=clip_video_input_0 channel=lf-clip-0-v timeout=18446744073709551615 ! %10 ! clip_video_lanes.sink_0 "
         "intervideosrc name=clip_video_input_1 channel=lf-clip-1-v timeout=18446744073709551615 ! %10 ! clip_video_lanes.sink_1 "
-        "input-selector name=preview sync-streams=false ! %1 ! tee name=preview_video "
+        "input-selector name=preview sync-streams=false ! compositor background=black start-time-selection=first ! %3 ! videoconvert ! %1 ! tee name=preview_video "
         "preview_video. ! queue max-size-buffers=2 leaky=downstream ! valve name=preview_display_gate drop=true "
         "! videoconvert ! video/x-raw,format=BGRA ! appsink name=preview_display_view sync=false async=false max-buffers=1 drop=true "
         "preview_video. ! valve name=srt_preview_gate drop=true drop-mode=forward-sticky-events "
@@ -1001,8 +1007,7 @@ bool Studio::start()
     const int drawingPad = blackoutPad + int(sceneSlots.size());
     graph += QStringLiteral(
         "appsrc name=telestrator_image is-live=true format=time do-timestamp=true max-bytes=0 "
-        "max-buffers=1 leaky-type=downstream ! %1 ! intervideosink channel=lf-telestrator sync=false async=false "
-        "intervideosrc channel=lf-telestrator timeout=18446744073709551615 ! %1 "
+        "max-buffers=1 leaky-type=downstream ! imagefreeze is-live=true allow-replace=true ! %1,interlace-mode=progressive "
         "! valve name=telestrator_gate drop=true drop-mode=forward-sticky-events "
         "! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! mix.sink_%2 "
     ).arg(telestratorVideo, QString::number(drawingPad));
@@ -1036,7 +1041,7 @@ bool Studio::start()
                                 "intervideosrc channel=lf-camera-0",
                                 "intervideosrc channel=lf-camera-1"};
         graph += QStringLiteral(
-            "%1 ! %2 ! videocrop name=source_crop_%3 ! videoscale ! %2 ! tee name=canvas_raw_%3 canvas_raw_%3. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%3 sync-streams=false ! tee name=s%3 "
+            "%1 ! %2 ! lfinputframing name=source_crop_%3 ! %2 ! tee name=canvas_raw_%3 canvas_raw_%3. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%3 sync-streams=false ! tee name=s%3 "
             "s%3. ! queue max-size-buffers=6 max-size-time=200000000 max-size-bytes=0 leaky=downstream ! videocrop name=mix_crop_%3 ! mix.sink_%3 "
             "s%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%3 "
         ).arg(feed[index], video, QString::number(index));
@@ -1080,7 +1085,7 @@ bool Studio::start()
             "compositor name=%1 background=black start-time-selection=first ignore-inactive-pads=true "
             "! valve name=%3_gate drop=true drop-mode=transform-to-gap "
             "! queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream "
-            "! videoconvert ! %2 ! videocrop name=%3_crop ! videoscale ! %2 ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=%3 "
+            "! videoconvert ! %2 ! lfinputframing name=%3_crop ! %2 ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=%3 "
             "%3. ! queue max-size-buffers=3 leaky=downstream ! videocrop name=mix_crop_%6 ! mix.sink_%4 "
             "%3. ! queue max-size-buffers=2 leaky=downstream ! preview.sink_%5 "
         ).arg(mixer, video, output, QString::number(sceneMixPad(scene)),
@@ -1205,7 +1210,8 @@ bool Studio::start()
     gst_caps_unref(graphicCaps);
     gst_object_unref(graphic);
     auto *drawing = element(pipeline_, "telestrator_image");
-    auto *drawingCaps = gst_caps_from_string(telestratorVideo.toLatin1().constData());
+    auto *drawingCaps = gst_caps_from_string(LiveForgeMedia::alphaVideoCaps(0, telestratorSize.width(), telestratorSize.height()).toLatin1().constData());
+    gst_caps_set_simple(drawingCaps, "interlace-mode", G_TYPE_STRING, "progressive", nullptr);
     gst_app_src_set_caps(GST_APP_SRC(drawing), drawingCaps);
     gst_caps_unref(drawingCaps);
     gst_object_unref(drawing);
@@ -1251,7 +1257,7 @@ bool Studio::start()
         applyScene(index);
     }
     updateMix(1);
-    select(0);
+    select(preview_);
     // Force-live mixers can run during preroll. Give them the same clock epoch
     // before activation so they cannot advance on a zero base time.
     auto *clock = gst_system_clock_obtain();
@@ -1789,6 +1795,7 @@ int Studio::createScene(int copySlot)
         available->name = available->name.left(sceneNameLimit - suffix.size()) + suffix;
     } else {
         available->name = tr("Scene %1").arg(index + 1);
+        available->composition.background = 1;
     }
     available->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     available->active = false;
@@ -1828,7 +1835,7 @@ void Studio::moveScene(int slot, int steps)
 void Studio::removeScene(int slot)
 {
     const int index = sceneIndex(slot);
-    if (index < 0 || scenes_[index].id.isEmpty() || sceneOrder_.size() == 1 || !pipeline_)
+    if (index < 0 || scenes_[index].id.isEmpty() || !pipeline_)
         return;
     if (routedVideoUses(slot)) {
         report(tr("Stop the output using this scene before removing it."));
@@ -1852,7 +1859,7 @@ void Studio::removeScene(int slot)
     sceneOrder_.removeOne(index);
     applyScene(index);
     if (sceneEditorIndex_ == index)
-        sceneEditorIndex_ = sceneOrder_.front();
+        sceneEditorIndex_ = sceneOrder_.isEmpty() ? 0 : sceneOrder_.front();
     emit sceneCatalogChanged();
     emit sceneChanged();
 }
@@ -4165,6 +4172,7 @@ void Studio::openClip(const QUrl &url)
     }
     if (!playlistRunning_)
         clipPath_ = url.toLocalFile();
+    addBuiltInInput(2);
     sourceState_ = tr("Clip loading");
     updateMix(1);
     emit statusChanged();
@@ -5233,6 +5241,7 @@ bool Studio::loadCamera(int index, int slot)
     if (index < 0 || index >= devices_.size() || !checkCameraEdit(slot))
         return false;
     auto *device = devices_[index];
+    addBuiltInInput(slot + 3);
     const auto key = cameraKey(device);
     auto &camera = camera_[slot];
     if (!key.isEmpty() && camera_[1 - slot].key == key) {
@@ -5258,6 +5267,7 @@ bool Studio::connectCamera(GstDevice *device, int slot, const QString &key)
         "camera_video_output. ! queue ! intervideosink channel=lf-camera-%2 "
         "camera_video_output. ! queue max-size-buffers=4 leaky=downstream ! intervideosink channel=lf-camera-iso-%2 async=false"
     ).arg(LiveForgeMedia::videoCaps(videoRate_), QString::number(slot)), device, slot);
+    if (loaded) addBuiltInInput(slot + firstCamera);
     if (loaded || !camera.pipeline) {
         auto *name = gst_device_get_display_name(device);
         camera.name = QString::fromUtf8(name);
@@ -5669,7 +5679,7 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
                           {"audioOnly", input->audioOnly},
                           {"loop", input->loop},
                           {"audio", QJsonObject::fromVariantMap(audioValues(input->audio))},
-                          {"kind", !input->audioDevice.isEmpty() ? "audio-capture" : input->screen ? "screen" : input->network ? "network" :
+                          {"kind", input->solidColor.isValid() ? "color" : !input->audioDevice.isEmpty() ? "audio-capture" : input->screen ? "screen" : input->network ? "network" :
                                    input->web ? "web" : input->image ? "image" : "video"}};
         if (mapAsset && (input->network || (input->web && !address.isLocalFile()))) {
             entry.insert("kind", "video");
@@ -5808,6 +5818,9 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
         projectVersion = internalRoutesProjectVersion;
     if (webDataFeedUsed)
         projectVersion = webDataFeedProjectVersion;
+    if (enabledBuiltInInputs_ != QList<int>{0, 1, 2, 3, 4} || sceneOrder_.isEmpty()
+        || std::any_of(mediaInputs_.cbegin(), mediaInputs_.cend(), [](const auto &input) { return input->solidColor.isValid(); }))
+        projectVersion = inputLifecycleProjectVersion;
     const bool storesRundown = projectVersion >= rundownProjectVersion;
     for (const auto &entry : playlist_) {
         if (entry.cue) {
@@ -5856,6 +5869,8 @@ QByteArray Studio::serializeProject(const QDir *projectFolder, bool disarmRundow
                         {"preview", previewScene > 1 ? blackSource : preview_},
                         {"clip", relative(clipPath_)},
                         {"graphic", relative(overlayPath_)}};
+    if (projectVersion >= inputLifecycleProjectVersion)
+        project.insert("enabledBuiltInInputs", QJsonArray::fromVariantList(enabledBuiltInInputs()));
     QJsonObject sourceNames;
     for (int slot = clipSource; slot < int(builtInInputNames_.size()); ++slot) {
         if (!builtInInputNames_[slot].isEmpty())
@@ -6056,7 +6071,7 @@ void Studio::saveProject(const QUrl &url)
     }
     const int previousVersion = previous != data && !previous.isEmpty()
         ? QJsonDocument::fromJson(previous).object().value("schemaVersion").toInt() : 0;
-    if ((previousVersion >= legacyProjectVersion && previousVersion <= webDataFeedProjectVersion)
+    if ((previousVersion >= legacyProjectVersion && previousVersion <= inputLifecycleProjectVersion)
         && !writeProjectFile(path + ".previous", previous)) {
         report(tr("The previous version could not be saved. The current project was left intact."));
         return;
@@ -6120,7 +6135,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     const auto project = QJsonDocument::fromJson(savedData).object();
     const int projectVersion = project.value("schemaVersion").toInt();
     int selection = project.value("preview").toInt(-1);
-    if (projectVersion < legacyProjectVersion || projectVersion > webDataFeedProjectVersion || selection < 0
+    if (projectVersion < legacyProjectVersion || projectVersion > inputLifecycleProjectVersion || selection < 0
         || !project.value("clip").isString() || !project.value("graphic").isString()) {
         report(tr("Invalid or unsupported project."));
         return false;
@@ -6174,6 +6189,24 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
             }
             identifiers.append(key);
         }
+    }
+    QList<int> restoredBuiltIns{0, 1, 2, 3, 4};
+    if (projectVersion >= inputLifecycleProjectVersion) {
+        const auto field = project.value("enabledBuiltInInputs");
+        if (!field.isArray() || field.toArray().size() > 5) {
+            report(tr("Invalid built-in input list."));
+            return false;
+        }
+        restoredBuiltIns.clear();
+        for (const auto &value : field.toArray()) {
+            const int slot = value.toInt(-1);
+            if (!value.isDouble() || value.toDouble() != slot || slot < 0 || slot > 4 || restoredBuiltIns.contains(slot)) {
+                report(tr("Invalid built-in input list."));
+                return false;
+            }
+            restoredBuiltIns.append(slot);
+        }
+        std::sort(restoredBuiltIns.begin(), restoredBuiltIns.end());
     }
     const auto projectFolder = QFileInfo(url.toLocalFile()).dir();
     const auto preferredOverlays = project.value("inputOverlayChannels");
@@ -6265,11 +6298,14 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         const bool screen = kind.toString() == "screen";
         const bool network = kind.toString() == "network";
         const bool capture = kind.toString() == "audio-capture";
+        const bool solid = kind.toString() == "color";
         if (!validMediaSlot(slot) || uuid.isNull()
             || (screen ? !path.isEmpty() : path.isEmpty()) || name.isEmpty() || name.size() > 80
             || (!loaded.isUndefined() && !loaded.isBool())
             || (!kind.isUndefined() && !screen && !network && kind.toString() != "video"
-                && kind.toString() != "image" && kind.toString() != "web" && !capture)
+                && kind.toString() != "image" && kind.toString() != "web" && !capture && !solid)
+            || (solid && (projectVersion < inputLifecycleProjectVersion || QUrl(path).scheme() != "color"
+                          || item.value("audioOnly").toBool() || !item.value("files").toArray().isEmpty()))
             || (capture && (QUrl(path).scheme() != "audio-capture" || QUrl(path).path().isEmpty()))
             || (kind.toString() == "web" && !isRemotePage(QUrl(path)) && !isHtmlFile(path))
             || (network && !isNetworkStream(QUrl(path)))
@@ -6283,6 +6319,10 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         input->slot = slot;
         input->id = id;
         input->name = name;
+        if (solid && !setMediaLocation(*input, QUrl(path), false)) {
+            report(tr("Invalid color input."));
+            return false;
+        }
         if (!readAudioValues(item.value("audio"), input->audio, projectVersion)) {
             report(tr("Invalid audio settings for input %1.").arg(name));
             return false;
@@ -6303,7 +6343,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         if (input->audioOnly)
             input->audio.follow = false;
         input->screenCursor = item.value("showCursor").toBool(true);
-        if (!screen)
+        if (!screen && !solid)
             input->path = capture || network || (input->web && isRemotePage(QUrl(path))) ? path : projectFolder.absoluteFilePath(path);
         if (const auto data = item.value("webData"); !data.isUndefined()) {
             if (projectVersion < webDataProjectVersion || !input->web || isRemotePage(QUrl(path)) || !data.isObject()) {
@@ -6335,7 +6375,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
             feed.active = feed.url.isLocalFile();
             feed.status = feed.active ? tr("Waiting for graphics data") : tr("Graphics data feed paused");
         }
-        input->image = kind.isUndefined() ? isImageFile(path) : kind.toString() == "image";
+        input->image = solid || (kind.isUndefined() ? isImageFile(path) : kind.toString() == "image");
         if (const auto value = item.value("documentPage"); !value.isUndefined()) {
             input->documentPage = value.toInt(-1);
             if (projectVersion < documentProjectVersion || !input->image || !isPdfFile(path) || input->documentPage < 0) {
@@ -6662,7 +6702,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         }
         restoredOrder = {0, 1};
     } else {
-        if (sceneRecords.isEmpty() || sceneRecords.size() > sceneLimit()) {
+        if (!collection.isArray() || (sceneRecords.isEmpty() && projectVersion < inputLifecycleProjectVersion) || sceneRecords.size() > sceneLimit()) {
             report(tr("Invalid scene collection."));
             return false;
         }
@@ -6793,6 +6833,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     closeGuestReturns();
     closeBusDeviceRoutes();
     builtInInputNames_ = std::move(restoredSourceNames);
+    enabledBuiltInInputs_ = restoredBuiltIns;
     emit builtInInputNamesChanged();
     const auto multiview = project.value("multiviewSources").toArray();
     QStringList restoredMultiview;
@@ -6927,7 +6968,7 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
     sceneHistory_ = {};
     isolated_ = {};
     sceneOrder_ = restoredOrder;
-    sceneEditorIndex_ = previewScene >= 0 ? previewScene : sceneOrder_.front();
+    sceneEditorIndex_ = previewScene >= 0 ? previewScene : sceneOrder_.isEmpty() ? 0 : sceneOrder_.front();
     for (int index = 0; index < int(scenes_.size()); ++index)
         applyScene(index);
     updateMediaMix(1);
@@ -6954,6 +6995,9 @@ bool Studio::readProject(const QUrl &url, bool recover, bool allowRundown, const
         overlayPath_.clear();
     else
         overlayState_ = tr("Graphic missing");
+    // Loading the legacy clip may expose its tile; retain the saved catalog exactly.
+    enabledBuiltInInputs_ = restoredBuiltIns;
+    emit builtInInputNamesChanged();
     if (!mediaInput(selection) || mediaInput(selection)->bin)
         select(selection);
     projectUrl_ = recover ? QUrl{} : url;
@@ -7712,7 +7756,7 @@ bool Studio::refreshMultiviewOutput()
 {
     QList<MultiviewOutputCell> cells;
     if (multiviewSources_.isEmpty()) {
-        for (int slot = 0; slot < sceneSource; ++slot)
+        for (int slot : enabledBuiltInInputs_)
             cells.append(MultiviewOutputCell{slot});
         for (int index : sceneOrder_)
             cells.append(MultiviewOutputCell{sceneSlots[index]});

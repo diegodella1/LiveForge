@@ -1,4 +1,6 @@
+#include "core/input_framing.h"
 #include "automation_script.h"
+#include "about_info.h"
 #include "production_checks.h"
 #include "core/encoder_preflight.h"
 #include "core/media_caps.h"
@@ -69,6 +71,7 @@ class VideoMonitor : public QQuickPaintedItem {
     Q_PROPERTY(bool program READ program WRITE setProgram NOTIFY programChanged)
     Q_PROPERTY(bool fullResolution MEMBER fullResolution_)
     Q_PROPERTY(bool thumbnail MEMBER thumbnail_)
+    Q_PROPERTY(bool showTransparency MEMBER showTransparency_)
     Q_PROPERTY(bool matte MEMBER matte_)
     Q_PROPERTY(Scope scope READ scope WRITE setScope NOTIFY scopeChanged)
     Q_PROPERTY(bool hasPicture READ hasPicture NOTIFY pictureChanged)
@@ -76,6 +79,8 @@ public:
     enum Scope { Picture, Histogram, Waveform, Vectorscope };
     Q_ENUM(Scope)
     explicit VideoMonitor(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent) {}
+
+    bool showTransparency_ = false;
 
     bool hasPicture() const { return !image_.isNull(); }
     bool program() const { return program_; }
@@ -226,6 +231,18 @@ public:
             const QRectF area((width() - size.width()) / 2, (height() - size.height()) / 2,
                               size.width(), size.height());
             painter->setRenderHint(QPainter::SmoothPixmapTransform);
+            if (showTransparency_) {
+                static const QBrush checker([] {
+                    QImage tile(24, 24, QImage::Format_RGB32);
+                    tile.fill(QColor("#404448"));
+                    QPainter pattern(&tile);
+                    pattern.fillRect(0, 0, 12, 12, QColor("#323539"));
+                    pattern.fillRect(12, 12, 12, 12, QColor("#323539"));
+                    pattern.end();
+                    return tile;
+                }());
+                painter->fillRect(area, checker);
+            }
             painter->drawImage(area, image_);
             if (!graphic_.isNull())
                 painter->drawImage(area, graphic_);
@@ -666,11 +683,24 @@ static bool probeMediaCatalog(Studio &studio, const QUrl &fixture, const QUrl &p
     return true;
 }
 
+static QQuickItem *inputSettingsButton(QObject *root, int slot)
+{
+    auto *window = qobject_cast<QQuickWindow *>(root);
+    QQuickItem *button = nullptr;
+    if (window)
+        waitFor([&] {
+            button = findVisualItem(window->contentItem(), QStringLiteral("liveforgeTileSettings") + QString::number(slot));
+            return button && button->isVisible();
+        }, 2000);
+    return button;
+}
+
 static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString &imagePath)
 {
     qInfo("Input desk: opening fixture");
-    const auto fail = [](const char *step) {
+    const auto fail = [&](const char *step) {
         std::fprintf(stderr, "Input desk check failed at %s.\n", step);
+        window.grabWindow().save(QFileInfo(imagePath).dir().filePath("failed-input-desk.png"));
         return false;
     };
     window.resize(1366, 768);
@@ -699,33 +729,62 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
     QQuickItem *renameAction = nullptr;
     if (!menu || !dialog || !name || !waitFor([&] { return picture("0") && picture(suffix); }, 5000))
         return fail("thumbnail frames");
+    const int originalPreview = studio.preview();
+    for (int source : {0, 1, slot}) {
+        auto *button = inputSettingsButton(&window, source);
+        if (!button || !QMetaObject::invokeMethod(button, "clicked")
+            || !menu->property("visible").toBool() || menu->property("slot").toInt() != source
+            || studio.preview() != originalPreview || studio.program() != program
+            || !QMetaObject::invokeMethod(menu, "close"))
+            return fail("per-input settings preserve selection, including test sources");
+    }
     qInfo("Input desk: checking overlay controls");
     auto *tile = find(QStringLiteral("liveforgeInputTile") + suffix);
     auto *settings = find(QStringLiteral("liveforgeTileSettings") + suffix);
     auto *overlay = find(QStringLiteral("liveforgeInputOverlay") + suffix + "_2");
     const int previousPreview = studio.preview();
     if (!tile || !overlay || !QMetaObject::invokeMethod(overlay, "clicked")
-        || !waitFor([&] { return studio.overlayChannels()[2].toMap().value("liveSource").toInt() == slot; }, 4000)
+        || !studio.overlayChannels()[2].toMap().value("previewing").toBool()
+        || studio.overlayChannels()[2].toMap().value("source").toInt() != slot
+        || studio.overlayChannels()[2].toMap().value("live").toBool()
+        || studio.overlayChannels()[2].toMap().value("pending").toBool()
+        || !overlay->property("cued").toBool()
         || studio.program() != program || studio.preview() != previousPreview
-        || !tile->property("onProgram").toBool())
-        return fail("input overlay button preserves selection");
+        || tile->property("onProgram").toBool())
+        return fail("input overlay button prepares without taking");
     tile->forceActiveFocus();
     QKeyEvent overlayKey(QEvent::KeyPress, Qt::Key_3, Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &overlayKey);
-    if (!waitFor([&] { return !studio.overlayChannels()[2].toMap().value("live").toBool(); }, 1000)
+    if (studio.overlayChannels()[2].toMap().value("previewing").toBool()
+        || studio.overlayChannels()[2].toMap().value("live").toBool()
+        || studio.overlayChannels()[2].toMap().value("pending").toBool()
+        || !overlay->property("cued").toBool()
         || studio.inputOverlayChannels().value(suffix).toInt() != 2 || tile->property("onProgram").toBool())
-        return fail("focused input overlay number key");
+        return fail("focused input overlay number key only changes Preview");
     auto *overlayTake = find(QStringLiteral("liveforgeOverlayTake2"));
-    if (!overlayTake || !QMetaObject::invokeMethod(overlay, "cueRequested")
+    auto *preferred = find(QStringLiteral("liveforgeInputOverlayPreferred") + suffix);
+    if (!overlayTake || !preferred || !QMetaObject::invokeMethod(preferred, "clicked")
         || !studio.overlayChannels()[2].toMap().value("previewing").toBool()
         || studio.overlayChannels()[2].toMap().value("live").toBool()
         || !QMetaObject::invokeMethod(overlayTake, "clicked")
         || !waitFor([&] { return studio.overlayChannels()[2].toMap().value("liveSource").toInt() == slot; }, 4000)
         || studio.overlayChannels()[2].toMap().value("previewing").toBool()
-        || studio.program() != program || studio.preview() != previousPreview
-        || !QMetaObject::invokeMethod(overlayTake, "clicked")
-        || studio.overlayChannels()[2].toMap().value("live").toBool())
+        || studio.program() != program || studio.preview() != previousPreview)
         return fail("overlay cue and central take");
+    if (!QMetaObject::invokeMethod(overlay, "clicked")
+        || studio.overlayChannels()[2].toMap().value("liveSource").toInt() != slot)
+        return fail("clicking an on-air input does not remove its overlay");
+    auto *replacement = find(QStringLiteral("liveforgeInputOverlay0_2"));
+    if (!replacement || !QMetaObject::invokeMethod(replacement, "clicked")
+        || studio.overlayChannels()[2].toMap().value("source").toInt() != 0
+        || studio.overlayChannels()[2].toMap().value("liveSource").toInt() != slot
+        || studio.overlayChannels()[2].toMap().value("pending").toBool()
+        || !QMetaObject::invokeMethod(overlayTake, "clicked")
+        || !waitFor([&] { return studio.overlayChannels()[2].toMap().value("liveSource").toInt() == 0; }, 4000)
+        || !QMetaObject::invokeMethod(overlayTake, "clicked")
+        || studio.overlayChannels()[2].toMap().value("live").toBool()
+        || studio.program() != program || studio.preview() != previousPreview)
+        return fail("prepared replacement stays off air until central take; central remove");
     qInfo("Source overlay tally: PASS");
     qInfo("Input desk: checking rename and persistence");
     if (!tile || !settings || !QMetaObject::invokeMethod(tile, "clicked") || studio.preview() != slot
@@ -802,9 +861,8 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
     auto *fade = find(QStringLiteral("liveforgeTransitionFade"));
     qInfo("Input desk: checking transitions");
     auto *cut = find(QStringLiteral("liveforgeTransitionCut"));
-    auto *toggle = find(QStringLiteral("liveforgeTransitionTbarToggle"));
     auto *tbar = find(QStringLiteral("liveforgeTransitionTbar"));
-    if (!fade || !cut || !toggle || !tbar)
+    if (!fade || !cut || !tbar || !tbar->isVisible())
         return fail("transition controls");
     if (!QMetaObject::invokeMethod(fade, "clicked") || !studio.transitioning())
         return fail("start automatic fade");
@@ -814,8 +872,7 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
     if (!QMetaObject::invokeMethod(cut, "clicked") || studio.program() != program)
         return fail("cut");
     studio.editScene(0);
-    if (!QMetaObject::invokeMethod(toggle, "clicked") || !tbar->isVisible()
-        || !tbar->setProperty("value", 0.5) || !QMetaObject::invokeMethod(tbar, "moved")
+    if (!tbar->setProperty("value", 0.5) || !QMetaObject::invokeMethod(tbar, "moved")
         || !studio.transitioning() || studio.program() != program
         || !tbar->setProperty("value", 1.0) || !QMetaObject::invokeMethod(tbar, "moved")
         || studio.program() != 5 || tbar->property("value").toDouble() != 0.0)
@@ -823,7 +880,187 @@ static bool probeInputTiles(Studio &studio, QQuickWindow &window, const QString 
     studio.select(program);
     studio.take();
     studio.editScene(0);
+    qInfo("Input desk: checking vertical grid and minimum window size");
+    auto *grid = find(QStringLiteral("liveforgeInputGrid"));
+    if (!grid)
+        return fail("input grid");
+    for (const QSize size : {QSize(960, 660), QSize(1366, 768)}) {
+        window.resize(size);
+        if (!waitFor([&] {
+            const auto fader = tbar->mapRectToScene(tbar->boundingRect());
+            const auto *blackout = find(QStringLiteral("liveforgeTransitionBlackout"));
+            const auto *footer = find(QStringLiteral("liveforgeOutputStatus"));
+            const auto *first = find(QStringLiteral("liveforgeInputTile0"));
+            const auto *last = find(QStringLiteral("liveforgeInputTile") + suffix);
+            return tbar->isVisible() && fader.height() >= 48 && fader.top() >= 0 && fader.bottom() <= window.height()
+                && blackout && blackout->mapRectToScene(blackout->boundingRect()).bottom() <= window.height()
+                && footer && footer->mapRectToScene(footer->boundingRect()).bottom() <= window.height()
+                && first && last && last->y() > first->y()
+                && grid->property("contentHeight").toDouble() > grid->height()
+                && grid->property("contentX").toDouble() == 0;
+        }, 2000))
+            return fail("vertical rows and visible T-bar at supported window sizes");
+        studio.select(slot);
+        if (!waitFor([&] {
+            const auto *button = find(QStringLiteral("liveforgeTileSettings") + suffix);
+            return button && grid->mapRectToScene(grid->boundingRect()).contains(button->mapRectToScene(button->boundingRect()));
+        }, 2000))
+            return fail("vertical scrolling reveals selected input settings");
+        if (!window.grabWindow().save(QFileInfo(imagePath).dir().filePath(
+                QStringLiteral("input-desk-%1x%2.png").arg(size.width()).arg(size.height()))))
+            return fail("input desk screenshot");
+    }
+    studio.editScene(0);
+    qInfo("PASS per-input settings, cue-only overlay buttons and keys, central take, permanent T-bar and vertical grid");
     return studio.program() == program;
+}
+
+static bool probeInputLifecycle(Studio &studio, QQuickWindow &window, AboutInfo &about, const QString &directory)
+{
+    QDir output(directory);
+    if (!output.mkpath(".")) return false;
+    const auto check = [&](bool ok, const char *step) {
+        qInfo("%s %s", ok ? "PASS" : "FAIL", step);
+        if (!ok) {
+            qWarning().noquote() << studio.notice();
+            window.grabWindow().save(output.filePath("failed-lifecycle.png"));
+        }
+        return ok;
+    };
+    const auto gridCount = [&] {
+        auto *grid = findVisualItem(window.contentItem(), QStringLiteral("liveforgeInputGrid"));
+        return grid ? grid->property("count").toInt() : -1;
+    };
+    if (!check(studio.enabledBuiltInInputs() == QVariantList{1} && studio.sceneCatalog().isEmpty()
+               && studio.mediaInputs().isEmpty() && studio.program() == 1 && studio.preview() == 1
+               && waitFor([&] { return gridCount() == 1; }, 2000), "new project has only Black")) return false;
+    window.grabWindow().save(output.filePath("fresh-project.png"));
+    const auto project = QUrl::fromLocalFile(output.filePath("colors.lfproject"));
+    studio.saveProject(project);
+    studio.openProject(project);
+    if (!check(studio.sceneCatalog().isEmpty() && studio.enabledBuiltInInputs() == QVariantList{1},
+               "empty scene collection survives save and reopen")) return false;
+    auto *colorDialog = window.findChild<QObject *>(QStringLiteral("liveforgeInputColorDialog"));
+    if (!check(colorDialog && colorDialog->setProperty("selectedColor", QColor("#ff0000"))
+               && QMetaObject::invokeMethod(colorDialog, "accepted") && studio.mediaInputs().size() == 1,
+               "color dialog creates an input")) return false;
+    const int red = studio.mediaInputs().first().toMap().value("slot").toInt();
+    const QString redId = studio.mediaInputs().first().toMap().value("id").toString();
+    const auto pixel = [&](int slot, const QColor &expected) {
+        const auto frame = studio.inputThumbnail(slot);
+        if (frame.isNull()) return false;
+        const auto value = frame.pixelColor(frame.width() / 2, frame.height() / 2);
+        return std::abs(value.red() - expected.red()) < 12 && std::abs(value.green() - expected.green()) < 12
+            && std::abs(value.blue() - expected.blue()) < 12;
+    };
+    if (!check(waitFor([&] { return pixel(red, Qt::red); }, 5000), "solid color reaches actual video frames")) return false;
+    QImage program;
+    const auto frames = QObject::connect(&studio, &Studio::monitorFrame, &window, [&](bool live, const QImage &image) {
+        if (live) program = image;
+    });
+    const auto disconnectFrames = qScopeGuard([&] { QObject::disconnect(frames); });
+    studio.select(red); studio.take();
+    if (!check(studio.setInputColor(red, Qt::blue) && waitFor([&] {
+            return pixel(red, Qt::blue) && !program.isNull()
+                && program.pixelColor(program.width() / 2, program.height() / 2).blue() > 220;
+        }, 5000), "color edits update Program live")) return false;
+    const auto sample = [&](double x, double y) {
+        return program.isNull() ? QColor{} : program.pixelColor(int(program.width()*x), int(program.height()*y));
+    };
+    studio.setTelestratorLive(true);
+    studio.drawTelestratorStroke({0.3, 0.5}, {0.7, 0.5}, 48, Qt::red, false);
+    if (!check(waitFor([&] { return sample(.5,.5).red() > 200 && sample(.1,.1).blue() > 200; }, 6000),
+               "drawing shows strokes over Program video")) return false;
+    auto *drawingDesk = window.findChild<QQuickWindow *>(QStringLiteral("liveforgeTelestrator"));
+    if (!drawingDesk) return false;
+    drawingDesk->show();
+    auto *drawingMonitor = drawingDesk->findChild<QQuickItem *>(QStringLiteral("liveforgeDrawingProgram"));
+    if (!check(drawingMonitor && waitFor([&] {
+            const auto view = drawingDesk->grabWindow();
+            const auto pos = drawingMonitor->mapToScene({drawingMonitor->width()/2, drawingMonitor->height()/2});
+            const QPoint center = (pos * view.devicePixelRatio()).toPoint();
+            return view.rect().contains(center) && view.pixelColor(center).red() > 200
+                && view.pixelColor(center).blue() < 50;
+        }, 4000), "telestrator window displays the drawn Program frame")) return false;
+    studio.clearTelestrator();
+    if (!check(waitFor([&] { return sample(.5,.5).blue() > 200; }, 5000), "clear reveals Program")) return false;
+    drawingDesk->close();
+    studio.addBuiltInInput(0);
+    studio.prepareOverlayInput(0, 0, 0);
+    studio.takeOverlayChannel(0);
+    if (!check(studio.editInputLayer(0, 0, {{"scale", 50}, {"x", 25}, {"y", 25}, {"left", 20}})
+               && waitFor([&] { return sample(.1,.1).blue() > 200 && sample(.28,.4).blue() > 200
+                    && sample(.50,.4).green() > 110; }, 7000), "transformed color bars reveal Program through crop and margins")) {
+        program.save(output.filePath("failed-transform.png"));
+        return false;
+    }
+    if (!studio.closeInput(0)) return false;
+    const int copy = studio.duplicateMediaInput(red);
+    if (!check(copy >= 0 && studio.setMediaInputLoaded(copy, true)
+               && waitFor([&] { return pixel(copy, Qt::blue); }, 5000), "color duplication and loading")) return false;
+    studio.saveProject(project); studio.openProject(project);
+    if (!check(studio.mediaInputs().size() == 2 && studio.checkMediaFiles().isEmpty()
+               && studio.portableProjectAssets().isEmpty() && waitFor([&] { return pixel(red, Qt::blue); }, 5000),
+               "colors persist without external media files")) return false;
+    studio.exportPortableProject(QUrl::fromLocalFile(output.absolutePath()), {});
+    if (!check(waitFor([&] { return studio.notice().startsWith("Portable project saved to "); }, 6000),
+               "color project exports without assets")) return false;
+    const auto portableFolders = output.entryList({"LiveForge-Project-*"}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time);
+    if (!check(!portableFolders.isEmpty() && !PortableProject::validate(
+            QUrl::fromLocalFile(output.filePath(portableFolders.first())), 16 * 1024 * 1024).first.isEmpty(),
+            "portable color project passes manifest validation")) return false;
+    const int scene = studio.createScene(-1);
+    studio.configureScene(red, copy, 34, 94, 92, 100);
+    if (!check(scene >= 0 && studio.editInputLayer(copy, -1, {{"source", red}, {"scale", 40}}),
+               "source referenced by a scene and another input")) return false;
+    studio.setMultiviewSources({redId, QStringLiteral("builtin:1")});
+    studio.select(copy); studio.take();
+    studio.prepareOverlayInput(0, red, 0); studio.takeOverlayChannel(0);
+    studio.prepareOverlayInput(1, red, 0);
+    if (!check(waitFor([&] { return studio.overlayChannels()[0].toMap().value("live").toBool(); }, 4000),
+               "source is live as an overlay before closing")) return false;
+    studio.loadClip(QUrl::fromLocalFile(output.filePath("iso-fixture.mp4")));
+    if (!check(studio.editInputLayer(2, -1, {{"source", red}, {"scale", 40}}),
+               "ISO fixture references color input")) return false;
+    studio.recordIsoTo(QUrl::fromLocalFile(output.filePath(QStringLiteral("protected-iso-%1.mkv").arg(QDateTime::currentMSecsSinceEpoch()))), 2);
+    if (!check(waitFor([&] {
+            const auto records = studio.isolatedRecordings();
+            return !records.isEmpty() && records.first().toMap().value("state").toString() == "Recording";
+        }, 5000) && !studio.closeInput(red) && studio.mediaInputs().size() == 2 && studio.program() == copy
+        && studio.overlayChannels()[0].toMap().value("live").toBool(),
+        "active nested ISO blocks closing before any source or overlay mutation")) return false;
+    studio.stopIso(2);
+    if (!check(waitFor([&] { return studio.isolatedRecordings().isEmpty(); }, 6000), "ISO finalizes before closing")) return false;
+    if (!check(studio.closeInput(2), "clip closes after ISO stops")) return false;
+    auto *closeDialog = window.findChild<QObject *>(QStringLiteral("liveforgeCloseInputDialog"));
+    if (!check(closeDialog && closeDialog->setProperty("slot", red)
+               && QMetaObject::invokeMethod(closeDialog, "accepted") && studio.mediaInputs().size() == 1
+               && studio.program() == 1 && !studio.overlayChannels()[0].toMap().value("live").toBool()
+               && !studio.overlayChannels()[0].toMap().value("ready").toBool()
+               && !studio.overlayChannels()[1].toMap().value("ready").toBool()
+               && !studio.multiviewSources().contains(redId), "close removes live input and overlay references")) return false;
+    studio.saveProject(project); studio.openProject(project);
+    if (!check(studio.mediaInputs().size() == 1 && studio.sceneCatalog().size() == 1
+               && studio.scene().value("background").toInt() == 1, "cleaned scene and canvas references reopen")) return false;
+    if (!check(studio.closeInput(scene) && studio.sceneCatalog().isEmpty() && studio.closeInput(copy)
+               && studio.closeInput(1) && waitFor([&] { return gridCount() == 0; }, 2000),
+               "last scene and all inputs can be closed")) return false;
+    studio.saveProject(project); studio.openProject(project);
+    if (!check(studio.enabledBuiltInInputs().isEmpty() && studio.sceneCatalog().isEmpty()
+               && studio.mediaInputs().isEmpty(), "fully closed catalog stays closed after reopen")) return false;
+    for (int slot = 0; slot < 5; ++slot)
+        if (!check(studio.addBuiltInInput(slot) && studio.closeInput(slot), "built-in input can be added and closed")) return false;
+    studio.addBuiltInInput(1);
+    auto *action = window.findChild<QObject *>(QStringLiteral("liveforgeAboutAction"));
+    auto *panel = window.findChild<QQuickWindow *>(QStringLiteral("liveforgeAbout"));
+    if (!check(action && panel && QMetaObject::invokeMethod(action, "triggered")
+               && waitFor([&] { return panel->isVisible(); }, 2000)
+               && !about.components().isEmpty() && about.noticeNames().size() > 1
+               && about.noticeText(0).contains("FFmpeg"), "About lists versions, installed plugins and license texts")) return false;
+    waitFor([&] { return panel->isExposed(); }, 1000);
+    if (!check(panel->grabWindow().save(output.filePath("about.png")), "About screenshot")) return false;
+    panel->close();
+    return true;
 }
 
 static bool probeSrtListener(Studio &studio, int port, const QString &recording, const QString &auxiliaryTone)
@@ -2731,6 +2968,7 @@ int main(int argc, char **argv)
     AudioProcessing::registerElement();
     ColorLut::registerElement();
     VideoDelay::registerElement();
+    InputFraming::registerElement();
     app.setApplicationName(QStringLiteral("LiveForge"));
     app.setApplicationVersion(QStringLiteral(LIVEFORGE_VERSION));
     app.setDesktopFileName(QStringLiteral("liveforge"));
@@ -2871,6 +3109,8 @@ int main(int argc, char **argv)
     const QCommandLineOption overlayTest("overlay-test", "Exercise independent overlays and restore a project.", "path");
     const QCommandLineOption telestratorTest("telestrator-test", "Exercise drawing and erasing over a Program recording.");
     parser.addOption(telestratorTest);
+    const QCommandLineOption liveZoomTest("live-zoom-test", "Stress live overlay framing with a red/green/red clip.", "clip");
+    parser.addOption(liveZoomTest);
     const QCommandLineOption showLibrary("show-library", "Open the media library for desktop UI inspection.");
     const QCommandLineOption showInputMenu("show-add-input", "Open Add input for desktop UI inspection.");
     const QCommandLineOption showInputActions("show-input-actions", "Open the scene settings menu for desktop UI inspection.");
@@ -2925,6 +3165,9 @@ int main(int argc, char **argv)
     parser.addOptions({encoderCheck, encoderCount, encoderPanelTest});
     const QCommandLineOption videoRate("video-rate", "Set the video engine to 30 or 60 fps at startup.", "fps", "30");
     parser.addOption(videoRate);
+    const QCommandLineOption inputLifecycleTest("input-lifecycle-test", "Verify fresh projects, colors, closing inputs and About.", "directory");
+    const QCommandLineOption showAbout("show-about", "Open About LiveForge.");
+    parser.addOptions({inputLifecycleTest, showAbout});
     parser.process(app);
     const auto requestedRate = parser.value(videoRate);
     if (requestedRate != "30" && requestedRate != "60") {
@@ -2947,7 +3190,7 @@ int main(int argc, char **argv)
 
     std::optional<QTemporaryDir> fixtureSettings;
     const bool portabilityTest = parser.isSet(projectPortability) || parser.isSet(writePortableFixture);
-    if (parser.isSet(inputTilesTest) || parser.isSet(catalogTest) || portabilityTest
+    if (parser.isSet(inputTilesTest) || parser.isSet(inputLifecycleTest) || parser.isSet(catalogTest) || portabilityTest
         || parser.isSet(remoteControlTest) || parser.isSet(titleDataFeedTest) || parser.isSet(webGraphicsDataTest)
         || parser.isSet(videoDelayTest) || parser.isSet(pdfInputTest)
         || parser.isSet(clipIsoTransportTest) || parser.isSet(audioPluginTest) || parser.isSet(deckLinkTest)
@@ -2962,7 +3205,13 @@ int main(int argc, char **argv)
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, fixtureSettings->path());
     }
     if (splash) splash->stage(QStringLiteral("Preparing video and audio…"));
-    Studio studio(nullptr, requestedRate == "60" ? LiveForgeMedia::FrameRate::Fps60 : LiveForgeMedia::FrameRate::Fps30);
+    // Operator sessions start empty; historical probes explicitly retain their demo fixtures.
+    const QStringList operatorOptions{"project", "video-rate", "ui-snapshot", "show-about", "input-lifecycle-test"};
+    const auto optionNames = parser.optionNames();
+    const bool demoInputs = std::any_of(optionNames.cbegin(), optionNames.cend(), [&](const QString &option) {
+        return !operatorOptions.contains(option);
+    });
+    Studio studio(nullptr, requestedRate == "60" ? LiveForgeMedia::FrameRate::Fps60 : LiveForgeMedia::FrameRate::Fps30, demoInputs);
     if (parser.isSet(segmentSeconds) || parser.isSet(segmentMebibytes)) {
         bool durationValid = false;
         bool sizeValid = false;
@@ -3244,6 +3493,56 @@ int main(int argc, char **argv)
                      passed ? "PASS" : "FAIL", qPrintable(studio.notice()));
         return passed ? 0 : 26;
     }
+    if (parser.isSet(liveZoomTest)) {
+        const auto file = QUrl::fromLocalFile(parser.value(liveZoomTest));
+        studio.loadClip(file);
+        const int bank = studio.addMediaInput(file);
+        if (bank < 0) return 40;
+        QImage picture;
+        int frames = 0;
+        QObject receiver;
+        QObject::connect(&studio, &Studio::monitorFrame, &receiver, [&](bool program, const QImage &frame) {
+            if (program) { picture = frame; ++frames; }
+        });
+        for (const int slot : {2, bank}) {
+            studio.setInputLoop(slot, true);
+            studio.playInput(slot, true);
+            if (!studio.prepareOverlayInput(0, slot, 0)) return 40;
+            if (!waitFor([&] {
+                const auto channel = studio.overlayChannels().first().toMap();
+                if (channel.value("liveSource").toInt() == slot) return true;
+                if (!channel.value("pending").toBool()) studio.takeOverlayChannel(0);
+                return false;
+            }, 6000)) { qWarning() << "Overlay unavailable" << slot << studio.notice(); return 40; }
+            const auto matches = [&](bool zoomed) {
+                if (picture.isNull()) return false;
+                const auto color = picture.pixelColor(picture.width()/10, picture.height()/2);
+                return zoomed ? color.green() > 160 && color.red() < 65 : color.red() > 160 && color.green() < 65;
+            };
+            if (!waitFor([&] { return matches(false); }, 6000)) { qWarning("Missing unzoomed overlay"); return 40; }
+            QTimer scrub;
+            int edits = 0;
+            const int startFrames = frames;
+            QObject::connect(&scrub, &QTimer::timeout, &receiver, [&] {
+                const double step = (edits % 20) / 19.0;
+                studio.configureInputFraming(slot, 1 + 3*step, edits % 2 ? 1 : -1, edits % 2 ? -1 : 1);
+                ++edits;
+            });
+            scrub.start(8);
+            if (!waitFor([&] { return edits >= 120; }, 10000)) return 40;
+            scrub.stop();
+            studio.configureInputFraming(slot, 4, 0, 0);
+            if (!waitFor([&] { return matches(true); }, 6000) || frames-startFrames < 4) {
+                qWarning("Zoomed overlay stalled or showed the wrong crop"); return 40;
+            }
+            studio.configureInputFraming(slot, 1, 0, 0);
+            if (!waitFor([&] { return matches(false); }, 6000)) return 40;
+            studio.hideOverlayChannel(0);
+            if (!waitFor([&] { return !picture.isNull() && picture.pixelColor(picture.width()/10, picture.height()/2).red() < 60; }, 4000)) return 40;
+        }
+        qInfo("PASS rapid live zoom and pan on both clip overlay paths");
+        return 0;
+    }
     if (parser.isSet(telestratorTest)) {
         const bool passed = probeTelestrator(studio, parser.value(bankFile), parser.value(recording));
         std::fprintf(stderr, "Independent telestrator layer: %s (%s)\n",
@@ -3499,7 +3798,7 @@ int main(int argc, char **argv)
             "restore base and retain live overlay")) return 40;
         const auto finishedLayer = [&] {
             return pixel(1300,660,Qt::green) && pixel(1300,800,Qt::blue)
-                && (opaqueBase ? pixel(1160,656,Qt::black) : frame.pixelColor(1160,656).alpha() == 0);
+                && frame.pixelColor(1160,656).alpha() == 0;
         };
         const bool appliedFinish = studio.editInputLayer(base, 1, {{"cornerRadius",25},{"borderWidth",8},{"borderColor","#00ff00"}});
         const bool renderedFinish = appliedFinish && waitFor(finishedLayer, 5000);
@@ -4900,7 +5199,9 @@ int main(int argc, char **argv)
     KeyboardBindings keyboard(studio);
     RemoteControl remote(studio);
     PtzControl cameraPtz(studio);
+    AboutInfo aboutInfo;
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("aboutInfo"), &aboutInfo);
 #if defined(Q_OS_WIN)
     if (executableFolder.exists("qml"))
         engine.addImportPath(executableFolder.filePath("qml"));
@@ -4914,6 +5215,14 @@ int main(int argc, char **argv)
     engine.load(QUrl(QStringLiteral("qrc:/apps/desktop/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
+    if (parser.isSet(inputLifecycleTest)) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        return window && probeInputLifecycle(studio, *window, aboutInfo, QFileInfo(parser.value(inputLifecycleTest)).absoluteFilePath()) ? 0 : 33;
+    }
+    if (parser.isSet(showAbout)) {
+        auto *action = engine.rootObjects().constFirst()->findChild<QObject *>(QStringLiteral("liveforgeAboutAction"));
+        if (!action || !QMetaObject::invokeMethod(action, "triggered")) return 33;
+    }
     if (splash) { splash->close(); splash.reset(); }
     if (parser.isSet(titleDataFeedTest))
         return probeTitleDataDialog(studio, *engine.rootObjects().constFirst()) ? 0 : 1;
@@ -5071,11 +5380,11 @@ int main(int argc, char **argv)
     if (parser.isSet(showSourceChange)) {
         auto *root = engine.rootObjects().constFirst();
         const int slot = studio.addMediaInput(QUrl::fromLocalFile(parser.value(showSourceChange)));
-        auto *settings = root->findChild<QObject *>(QStringLiteral("liveforgeInputSettingsButton"));
         auto *menu = root->findChild<QObject *>(QStringLiteral("liveforgeInputActions"));
         auto *dialog = root->findChild<QObject *>(QStringLiteral("liveforgeChangeSource"));
         QQuickItem *action = nullptr;
         studio.select(slot);
+        auto *settings = inputSettingsButton(root, slot);
         if (slot < 0 || !settings || !menu || !dialog
             || !QMetaObject::invokeMethod(settings, "clicked")
             || !QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, action), Q_ARG(int, 0))
@@ -5090,11 +5399,11 @@ int main(int argc, char **argv)
     }
     if (parser.isSet(showInputActions)) {
         auto *root = engine.rootObjects().constFirst();
-        auto *settings = root->findChild<QObject *>(QStringLiteral("liveforgeInputSettingsButton"));
         auto *menu = root->findChild<QObject *>(QStringLiteral("liveforgeInputActions"));
         studio.editScene(0);
+        auto *settings = inputSettingsButton(root, studio.preview());
         if (!settings || !menu || !QMetaObject::invokeMethod(settings, "clicked")
-            || menu->property("count").toInt() != 7 || !menu->property("visible").toBool()) {
+            || menu->property("count").toInt() != 11 || !menu->property("visible").toBool()) {
             return 21;
         }
     }
@@ -5115,9 +5424,9 @@ int main(int argc, char **argv)
     if (parser.isSet(showLayers)) {
         auto *root = engine.rootObjects().constFirst();
         auto *inspector = root->findChild<QObject *>(QStringLiteral("liveforgeSceneInspector"));
-        auto *settings = root->findChild<QObject *>(QStringLiteral("liveforgeInputSettingsButton"));
         auto *menu = root->findChild<QObject *>(QStringLiteral("liveforgeInputActions"));
         studio.editScene(1);
+        auto *settings = inputSettingsButton(root, studio.preview());
         studio.configureLayer(0, 0, 35, 10, 10, 85, true);
         QQuickItem *editAction = nullptr;
         if (!inspector || !settings || !menu || !QMetaObject::invokeMethod(settings, "clicked")
@@ -5257,6 +5566,8 @@ int main(int argc, char **argv)
             auto *window = qobject_cast<QQuickWindow *>(root);
             if (parser.isSet(showTelestrator))
                 window = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeTelestrator"));
+            else if (parser.isSet(showAbout))
+                window = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeAbout"));
             else if (parser.isSet(showVideoScope))
                 window = root->findChild<QQuickWindow *>(QStringLiteral("liveforgeLumaScope"));
             else if (parser.isSet(showGuestReturns))

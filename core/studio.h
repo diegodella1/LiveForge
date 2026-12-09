@@ -101,6 +101,7 @@ class Studio final : public QObject {
     Q_PROPERTY(int sceneEditorSlot READ sceneEditorSlot NOTIFY sceneChanged)
     Q_PROPERTY(QVariantList sceneCatalog READ sceneCatalog NOTIFY sceneCatalogChanged)
     Q_PROPERTY(QStringList builtInInputNames READ builtInInputNames NOTIFY builtInInputNamesChanged)
+    Q_PROPERTY(QVariantList enabledBuiltInInputs READ enabledBuiltInInputs NOTIFY builtInInputNamesChanged)
     Q_PROPERTY(QStringList multiviewSources READ multiviewSources WRITE setMultiviewSources NOTIFY multiviewSourcesChanged)
     Q_PROPERTY(QVariantList internalRoutes READ internalRoutes NOTIFY internalRoutesChanged)
     Q_PROPERTY(QVariantList savedSceneLayouts READ savedSceneLayouts NOTIFY savedSceneLayoutsChanged)
@@ -175,7 +176,7 @@ class Studio final : public QObject {
     Q_PROPERTY(QString rundownStatus READ rundownStatus NOTIFY rundownChanged)
     Q_PROPERTY(bool tone READ tone NOTIFY statusChanged)
 public:
-    explicit Studio(QObject *parent = nullptr, LiveForgeMedia::FrameRate rate = LiveForgeMedia::FrameRate::Fps30);
+    explicit Studio(QObject *parent = nullptr, LiveForgeMedia::FrameRate rate = LiveForgeMedia::FrameRate::Fps30, bool demoInputs = false);
     ~Studio() override;
     bool start();
     void observeProgramFrames();
@@ -369,6 +370,11 @@ public:
     Q_INVOKABLE void selectDocumentPage(int slot, int page);
     Q_INVOKABLE void moveMediaInput(int slot, int steps);
     Q_INVOKABLE void removeMediaInput(int slot);
+    Q_INVOKABLE int addColorInput(const QColor &color);
+    Q_INVOKABLE bool setInputColor(int slot, const QColor &color);
+    Q_INVOKABLE bool closeInput(int slot);
+    Q_INVOKABLE bool addBuiltInInput(int slot);
+    QVariantList enabledBuiltInInputs() const;
     Q_INVOKABLE void playMediaInput(int slot, bool play);
     int previewAudio() const { return previewAudio_; }
     QVariantMap inputTransports() const;
@@ -893,6 +899,7 @@ private:
         std::atomic<GstClockTime> lastNetworkPicture{0};
         std::atomic_bool receivedNetworkAudio{false};
         bool image = false;
+        QColor solidColor;
         int documentPage = 0;
         int documentPages = 0;
         std::unique_ptr<QFutureWatcher<RenderedDocumentPage>> documentRender;
@@ -1362,12 +1369,13 @@ private:
         int source = -1;
     };
     std::array<std::array<NestedSceneLink, sceneBranchCount>, sceneSlots.size()> nestedSceneLinks_{};
-    QList<int> sceneOrder_{0, 1};
+    QList<int> sceneOrder_;
     std::array<SceneHistory, sceneSlots.size()> sceneHistory_{};
     std::optional<SceneLayout> sceneEditStart_;
     int sceneEditorIndex_ = 0;
     std::vector<std::unique_ptr<MediaInput>> mediaInputs_;
     std::array<QString, 5> builtInInputNames_;
+    QList<int> enabledBuiltInInputs_{1};
     QStringList multiviewSources_;
     std::array<InternalRoute, LiveForgeMedia::internalRouteCount> internalRoutes_{};
     std::array<RoutedVideoTap, LiveForgeMedia::routedPictureCount> routedVideoTaps_{};
@@ -1413,7 +1421,7 @@ private:
     bool manualFade_ = false;
     int fadeDuration_ = 0;
     int fadeTarget_ = 0;
-    int preview_ = 0;
+    int preview_ = 1;
     int program_ = 1;
     bool tone_ = false;
     bool displayActive_ = false;

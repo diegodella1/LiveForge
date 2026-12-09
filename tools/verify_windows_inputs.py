@@ -70,6 +70,16 @@ def verify(args):
         still = output / 'operator-red.png'
         media('-f', 'lavfi', '-i', 'color=red:s=640x360', '-frames:v', 1, still)
         app('input-overlays-ui', '--input-tiles-test', still)
+        lifecycle = output / 'input-lifecycle'
+        lifecycle.mkdir()
+        media('-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=750',
+              '-t', 12, '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+              lifecycle / 'iso-fixture.mp4')
+        app('input-lifecycle', '--input-lifecycle-test', lifecycle)
+        zoom_clip = output / 'zoom.mp4'
+        media('-f', 'lavfi', '-i', 'color=red:s=640x360:r=30,drawbox=x=160:y=0:w=320:h=360:color=lime:t=fill',
+              '-t', 5, '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', zoom_clip)
+        app('live-zoom', '--live-zoom-test', zoom_clip)
         app('dual-displays', '--dual-displays-test', output / 'dual-displays')
         app('operator-panels', '--panels-test', output / 'panels', '--bank-file', still)
         return

@@ -34,11 +34,13 @@ The kit includes sample shows, timed rundown exercises, live scoreboard data, si
 
 ## Quick start
 
-1. **Try a cut.** Select **Color bars** in Preview, then press **Cut**. Color bars appear on Program, and the previous Program source moves to Preview.
-2. **Add a source.** Use **Add input…** to load a file, camera, screen, or network feed. Select its source card to cue it. Open the larger input viewer to adjust framing or edit layers.
+1. **Try a cut.** A new session starts on Black. Choose **Add input > Color bars**, select its card in Preview, then press **Cut**. Color bars appear on Program, and the previous Program source moves to Preview.
+2. **Add a source.** Use **Add input…** to load a file, camera, screen, or network feed. Select its source card to cue it. Use the gear on a visual input to move, crop or resize its content. Empty areas show the underlying Program picture when taken as an overlay. Use **Zoom and framing** to zoom or pan a playing clip live.
 3. **Mix audio and graphics.** Open **Audio…** to set levels and routing. Use **Graphics → Overlay channels…** to preview and take a title, scene, or HTML graphic.
 4. **Record a test.** Choose **Record → Record Program…**. For a live destination, open **Stream → Streaming settings and status…**, enter its connection details, then check the picture and sound at the receiver.
 5. **Save your show.** Use the **Project** menu. Reopening starts Program on black. A saved schedule can resume playback when explicitly armed.
+
+Use **Graphics > Telestrator > Take drawing** to draw over Program. The drawing is transparent outside the strokes. **Tools > About LiveForge** lists installed plugins and third-party licenses.
 
 ## What you can do
 
@@ -71,10 +73,10 @@ The kit includes sample shows, timed rundown exercises, live scoreboard data, si
 
 ## Build from source
 
-The [validation branch][source] contains the current development code. Install a C++20 toolchain, CMake 3.22+, Ninja, Qt 6.4+ with Quick, Quick Controls 2, Concurrent, Network, and WebSockets, GStreamer development libraries, and libebur128 1.2.6+. Linux also needs Qt D-Bus. Recording and streaming use GStreamer plugins from the Base, Good, Bad, Ugly, and libav sets. [Build dependencies][workflow] · [Build and verification guide][build-guide]
+The [main branch][source] contains the current development code. Install a C++20 toolchain, CMake 3.22+, Ninja, Qt 6.4+ with Quick, Quick Controls 2, Concurrent, Network, and WebSockets, GStreamer development libraries, and libebur128 1.2.6+. Linux also needs Qt D-Bus. Recording and streaming use GStreamer plugins from the Base, Good, Bad, Ugly, and libav sets. [Build dependencies][workflow] · [Build and verification guide][build-guide]
 
 ```sh
-git clone --branch codex/liveforge-m6-validation https://github.com/diegodella1/LiveForge.git
+git clone --branch main https://github.com/diegodella1/LiveForge.git
 cd LiveForge
 cmake --preset release
 cmake --build --preset release
@@ -104,13 +106,13 @@ Include your OS, LiveForge version, source type, active outputs, and the shortes
 [kit]: https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m5-rehearsal.1/LiveForge-M5-camera-free-test-kit.zip
 [checksums]: https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m5-rehearsal.1/SHA256SUMS
 [releases]: https://github.com/diegodella1/LiveForge/releases
-[source]: https://github.com/diegodella1/LiveForge/tree/codex/liveforge-m6-validation
-[rehearsal]: https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/examples/m5-rehearsal/README.md
-[operations]: https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/operations.md
-[build-guide]: https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/operations.md#build-and-verification
-[workflow]: https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/.github/workflows/build.yml
-[validation]: https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/validation.md
-[plan]: https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/EXECUTION_PLAN.md
-[requirements]: https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/docs/requirements.csv
-[changelog]: https://github.com/diegodella1/LiveForge/blob/codex/liveforge-m6-validation/CHANGELOG.md
+[source]: https://github.com/diegodella1/LiveForge/tree/main
+[rehearsal]: https://github.com/diegodella1/LiveForge/blob/main/examples/m5-rehearsal/README.md
+[operations]: https://github.com/diegodella1/LiveForge/blob/main/docs/operations.md
+[build-guide]: https://github.com/diegodella1/LiveForge/blob/main/docs/operations.md#build-and-verification
+[workflow]: https://github.com/diegodella1/LiveForge/blob/main/.github/workflows/build.yml
+[validation]: https://github.com/diegodella1/LiveForge/blob/main/docs/validation.md
+[plan]: https://github.com/diegodella1/LiveForge/blob/main/EXECUTION_PLAN.md
+[requirements]: https://github.com/diegodella1/LiveForge/blob/main/docs/requirements.csv
+[changelog]: https://github.com/diegodella1/LiveForge/blob/main/CHANGELOG.md
 [issues]: https://github.com/diegodella1/LiveForge/issues

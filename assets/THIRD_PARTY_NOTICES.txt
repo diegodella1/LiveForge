@@ -1,0 +1,34 @@
+LiveForge — third-party components
+
+LiveForge uses Qt for its interface, GStreamer for media processing, and libebur128 for loudness measurement. The Plugins tab lists the version, package, source and license reported by the GStreamer plugins available in this installation. A plugin's declaration does not describe every library it may depend on.
+
+Qt is available under commercial and open-source terms; the applicable terms depend on the modules and distribution. The bundled notices retain the individual copyright and license texts.
+https://www.qt.io/licensing/
+https://code.qt.io/
+
+GStreamer is licensed under the LGPL. Plugins and their dependencies can carry different terms. The installed codec set determines which encoders and decoders are available.
+https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html
+https://gstreamer.freedesktop.org/src/
+
+When the FFmpeg/libav plugin or tools are present, this software uses libraries from the FFmpeg project. FFmpeg's base license is LGPL 2.1 or later; optional GPL components change the applicable license. Consult the exact build's license texts and configuration, including linked encoder libraries such as x264/x265.
+https://ffmpeg.org/legal.html
+https://ffmpeg.org/download.html
+
+libebur128 measures loudness and is distributed under the MIT license.
+https://github.com/jiixyj/libebur128
+
+Optional components
+HTML rendering uses Playwright and Chromium when installed. Their notices and third-party terms accompany those distributions. Python and installed audio plugins retain their own licenses. NDI, DeckLink and OMT integrations depend on separately supplied runtimes/SDKs and their terms. Listing an integration does not imply that its runtime is bundled, licensed or available.
+https://github.com/microsoft/playwright
+https://www.chromium.org/chromium-projects/
+https://www.python.org/psf/license/
+https://ndi.video/
+https://www.blackmagicdesign.com/developer/
+https://github.com/openmediatransport
+
+Package versions and license texts
+Windows distributions include third-party/MSYS2-packages.txt, MSYS2-package-details.txt (including package-declared license expressions), and the license files collected from bundled packages. MSYS2 package recipes identify upstream sources and build instructions:
+https://github.com/msys2/MINGW-packages
+On Linux, system packages provide their copyright and license information in the distribution's documentation directories.
+
+Third-party notices apply to their respective components; they do not assign a license to LiveForge itself or grant codec patent rights. Product names and trademarks belong to their respective owners. This inventory is attribution information, not a certification that every distribution obligation has been satisfied.

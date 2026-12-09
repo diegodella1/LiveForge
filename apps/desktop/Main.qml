@@ -40,7 +40,7 @@ ApplicationWindow {
                    slot === 3 || slot === 4 ? studio.cameraInputs[slot - 3].state : "",
             available: slot === 2 ? ["Clip playing", "Clip paused", "Clip ended"].includes(studio.sourceState) :
                        slot === 3 || slot === 4 ? studio.cameraInputs[slot - 3].state === "Ready" : true
-        }))
+        })).filter(input => studio.enabledBuiltInInputs.includes(input.slot))
         .concat(studio.sceneCatalog, studio.mediaInputs.filter(input => input.loaded))
     function sourceKey(input: var): string {
         return input.id || "builtin:" + input.slot
@@ -62,6 +62,7 @@ ApplicationWindow {
     readonly property var visibleInputs: switcherSources.filter(inputGroups[inputGroup].matches)
     readonly property var videoTally: studio.videoTally
     function openCameras(slot: int) {
+        studio.addBuiltInInput(slot + 3)
         cameraSlot.currentIndex = slot
         deviceList.model = studio.cameras()
         cameraSoundList.model = studio.cameraAudioDevices()
@@ -80,10 +81,8 @@ ApplicationWindow {
             mediaName.text = entry.name
         }
     }
-    property bool manualControls: false
     readonly property bool canTake: !studio.playlistRunning && !studio.transitioning
                                     && (studio.previewAudio >= 0 || studio.preview !== studio.program)
-    readonly property int selectedInputSlot: studio.previewAudio >= 0 ? studio.previewAudio : studio.preview
     readonly property int previewSceneIndex: studio.previewAudio >= 0 ? -1 : studio.sceneCatalog.findIndex(scene => scene.slot === studio.preview)
 
     function openSceneInspector(index: int) {
@@ -115,6 +114,8 @@ ApplicationWindow {
             actions.push({ label: "Zoom and framing…", enabled: true, run: () => {
                 framingPanel.slot = slot; framingPanel.open()
             }})
+        if (!input || !input.audioOnly)
+            actions.push({ label: "Move, crop and resize...", enabled: !input || input.loaded, run: () => window.editInputContent(slot) })
         actions.push({ label: "Audio mixer…", enabled: true, run: () => micDialog.open() })
         actions.push({ label: "Audio buses…", enabled: true, run: () => audioBusPanel.open() })
         if (input && input.web)
@@ -125,7 +126,20 @@ ApplicationWindow {
             actions.unshift({ label: "Document pages…", enabled: input.loaded, run: () => {
                 documentPanel.slot = slot; documentPanel.open()
             }})
+        actions.push({ label: "Close input…", enabled: true, run: () => window.requestCloseInput(slot) })
         return actions
+    }
+
+    function editInputContent(slot: int) {
+        inputCanvasPanel.slot = slot
+        inputCanvasPanel.selectedLayer = 0
+        inputCanvasPanel.editing = true
+        inputCanvasPanel.open()
+    }
+
+    function requestCloseInput(slot: int) {
+        closeInputDialog.slot = slot
+        closeInputDialog.open()
     }
 
     function baseInputActions(slot: int): var {
@@ -142,13 +156,8 @@ ApplicationWindow {
                 { label: "Move left", enabled: row > 0, run: () => studio.moveScene(slot, -1) },
                 { label: "Move right", enabled: row + 1 < studio.sceneCatalog.length,
                   run: () => studio.moveScene(slot, 1) },
-                { label: "Remove scene…", enabled: canEdit && studio.sceneCatalog.length > 1, run: () => {
-                    removeSceneDialog.slot = slot
-                    removeSceneDialog.open()
-                }}
             ]
         }
-        const remove = { label: "Remove input", enabled: true, run: () => studio.removeMediaInput(slot) }
         const rename = { label: "Rename input…", enabled: true, run: () => window.renameInput(slot) }
         if (slot === 3 || slot === 4)
             return [{ label: "Camera settings…", enabled: true, run: () => window.openCameras(slot - 3) }, rename]
@@ -167,15 +176,19 @@ ApplicationWindow {
         const input = studio.mediaInputs.find(entry => entry.slot === slot)
         if (!input)
             return []
+        if (input.color)
+            return [{ label: "Change color…", enabled: true, run: () => {
+                inputColorDialog.slot = slot; inputColorDialog.selectedColor = input.color; inputColorDialog.open()
+            }}, rename]
         if (input.audioCapture)
             return [{ label: "Restart audio input", enabled: input.loaded, run: () => {
                 studio.playMediaInput(slot, false); studio.playMediaInput(slot, true)
-            }}, rename, remove]
+            }}, rename]
         if (input.screen) {
             const sharing = input.available || input.state === "Selecting screen"
             return [{ label: sharing ? "Stop sharing" : "Choose screen or window…",
                       enabled: sharing || studio.screenCaptureAvailable,
-                      run: () => sharing ? studio.stopScreenInput(slot) : studio.shareScreenInput(slot) }, rename, remove]
+                      run: () => sharing ? studio.stopScreenInput(slot) : studio.shareScreenInput(slot) }, rename]
         }
         const actions = [
             { label: "Change source…", enabled: !input.replacing, run: () => window.openSourceEditor(input.id) },
@@ -190,7 +203,6 @@ ApplicationWindow {
             actions.push({ label: (playing ? "Pause " : "Play ") + (input.audioOnly ? "audio" : "video"), enabled: input.available,
                            run: () => studio.playMediaInput(slot, !playing) })
         }
-        actions.push(remove)
         return actions
     }
 
@@ -224,6 +236,7 @@ ApplicationWindow {
     }
 
     readonly property var layerSources: sceneInputs.map((name, slot) => ({ name, slot }))
+        .filter(input => input.slot === 1 || studio.enabledBuiltInInputs.includes(input.slot))
         .concat(studio.mediaInputs.filter(input => input.loaded && !input.audioOnly), studio.nestedSceneSources)
     function inputLabel(slot: int): string {
         if (slot >= 0 && slot < sceneInputs.length)
@@ -581,8 +594,8 @@ ApplicationWindow {
                                     onTriggered: studio.setMediaInputLoaded(window.selectedMedia.slot, false)
                                 }
                                 MenuItem {
-                                    text: "Remove input"
-                                    onTriggered: studio.removeMediaInput(window.selectedMedia.slot)
+                                    text: "Close input…"
+                                    onTriggered: window.requestCloseInput(window.selectedMedia.slot)
                                 }
                             }
                         }
@@ -949,6 +962,109 @@ ApplicationWindow {
         }
     }
 
+    ColorDialog {
+        id: inputColorDialog
+        objectName: "liveforgeInputColorDialog"
+        property int slot: -1
+        title: slot < 0 ? "Add solid color input" : "Change input color"
+        onAccepted: {
+            if (slot >= 0) studio.setInputColor(slot, selectedColor)
+            else {
+                const added = studio.addColorInput(selectedColor)
+                if (added >= 0) { window.inputGroup = 0; studio.select(added) }
+            }
+        }
+    }
+
+    Dialog {
+        id: closeInputDialog
+        objectName: "liveforgeCloseInputDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(480, window.width - 40)
+        modal: true
+        title: "Close input"
+        property int slot: -1
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: Label {
+            text: 'Close “' + window.inputLabel(closeInputDialog.slot) + '”?\n\n'
+                + "The input will disappear from this project. Its scene and overlay references will be removed. "
+                + "If it is on Program, Program will switch to black. Media files stay on disk."
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+        }
+        onAccepted: studio.closeInput(slot)
+    }
+
+    ToolPanel {
+        id: aboutPanel
+        objectName: "liveforgeAbout"
+        title: "About LiveForge"
+        width: 820
+        height: 680
+        property var plugins: []
+        onOpened: { plugins = aboutInfo.components(); licenseChoice.model = aboutInfo.noticeNames(); licenseText.text = aboutInfo.noticeText(licenseChoice.currentIndex) }
+        panelContent: ColumnLayout {
+            spacing: 12
+            Label { text: aboutInfo.versions(); font.pixelSize: 18; font.bold: true }
+            Label { text: "Live production, switching, audio and graphics."; color: window.dim }
+            ActionButton { text: "Project and source code"; onClicked: Qt.openUrlExternally("https://github.com/diegodella1/LiveForge") }
+            TabBar {
+                id: aboutTabs
+                Layout.fillWidth: true
+                TabButton { text: "Notices and licenses" }
+                TabButton { text: "Installed media plugins" }
+            }
+            ComboBox {
+                id: licenseChoice
+                objectName: "liveforgeLicenseChoice"
+                Layout.fillWidth: true
+                visible: aboutTabs.currentIndex === 0
+                Accessible.name: "License document"
+                onCurrentIndexChanged: licenseText.text = aboutInfo.noticeText(currentIndex)
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 410
+                visible: aboutTabs.currentIndex === 0
+                clip: true
+                TextArea {
+                    id: licenseText
+                    objectName: "liveforgeLicenseText"
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                    textFormat: TextEdit.PlainText
+                    Accessible.name: "Third-party notices"
+                }
+            }
+            TextField {
+                id: pluginSearch
+                Layout.fillWidth: true
+                visible: aboutTabs.currentIndex === 1
+                placeholderText: "Search plugin, encoder or license…"
+                Accessible.name: "Search installed media plugins"
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 410
+                visible: aboutTabs.currentIndex === 1
+                clip: true
+                spacing: 8
+                model: aboutPanel.plugins.filter(plugin => [plugin.name, plugin.package, plugin.license, plugin.source].join(" ").toLowerCase().includes(pluginSearch.text.toLowerCase()))
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Label {
+                    required property var modelData
+                    width: ListView.view.width - 16
+                    text: modelData.name + " · " + modelData.version + " · " + modelData.license
+                        + "\n" + modelData.package + " / " + modelData.source + "\n" + modelData.origin
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+            }
+        }
+    }
+
     component ToolPanel: ApplicationWindow {
         id: toolPanel
         property Item panelContent
@@ -1267,7 +1383,7 @@ ApplicationWindow {
         readonly property bool pictureExpected: !input.audioOnly && input.available !== false
         readonly property string pictureId: [input.slot, input.id || "", input.path || ""].join(":")
         readonly property string kind: input.isScene ? "Scene" : input.screen ? "Screen" :
-            input.audioOnly ? "Audio" : input.network ? "Network" : input.web ? "Browser" : input.image ? "Image" :
+            input.audioOnly ? "Audio" : input.color ? "Color" : input.network ? "Network" : input.web ? "Browser" : input.image ? "Image" :
             input.slot === 3 || input.slot === 4 ? "Camera" : input.slot < 2 ? "Test signal" : "Video"
         readonly property string tally: (onProgram && inPreview ? "PGM / PVW" :
             onProgram ? "PROGRAM" : inPreview ? "PREVIEW" : "") + (liveOverlays.length ? " OVL " + liveOverlays.join(",") : "")
@@ -1292,12 +1408,12 @@ ApplicationWindow {
         Keys.onPressed: event => {
             if (tile.editControls && !input.audioOnly && !event.isAutoRepeat && event.modifiers === Qt.NoModifier
                 && event.key >= Qt.Key_1 && event.key <= Qt.Key_8) {
-                studio.toggleInputOverlay(input.slot, event.key - Qt.Key_1)
+                studio.cueInputOverlay(input.slot, event.key - Qt.Key_1)
                 event.accepted = true
                 return
             }
-            if (event.key === Qt.Key_Delete && tile.editControls && input.id && !input.isScene) {
-                studio.removeMediaInput(input.slot)
+            if (event.key === Qt.Key_Delete && tile.editControls) {
+                window.requestCloseInput(input.slot)
                 event.accepted = true
                 return
             }
@@ -1337,7 +1453,7 @@ ApplicationWindow {
                     anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 5
                     visible: tile.editControls && !tile.input.audioOnly
                     text: "⛶"; hint: "Enlarge and edit layers — " + tile.input.name
-                    onClicked: { inputCanvasPanel.slot = tile.input.slot; inputCanvasPanel.selectedLayer = 0; inputCanvasPanel.open() }
+                    onClicked: window.editInputContent(tile.input.slot)
                 }
                 Timer {
                     interval: 250
@@ -1408,12 +1524,13 @@ ApplicationWindow {
                     objectName: "liveforgeTileSettings" + tile.input.slot
                     Layout.preferredWidth: 28
                     Layout.preferredHeight: 28
-                    visible: tile.canRename && tile.editControls
-                    text: "⋯"
+                    visible: tile.editControls
+                    text: "⚙"
+                    font.family: "Segoe UI Symbol"
                     Accessible.name: "Settings for " + tile.input.name
                     ToolTip.visible: hovered
                     ToolTip.text: Accessible.name
-                    onClicked: window.openInputActions(tile.input.slot, tile)
+                    onClicked: window.openInputActions(tile.input.slot, tileSettings)
                     contentItem: Label {
                         text: tileSettings.text
                         horizontalAlignment: Text.AlignHCenter
@@ -1426,6 +1543,17 @@ ApplicationWindow {
                         color: tileSettings.hovered || tileSettings.activeFocus ? "#35413c" : "transparent"
                     }
                 }
+                ToolButton {
+                    objectName: "liveforgeInputClose" + tile.input.slot
+                    Layout.preferredWidth: 24
+                    Layout.preferredHeight: 28
+                    visible: tile.editControls
+                    text: "×"
+                    Accessible.name: "Close " + tile.input.name
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: window.requestCloseInput(tile.input.slot)
+                }
             }
             InputTimeline { slot: tile.input.slot; visible: tile.editControls && !!tile.transport.available; Layout.fillWidth: true; Layout.preferredHeight: 34 }
             RowLayout {
@@ -1433,30 +1561,37 @@ ApplicationWindow {
                 Layout.fillWidth: true; Layout.preferredHeight: 28; spacing: 2
                 InputButton {
                     text: "O"; Layout.preferredWidth: 22
-                    hint: "Toggle preferred overlay " + (tile.preferredOverlay + 1) + " — " + tile.input.name
-                    onClicked: { studio.toggleInputOverlay(tile.input.slot); tile.forceActiveFocus() }
+                    objectName: "liveforgeInputOverlayPreferred" + tile.input.slot
+                    hint: "Prepare overlay " + (tile.preferredOverlay + 1) + " — " + tile.input.name
+                        + " · Take from the transition bar"
+                    onClicked: { studio.cueInputOverlay(tile.input.slot, tile.preferredOverlay); tile.forceActiveFocus() }
                 }
                 Repeater {
                     model: 8
                     delegate: InputButton {
                         id: inputOverlayButton
                         required property int index
-                        signal cueRequested()
                         readonly property var channel: studio.overlayChannels[index] || ({})
-                        cued: channel.previewing && channel.source === tile.input.slot
+                        cued: channel.ready && channel.source === tile.input.slot
                         objectName: "liveforgeInputOverlay" + tile.input.slot + "_" + index
                         Layout.fillWidth: true; Layout.preferredWidth: 20; Layout.minimumWidth: 18
                         text: String(index + 1)
                         font.bold: cued || index === tile.preferredOverlay
                         active: channel.liveSource === tile.input.slot || channel.pendingSource === tile.input.slot
                         hint: "Overlay " + (index + 1) + " — " + tile.input.name
-                            + (active ? " · Click to remove / cancel" : " · Click to take")
-                            + (cued ? " · Right-click to clear Preview" : " · Right-click to cue in Preview")
-                        onClicked: { studio.toggleInputOverlay(tile.input.slot, index); tile.forceActiveFocus() }
-                        onCueRequested: { studio.cueInputOverlay(tile.input.slot, index); tile.forceActiveFocus() }
+                            + (active ? " · On air / taking" : cued ? " · Prepared" : "")
+                            + (channel.previewing && cued ? " · Click to clear Preview" : " · Click to prepare in Preview")
+                            + " · Take / remove from the transition bar"
+                        onClicked: { studio.cueInputOverlay(tile.input.slot, index); tile.forceActiveFocus() }
+                        background: Rectangle {
+                            radius: 3
+                            color: inputOverlayButton.active ? "#553030" : inputOverlayButton.cued ? "#263b55"
+                                : inputOverlayButton.hovered ? "#35413c" : "#252d29"
+                            border.color: inputOverlayButton.active ? window.red : inputOverlayButton.cued ? "#91b8ec" : "#414a46"
+                        }
                         TapHandler {
                             acceptedButtons: Qt.RightButton
-                            onTapped: inputOverlayButton.cueRequested()
+                            onTapped: { studio.cueInputOverlay(tile.input.slot, index); tile.forceActiveFocus() }
                         }
                     }
                 }
@@ -1621,8 +1756,8 @@ ApplicationWindow {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 18
-        spacing: 10
+        anchors.margins: window.height < 760 ? 10 : 18
+        spacing: window.height < 760 ? 8 : 10
 
         RowLayout {
             Layout.fillWidth: true
@@ -1770,6 +1905,8 @@ ApplicationWindow {
                     InputChoice { text: "Export studio profile…"; onTriggered: exportStudioProfile.open() }
                     InputChoice { text: "System check…"; onTriggered: systemCheckDialog.open() }
                     InputChoice { text: "Prepare production…"; onTriggered: productionCheck.open() }
+                    MenuSeparator {}
+                    InputChoice { text: "About LiveForge…"; objectName: "liveforgeAboutAction"; onTriggered: aboutPanel.open() }
                 }
             }
         }
@@ -1786,6 +1923,7 @@ ApplicationWindow {
                 objectName: "liveforgeTransitionDock"
                 Layout.preferredWidth: 114
                 Layout.fillHeight: true
+                Layout.minimumHeight: 320
                 color: window.surface
                 border.color: window.edge
                 radius: 8
@@ -1846,27 +1984,18 @@ ApplicationWindow {
                         }
                     }
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: window.edge }
-                    ActionButton {
-                        objectName: "liveforgeTransitionTbarToggle"
+                    Label {
                         Layout.fillWidth: true
-                        compact: true
                         text: "T-bar"
-                        accent: window.manualControls
-                        Accessible.description: window.manualControls ? "Hide manual fader" : "Show manual fader"
-                        onClicked: {
-                            if (window.manualControls && manualSlider.value > 0) {
-                                studio.moveTBar(0)
-                                manualSlider.value = 0
-                            }
-                            window.manualControls = !window.manualControls
-                        }
+                        horizontalAlignment: Text.AlignHCenter
+                        color: window.dim
+                        font.pixelSize: 11
                     }
                     Slider {
                         id: manualSlider
                         objectName: "liveforgeTransitionTbar"
-                        visible: window.manualControls
                         Layout.fillHeight: true
-                        Layout.minimumHeight: 28
+                        Layout.minimumHeight: 48
                         Layout.preferredHeight: 88
                         Layout.maximumHeight: 160
                         Layout.alignment: Qt.AlignHCenter
@@ -1915,7 +2044,7 @@ ApplicationWindow {
                                 rightPadding: 0
                                 text: String(index + 1)
                                 live: !!channel.live
-                                accent: !!channel.previewing
+                                accent: !!channel.ready && (!channel.live || channel.edited)
                                 enabled: !!(channel.ready || channel.pending || channel.live)
                                 Accessible.name: "Overlay " + text
                                 Accessible.description: ToolTip.text
@@ -1958,7 +2087,9 @@ ApplicationWindow {
 
         Rectangle {
             Layout.fillWidth: true
+            Layout.fillHeight: true
             Layout.preferredHeight: 314
+            Layout.minimumHeight: 160
             visible: true
             color: window.surface
             border.color: window.edge
@@ -1987,35 +2118,37 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillWidth: true }
-                    ActionButton {
-                        id: inputSettingsButton
-                        objectName: "liveforgeInputSettingsButton"
-                        compact: true
-                        visible: window.inputActions(window.selectedInputSlot).length > 0
-                        text: "Input settings…"
-                        Accessible.description: window.inputLabel(window.selectedInputSlot)
-                        onClicked: window.openInputActions(window.selectedInputSlot, inputSettingsButton)
-                    }
                 }
-                ListView {
-                    id: sourceStrip
+                GridView {
+                    id: sourceGrid
+                    objectName: "liveforgeInputGrid"
                     visible: window.visibleInputs.length > 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    orientation: ListView.Horizontal
+                    readonly property int columns: Math.max(1, Math.floor((width - 12) / 219))
+                    cellWidth: Math.floor((width - 12) / columns)
+                    cellHeight: Math.max(216, Math.min(279, height))
+                    flow: GridView.FlowLeftToRight
+                    flickableDirection: Flickable.VerticalFlick
                     boundsBehavior: Flickable.StopAtBounds
                     clip: true
-                    spacing: 7
+                    cacheBuffer: cellHeight
                     model: window.visibleInputs.length
                     currentIndex: window.visibleInputs.findIndex(input => input.slot === (studio.previewAudio >= 0 ? studio.previewAudio : studio.preview))
                     keyNavigationEnabled: false
-                    onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
-                    ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+                    function revealSelection() {
+                        if (currentIndex >= 0) positionViewAtIndex(currentIndex,
+                            height < cellHeight ? GridView.End : GridView.Contain)
+                    }
+                    onCurrentIndexChanged: Qt.callLater(revealSelection)
+                    onWidthChanged: Qt.callLater(revealSelection)
+                    onHeightChanged: Qt.callLater(revealSelection)
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     delegate: SourceTile {
                         required property int index
                         input: window.visibleInputs[index] || { slot: -1, name: "" }
-                        width: Math.max(212, Math.min(236, Math.floor((sourceStrip.width - 35) / 6)))
-                        height: Math.max(216, sourceStrip.height - 12)
+                        width: sourceGrid.cellWidth - 7
+                        height: sourceGrid.cellHeight - 7
                     }
                 }
                 Label {
@@ -2053,6 +2186,13 @@ ApplicationWindow {
                         enabled: studio.sceneCatalog.length < studio.sceneLimit
                         onTriggered: studio.createScene(-1)
                     }
+                    InputChoice {
+                        text: "Solid color…"
+                        objectName: "liveforgeAddColorInput"
+                        onTriggered: { inputColorDialog.slot = -1; inputColorDialog.selectedColor = "#000000"; inputColorDialog.open() }
+                    }
+                    InputChoice { text: "Black"; enabled: !studio.enabledBuiltInInputs.includes(1); onTriggered: { studio.addBuiltInInput(1); studio.select(1) } }
+                    InputChoice { text: "Color bars"; enabled: !studio.enabledBuiltInInputs.includes(0); onTriggered: { studio.addBuiltInInput(0); studio.select(0) } }
                     InputChoice {
                         text: "Camera…"
                         onTriggered: window.openCameras(studio.preview === 4 ? 1 : 0)
@@ -2454,11 +2594,7 @@ ApplicationWindow {
                     anchors.centerIn: parent
                     width: Math.min(parent.width, parent.height * 16 / 9)
                     height: width * 9 / 16
-                    Loader {
-                        anchors.fill: parent
-                        active: telestratorDesk.visible
-                        sourceComponent: VideoMonitor { program: true }
-                    }
+                    VideoMonitor { anchors.fill: parent; program: true; objectName: "liveforgeDrawingProgram" }
                     MouseArea {
                         anchors.fill: parent
                         enabled: studio.telestratorLive
@@ -4038,20 +4174,6 @@ ApplicationWindow {
             value: sceneName.text.trim().length > 0
         }
     }
-    Dialog {
-        id: removeSceneDialog
-        property int slot: -1
-        anchors.centerIn: parent
-        width: 360
-        title: "Remove scene?"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        onAccepted: studio.removeScene(slot)
-        contentItem: Label {
-            text: 'Remove “' + window.inputLabel(removeSceneDialog.slot) + '” from this project?'
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-        }
-    }
     ToolPanel {
         id: playlistDialog
         objectName: "liveforgePlaylist"
@@ -5286,7 +5408,7 @@ ApplicationWindow {
                     - (inputCanvasPanel.editing ? 420 : 90) - (inputCanvasPanel.cameraControls ? 110 : 0)) * 16 / 9)
                 Layout.preferredHeight: width * 9 / 16
                 color: "#080b0a"; clip: true
-                VideoMonitor { id: canvasPicture; thumbnail: true; anchors.fill: parent }
+                VideoMonitor { id: canvasPicture; thumbnail: true; showTransparency: true; anchors.fill: parent }
                 SafeAreaGuides { anchors.fill: parent; visible: inputCanvasPanel.showSafeAreas }
                 Timer {
                     interval: 50; repeat: true; running: inputCanvasPanel.visible
@@ -5313,13 +5435,51 @@ ApplicationWindow {
                             studio.editInputLayer(inputCanvasPanel.slot, inputCanvasPanel.selectedLayer, {x: Math.max(-200, Math.min(400, startX + (p.x-origin.x) / canvasStage.width * 100)), y: Math.max(-200, Math.min(400, startY + (p.y-origin.y) / canvasStage.height * 100))})
                         }
                     }
+                    Repeater {
+                        model: ["left", "right", "top", "bottom"]
+                        delegate: Rectangle {
+                            required property string modelData
+                            readonly property bool horizontal: modelData === "left" || modelData === "right"
+                            width: horizontal ? 10 : 22
+                            height: horizontal ? 22 : 10
+                            x: modelData === "left" ? 0 : modelData === "right" ? parent.width - width : (parent.width - width) / 2
+                            y: modelData === "top" ? 0 : modelData === "bottom" ? parent.height - height : (parent.height - height) / 2
+                            color: window.green
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: parent.horizontal ? Qt.SizeHorCursor : Qt.SizeVerCursor
+                                property point origin
+                                property real initial
+                                onPressed: mouse => {
+                                    origin = mapToItem(canvasStage, mouse.x, mouse.y)
+                                    initial = inputCanvasPanel.selected[modelData] || 0
+                                }
+                                onPositionChanged: mouse => {
+                                    if (!pressed) return
+                                    const p = mapToItem(canvasStage, mouse.x, mouse.y)
+                                    const delta = parent.horizontal ? (p.x-origin.x)/canvasStage.width : (p.y-origin.y)/canvasStage.height
+                                    const opposite = {left:"right", right:"left", top:"bottom", bottom:"top"}[modelData]
+                                    const direction = modelData === "right" || modelData === "bottom" ? -1 : 1
+                                    const value = initial + direction * delta * 10000 / inputCanvasPanel.selected.scale
+                                    inputCanvasPanel.change(modelData, Math.max(0, Math.min(95 - (inputCanvasPanel.selected[opposite] || 0), value)))
+                                }
+                            }
+                        }
+                    }
                     Rectangle {
                         anchors.right: parent.right; anchors.bottom: parent.bottom; width: 18; height: 18; color: window.green
                         MouseArea {
                             anchors.fill: parent; cursorShape: Qt.SizeFDiagCursor
                             property point origin; property real startScale
                             onPressed: mouse => { origin = mapToItem(canvasStage, mouse.x, mouse.y); startScale = inputCanvasPanel.selected.scale || 100 }
-                            onPositionChanged: mouse => { if (pressed) { const p = mapToItem(canvasStage, mouse.x, mouse.y); inputCanvasPanel.change("scale", Math.max(1, Math.min(400, startScale + (p.x-origin.x) / canvasStage.width * 100))) } }
+                            onPositionChanged: mouse => {
+                                if (!pressed) return
+                                const p = mapToItem(canvasStage, mouse.x, mouse.y)
+                                const dx = canvasStage.width * (1 - (inputCanvasPanel.selected.right || 0) / 100)
+                                const dy = canvasStage.height * (1 - (inputCanvasPanel.selected.bottom || 0) / 100)
+                                const delta = ((p.x-origin.x)*dx + (p.y-origin.y)*dy) / (dx*dx + dy*dy)
+                                inputCanvasPanel.change("scale", Math.max(1, Math.min(400, startScale + delta*100)))
+                            }
                         }
                     }
                 }
@@ -5401,7 +5561,7 @@ ApplicationWindow {
                 }
                 CheckBox { text: "Layer visible"; checked: inputCanvasPanel.selected.visible !== false; onToggled: inputCanvasPanel.change("visible", checked) }
                 ActionButton { text: "Reset layer"; onClicked: studio.editInputLayer(inputCanvasPanel.slot, inputCanvasPanel.selectedLayer, {x:0,y:0,scale:100,opacity:100,left:0,right:0,top:0,bottom:0,visible:true,cornerRadius:0,borderWidth:0,borderColor:"#ffffff",shadowOpacity:0,shadowX:3,shadowY:3,depth:0}) }
-                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Drag the outlined layer to move it; drag its corner to scale. Larger layer numbers appear on top. Changes apply live."; color: window.dim; font.pixelSize: 11 }
+                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Drag inside to move, an edge handle to crop, or the corner to resize. Changes apply live."; color: window.dim; font.pixelSize: 11 }
             }
         }
     }

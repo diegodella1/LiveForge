@@ -6,9 +6,9 @@ This guide describes the 0.36.0 development source. See [validation](validation.
 
 To rehearse with a prepared shot, copy the [First Show example folder](../examples/first-show) with its MP4 and PNG. Open **First-show.lfproject** from the copy. Program opens on Black and the practice scene opens in Preview. The scene uses color bars and a moving inset clip with a 750 Hz tone. The transparent graphic is available in Graphics.
 
-1. Launch LiveForge from the application menu or the built executable. A loading screen shows initialization stages.
-2. Select **Color bars** in **Preview**, then press **Cut** to put it on **Program**.
-3. Use **Add input…** to add a source. Select a visual input to prepare it in Preview, then use **Cut**, **Fade** or the **T-bar** to take it live.
+1. Launch LiveForge from the application menu or the built executable. A loading screen shows initialization stages. A new session contains only **Black**, with Black in both Preview and Program. Opening an existing project restores its saved sources.
+2. Choose **Add input… → Color bars**, then press **Cut** to put it on **Program**.
+3. Use **Add input…** to add a source. Select a visual input to prepare it in Preview, then use **Cut**, **Fade** or the **T-bar** to take it live. The T-bar is always visible between the monitors, including at the minimum window size.
 4. Open **Audio…** to check channel and master levels. Make a local recording with **Record → Record Program…** before relying on a new source.
 
 Completing Cut, Fade or the T-bar moves the previous Program source into Preview. Cancelling the T-bar preserves the original assignments. **Fade to black** covers Program, including live graphics, and can be reversed. **Tools → Transition settings…** sets fade duration and whether Program audio follows the blackout.
@@ -17,15 +17,26 @@ Library, mixer, playlists, graphics, schedule, guest returns and histogram tools
 
 ## Sources and library
 
-**Add input…** offers cameras, video/audio files, audio devices, images, public HTTPS pages, local HTML, screen capture, network streams and lists. The project library stores up to 1,000 entries, with up to 16 media inputs loaded. Actual decoding capacity depends on resolution and hardware.
+**Add input…** offers solid colors, Black, Color bars, scenes, cameras, video/audio files, audio devices, images, public HTTPS pages, local HTML, screen capture, network streams and lists. The project library stores up to 1,000 entries, with up to 16 media inputs loaded. Actual decoding capacity depends on resolution and hardware.
 
 Source cards show thumbnails, names, state and Preview/Program indicators. Thumbnails run at up to 4 fps at 192 × 108. LiveForge suspends thumbnail generation when cards and Multiview stop requesting it. Video tally includes visible scene layers and nested sources. Program also includes live overlay sources and both sides of an active transition. Use **All**, **Cameras**, **Media**, **Audio**, **Scenes** and **Live sources** to filter the bank. A scene produces its thumbnail when active and retains its previous view when inactive.
 
-- Click **⋯** or right-click a card for its actions. Double-click opens its editor; screen sources open their action menu.
+- Inputs fill a grid with new rows below and a vertical scrollbar. Selecting an input scrolls its card into view.
+- Click **⚙** on any input card or right-click it for that input's settings, including test sources. Opening settings does not change Preview or Program. Double-click opens its editor; screen sources open their action menu.
 - **Rename input…** or **F2** renames the focused source. Scene cards use **Rename scene…**.
-- **Input settings → Change source…** replaces supported file/image/web sources while retaining identity, name, ordering and layer references. Take an active source off Program first. Loaded replacements are prepared while the existing source remains available.
+- **Input card ⚙ → Change source…** replaces supported file/image/web sources while retaining identity, name, ordering and layer references. Take an active source off Program first. Loaded replacements are prepared while the existing source remains available.
 - **Library → Manage…** exposes search, rename, duplicate, reorder, relink and load/unload actions.
-- **Remove input** or **Delete** on a focused card removes it from the project, not from disk. First take it off Program, remove scene/input-layer/overlay references, stop its ISO and stop or mute independent audio as required.
+- Click **×**, choose **Close input…**, or press **Delete** on a focused card to close it after confirmation. This removes its card, scene/input-layer references, prepared overlays and direct rundown cues, and stops its source resources. If Program uses the source, Program cuts to Black; live overlays using it are removed. Media files stay on disk. Finish transitions and stop the playlist or any ISO/direct output using that source first. Other inputs and Program recordings can continue. The last scene and even the last visible input can be closed; the engine retains an internal black fallback.
+
+### Solid colors and project compatibility
+
+Choose **Add input… → Solid color…**, pick an opaque color and confirm. The source can be used as a scene background or an overlay. **Input card ⚙ → Change color…** updates it live, including on Program. Colors can be renamed, duplicated, loaded/unloaded and saved without creating image files. Portable projects retain them without external assets.
+
+Projects with colors, a customized built-in input list or no scenes use schema 27. Existing projects remain readable and retain their original built-in sources. Closed built-in inputs remain closed after reopening; use **Add input…** to add them again. Older LiveForge builds cannot open schema 27 projects.
+
+### About and third-party notices
+
+Open **Tools → About LiveForge…** for application, Qt and GStreamer versions, project/source links, installed license texts and a searchable media-plugin inventory. Plugin entries show the version, package, source and license reported by the installed plugin; linked libraries can have additional terms. The notice overview links to upstream sources and explains optional runtimes. Windows packages include collected license texts and MSYS2 package metadata. This screen does not change the license of LiveForge or certify distribution compliance.
 
 **Project → Check media files…** lists missing/unreadable paths. **Relink from folder…** matches filenames while preserving references. Ambiguous duplicate filenames require individual relinking. Codec support is checked when media loads.
 
@@ -80,7 +91,9 @@ Click **⛶** on a visual card to open its independent full-resolution viewer. *
 - **Corner radius** masks the corners. **Border width** draws a border inside the layer, using **Border color**. **Shadow opacity** enables a shadow behind the layer outline. **Shadow X** and **Shadow Y** move the shadow without moving the source. Radius, border and offsets are percentages of the shorter cropped edge.
 - Larger layer numbers appear above smaller ones. **Layer visible**, **Remove layer** and **Reset layer** control the selected layer.
 
-Input-level changes apply live to Preview, Program and outputs using that input. They are saved in the project. Input layers with a mask, border or shadow save as schema 18. Cycles between inputs and scenes are rejected. Referenced sources cannot be deleted until references are removed. Audio from visible sources follows mixer and **Follow video** rules.
+Input-level changes apply live to Preview, Program and outputs using that input. They are saved in the project. Input layers with a mask, border or shadow save as schema 18. Cycles between inputs and scenes are rejected. **Close input…** removes references after confirmation, as described above. Audio from visible sources follows mixer and **Follow video** rules.
+
+Open **Move, crop and resize...** from the input gear. Drag inside the outline to move the selected layer, drag an edge handle to crop, or drag the corner to resize. The checkerboard marks empty space, where the underlying picture shows through when the input is used as an overlay.
 
 Enable **Virtual camera** in the input viewer to animate a layered layout. Set each layer’s **Layer depth**, using lower values for the background and higher values for the foreground. Set the target pan, zoom and duration, then use **Move camera**. Layers closer to the camera move farther during the same move. **Return camera** moves back to the original framing. Set up the shot in Preview before sending it to Program. Projects with virtual camera settings use schema 19 and open at the original framing.
 
@@ -261,11 +274,11 @@ Open **Audio → Audio buses… → Device outputs…**, select **LiveForge-Audi
 
 ### Direct input overlays
 
-Every visual input card has **O** and **1–8** buttons. Press a number to take that input on the channel; press the same number again to remove it or cancel its pending take. Taking a different source on an occupied channel prepares its picture before replacing the current overlay. The input's full composition is used, including its layers; scene, image, browser, video, camera and test sources are supported when available. Audio-only sources use the mixer instead.
+Every visual input card has **O** and **1–8** buttons. Click a number to prepare that input on the channel and see it in Preview, without changing what is on air. Click again to clear the preview while retaining the prepared assignment. The input's full composition is used, including its layers; scene, image, browser, video, camera and test sources are supported when available. Audio-only sources use the mixer instead.
 
-Right-click an input's number to cue that source on the channel and see it in Preview. Right-click again to clear the preview while retaining the cue. Use the numbered **Overlays** controls between Preview and Program to take the cue, remove the live overlay, or cancel a pending take. If another source is live, taking the new cue replaces it when its picture is ready. A main Cut/Fade leaves overlay cues independent.
+Use the numbered **Overlays** controls in the transition bar between Preview and Program to take the prepared source, remove the live overlay, or cancel a pending take. Preparing a different input on an occupied channel leaves the current overlay on air until you take the replacement from this bar. A main Cut/Fade leaves overlay cues independent. Right-clicking an input's number also prepares it; input-card controls never take or remove an overlay.
 
-The last numbered cue or take becomes the input's preferred channel, saved by persistent input/scene identity. **O** toggles that preferred channel. Active/pending buttons are highlighted; the card's **OVL** tally lists live channels. With the card focused, keys **1–8** perform the same action; they are not global shortcuts and typing elsewhere does not invoke them. Input transport remains under its Play/Pause/Stop/Loop controls.
+The last numbered cue or take becomes the input's preferred channel, saved by persistent input/scene identity. **O** prepares that preferred channel. Prepared assignments are marked blue and live/pending assignments red; the card's **OVL** tally lists live channels. With the card focused, keys **1–8** also only prepare; they are not global shortcuts and typing elsewhere does not invoke them. Input transport remains under its Play/Pause/Stop/Loop controls.
 
 Overlay takes do not change Preview or the underlying Program selection. On-air scene overlays protect their scenes and nested sources from editing. Clear prepared references in the Overlay desk before deleting a referenced input. Project restore recalls assignments with every overlay off air.
 

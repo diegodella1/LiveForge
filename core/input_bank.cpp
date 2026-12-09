@@ -1,3 +1,4 @@
+#include "input_framing.h"
 #include "studio.h"
 #include <gst/base/gstaggregator.h>
 #include <gst/base/gstbasesink.h>
@@ -281,14 +282,7 @@ void Studio::applyInputFraming(int slot)
     const int height = int(1080 / zoom) & ~1;
     const int left = int((1920 - width) * (values.value("x", 0.0).toDouble() + 1) / 2) & ~1;
     const int top = int((1080 - height) * (values.value("y", 0.0).toDouble() + 1) / 2) & ~1;
-    // Setting even an unchanged videocrop property renegotiates the branch.
-    for (const auto &[property, pixels] : {std::pair{"left", left}, {"right", 1920 - width - left},
-                                          {"top", top}, {"bottom", 1080 - height - top}}) {
-        int current = 0;
-        g_object_get(crop, property, &current, nullptr);
-        if (current != pixels)
-            g_object_set(crop, property, pixels, nullptr);
-    }
+    InputFraming::setCrop(crop, left, top, width, height);
     gst_object_unref(crop);
 }
 
@@ -351,6 +345,15 @@ bool Studio::isNetworkStream(const QUrl &url)
 
 bool Studio::setMediaLocation(MediaInput &input, const QUrl &url, bool explicitNetwork)
 {
+    if (!explicitNetwork && url.scheme() == "color") {
+        const QColor color("#" + url.path());
+        if (url.path().size() != 6 || !color.isValid() || !url.authority().isEmpty() || url.hasQuery() || url.hasFragment())
+            return false;
+        input.solidColor = color;
+        input.image = true;
+        input.path = "color:" + color.name().mid(1);
+        return true;
+    }
     if (!explicitNetwork && url.scheme() == "audio-capture" && !url.path().isEmpty()) {
         input.path = url.toString();
         input.audioDevice = url.path();
@@ -379,14 +382,14 @@ bool Studio::setMediaLocation(MediaInput &input, const QUrl &url, bool explicitN
 
 QUrl Studio::mediaUrl(const MediaInput &input)
 {
-    if (!input.audioDevice.isEmpty() || input.network || (input.web && isRemotePage(QUrl(input.path))))
+    if (input.solidColor.isValid() || !input.audioDevice.isEmpty() || input.network || (input.web && isRemotePage(QUrl(input.path))))
         return QUrl(input.path);
     return QUrl::fromLocalFile(input.path);
 }
 
 bool Studio::mediaExists(const MediaInput &input)
 {
-    if (input.screen)
+    if (input.screen || input.solidColor.isValid())
         return true;
     if (!mediaUrl(input).isLocalFile())
         return true;
@@ -438,6 +441,7 @@ QVariantList Studio::mediaInputsMatching(const QString &query) const
         if (!name.isEmpty() && !input->name.contains(name, Qt::CaseInsensitive))
             continue;
         result.append(QVariantMap{{"slot", input->slot}, {"id", input->id}, {"name", input->name},
+                                  {"color", input->solidColor.isValid() ? input->solidColor.name() : QString{}},
                                   {"state", input->state}, {"error", input->loadError},
                                   {"replacing", bool(input->replacement)}, {"path", input->path},
                                   {"image", input->image}, {"web", input->web}, {"screen", input->screen},
@@ -534,7 +538,7 @@ bool Studio::attachMediaInput(MediaInput &input)
             + QStringLiteral(" ! valve name=file_full_video drop-mode=forward-sticky-events ! videoscale add-borders=true ! ") + fullCaps;
     }
     auto graph = QStringLiteral(
-        "intervideosrc channel=%1 timeout=%5 ! %8 ! videocrop name=input_crop ! videoscale ! %2 "
+        "intervideosrc channel=%1 timeout=%5 ! %8 ! lfinputframing name=input_crop ! %2 "
         "! lfvideodelay name=input_video_delay ! tee name=canvas_raw_%6 canvas_raw_%6. ! queue max-size-buffers=2 leaky=downstream ! input-selector name=canvas_output_%6 sync-streams=false ! tee name=image allow-not-linked=true "
         "image. ! videocrop name=mix_crop_%6 ! queue name=main_out max-size-buffers=3 leaky=downstream "
         "image. %7! queue name=preview_out max-size-buffers=2 leaky=downstream "
@@ -546,9 +550,7 @@ bool Studio::attachMediaInput(MediaInput &input)
           audioSource, QString::fromLatin1(LiveForgeMedia::audio),
           input.network ? QStringLiteral("1000000000") : QStringLiteral("18446744073709551615"), QString::number(input.slot),
           input.hasAlpha() ? QStringLiteral("! queue max-size-buffers=2 leaky=downstream "
-                                            "! valve name=preview_convert_gate drop=true drop-mode=forward-sticky-events "
-                                            "! videoconvert ! %1 ")
-                                 .arg(LiveForgeMedia::videoCaps(videoRate_)) : QString{}, pictureInput, auxQueue);
+                                            "! valve name=preview_convert_gate drop=true drop-mode=forward-sticky-events ") : QString{}, pictureInput, auxQueue);
     graph += extraAuxiliaryBranches("audio_tap", "input_send", true);
     graph += thumbnailBranch(QStringLiteral("image"), QString::number(input.slot));
 
@@ -987,6 +989,15 @@ void Studio::watchMediaPicture(MediaInput &input)
 void Studio::openImageInput(MediaInput &input)
 {
     input.state = tr("Error");
+    if (input.solidColor.isValid()) {
+        QImage image(1920, 1080, QImage::Format_ARGB32);
+        image.fill(input.solidColor);
+        if (!startStillDecoder(input, true) || !publishStill(input, image, false)) {
+            closeDecoder(input.decoder);
+            input.loadError = tr("Could not start the color source.");
+        }
+        return;
+    }
     if (isPdfFile(input.path)) {
 #if defined(LIVEFORGE_QT_PDF)
         if (startStillDecoder(input, true))
@@ -1866,6 +1877,10 @@ bool Studio::stageMediaReplacement(const QString &id, const QUrl &url, const QBy
         return false;
     }
     auto &input = **found;
+    if (input.solidColor.isValid() || url.scheme() == "color") {
+        report(tr("Use Change color to edit a solid color input."));
+        return false;
+    }
     if (isoActive(input.slot)) {
         report(tr("Stop the source ISO before changing its media."));
         return false;

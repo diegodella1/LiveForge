@@ -2,7 +2,16 @@
 
 These entries describe source revisions. Check [Releases](https://github.com/diegodella1/LiveForge/releases) for published binaries and [validation](docs/validation.md) for test scope.
 
-## Unreleased
+## 0.36.1
+
+- Clip zoom and pan now apply a complete crop rectangle between frames while keeping the overlay output at 1080p.
+- Move, crop and resize live input layers with transparent margins. Draw on Program using the transparent telestrator.
+- The switcher keeps the T-bar visible, stacks input cards in vertical rows and provides settings on each card. Cue overlays on the input card and take them from the transition bar.
+
+- New operator sessions start with one Black input. Schema 27 preserves the visible built-in inputs, empty scene collections and generated solid-color sources while retaining older-project support.
+- Added editable solid-color inputs, including live color updates, duplication and portable project storage without image assets.
+- Added per-input Close controls that remove cards and source references, release source resources and take affected content off air. Active ISO/direct outputs and transitions are checked before any changes.
+- Added About LiveForge with runtime versions, searchable GStreamer plugin metadata and installed third-party notices.
 
 - The Aux 1 mixer allows 20 ms for late audio buffers to reduce short audio dropouts during concurrent output.
 - Prepare production measures capacity for independent software H.264 encoders. Recording storage estimates include a 10% reserve.

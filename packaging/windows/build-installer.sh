@@ -115,6 +115,7 @@ mapfile -t packages < <(
     } | sort -u
 )
 mkdir -p "$stage/third-party"
+install -m644 assets/THIRD_PARTY_NOTICES.txt "$stage/third-party/THIRD_PARTY_NOTICES.txt"
 for package in "${packages[@]}"; do
     pacman -Q "$package"
     while IFS= read -r file; do
@@ -123,6 +124,7 @@ for package in "${packages[@]}"; do
         fi
     done < <(pacman -Qlq "$package")
 done | sort > "$stage/third-party/MSYS2-packages.txt"
+pacman -Qi "${packages[@]}" > "$stage/third-party/MSYS2-package-details.txt"
 
 output="$root/dist/LiveForge-$version-windows-x64-setup.exe"
 echo "Compiling the setup executable"

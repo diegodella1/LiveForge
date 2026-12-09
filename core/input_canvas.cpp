@@ -320,7 +320,10 @@ bool Studio::ensureInputTap(int slot) {
         ? name("scene_video_", sceneIndex(slot)) : name("s", slot);
     auto *tee = find(owner, teeName);
     if (!tee) return false;
-    const auto graph = QStringLiteral("queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! intervideosink channel=lf-canvas-%1 sync=false async=false").arg(slot).toUtf8();
+    // Keep readers on the same pixel format when a live edit exposes transparent margins.
+    const auto graph = QStringLiteral("queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream "
+                                      "! videoconvert ! %2 ! intervideosink channel=lf-canvas-%1 sync=false async=false")
+        .arg(slot).arg(LiveForgeMedia::alphaVideoCaps(videoRate_)).toUtf8();
     GError *error = nullptr;
     auto *tap = gst_parse_bin_from_description(graph.constData(), TRUE, &error);
     if (error) { g_error_free(error); if (tap) gst_object_unref(tap); gst_object_unref(tee); return false; }
@@ -483,6 +486,14 @@ void Studio::applyInputCanvas(int slot) {
         scaleLayers.append(prescale && overlay && !crop && !finish.enabled());
         structure += channel + (finish.shadowOpacity > 0 ? "s" : "") + (scaleLayers.back() ? "p," : ",");
     }
+    const auto base = layers.first().toMap();
+    const auto *baseInput = mediaInput(slot);
+    const bool keepsAlpha = (baseInput && baseInput->hasAlpha()) || !base.value("visible", true).toBool()
+        || base.value("opacity", 100).toDouble() < 100 || base.value("scale", 100).toDouble() != 100
+        || base.value("x").toDouble() || base.value("y").toDouble() || base.value("left").toDouble()
+        || base.value("right").toDouble() || base.value("top").toDouble() || base.value("bottom").toDouble()
+        || finishes.first().enabled() || base.value("cameraPanX").toDouble() || base.value("cameraPanY").toDouble();
+    if (keepsAlpha) structure += "alpha";
     if (planarCanvas)
         structure += "A420";
     auto *canvas = find(owner, name("canvas_mix_", slot));
@@ -505,8 +516,6 @@ void Studio::applyInputCanvas(int slot) {
         const auto alphaCaps = LiveForgeMedia::alphaVideoCaps(videoRate_);
         const auto outputCaps = LiveForgeMedia::videoCaps(videoRate_);
         const auto mixCaps = planarCanvas ? LiveForgeMedia::planarAlphaVideoCaps(videoRate_) : alphaCaps;
-        const auto *canvasInput = mediaInput(slot);
-        const bool keepsAlpha = canvasInput && canvasInput->hasAlpha();
         // Let the compositor add an opaque alpha plane for YUV base video.
         const auto baseCaps = planarCanvas && !keepsAlpha ? outputCaps : alphaCaps;
         if (planarCanvas)
@@ -529,7 +538,7 @@ void Studio::applyInputCanvas(int slot) {
             const auto layerCaps = LiveForgeMedia::alphaVideoCaps(videoRate_, size.width(), size.height());
             const auto inputCaps = planarBrowserFeed && feeds[i] == CanvasFeed::CompactBrowser
                 ? LiveForgeMedia::planarAlphaVideoCaps(videoRate_, size.width(), size.height())
-                : input && input->hasAlpha() ? layerCaps
+                : (feeds[i] == CanvasFeed::Standard || (input && input->hasAlpha())) ? layerCaps
                 : LiveForgeMedia::videoCaps(videoRate_, size.width(), size.height());
             const auto queue = QStringLiteral(" ! queue name=cv%1_l%2 max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream")
                 .arg(slot).arg(i);

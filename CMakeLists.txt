@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(LiveForge VERSION 0.36.0 LANGUAGES CXX)
+project(LiveForge VERSION 0.36.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -12,11 +12,13 @@ pkg_check_modules(EBUR128 REQUIRED IMPORTED_TARGET libebur128>=1.2.6)
 
 qt_add_executable(liveforge apps/desktop/main.cpp core/studio.cpp core/studio.h core/input_bank.cpp core/input_transport.cpp core/input_canvas.cpp core/browser_renderer.cpp core/browser_renderer.h core/program_relay.cpp core/program_relay.h)
 target_sources(liveforge PRIVATE apps/desktop/keyboard_bindings.cpp apps/desktop/keyboard_bindings.h
-    core/portable_project.cpp core/video_delay.cpp core/omt_receiver.cpp core/omt_receiver.h core/ndi_output.cpp core/ndi_tally.cpp core/canvas_finish.cpp core/encoder_preflight.cpp
+    core/input_lifecycle.cpp
+    apps/desktop/about_info.cpp apps/desktop/about_info.h
+    core/portable_project.cpp core/video_delay.cpp core/input_framing.cpp core/omt_receiver.cpp core/omt_receiver.h core/ndi_output.cpp core/ndi_tally.cpp core/canvas_finish.cpp core/encoder_preflight.cpp
     apps/desktop/production_checks.cpp core/decklink_output.cpp core/virtual_camera.cpp core/loudness_meter.cpp core/stinger.cpp core/stinger_control.cpp core/cube_lut.cpp core/scene_lut.cpp core/audio_processor.cpp core/audio_processing.cpp core/overlays.cpp core/guest_return.cpp core/rundown.cpp core/rundown_control.cpp
     apps/desktop/remote_control.cpp apps/desktop/remote_control.h apps/desktop/automation_script.cpp
     apps/desktop/ptz_control.cpp apps/desktop/ptz_control.h)
-qt_add_resources(liveforge interface PREFIX "/" FILES apps/desktop/Main.qml workers/browser/render.py
+qt_add_resources(liveforge interface PREFIX "/" FILES apps/desktop/Main.qml workers/browser/render.py assets/THIRD_PARTY_NOTICES.txt
     apps/desktop/remote/index.html apps/desktop/remote/panel.js apps/desktop/remote/panel.css)
 target_compile_definitions(liveforge PRIVATE LIVEFORGE_VERSION="${PROJECT_VERSION}")
 target_include_directories(liveforge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -70,6 +72,7 @@ if(LIVEFORGE_OMT_SDK_DIR)
 endif()
 
 if(UNIX AND NOT APPLE)
+    install(FILES assets/THIRD_PARTY_NOTICES.txt DESTINATION share/liveforge/third-party)
     install(FILES packaging/linux/liveforge.desktop DESTINATION share/applications)
     install(FILES packaging/linux/liveforge.svg DESTINATION share/icons/hicolor/scalable/apps)
     install(FILES assets/lower-third.html assets/ticker.html assets/clock.html assets/scoreboard.html

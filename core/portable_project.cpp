@@ -40,7 +40,7 @@ bool projectUsesListedAssets(const QJsonObject &project, const QSet<QString> &li
     for (const auto &value : project.value("inputs").toArray()) {
         const auto input = value.toObject();
         const auto kind = input.value("kind").toString();
-        if (kind == QStringLiteral("network") || (kind != QStringLiteral("audio-capture") && !allowed(input.value("path"))))
+        if (kind == QStringLiteral("network") || (kind != QStringLiteral("audio-capture") && kind != QStringLiteral("color") && !allowed(input.value("path"))))
             return false;
         for (const auto &file : input.value("files").toArray())
             if (!allowed(file.toObject().value("path")))
