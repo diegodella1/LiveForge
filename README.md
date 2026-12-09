@@ -22,12 +22,12 @@ Cue sources in **Preview**, switch them to **Program**, and mix audio, graphics,
 
 ## Downloads
 
-The **0.36.0 M5 rehearsal prerelease** is ready for camera-free testing. Both installers passed clean install, recording, upgrade, and uninstall checks. [Release notes and verification][m5-release] · [SHA-256 checksums][checksums]
+**0.36.1 operator preview** includes live clip zoom and pan, transparent input framing, and drawing over Program. The live zoom check passed on Windows and Ubuntu. CI reported failures in SRT routing and RTMP playback/reconnection. [Release notes][operator-release] / [SHA-256 checksums][checksums] / [Previous M5 rehearsal release][m5-release]
 
 | Platform | Download | Install |
 | --- | --- | --- |
 | **Windows 11 x64** | [Windows setup][windows] | Run the unsigned development installer, then open LiveForge from Start. |
-| **Ubuntu 24.04 x64** | [Ubuntu DEB][ubuntu] | Open the DEB in your package installer or run `sudo apt install ./liveforge_0.36.0_amd64.deb`. |
+| **Ubuntu 24.04 x64** | [Ubuntu DEB][ubuntu] | Open the DEB in your package installer or run `sudo apt install ./liveforge_0.36.1_amd64.deb`. |
 | **Windows or Ubuntu** | [Camera-free M5 test kit][kit] | Extract it into a writable folder and follow the included README. |
 
 The kit includes sample shows, timed rundown exercises, live scoreboard data, simulated ONVIF and Sony VISCA cameras, loopback tally, and a results sheet. [Rehearsal guide][rehearsal] · [All releases][releases]
@@ -100,11 +100,12 @@ On Windows, run the commands in an **MSYS2 UCRT64** shell and launch `./build/li
 
 Include your OS, LiveForge version, source type, active outputs, and the shortest steps that reproduce the issue. Say whether Preview, Program, audio, or the recording was affected. A short clip or a log captured with color bars can help. Remove stream keys and credentials before sharing logs. [Open an issue][issues]
 
+[operator-release]: https://github.com/diegodella1/LiveForge/releases/tag/v0.36.1-operator.1
 [m5-release]: https://github.com/diegodella1/LiveForge/releases/tag/v0.36.0-m5-rehearsal.1
-[windows]: https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m5-rehearsal.1/LiveForge-0.36.0-windows-x64-setup.exe
-[ubuntu]: https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m5-rehearsal.1/liveforge_0.36.0_amd64.deb
+[windows]: https://github.com/diegodella1/LiveForge/releases/download/v0.36.1-operator.1/LiveForge-0.36.1-windows-x64-setup.exe
+[ubuntu]: https://github.com/diegodella1/LiveForge/releases/download/v0.36.1-operator.1/liveforge_0.36.1_amd64.deb
 [kit]: https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m5-rehearsal.1/LiveForge-M5-camera-free-test-kit.zip
-[checksums]: https://github.com/diegodella1/LiveForge/releases/download/v0.36.0-m5-rehearsal.1/SHA256SUMS
+[checksums]: https://github.com/diegodella1/LiveForge/releases/download/v0.36.1-operator.1/SHA256SUMS
 [releases]: https://github.com/diegodella1/LiveForge/releases
 [source]: https://github.com/diegodella1/LiveForge/tree/main
 [rehearsal]: https://github.com/diegodella1/LiveForge/blob/main/examples/m5-rehearsal/README.md
